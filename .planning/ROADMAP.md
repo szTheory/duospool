@@ -291,7 +291,7 @@ Plans:
 - [ ] 06-06-PLAN.md - the loader and script fuzz targets, ds_fuzz_replay, the hex corpus and checker, the planted regression case, the fuzz-replay stage
 - [ ] 06-07-PLAN.md - ds_bench, the three named workloads, the record and its lint, the bench-check stage and the fails-when-wrong controls (completes PERF-01)
 - [ ] 06-08-PLAN.md - staged.yml, the one workflow-check change, scripts/fuzz ci and liveness proved in the Linux container (completes CI-02)
-- [ ] 06-09-PLAN.md - the LibFuturo mismatch record and its docs-check fold, the one-job rule for heavy stages, stage-count and timing docs, the phase-gate set, the signed validation, INTG-01 by D-264
+- [ ] 06-09-PLAN.md - the LibFuturo mismatch record and its docs-check fold, the shared install and build check (every stage in both jobs, D-278), stage-count and timing docs, the phase-gate set, the signed validation, INTG-01 by D-264
 
 **Research**: Not needed for runner, outcome, and packaging mechanics (standard patterns). Host, package format, and LibFuturo access are owner decisions.
 
