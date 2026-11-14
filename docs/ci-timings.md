@@ -68,6 +68,7 @@ start, which is the critical path), and the run conclusion.
 | 2026-11-11 | 43122980214 | 0 | gate=342 | 344 | success |
 | 2026-11-12 | 43275379025 | 0 | gate=853 | 856 | success |
 | 2026-11-13 | 43352015009 | 0 | gate-gawk=438, gate-mawk=555, gate=3 | 562 | success |
+| 2026-11-14 | 43608553480 | 0 | gate-gawk=474, gate-mawk=478, gate=2 | 483 | success |
 
 ## Failure classes the job owns
 
@@ -1587,3 +1588,44 @@ D-214 budget rows, final for Phases 5 and 5.1 (the handbook section 9 carries th
 - **`conformance` (98 s)** carries 33.2 G of new instructions in the 16 cases; `observer_psg_lfo` (13.8 G) and `chunk_equiv_audio_psg_lfo` (5.8 G) are 59 percent of that.
 - **Two ways to read the first run:** the job seconds against `nproc`, to separate the runner draw from growth; and the `conformance` and `sanitizers` step seconds against the 82 s of the first Phase 4.1 gcc conformance step.
 - Nothing was weakened to save seconds: no stage, control, selftest, case or golden was skipped, shortened or removed.
+
+## First Phase 5 and 5.1 CI run (run 43608553480, pull request 5)
+
+Authorised by the owner on 2026-11-14 (answer: "Yes, push and open the PR"): one new branch, `gsd/phase-05-psg-raw-audio`, and one pull request whose base is the Phase 4.1 branch (the head of pull request 4). A `git merge --no-ff` of the pull request 4 head on the new branch (a516043) changes no file,
+so the pull request shows only Phases 5 and 5.1. No setting was changed. `main`, the Phase 2 to 4.1 branches and pull requests 1 to 4 were not touched. No tag was pushed, nothing was force-pushed and nothing was merged.
+The evidence tier is E0, repeatability. The run shows that the Phase 5 and 5.1 gate (58 stages) passes on a hosted runner under two awk implementations and two compilers. It does not show that any profile is accurate. This section supersedes the "CI for Phase 5: unverified" statements above, as of head a516043.
+
+One run, one green result, no fix-forward.
+
+| Job | Started | Seconds | Conclusion | Notes |
+|-----|---------|---------|------------|-------|
+| `gate-gawk` | 15:08:31 | 474 | success | default awk, `CHECK RESULT PASS` |
+| `gate-mawk` | 15:08:31 | 478 | success | the other awk, `CHECK RESULT PASS` |
+| `gate` (aggregator) | 15:16:30 | 2 | success | needs both legs |
+
+Queue 0 s. Run wall 483 s, which is the critical path (`gate-mawk` plus the aggregator). Runner image `ubuntu-24.04` 20261111.127.1, a newer image than the Phase 4.1 run (20261101.360.1).
+
+Step seconds, from the step timestamps, with the Phase 4.1 run (43352015009) for comparison:
+
+| Step | `gate-gawk` | `gate-mawk` | Phase 4.1 gawk / mawk |
+|------|-------------|-------------|-----------------------|
+| Set up job, checkout, tool versions | 8 | 13 | 3 / 6 |
+| Install cc65 | 15 | 22 | 9 / 14 |
+| Gate (gawk, then mawk) | 364 | 360 | 339 / 414 |
+| Range audit | 10 | | 3 |
+| gcc build and conformance | 76 | | 82 |
+| clang build and conformance | | 81 | 120 |
+
+Slowest gate stages, from the gaps between `CHECK` lines (gawk job, then mawk job): `sanitizers` 186 and 184, `conformance` 76 and 75, `determinism` 66 and 65. Those three are about 328 s of each gate.
+
+### Efficiency review of the first Phase 5 and 5.1 run
+
+- **D-217 trigger 2 did not fire.** Both work jobs were under 600 s (474 s and 478 s). The estimate was 525 to 670 s, so the run came in below the bottom of the band. The margin for the slower job is 122 s. Trigger 2 is therefore not a reason to cut `observer_psg_lfo` or `chunk_equiv_audio_psg_lfo`, and nothing is cut.
+- **Trigger 3 (instructions retired) stays recorded.** It fired on the local instruction measure (+28.65 and +30.23 percent over the 05-01 baseline), but the hosted wall time is what the owner's CI constraint is about, and it improved against the Phase 4.1 run.
+- **The two jobs balanced.** 474 s against 478 s, where Phase 4.1 had 438 s against 555 s. The earlier gap came from a slow runner draw for `gate-mawk`, as that review suspected. The critical path fell from 562 s to 483 s while the gate grew by one stage and 16 cases, so runner draw, not code growth, dominates the spread between runs.
+- **The gate step per job is flat.** gawk 339 s to 364 s (+25 s, +7 percent) over Phase 4.1, which is the growth of the Phase 5 and 5.1 cases and the extra stage on one draw. The mawk gate is faster than the Phase 4.1 draw (414 s to 360 s).
+- **Lever (a) output is not in the log.** The `Tool versions` step writes `nproc` and the CPU model to `$GITHUB_STEP_SUMMARY`, which the run log does not contain and the command line cannot read. The summary is visible on the run page only. A follow-up could also print the two lines to the step log. That changes the workflow, so it is the owner's decision, and it is not applied.
+- **Timeouts.** 25 minutes (1500 s) is 3.1 times the slower job. Not changed.
+- **Duplicated set-up.** Checkout, tool versions and cc65 install are paid twice: 23 s in `gate-gawk` and 35 s in `gate-mawk`, about 6 percent of runner seconds. A cache is still not worth it.
+- **Levers (b) and (c) stay unapplied.** Neither is needed at a 483 s critical path.
+- **Nothing was weakened.** No stage, control, selftest, case or workflow step was skipped, merged or shortened, and no workflow file changed for this review.
