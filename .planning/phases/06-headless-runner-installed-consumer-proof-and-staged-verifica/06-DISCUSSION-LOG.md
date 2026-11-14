@@ -9,7 +9,8 @@
 
 Gray areas were chosen by the orchestrator (all of them, per `--auto`): the public header and host boundary, the headless runner, the installed package and independent consumer, staged fuzzing with fast-gate replay, the named-workload benchmark, and the LibFuturo fit evaluation.
 
-One research subagent per area ran in parallel through the determinism, evidence-honesty, content-security, CI-cost, dependency, API-stability, consumer-ergonomics, portability and maintainability lenses. A seventh adversarial agent read all six reports and returned one reconciled set of decisions, a plan split and the minimal owner questions. The reports and the reconciliation are in `06-FANOUT-REPORTS.md`.
+One research subagent per area ran in parallel through the determinism, evidence-honesty, content-security, CI-cost, dependency, API-stability, consumer-ergonomics, portability and maintainability lenses. A seventh adversarial agent read all six reports and returned one reconciled set of decisions, a plan split and the minimal owner questions. The reports and the
+reconciliation are in `06-FANOUT-REPORTS.md`.
 
 ## Main reconciliations (adversarial pass)
 
