@@ -165,6 +165,13 @@ Evidence tier for everything in this phase is E0 (repeatability). Nothing here p
 - **06-08 Staged workflow.** `staged.yml`, the `workflow-check` change, `scripts/fuzz ci` and liveness. Depends on 06-06, 06-07. Stop: workflow-check negatives green; liveness finds all three plants and the replay driver reproduces each, run in `linux-repro`. CI-02 is completable here.
 - **06-09 LibFuturo record and close-out.** `MISMATCHES.tsv` with reproducers, the `docs-check` fold, the stage-count and timing docs, README, phase status. Depends on all earlier plans. Stop: every DuoSpool-side row resolves its pin and recomputes its arithmetic, negatives pass, INTG-01 handled by D-264.
 
+### Errata (orchestrator, after the first planning pass)
+
+- **D-278 (corrects D-275): no CI job-conditional skip of a gate stage.** D-275's "heavy binary stages in ONE gate job only" is dropped. The project gate fails closed when a required check is missing or skipped (ROADMAP Phase 2 goal, RUN-02), and a skip keyed on `GITHUB_JOB` is a skip mechanism the research itself discouraged, for about 4 s on the critical path. Every
+  stage runs in both CI jobs. `scripts/ci-skip-heavy`, `CHECK SKIPPED`, and any workflow-check rule for it are not built. `consumer-proof` and `bench-check` share one install and one build with `headless` to keep their cost down, and the 540 s stop rule (D-275) still applies: if the measured critical path exceeds 540 s, the cut is chosen by the 06-09 executor from the
+  measured costs (candidates: shorten the benchmark `--check` bound, share more build steps), and anything that would skip a stage needs an owner decision.
+
+
 ### Notes for planners and executors (binding as guidance)
 
 - Verify every code-state claim in `06-FANOUT-REPORTS.md` against the tree; the reports flag the ones they did not check (for example the `DS_BUILD_ID` value in gate builds and whether `pkgconf` is already in `linux-repro`).
