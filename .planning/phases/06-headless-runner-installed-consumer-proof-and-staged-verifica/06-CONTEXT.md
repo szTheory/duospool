@@ -180,6 +180,11 @@ Evidence tier for everything in this phase is E0 (repeatability). Nothing here p
   the `headless` stage and its matrix (RUN-01 is completed by 06-04). The later plans move up by one: install 06-05, consumer 06-06, fuzz fast path 06-07, benchmark 06-08, staged workflow 06-09, LibFuturo and close-out 06-10; stop-rule splits take 06-11 and 06-12.
   Dependencies, stops and decisions of each plan are unchanged. Every "06-NN" in the plan-split section above is the pre-split number.
 
+- **D-281 (corrects D-279 (b)): strictly increasing times.** The core refuses two events at the same time on the same port unless the port is strictly greater (`ds_input_push` in `src/core/io.c`, refusal `input.order`). The D-279 (b) prediction therefore applies to port-1, valid-combination scripts whose event times are STRICTLY increasing, and the harness must agree
+  with the core on exactly those. A script with equal times is outside the predictable set; it must still give success or a typed refusal, never a crash. Add a seed with two port-1 events at the same time to the (a) replay so the `input.order` refusal is exercised.
+- **D-282 Undefined-symbol allow-list for the public archive.** The `public-api` undefined-symbol check allows the compiler's stack-protector runtime symbols (`__stack_chk_fail`, `__stack_chk_guard`, in the platform's underscore spelling) in addition to `core-boundary.allow`, as libc-provided hardening. The build keeps the stack protector (no `-fno-stack-protector`).
+  Record the allowance next to the allow-list entries with this reason, and add a negative control that a different undefined libc symbol (for example `malloc`) still fails.
+
 ### Notes for planners and executors (binding as guidance)
 
 - Verify every code-state claim in `06-FANOUT-REPORTS.md` against the tree; the reports flag the ones they did not check (for example the `DS_BUILD_ID` value in gate builds and whether `pkgconf` is already in `linux-repro`).
