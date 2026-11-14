@@ -53,7 +53,7 @@ compatibility or hardware claim is made; LibFuturo fit is not accuracy, compatib
 | CI-02 / SC3 | Loader and script fuzzing staged outside the PR path; a crash input replays in the fast gate | stage `fuzz-replay` (ASan and UBSan replay of seeds and regress files), `LINUX_REPRO fuzz-liveness`, `workflow-negatives` | 3 plants (heap, shift, trap), 12 `fuzz-check` negatives, 4 `WF_STAGED` negatives, `mutation-fuzz-check-*`, `mutation-workflow-staged` | 06-06, 06-08 | pending |
 | PERF-01 / SC4 | Named workloads record identity, build, input, warm-up, measurements and uncertainty; correctness asserted in the same run | stage `bench-check` (check mode, determinism of the assert tables, golden record) | 12 `BENCH_CTL` controls incl. the toy core mutant and `BENCH_UNOPTIMIZED`; 12 `bench-lint` negatives; `mutation-bench-lint-rates` | 06-07 | pending |
 | INTG-01 / SC5 | LibFuturo fit as reproducible cases, no dependency, LibFuturo side assumed | `docs-claims` (the LFM layer), the INTG line (`five_with_reproducer=5`) | 10 `lfm-*` negatives, `mutation-docs-lfm-pin` | 06-09 | pending |
-| D-275 | One-job rule for the heavy stages; stage count and timing documented once | `heavy-skip-table`, `mutation-heavy-skip`, the Phase 6 close-out section, the 540 s projection | the table of eight combinations; a deleted skip line flips the table | 06-09 | pending |
+| D-275, D-278 | Stage count and timing documented once; every stage runs in both CI jobs (no stage skip); shared install and build; 540 s rule | the Phase 6 close-out section, the 540 s projection, `--stage consumer-proof` and `--stage bench-check` in both jobs' command | no skip helper or skip line exists in `scripts/check` | 06-09 | pending |
 | D-277 | No machine behaviour, epoch, serial, ds_text or golden change | `git diff --name-only <phase-base>..HEAD -- src/core src/text ledger tests/conformance/golden` lists only header comment edits | the conformance, determinism and golden stages stay unchanged | all | pending |
 
 ---
@@ -83,7 +83,7 @@ compatibility or hardware claim is made; LibFuturo fit is not accuracy, compatib
 | 06-08 T1 | 06-08 | 8 | CI-02 | T-06-34 | `LINUX_REPRO_PARTS=fuzz-liveness sh scripts/linux-repro` | pending |
 | 06-08 T2 | 06-08 | 8 | CI-02 | T-06-31, T-06-32, T-06-33 | `--stage workflow`, `workflow-negatives`, `--selftest mutation-workflow-staged` | pending |
 | 06-09 T1 | 06-09 | 9 | INTG-01 | T-06-35, T-06-36 | `--stage docs-claims`, `docs-claims-negatives`, `--selftest mutation-docs-lfm-pin` | pending |
-| 06-09 T2 | 06-09 | 9 | INTG-01 | T-06-38 | `--selftest heavy-skip-table`, `mutation-heavy-skip`, `--stage docs-claims` | pending |
+| 06-09 T2 | 06-09 | 9 | INTG-01 | T-06-38 | `--stage docs-claims`, `--stage consumer-proof`, `--stage bench-check`; no stage-skip mechanism exists (D-278) | pending |
 | 06-09 T3 | 06-09 | 9 | INTG-01 | T-06-35, T-06-37 | the phase-gate set; `--stage ci-timings-controls` | pending |
 
 ---
