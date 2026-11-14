@@ -12,7 +12,7 @@ state_head: 807a13bef2a6f8dccc57f8042c0bbc59867322aa
 progress:
   total_phases: 8
   completed_phases: 7
-  total_plans: 104
+  total_plans: 114
   completed_plans: 104
   percent: 88
 ---
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-09)
 
 Phase: 6 — Headless Runner, Installed-Consumer Proof and Staged Verification
 Current Plan: Not started
-Total Plans in Phase: 3
+Total Plans in Phase: 10
 Status: Ready to plan
 Last activity: 2026-11-14 — Phase 5.1 complete, transitioned to Phase 6
 
