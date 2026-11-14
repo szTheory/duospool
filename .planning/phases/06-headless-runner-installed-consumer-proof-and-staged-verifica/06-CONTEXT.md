@@ -172,6 +172,14 @@ Evidence tier for everything in this phase is E0 (repeatability). Nothing here p
   measured costs (candidates: shorten the benchmark `--check` bound, share more build steps), and anything that would skip a stage needs an owner decision.
 
 
+- **D-279 (corrects D-266, script harness invariant, ruling after plan check 1).** The literal "every accepted event passes `duospool_input_push`" cannot hold: r1 populates port 1 only, so a parsed event on ports 2 to 5 is refused by
+  the core by design (D-256 keeps port, order and button-combination checks in the core). The script harness instead (a) requires that every push answers success or a typed refusal with a name, never a crash or a write on refusal, and (b) on an
+  event set restricted to the populated port 1, with no opposite directions on one event and non-decreasing times, requires that `duospool_input_push` accepts it, so the parser is at least as strict as the core where the core's rules are decidable.
+  Both are carried in the 06-06 harness (renumbered 06-07 by D-280) and a seed that satisfies (b).
+- **D-280 (renumbering only, after plan check 1).** Plan 06-03 is split before execution: 06-03 keeps the runner core (outcomes.def move, CLI, chunking, artifacts, trace, manifest, flags, budget, signals) and a new 06-04 takes the verify path, the awk verifier,
+  the `headless` stage and its matrix (RUN-01 is completed by 06-04). The later plans move up by one: install 06-05, consumer 06-06, fuzz fast path 06-07, benchmark 06-08, staged workflow 06-09, LibFuturo and close-out 06-10; stop-rule splits take 06-11 and 06-12.
+  Dependencies, stops and decisions of each plan are unchanged. Every "06-NN" in the plan-split section above is the pre-split number.
+
 ### Notes for planners and executors (binding as guidance)
 
 - Verify every code-state claim in `06-FANOUT-REPORTS.md` against the tree; the reports flag the ones they did not check (for example the `DS_BUILD_ID` value in gate builds and whether `pkgconf` is already in `linux-repro`).
