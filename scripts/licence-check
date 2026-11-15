@@ -8,7 +8,9 @@
 #   LICENSE-APACHE must match the pinned apache.org sha256 (LICENSE_HASH_MISMATCH).
 #   LICENSE-MIT and LICENSE-0BSD must carry the holder line (LICENSE_HOLDER_MISSING) and their permission
 #   sentence, matched as a fixed string (LICENSE_TEXT_MISSING).
-#   Every regular file under ROOT/scripts/ must carry both SPDX lines in its first five lines (SPDX_HEADER_MISSING). So must every
+#   Every regular file under ROOT/scripts/ must carry both SPDX lines in its first five lines (SPDX_HEADER_MISSING). So must every regular file under ROOT/include/,
+#   ROOT/api/, ROOT/consumer/ and ROOT/packaging/ (the public header, its manifest, the consumer and the pkg-config template: plan 06-05, D-238), with the same MIT OR Apache-2.0 id; a root without one of
+#   these directories is unaffected. So must every
 #   .c, .h and .def file under ROOT/src/ and ROOT/tests/ (D-71), with the same MIT OR Apache-2.0 id; the one exclusion is
 #   ROOT/tests/licence/, which holds deliberately headerless controls (a control must be able to lack a header). Every regular
 #   file under ROOT/fixtures/ must carry the holder line and the id 0BSD (fixture sources are 0BSD, D-01). So must every regular file under ROOT/tests/oracle/
@@ -119,6 +121,14 @@ if [ -d "$root/tests" ]; then
   find "$root/tests" -type f \( -name '*.c' -o -name '*.h' -o -name '*.def' \) ! -path "$root/tests/licence/*" >> "$tmp/code.list"
 fi
 spdx_scan "$tmp/code.list" "$spdx_id"
+
+# include/, api/, consumer/ and packaging/: every regular file, the code id MIT OR Apache-2.0 and the holder line (plan 06-05, D-238; no new grant and no new identifier). A root without the directory is unaffected.
+for lic_dir in include api consumer packaging; do
+  if [ -d "$root/$lic_dir" ]; then
+    find "$root/$lic_dir" -type f > "$tmp/$lic_dir.list"
+    spdx_scan "$tmp/$lic_dir.list" "$spdx_id" # rule-new-dirs
+  fi
+done
 
 # fixtures/: every regular file, 0BSD
 if [ -d "$root/fixtures" ]; then
