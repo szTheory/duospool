@@ -52,6 +52,19 @@
       }
     },
     {
+      "name": "fuzz",
+      "inherits": "gate-base",
+      "binaryDir": "${sourceDir}/build/fuzz",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_BUILD_TYPE": "",
+        "DS_EXTRA_FLAGS": "-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all -O1 -g -fno-omit-frame-pointer",
+        "DS_ALLOC_SHIM": "OFF",
+        "DS_SANITIZE": "OFF",
+        "DS_FUZZ": "ON"
+      }
+    },
+    {
       "name": "release",
       "inherits": "gate-base",
       "binaryDir": "${sourceDir}/build/release",
@@ -84,6 +97,10 @@
     {
       "name": "release",
       "configurePreset": "release"
+    },
+    {
+      "name": "fuzz",
+      "configurePreset": "fuzz"
     }
   ]
 }
