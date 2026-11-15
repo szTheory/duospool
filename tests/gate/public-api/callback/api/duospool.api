@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# toy manifest of a public-api-check control
+abi 1 sha256 1efe42adc23fd743b5a5e406fd64f6204c76c2a2d615a2c3f4c4162e6abb6f33
+function duospool_toy_one
+function duospool_toy_two
