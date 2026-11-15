@@ -2,18 +2,18 @@
 gsd_state_version: "1.0"
 current_phase: 6
 current_phase_name: Headless Runner, Installed-Consumer Proof and Staged Verification
-current_plan: 6
+current_plan: 7
 status: executing
-stopped_at: Completed 06-05-PLAN.md
-last_updated: "2026-11-15T13:37:18.519Z"
+stopped_at: Completed 06-06-PLAN.md
+last_updated: "2026-11-15T15:23:18.238Z"
 last_activity: 2026-11-14
 last_activity_desc: Phase 5.1 complete, transitioned to Phase 6
-state_head: b1b8834796e53a18a6f2f5df121e375816c4fb9a
+state_head: 1b1d647cf4ad3e51430cdce54a53269fce3d5598
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 114
-  completed_plans: 109
+  completed_plans: 110
   percent: 88
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-11-09)
 ## Current Position
 
 Phase: 6 — Headless Runner, Installed-Consumer Proof and Staged Verification
-Current Plan: 6
+Current Plan: 7
 Total Plans in Phase: 10
 Status: Ready to execute
 Last activity: 2026-11-14 — Phase 5.1 complete, transitioned to Phase 6
@@ -171,6 +171,7 @@ Progress: [█████████░] 88%
 | Phase 06 P03 | 45min | 2 tasks | 17 files |
 | Phase 06 P04 | 87min | 3 tasks | 44 files |
 | Phase 06 P05 | 1.5h | 2 tasks | 64 files |
+| Phase 06 P06 | 2h | 2 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -416,6 +417,10 @@ Recent decisions affecting current work:
 - [Phase 06]: 06-05: the pkg-config prefix is pcfiledir plus the relative path computed from the install library directory, so pkgconf prints un-normalised flags with dot-dot components that follow a moved prefix
 - [Phase 06]: 06-05: pkgconf or pkg-config sits before ca65 and ld65 in the default preflight list so the mutation-preflight-ca65 selftest keeps matching
 - [Phase 06]: 06-05: the leak scan also counts the install prefix path, a fifth pattern beyond the plan's four; decision 12 is recorded owner-recorded as ADR 0009
+- [Phase 06]: 06-06: the first independent proof forced no change of include/duospool/duospool.h or api/duospool.api; the nine-function shape, the PCM first-index field and the exact-version pin were enough for a separate host, so nothing was re-pinned and the ABI number stays 1
+- [Phase 06]: 06-06: the consumer-negatives matrix has thirteen controls (the plan names ten, D-261 twelve): the dependency-path check has its own control and selftest mutation, and the stage treats fewer than twelve CONSUMER_NEG lines as a harness error
+- [Phase 06]: 06-06: the proof step evidence-equal runs the in-tree duospool-run itself with the same request and compares the consumer's machine time and digest with its [machine] table, so the comparison is computed live in the stage and no digest or machine time is pinned in any expect file
+- [Phase 06]: 06-06: pkg-install and consumer-proof read the repository root from DUOSPOOL_PKG_ROOT when a selftest runs a mutated copy of scripts/, and the exit-time cleanup of the scratch source carries its own rule tag so that mutation-pkg-rmsrc can show the deletion is what makes the proof installed-only
 
 ### Pending Todos
 
@@ -439,6 +444,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-15T13:37:17.487Z
-Stopped at: Completed 06-05-PLAN.md
+Last session: 2026-11-15T15:23:17.339Z
+Stopped at: Completed 06-06-PLAN.md
 Resume file: None
