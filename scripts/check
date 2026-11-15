@@ -847,6 +847,14 @@ stage_core_boundary_negatives() {
   run_controls --ok-prefix --require-negative tests/gate/core-boundary tests/gate/core-boundary sh "$here/core-boundary-check" --root @DIR@ @EXPECT@
 }
 
+# public-api-negatives (D-241 to D-249, T-06-02): every tests/gate/public-api/<case>/ is a mini-root holding include/duospool/duospool.h and api/duospool.api (a pinned toy header
+# and its manifest). A case with an EXPECT must fail with exactly that code set (a header edited without a re-pin, a version macro that differs from the pin, a forbidden token,
+# an include, a missing guard, a callback, a missing provisional or thread statement, a function count above nine, a malformed or pin-less manifest, a header that is not valid
+# C); ok-minimal must pass, which shows the pin machinery alive. The controls are never part of the CMake build, so only public-api-check reads them. E0: a check of a text.
+stage_public_api_negatives() {
+  run_controls --ok-prefix --require-negative tests/gate/public-api tests/gate/public-api sh "$here/public-api-check" --root @DIR@ @EXPECT@
+}
+
 # determinism (D-55, D-86): the fresh-process half of CORE-01. scripts/determinism-run run reads the runner, cases.tsv, r1.tsv and oracle.tsv that the
 # build and conformance stages made earlier in this same gate run (it never builds), runs the runner in two processes, the second under env -i with a
 # different TZ, working directory and TMPDIR and with allocator scribbling, and compares every record file byte for byte after record-lint. E0:
@@ -2032,6 +2040,30 @@ selftest() {
       echo "SELFTEST mutation-core-boundary-writable PASS"
     else
       echo "SELFTEST mutation-core-boundary-writable FAIL"; failed=1
+    fi
+  fi
+
+  # (q2) the pin rule of public-api-check is what turns the header-edit-no-repin control red (T-06-02, D-246): the control, run with --expect API_HEADER_CHANGED, is met on an
+  # unmutated copy of scripts/ (exit 0, EXPECT_OK) while ok-minimal passes (the pin machinery is alive); with the lines tagged rule-pin deleted from the copy of the checker the
+  # code is no longer reported, so the same run must exit 1: the control flipped to broken.
+  if st_want mutation-public-api-pin; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    par="tests/gate/public-api/header-edit-no-repin"
+    if sh "$cp_dir/public-api-check" --root "$par" --expect API_HEADER_CHANGED > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    if sh "$cp_dir/public-api-check" --root tests/gate/public-api/ok-minimal > "$tmp/st.out" 2>&1 && grep -qx 'STATUS public-api ok' "$tmp/st.out"; then :; else st_alive=0; fi
+    before=$(grep -c 'rule-pin$' "$cp_dir/public-api-check" || true)
+    grep -v 'rule-pin$' "$cp_dir/public-api-check" > "$cp_dir/public-api-check.mutated" || true
+    mv "$cp_dir/public-api-check.mutated" "$cp_dir/public-api-check"
+    after=$(grep -c 'rule-pin$' "$cp_dir/public-api-check" || true)
+    if sh "$cp_dir/public-api-check" --root "$par" --expect API_HEADER_CHANGED > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-public-api-pin PASS"
+    else
+      echo "SELFTEST mutation-public-api-pin FAIL"; failed=1
     fi
   fi
 
@@ -3878,6 +3910,7 @@ run_stage record-lint stage_record_lint
 run_stage record-lint-negatives stage_record_lint_negatives
 run_stage core-boundary stage_core_boundary
 run_stage core-boundary-negatives stage_core_boundary_negatives
+run_stage public-api-negatives stage_public_api_negatives
 run_stage determinism stage_determinism
 run_stage determinism-negatives stage_determinism_negatives
 run_stage fixtures stage_fixtures
