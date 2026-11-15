@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # DuoSpool build (D-40, D-41). Internal targets: ds_core, the freestanding machine core (src/core), ds_text, the canonical record
-# printer (src/text, links ds_core, prints and never parses), ds_runner, the conformance runner (tests/conformance, never installed) and ds_headless, the user binary
-# duospool-run (src/runner). Dependencies point one way: ds_runner -> ds_text -> ds_core, and the runner reaches the core and the printer through the
+# printer (src/text, links ds_core, prints and never parses), ds_runner, the conformance runner (tests/conformance, never installed), ds_headless, the user binary
+# duospool-run (src/runner) and ds_fuzz_replay, the engine-free replay driver of the two fuzz targets (tests/fuzz, never installed). Dependencies point one way: ds_runner -> ds_text -> ds_core, and the runner reaches the core and the printer through the
 # internal include directories src/core and src/text only. The static archive duospool is the core compiled again plus the wrapper of src/api behind the one public header
 # include/duospool/duospool.h, which is provisional 0.x with no stability promise (record 0003, D-239, D-248).
 # What is installed (plan 06-05; D-236, D-258): the archive lib/libduospool.a, the header include/duospool/duospool.h, the hand-written relocatable pkg-config file lib/pkgconfig/duospool.pc,
@@ -127,6 +127,38 @@ install(TARGETS ds_headless RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES include/duospool/duospool.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/duospool")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/duospool.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
 install(FILES LICENSE-MIT LICENSE-APACHE LICENSE-0BSD DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/duospool")
+
+# The fuzz fast path (plan 06-07; D-265 to D-269): two targets, loader and script, written as plain functions in tests/fuzz (test code, never src/core or src/api). The loader target reaches the library through the PUBLIC
+# header only: ds_fuzz_replay links the duospool archive, whose public include directory is include/, and gets neither src/core nor src/api on its include path, so a harness that reached for ds_core.h would not compile.
+# The script target fuzzes ds_script_parse of src/runner/script.c, which needs ds_core.h for its static asserts, so that one file is compiled as its own object library with src/core visible to it alone.
+# ds_fuzz_replay is built in every preset with no fuzz engine (the fast gate runs it under the sanitize preset); it is never installed. The option DS_FUZZ (the fuzz preset, clang) also builds the two libFuzzer
+# executables ds_fuzz_loader and ds_fuzz_script from the one shim tests/fuzz/libfuzzer_main.c and a compile-time entry define; they link the libFuzzer runtime with -fsanitize=fuzzer, or the archive named by
+# DS_LIBFUZZER_ARCHIVE (macOS, best effort, unclaimed: Apple clang ships no libFuzzer runtime, and Linux CI is the authority). The fast gate never builds them.
+add_library(ds_fuzz_script_parser OBJECT src/runner/script.c)
+target_include_directories(ds_fuzz_script_parser PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_SOURCE_DIR}/src/runner)
+add_executable(ds_fuzz_replay tests/fuzz/replay_main.c tests/fuzz/target_loader.c tests/fuzz/target_script.c tests/fuzz/plant.c $<TARGET_OBJECTS:ds_fuzz_script_parser>)
+target_link_libraries(ds_fuzz_replay PRIVATE duospool)
+target_include_directories(ds_fuzz_replay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz ${CMAKE_CURRENT_SOURCE_DIR}/src/runner)
+
+set(DS_FUZZ OFF CACHE BOOL "Also build the libFuzzer executables ds_fuzz_loader and ds_fuzz_script (the fuzz preset)")
+set(DS_LIBFUZZER_ARCHIVE "" CACHE FILEPATH "A libFuzzer archive to link by explicit path instead of -fsanitize=fuzzer (macOS best effort, unclaimed)")
+if(DS_FUZZ)
+  foreach(fuzz_target IN ITEMS loader script)
+    set(fuzz_sources tests/fuzz/libfuzzer_main.c tests/fuzz/target_${fuzz_target}.c tests/fuzz/plant.c)
+    if(fuzz_target STREQUAL "script")
+      list(APPEND fuzz_sources $<TARGET_OBJECTS:ds_fuzz_script_parser>)
+    endif()
+    add_executable(ds_fuzz_${fuzz_target} ${fuzz_sources})
+    target_compile_definitions(ds_fuzz_${fuzz_target} PRIVATE "DS_FUZZ_ENTRY=ds_fuzz_${fuzz_target}")
+    target_link_libraries(ds_fuzz_${fuzz_target} PRIVATE duospool)
+    target_include_directories(ds_fuzz_${fuzz_target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz ${CMAKE_CURRENT_SOURCE_DIR}/src/runner)
+    if(DS_LIBFUZZER_ARCHIVE)
+      target_link_libraries(ds_fuzz_${fuzz_target} PRIVATE "${DS_LIBFUZZER_ARCHIVE}" c++)
+    else()
+      target_link_options(ds_fuzz_${fuzz_target} PRIVATE -fsanitize=fuzzer)
+    endif()
+  endforeach()
+endif()
 
 # Toy control runners (D-85, D-55, D-176 lever 1): one runner per tests/controls/NAME/RULE, each linked from the ds_core sources with the one file
 # named by the rule's file= line replaced by a generated variant of the live file. scripts/control-mutate writes that variant to
