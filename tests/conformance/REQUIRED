@@ -409,3 +409,10 @@ snapshot_restore_audio_lfo
 aud_noninterference_lfo
 script_parse_rows
 script_refusal_coverage
+script_twin_pad_2btn_correct
+script_twin_pad_2btn_glitch
+script_twin_pad_2btn_late
+script_twin_pad_2btn_none
+script_twin_pad_2btn_wrong
+script_twin_drift_move
+script_twin_drift_drop

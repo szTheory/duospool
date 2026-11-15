@@ -1126,6 +1126,7 @@ static const struct {
     {"dev_record_pc", kind_dev_record_pc, 0},
     {"script_parse", kind_script_parse, 0},
     {"script_refusal_coverage", kind_script_refusal_coverage, 1},
+    {"script_twin", kind_script_twin, 0},
 };
 
 static const char *outcome_of(const struct ctx *c, enum outcome *oc)
