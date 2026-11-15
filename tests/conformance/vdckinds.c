@@ -2418,7 +2418,7 @@ void kind_vdc_snapshot_mid_dma(const struct kase *k, struct ctx *c, char *got, s
         memset(&res, 0, sizeof res);
         rq.struct_size = (uint32_t)sizeof rq;
         rq.until_mclk = until;
-        snprintf(msg, sizeof msg, "stop %u (%s %s): the uninterrupted run did not end on its deadline", i, stops[i].rom, stops[i].kind);
+        snprintf(msg, sizeof msg, "stop %u (%.47s %.7s): the uninterrupted run did not end on its deadline", i, stops[i].rom, stops[i].kind);
         check(c, ds_run((struct ds_instance *)(void *)br.mem, &rq, &res) == (uint32_t)DS_RUN_REASON_UNTIL, msg);
         ref_steps = res.steps;
         check(c, ds_digest(ref, ref_digest) == 0u, "the digest of an uninterrupted run was refused");
@@ -2440,30 +2440,30 @@ void kind_vdc_snapshot_mid_dma(const struct kase *k, struct ctx *c, char *got, s
         rq.until_mclk = until;
         rq.stop = sm_stop_cb;
         rq.stop_ctx = &stops[i];
-        snprintf(msg, sizeof msg, "stop %u (%s %s): the run did not stop at the machine state the stop names", i, stops[i].rom, stops[i].kind);
+        snprintf(msg, sizeof msg, "stop %u (%.47s %.7s): the run did not stop at the machine state the stop names", i, stops[i].rom, stops[i].kind);
         check(c, ds_run((struct ds_instance *)(void *)bs.mem, &rq, &res) == (uint32_t)DS_RUN_REASON_CALLBACK, msg);
         steps1 = res.steps;
         if (!c->failed) {
-            snprintf(msg, sizeof msg, "stop %u (%s %s): ds_snapshot of the source was refused", i, stops[i].rom, stops[i].kind);
+            snprintf(msg, sizeof msg, "stop %u (%.47s %.7s): ds_snapshot of the source was refused", i, stops[i].rom, stops[i].kind);
             check(c, ds_snapshot((struct ds_instance *)(void *)bs.mem, snap, ds_snapshot_size(), NULL) == (uint32_t)DS_SNAPREF_NONE, msg);
             snap_poison((struct ds_instance *)(void *)bt.mem, 0xA5u);
-            snprintf(msg, sizeof msg, "stop %u (%s %s): ds_restore refused the snapshot of a machine in the state the stop names", i, stops[i].rom, stops[i].kind);
+            snprintf(msg, sizeof msg, "stop %u (%.47s %.7s): ds_restore refused the snapshot of a machine in the state the stop names", i, stops[i].rom, stops[i].kind);
             check(c, ds_restore((struct ds_instance *)(void *)bt.mem, snap, ds_snapshot_size()) == (uint32_t)DS_SNAPREF_NONE, msg);
             diff = snap_first_diff(ct, cs);
-            snprintf(msg, sizeof msg, "stop %u (%s %s): the restored instance differs from the source in the member %s", i, stops[i].rom, stops[i].kind, diff != NULL ? diff : "-");
+            snprintf(msg, sizeof msg, "stop %u (%.47s %.7s): the restored instance differs from the source in the member %s", i, stops[i].rom, stops[i].kind, diff != NULL ? diff : "-");
             check(c, diff == NULL, msg);
             memset(&rq, 0, sizeof rq);
             memset(&res, 0, sizeof res);
             rq.struct_size = (uint32_t)sizeof rq;
             rq.until_mclk = until;
-            snprintf(msg, sizeof msg, "stop %u (%s %s): the restored target did not run on to the deadline", i, stops[i].rom, stops[i].kind);
+            snprintf(msg, sizeof msg, "stop %u (%.47s %.7s): the restored target did not run on to the deadline", i, stops[i].rom, stops[i].kind);
             check(c, ds_run((struct ds_instance *)(void *)bt.mem, &rq, &res) == (uint32_t)DS_RUN_REASON_UNTIL, msg);
-            snprintf(msg, sizeof msg, "stop %u (%s %s): the machine time or the step count of the restored chain differs from the uninterrupted run", i, stops[i].rom, stops[i].kind);
+            snprintf(msg, sizeof msg, "stop %u (%.47s %.7s): the machine time or the step count of the restored chain differs from the uninterrupted run", i, stops[i].rom, stops[i].kind);
             check(c, ct->machine_time == ref->machine_time && steps1 + res.steps == ref_steps, msg);
-            snprintf(msg, sizeof msg, "stop %u (%s %s): the verdict RAM or the digest of the restored chain differs from the uninterrupted run", i, stops[i].rom, stops[i].kind);
+            snprintf(msg, sizeof msg, "stop %u (%.47s %.7s): the verdict RAM or the digest of the restored chain differs from the uninterrupted run", i, stops[i].rom, stops[i].kind);
             check(c, memcmp(ct->ram8k + V_OFF, ref->ram8k + V_OFF, V_SIZE) == 0 && ds_digest(ct, dig) == 0u && memcmp(dig, ref_digest, DS_DIGEST_BYTES) == 0, msg);
             diff = snap_first_diff(ct, ref);
-            snprintf(msg, sizeof msg, "stop %u (%s %s): the member %s of the restored chain differs from the uninterrupted run (VRAM, SATB and the DMA state included)", i, stops[i].rom, stops[i].kind, diff != NULL ? diff : "-");
+            snprintf(msg, sizeof msg, "stop %u (%.47s %.7s): the member %s of the restored chain differs from the uninterrupted run (VRAM, SATB and the DMA state included)", i, stops[i].rom, stops[i].kind, diff != NULL ? diff : "-");
             check(c, diff == NULL, msg);
             restored++;
         }

@@ -1868,7 +1868,7 @@ static int au_ev_row(const struct au_cap *cp, const struct ax_group *g, const st
     }
     at = (uint64_t)ai + s->ev_off;
     if (g->kind == AK_EV_VALUE) {
-        uint64_t vals[AU_WORDS_MAX];
+        uint64_t vals[AU_WORDS_MAX] = {0u};
         unsigned nv = 0u;
         unsigned reg = 0u;
         unsigned j;
