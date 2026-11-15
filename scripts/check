@@ -2393,6 +2393,8 @@ selftest() {
     cp tests/api/api_test.c "$dp_root/tests/api/"
     mkdir -p "$dp_root/tests/fuzz"
     cp tests/fuzz/*.c tests/fuzz/*.h "$dp_root/tests/fuzz/"
+    mkdir -p "$dp_root/tests/bench"
+    cp tests/bench/*.c tests/bench/*.h "$dp_root/tests/bench/"
     cp tests/conformance/*.c tests/conformance/*.h tests/conformance/*.def "$dp_root/tests/conformance/"
     if sh "$here/conformance-flatten" tests/conformance/cases > "$dp_root/cases.tsv" 2> "$tmp/st.err"; then :; else dp_ok=0; dp_why="cannot flatten the cases"; fi
     if [ "$dp_ok" -eq 1 ]; then
@@ -3725,6 +3727,8 @@ selftest() {
     cp tests/api/api_test.c "$po/tests/api/"
     mkdir -p "$po/tests/fuzz"
     cp tests/fuzz/*.c tests/fuzz/*.h "$po/tests/fuzz/"
+    mkdir -p "$po/tests/bench"
+    cp tests/bench/*.c tests/bench/*.h "$po/tests/bench/"
     cp tests/conformance/*.c tests/conformance/*.h tests/conformance/*.def "$po/tests/conformance/"
     cp "$here/fixture-build" "$po/scripts/"
     cp fixtures/src/pad_2btn.s fixtures/src/pad_2btn.checks "$po/fixtures/src/"
@@ -3851,6 +3855,8 @@ selftest() {
     cp tests/api/api_test.c "$sf_root/tests/api/"
     mkdir -p "$sf_root/tests/fuzz"
     cp tests/fuzz/*.c tests/fuzz/*.h "$sf_root/tests/fuzz/"
+    mkdir -p "$sf_root/tests/bench"
+    cp tests/bench/*.c tests/bench/*.h "$sf_root/tests/bench/"
     cp tests/conformance/*.c tests/conformance/*.h tests/conformance/*.def "$sf_root/tests/conformance/"
     if sh "$here/conformance-flatten" tests/conformance/cases > "$sf_root/cases.tsv" 2> "$tmp/st.err"; then :; else sf_ok=0; sf_why="cannot flatten the cases"; fi
     if [ "$sf_ok" -eq 1 ]; then
