@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# INSTALLED_FILES - the allow-list of the installed package (D-236, D-258, plan 06-05): one path per line, relative to the install prefix, and nothing else is installed.
+# scripts/pkg-install check-files compares  find PREFIX -type f  with these lines after dropping the comment lines. The word LIBDIR stands for the install library directory,
+# which the script reads from where libduospool.a was installed (GNUInstallDirs says lib on one platform and lib64 or lib/<triple> on another), so lib is never assumed.
+# There is no shared library, no CMake package config, no fixture or ROM, no ds_runner, ds_canary or toy and no internal header. Provisional 0.x: nothing here is frozen (record 0003).
+bin/duospool-run
+include/duospool/duospool.h
+LIBDIR/libduospool.a
+LIBDIR/pkgconfig/duospool.pc
+share/doc/duospool/LICENSE-0BSD
+share/doc/duospool/LICENSE-APACHE
+share/doc/duospool/LICENSE-MIT
