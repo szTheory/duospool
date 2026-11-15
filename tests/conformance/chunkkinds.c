@@ -608,7 +608,7 @@ static int cs_parse_scheds(const char *text, const struct cs_sched **out, unsign
 /* a schedule's run against the uninterrupted run of the same program */
 static void cs_compare(struct ctx *c, const struct cs_out *ref, const struct cs_out *o, const struct cs_sched *sc, const struct cs_items *it, const char *what)
 {
-    char msg[200];
+    char msg[384];
 
     snprintf(msg, sizeof msg, "%s: a call of the schedule %s was refused, did not end on its deadline, or the call to a deadline behind the machine time took a step", what, sc->name);
     check(c, !o->bad, msg);
@@ -711,7 +711,7 @@ void kind_chunk_equiv(const struct kase *k, struct ctx *c, char *got, size_t got
             break;
         }
         if (it.audio) {
-            char amsg[200];
+            char amsg[320];
 
             snprintf(amsg, sizeof amsg, "%s: the uninterrupted run holds %u DSPA frames from first %llu, the closed form ceil(M / 192) of its machine time %llu is %llu (D-187)", what, (unsigned)ref.pcm_count, (unsigned long long)ref.pcm_first, (unsigned long long)ref.time, (unsigned long long)cs_ceil192(ref.time));
             check(c, !ref.aud_form && ref.pcm_first == 0u && (uint64_t)ref.pcm_count == cs_ceil192(ref.time), amsg);
