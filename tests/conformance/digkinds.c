@@ -296,14 +296,14 @@ void kind_digest_stream(const struct kase *k, struct ctx *c, char *got, size_t g
         const uint8_t *pl;
         int frame_ok = left >= 8u && memcmp(p, fw[i].tag, 4u) == 0 && rd32(p + 4) == fw[i].len && left - 8u >= fw[i].len;
 
-        snprintf(msg, sizeof msg, "frame %d is not tag %s with length %u at its place in the stream", i, fw[i].tag, (unsigned)fw[i].len);
+        snprintf(msg, sizeof msg, "frame %d is not tag %.4s with length %u at its place in the stream", i, fw[i].tag, (unsigned)fw[i].len);
         check(c, frame_ok, msg);
         if (!frame_ok) {
             left = 0u;
             break;
         }
         pl = p + 8;
-        snprintf(msg, sizeof msg, "the payload of region %s differs from the instance", fw[i].tag);
+        snprintf(msg, sizeof msg, "the payload of region %.4s differs from the instance", fw[i].tag);
         if (strcmp(fw[i].tag, "PROF") == 0) {
             check(c, fw[i].len == 32u && memcmp(pl, ph, 32u) == 0, msg);
         } else if (strcmp(fw[i].tag, "CONT") == 0) {
