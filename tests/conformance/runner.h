@@ -466,4 +466,8 @@ int vd_compose_request(const char *base, const char *fragment, char *out, size_t
 void kind_brk_irq_sample(const struct kase *k, struct ctx *c, char *got, size_t gotcap);
 void kind_dev_record_pc(const struct kase *k, struct ctx *c, char *got, size_t gotcap);
 
+/* plan 06-02 (scriptkinds.c; D-256): the .dsin input script parser of src/runner/script.c. script_parse is the table of rows (every code, the boundaries, the order of the passes), script_refusal_coverage the DEFERRED coverage of script_refusals.def (every code observed at least twice) */
+void kind_script_parse(const struct kase *k, struct ctx *c, char *got, size_t gotcap);
+void kind_script_refusal_coverage(const struct kase *k, struct ctx *c, char *got, size_t gotcap);
+
 #endif

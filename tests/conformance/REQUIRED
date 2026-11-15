@@ -407,3 +407,5 @@ observer_psg_lfo
 chunk_equiv_audio_psg_lfo
 snapshot_restore_audio_lfo
 aud_noninterference_lfo
+script_parse_rows
+script_refusal_coverage
