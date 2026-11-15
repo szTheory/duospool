@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# plant shift (D-269): a 1 MiB accepted boot and the magic SHFT; an UndefinedBehaviorSanitizer left shift under --plant shift, clean without the flag
+14000101000003000000000053484654eaea80fc00f0

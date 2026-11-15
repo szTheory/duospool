@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# refused: a NULL content pointer with the real length
+120801010000030000000000eaea80fc00f0

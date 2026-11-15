@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# refused (script.number): 18446744073709551616 is one past the 64-bit maximum
+64756f73706f6f6c2d696e70757420310a313834343637343430373337303935
+3531363136203120690a656e640a

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# refused: 512 copier bytes in front of a 256 KiB image, declared as header none: the size is no bank multiple
+120101010000030000000000eaea80fc00f0
