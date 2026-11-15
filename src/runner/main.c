@@ -9,6 +9,7 @@
  * (a usage error, an unreadable or oversize ROM or script, a refused boot, model or script, a budget estimate over the limit, an OUT directory that is not new or empty) happens before OUT is touched.
  * The three options --chunk-mclk, --test-raise-after-chunks and --test-sink-records are test hooks, unsupported in 0.x, and are documented nowhere but in the usage text below.
  */
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -29,14 +30,22 @@
 #define VID_CHUNK_BYTES 4194304u
 #define TEXT_CAP 32768u
 
+static volatile sig_atomic_t g_cancel;
+
+static void on_signal(int sig)
+{
+    (void)sig;
+    g_cancel = 1;
+}
+
 static void usage(void)
 {
     fputs("usage: duospool-run --rom FILE --profile ID:REV [--bind FIELD=VAL]... [--model NAME=VAL]... [--mapper M] [--byte-order pce|tg16] [--header none|copier_512]\n"
-          "                    [--seed N] [--input FILE.dsin] --until-mclk N --verdict dsv1:ID:CHECKS|none [--expect LIST] --out DIR [--stop-on-verdict]\n"
+          "                    [--seed N] [--input FILE.dsin] --until-mclk N --verdict dsv1:ID:CHECKS|none [--expect LIST] --out DIR [--stop-on-verdict] [--max-bytes N]\n"
           "       duospool-run --version\n"
           "  --expect is a comma list of progress,time,video,psg,pcm,trace (default: all but trace). The bound is an absolute count of master clocks, at most 2^40.\n"
           "  OUT must not exist or must be an empty directory. Exit code: the ordinal of the outcome (0 pass, 1 guest_failure, 2 timeout, 3 harness_failure, 5 cancelled, 6 missing_artifact).\n"
-          "  Every result is E0 repeatability evidence.\n",
+          "  Unsupported test hooks in 0.x: --chunk-mclk N (divides 2^20), --test-raise-after-chunks N, --test-sink-records N. Every result is E0 repeatability evidence.\n",
           stderr);
 }
 
@@ -73,7 +82,7 @@ static int parse_u64(const char *s, uint64_t *out)
     return 0;
 }
 
-enum { F_ROM = 1u, F_PROFILE = 2u, F_MAPPER = 4u, F_ORDER = 8u, F_HEADER = 16u, F_SEED = 32u, F_INPUT = 64u, F_UNTIL = 128u, F_VERDICT = 256u, F_EXPECT = 512u, F_OUT = 1024u, F_STOPV = 2048u };
+enum { F_ROM = 1u, F_PROFILE = 2u, F_MAPPER = 4u, F_ORDER = 8u, F_HEADER = 16u, F_SEED = 32u, F_INPUT = 64u, F_UNTIL = 128u, F_VERDICT = 256u, F_EXPECT = 512u, F_OUT = 1024u, F_STOPV = 2048u, F_CHUNK = 4096u, F_MAXB = 8192u, F_RAISE = 16384u, F_SINK = 32768u };
 
 /* the value of a flag: the next argument, which must exist and must not itself be a flag */
 static const char *take(int argc, char **argv, int *i)
@@ -202,6 +211,7 @@ static const char *parse_args(int argc, char **argv, struct dsr_opts *o, const c
         const char *v;
         const char *err;
         unsigned bit = 0u;
+        uint64_t n = 0u;
 
         *detail = a;
         if (strcmp(a, "--bind") == 0 || strcmp(a, "--model") == 0) {
@@ -279,6 +289,14 @@ static const char *parse_args(int argc, char **argv, struct dsr_opts *o, const c
             bit = F_EXPECT;
         } else if (strcmp(a, "--out") == 0) {
             bit = F_OUT;
+        } else if (strcmp(a, "--chunk-mclk") == 0) {
+            bit = F_CHUNK;
+        } else if (strcmp(a, "--max-bytes") == 0) {
+            bit = F_MAXB;
+        } else if (strcmp(a, "--test-raise-after-chunks") == 0) {
+            bit = F_RAISE;
+        } else if (strcmp(a, "--test-sink-records") == 0) {
+            bit = F_SINK;
         } else {
             return strncmp(a, "--", 2u) == 0 ? "usage_unknown_flag" : "usage_unexpected_argument";
         }
@@ -328,8 +346,20 @@ static const char *parse_args(int argc, char **argv, struct dsr_opts *o, const c
         case F_OUT:
             o->out = v;
             break;
+        case F_CHUNK:
+            err = (parse_u64(v, &n) == 0 && n >= 1u && n <= DSR_PROGRESS_GRID && DSR_PROGRESS_GRID % n == 0u) ? NULL : "usage_chunk_mclk";
+            o->chunk = n;
+            break;
+        case F_MAXB:
+            err = parse_u64(v, &o->max_bytes) == 0 && o->max_bytes <= MAX_BOUND ? NULL : "usage_max_bytes";
+            break;
+        case F_RAISE:
+            err = (parse_u64(v, &o->raise_after) == 0 && o->raise_after >= 1u) ? NULL : "usage_raise_after";
+            o->has_raise = 1;
+            break;
         default:
-            err = "usage_unknown_flag";
+            err = (parse_u64(v, &o->sink_cap) == 0 && o->sink_cap >= 1u && o->sink_cap <= DS_SINK_MAX_RECORDS) ? NULL : "usage_sink_records";
+            o->has_sink_cap = 1;
             break;
         }
         if (err != NULL) {
@@ -509,10 +539,22 @@ static const char *drain_chunk(struct run *r)
     return why;
 }
 
+static uint64_t bytes_written(const struct run *r)
+{
+    uint64_t total = 0u;
+    unsigned i;
+
+    for (i = 0u; i < (unsigned)ART_COUNT; i++) {
+        total += r->art[i].bytes;
+    }
+    return total;
+}
+
 /* the chunk loop: one ds_run call per chunk up to min(until, the next multiple of the chunk), the sinks drained and hashed after every call (D-254) */
 static void run_chunks(struct run *r)
 {
     const struct dsr_opts *o = r->o;
+    uint64_t chunks = 0u;
     uint64_t t = r->inst->machine_time;
 
     for (;;) {
@@ -542,6 +584,7 @@ static void run_chunks(struct run *r)
         t = res.machine_time;
         r->machine_time = t;
         r->steps += res.steps;
+        chunks++;
         why = drain_chunk(r);
         if (why != NULL) {
             r->fail = why;
@@ -553,12 +596,25 @@ static void run_chunks(struct run *r)
             r->stop = "aborted";
             return;
         }
+        if (bytes_written(r) > o->max_bytes) {
+            r->fail = "budget";
+            r->stop = "aborted";
+            return;
+        }
         if (reason == (uint32_t)DS_RUN_REASON_CALLBACK) {
             r->stop = "callback";
             return;
         }
         if (t >= o->until) {
             r->stop = "until";
+            return;
+        }
+        if (o->has_raise && chunks == o->raise_after) {
+            raise(SIGTERM); /* the deterministic test hook: the flag is set here and seen just below, never a race */
+        }
+        if (g_cancel != 0) {
+            r->cancelled = 1;
+            r->stop = "cancelled";
             return;
         }
     }
@@ -628,6 +684,24 @@ static void close_streams(struct run *r)
             r->fail = r->fail != NULL ? r->fail : "write_failed";
         }
     }
+}
+
+/* the machine-time bound and the artifact estimate of D-255: PCM frames of 8 bytes per 192 clocks, instruction, device and PSG records of 24 bytes at one per 6 clocks; video is not estimated */
+static uint64_t estimate_bytes(const struct dsr_opts *o)
+{
+    uint64_t est = 0u;
+    uint64_t recs = o->until / 6u + 1u;
+
+    if ((o->expect & DSR_EXP_PCM) != 0u) {
+        est += (o->until / 192u + 1u) * 8u + 33u;
+    }
+    if ((o->expect & DSR_EXP_PSG) != 0u) {
+        est += recs * 24u + 17u;
+    }
+    if ((o->expect & DSR_EXP_TRACE) != 0u) {
+        est += 2u * recs * 24u;
+    }
+    return est;
 }
 
 /* open the streams the request expects; the headers of DSPE and DSVR are constants, the DSPA header waits for the first call (first and sample_mclk come from the sink) */
@@ -771,9 +845,15 @@ int main(int argc, char **argv)
             return fail_early(ds_input_refusal_name(code) != NULL ? ds_input_refusal_name(code) : "input_refused", NULL);
         }
     }
+    if (estimate_bytes(&o) > o.max_bytes) {
+        return fail_early("budget_estimate", NULL);
+    }
 
     /* the sinks of the chunk, only for the artifacts that were asked for */
     r.rec_cap = (uint32_t)((o.chunk + 5u) / 6u + 2u);
+    if (o.has_sink_cap && o.sink_cap < r.rec_cap) {
+        r.rec_cap = (uint32_t)o.sink_cap;
+    }
     r.pcm_cap = (uint32_t)((o.chunk + ds_max_step_mclk() + 191u) / 192u + 2u);
     if ((o.expect & DSR_EXP_TRACE) != 0u) {
         r.ibuf = (uint8_t *)malloc((size_t)r.rec_cap * DS_INSN_RECORD_BYTES);
@@ -824,6 +904,8 @@ int main(int argc, char **argv)
             dsr_art_init(&r.art[id], id == (unsigned)ART_IDENTITY || (o.expect & exp_of[id]) != 0u);
         }
     }
+    (void)signal(SIGINT, on_signal);
+    (void)signal(SIGTERM, on_signal);
     r.stop = "aborted";
     r.fail = open_streams(&r);
     if (r.fail == NULL) {
