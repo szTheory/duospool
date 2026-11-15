@@ -8,6 +8,9 @@
  * The exit code is the ordinal of the outcome in outcomes.def (0 pass, 1 guest_failure, 2 timeout, 3 harness_failure, 4 skip (never produced here), 5 cancelled, 6 missing_artifact). A usage error exits 3 and creates nothing. Every failure that can be found before the run starts
  * (a usage error, an unreadable or oversize ROM or script, a refused boot, model or script, a budget estimate over the limit, an OUT directory that is not new or empty) happens before OUT is touched.
  * The three options --chunk-mclk, --test-raise-after-chunks and --test-sink-records are test hooks, unsupported in 0.x, and are documented nowhere but in the usage text below.
+ *
+ * `duospool-run --verify DIR` (plan 06-04; verify.c) re-reads DIR/run.manifest and every expected artifact by its fixed name and prints VERIFY outcome=NAME; an absent file, a short or long file or a digest mismatch is missing_artifact (6). A run takes its own final outcome and exit code from the same
+ * code after it has written its manifest (D-255): the manifest keeps the outcome as judged, and the printed outcome is the higher precedence of that and what the directory shows.
  */
 #include <signal.h>
 #include <stddef.h>
@@ -43,6 +46,7 @@ static void usage(void)
     fputs("usage: duospool-run --rom FILE --profile ID:REV [--bind FIELD=VAL]... [--model NAME=VAL]... [--mapper M] [--byte-order pce|tg16] [--header none|copier_512]\n"
           "                    [--seed N] [--input FILE.dsin] --until-mclk N --verdict dsv1:ID:CHECKS|none [--expect LIST] --out DIR [--stop-on-verdict] [--max-bytes N]\n"
           "       duospool-run --version\n"
+          "       duospool-run --verify DIR   (re-read DIR/run.manifest and every expected artifact; exit code as below, missing_artifact when one is absent, short, long or altered)\n"
           "  --expect is a comma list of progress,time,video,psg,pcm,trace (default: all but trace). The bound is an absolute count of master clocks, at most 2^40.\n"
           "  OUT must not exist or must be an empty directory. Exit code: the ordinal of the outcome (0 pass, 1 guest_failure, 2 timeout, 3 harness_failure, 5 cancelled, 6 missing_artifact).\n"
           "  Unsupported test hooks in 0.x: --chunk-mclk N (divides 2^20), --test-raise-after-chunks N, --test-sink-records N. Every result is E0 repeatability evidence.\n",
@@ -761,6 +765,9 @@ int main(int argc, char **argv)
         printf("duospool-run 0.x, no stability promise\nabi_version=%u\nrole=in-tree runner of the private core, not the independent installed-package consumer\n" EVIDENCE "\n", (unsigned)DUOSPOOL_ABI_VERSION);
         return 0;
     }
+    if (argc == 3 && strcmp(argv[1], "--verify") == 0) {
+        return dsr_verify_main(argv[2]);
+    }
     why = parse_args(argc, argv, &o, &detail);
     if (why != NULL) {
         usage();
@@ -961,7 +968,15 @@ int main(int argc, char **argv)
     if (dsr_manifest_write(o.out, &man) != 0) {
         outcome = DSR_harness_failure;
         why = "manifest_write_failed";
-        man.outcome = ds_outcome_name(outcome);
+    } else {
+        /* the final outcome and the exit code come from the verify path (D-255), the same code `--verify` runs: it re-reads the manifest just written and every expected artifact, and its result is never lower than the outcome as judged */
+        struct dsr_verify vr;
+
+        dsr_verify_dir(o.out, &vr);
+        if (vr.outcome != outcome) {
+            outcome = vr.outcome;
+            why = vr.reason;
+        }
     }
     printf("outcome=%s reason=%.60s stop=%.12s " EVIDENCE "\n", ds_outcome_name(outcome), why, r.stop);
     return (int)outcome;

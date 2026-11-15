@@ -93,8 +93,8 @@ target_compile_definitions(ds_runner PRIVATE ${DS_SHIM_DEFINITION})
 
 # The headless runner (plan 06-03; D-250 to D-257): the user binary duospool-run, in the default build so that every preset compiles it. It links ds_text and ds_core only (no new dependency), reads the one .dsin parser of
 # src/runner/script.c and reaches the public header include/duospool/duospool.h for the ABI number macro only. It is the in-tree runner of the private core, not installed until the package plan (06-05) and not the independent
-# installed-package consumer. The outcome names come from src/runner/outcomes.def, which the conformance runner shares through the same include directory.
-add_executable(ds_headless src/runner/main.c src/runner/artifact.c src/runner/dsv1.c src/runner/script.c)
+# installed-package consumer. The outcome names come from src/runner/outcomes.def, which the conformance runner shares through the same include directory. verify.c (plan 06-04) is the verify path: --verify DIR and the final outcome of a run.
+add_executable(ds_headless src/runner/main.c src/runner/artifact.c src/runner/dsv1.c src/runner/script.c src/runner/verify.c)
 set_target_properties(ds_headless PROPERTIES OUTPUT_NAME duospool-run)
 target_link_libraries(ds_headless PRIVATE ds_text ds_core)
 target_include_directories(ds_headless PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/runner ${CMAKE_CURRENT_SOURCE_DIR}/include)
