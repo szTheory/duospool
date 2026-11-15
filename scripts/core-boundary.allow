@@ -8,3 +8,7 @@ memset
 memcmp
 bzero	Darwin
 __chkstk_darwin	Darwin
+# libc-provided stack-protector hardening of the public archive (D-282): libduospool.a is built with the compiler default stack protector, so these two names stay undefined in it.
+# They are not host calls of the core: core-boundary-check compiles with the protector off and never sees them (Darwin spells them with one more leading underscore, stripped like every name).
+__stack_chk_fail
+__stack_chk_guard

@@ -1,0 +1,2 @@
+toy.a[toy.c.o]:
+_duospool_toy_one T 0 10

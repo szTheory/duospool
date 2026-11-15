@@ -1,0 +1,4 @@
+toy.a(toy.c.o):
+0000000000000000 (__TEXT,__text) external _duospool_toy_one
+0000000000000010 (__TEXT,__text) external _duospool_toy_two
+0000000000000020 (__DATA_CONST,__const) non-external _names
