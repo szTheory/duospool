@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Drift control of the twin comparator, the dropped-event form (plan 06-02; D-256, T-06-06): the parsed events of the pad_2btn_correct twin are compared with the flattener rows once as they are (they must be equal) and once after the last event is dropped in memory, and the case passes only if the comparison then reports the different event
+# count and no differing field among the events that remain. A comparator that compared the parse with itself, or only the events both sides hold, would pass the five real twins and fail this control. Evidence tier E0.
+id = "script_twin_drift_drop"
+kind = "script_twin"
+fixture = "none"
+request = "pad_2btn_correct"
+expect = "drift=drop"
+meaning = "The twin comparator reports a difference when the last event of the parsed correct pad script is dropped, so an equal result of a real twin is a comparison able to fail"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+input = "pad_2btn_correct"
