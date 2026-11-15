@@ -731,7 +731,7 @@ stage_fixture_build() {
 }
 
 # pkg_build_once (plan 06-06; D-260, D-275, D-278): the one scratch install of the gate run. The release preset is configured and built in a scratch copy of the tracked and new files, installed into a scratch prefix, the copy is deleted and the install is checked
-# (scripts/pkg-install, with the leaky control archive); the headless stage (the installed -O2 runner) and the consumer stages all use this one prefix, so it is made once per gate run and a stage run alone makes it itself.
+# (scripts/pkg-install, with the leaky control archive); the headless stage (the installed -O2 runner), consumer-proof, consumer-negatives and the four package selftests all use this one prefix, so it is made once per gate run and a stage run alone makes it itself.
 # pkg_dir is the scratch directory (prefix, leaky/libduospool.a, src.path); a prefix that is not intact (a failed relocation left it moved) is built again. Returns the exit code of pkg-install when it fails.
 pkg_dir=""
 pkg_build_once() {
@@ -1712,6 +1712,25 @@ stage_consumer_proof() {
   return "$cp_r"
 }
 
+# consumer-negatives (plan 06-06; D-261, D-278): the controls of the proof, each on a scratch copy of the shared prefix: the header removed, a wrong exact version, a header whose ABI macro is edited (exit 3, reason=abi_mismatch), the four broken ROMs (never outcome=pass),
+# a suppressed artifact (missing_artifact, exit 6), a planted source path, a debug archive without the prefix map, an extra file in the prefix, a pc file with a baked prefix and a dependency path outside the prefix. The tenth item of D-261 (a header edit without a re-pin) is the control
+# header-edit-no-repin of public-api-negatives. A matrix of fewer than twelve CONSUMER_NEG lines, or without the abi-mismatch line, is dead and a harness error, never a pass. Output: build/gate/consumer-neg.out.
+stage_consumer_negatives() {
+  fixture_build_run || return $?
+  pkg_build_once || return $?
+  rm -f build/gate/consumer-neg.out
+  if sh "$here/consumer-proof" negatives "$pkg_dir/prefix" build/gate/fixtures --leaky "$pkg_dir/leaky/libduospool.a" > build/gate/consumer-neg.out 2>&1; then cn_r=0; else cn_r=$?; fi
+  cat build/gate/consumer-neg.out
+  if [ "$cn_r" -eq 0 ]; then
+    cn_n=$(awk '$1 == "CONSUMER_NEG" { n++ } END { print n + 0 }' build/gate/consumer-neg.out)
+    if [ "$cn_n" -lt 12 ] || ! grep -qx 'CONSUMER_NEG abi-mismatch ok exit=3 reason=abi_mismatch' build/gate/consumer-neg.out; then
+      echo "HARNESS_ERROR the consumer-negatives matrix is dead: $cn_n CONSUMER_NEG lines (wanted 12 or more, with the abi-mismatch line)"
+      return 2
+    fi
+  fi
+  return "$cn_r"
+}
+
 # ---- self-test: prove the gate is alive (not vacuous). Mutates a COPY of scripts/ only ----
 
 # st_want NAME: true when no mutation was selected (run them all) or NAME is the selected one
@@ -1746,6 +1765,52 @@ wf_mutation_flip() {
     [ "$wm_r" -eq 1 ] || wm_good=0
   done
   [ "$wm_good" -eq 1 ]
+}
+
+# The package mutations (plan 06-06; D-261, D-276). Each takes the unmutated scratch install of the run from pkg_build_once, makes a fresh copy of scripts/ in $cp_dir, deletes the lines of one file of the copy whose trailing  # rule-NAME  tag matches a pattern, and
+# requires that the control which that rule feeds turns from met to broken when the copy's own consumer-proof stage entry runs. DUOSPOOL_PKG_ROOT points the copy back at the real repository (it is a copy of scripts/ only); nothing the helper owns is removed.
+# pkg_fresh: a fresh unmutated copy of scripts/ in $cp_dir
+pkg_fresh() {
+  rm -rf "$cp_dir"
+  cp -R "$here" "$cp_dir"
+}
+
+# pkg_cut FILE DELRE KEEPRE: delete from $cp_dir/FILE every line whose trailing  # rule-NAME  tag matches DELRE and not KEEPRE; pm_deleted is the number of lines removed
+pm_deleted=0
+pkg_cut() {
+  awk -v del="$2" -v keep="$3" '{ if (match($0, /# rule-[a-z-]+$/)) { t = substr($0, RSTART + 2); if (t ~ del && t !~ keep) next } print }' "$cp_dir/$1" > "$cp_dir/$1.mutated"
+  pm_deleted=$(( $(wc -l < "$cp_dir/$1") - $(wc -l < "$cp_dir/$1.mutated") ))
+  mv "$cp_dir/$1.mutated" "$cp_dir/$1"
+}
+
+# pkg_flip NAME FILE DELRE KEEPRE CONTROL...: every CONTROL (a control of consumer-proof negatives) is met on the unmutated copy (CONSUMER_NEG CONTROL ok) and broken (CONTROL BROKEN, exit 1) once the tagged lines of FILE are deleted. Prints the SELFTEST line; returns 1 on a failure
+pkg_flip() {
+  pf_name=$1
+  pf_file=$2
+  pf_del=$3
+  pf_keep=$4
+  shift 4
+  if ! pkg_build_once > "$tmp/st.out" 2>&1; then
+    echo "SELFTEST $pf_name FAIL (the unmutated scratch install did not build)"
+    return 1
+  fi
+  pkg_fresh
+  pf_alive=0
+  for pf_c in "$@"; do
+    if DUOSPOOL_PKG_ROOT="$root" sh "$cp_dir/consumer-proof" negatives "$pkg_dir/prefix" "$root/build/gate/fixtures" --only "$pf_c" > "$tmp/st.out" 2>&1 && grep -q "^CONSUMER_NEG $pf_c ok " "$tmp/st.out"; then pf_alive=$((pf_alive + 1)); fi
+  done
+  pkg_cut "$pf_file" "$pf_del" "$pf_keep"
+  pf_flip=0
+  for pf_c in "$@"; do
+    if DUOSPOOL_PKG_ROOT="$root" sh "$cp_dir/consumer-proof" negatives "$pkg_dir/prefix" "$root/build/gate/fixtures" --only "$pf_c" > "$tmp/st.out" 2>&1; then pf_r=0; else pf_r=$?; fi
+    if [ "$pf_r" -eq 1 ] && grep -q "^CONTROL BROKEN $pf_c " "$tmp/st.out"; then pf_flip=$((pf_flip + 1)); fi
+  done
+  if [ "$pf_alive" -eq "$#" ] && [ "$pm_deleted" -ge 1 ] && [ "$pf_flip" -eq "$#" ]; then
+    echo "SELFTEST $pf_name PASS"
+    return 0
+  fi
+  echo "SELFTEST $pf_name FAIL (alive $pf_alive of $#, tagged lines removed $pm_deleted, flipped $pf_flip of $#)"
+  return 1
 }
 
 selftest() {
@@ -2394,6 +2459,61 @@ selftest() {
       echo "SELFTEST mutation-run-check-missing PASS"
     else
       echo "SELFTEST mutation-run-check-missing FAIL (alive $st_alive, tagged lines $before then $after, exit $r)"; failed=1
+    fi
+  fi
+
+  # (q6) the leak scan of pkg-install is what turns the leak-planted and leak-no-prefix-map controls red (T-06-16, D-260, D-261): with the line tagged rule-leak-count deleted from the copy, a runner that holds the repository root and an archive built without
+  # the prefix map are no longer reported, so both controls of the copy's consumer-proof negatives flip from met to broken. A leak scan that cannot see a build path would let the installed files carry one.
+  if st_want mutation-pkg-leak; then
+    st_ran=1
+    if pkg_flip mutation-pkg-leak pkg-install '^rule-leak-count$' '^$' leak-planted leak-no-prefix-map; then :; else failed=1; fi
+  fi
+
+  # (q7) the relocation check of pkg-install is what turns the reloc-baked-prefix control red (T-06-18, D-258, D-261): with every rule-reloc line except the library-directory reader deleted from the copy, a pc file with a baked prefix passes check-reloc,
+  # so the control flips from met to broken. A relocation check that cannot fail would let a prefix that only works where it was installed read as relocatable.
+  if st_want mutation-pkg-reloc; then
+    st_ran=1
+    if pkg_flip mutation-pkg-reloc pkg-install '^rule-reloc-' '^rule-reloc-libdir$' reloc-baked-prefix; then :; else failed=1; fi
+  fi
+
+  # (q8) the allow-list of pkg-install is what turns the allowlist-extra-file control red (T-06-18, D-258, D-261): with the extra, missing and not-a-file rules deleted from the copy, a prefix with a stray file passes check-files, so the control flips from met to broken.
+  if st_want mutation-pkg-allowlist; then
+    st_ran=1
+    if pkg_flip mutation-pkg-allowlist pkg-install '^rule-allowlist-(extra|missing|nonfile)$' '^$' allowlist-extra-file; then :; else failed=1; fi
+  fi
+
+  # (q9) the dependency-path check of consumer-proof is what turns the deps-outside-prefix control red (T-06-20, D-260): with its three rule-deps lines deleted from the copy, a dependency under the repository and a dot-dot path that leaves the prefix are accepted,
+  # so the control flips from met to broken. A check that accepts every path would let a build that read the source tree pass as an installed-only build.
+  if st_want mutation-pkg-deps; then
+    st_ran=1
+    if pkg_flip mutation-pkg-deps consumer-proof '^rule-deps-' '^$' deps-outside-prefix; then :; else failed=1; fi
+  fi
+
+  # (q10) the deletion of the scratch source in pkg-install is what makes the proof an installed-only build (T-06-20, D-260, D-261): the unmutated install has deleted its scratch source (PKG_STEP sources-deleted, the path of src.path absent); with the deletion lines (rule-rmsrc and the
+  # exit-time cleanup rule-rmsrc-exit) deleted from the copy, a default flow of the copy into a scratch directory of its own exits 1 with PKG_SRC_PRESENT and leaves the source tree behind, and the copy's consumer-proof run on that prefix fails its sources-absent step. The
+  # copy runs the whole install once more (the scratch directory is this selftest's, never the one pkg_build_once owns).
+  if st_want mutation-pkg-rmsrc; then
+    st_ran=1
+    pr_why=""
+    if ! pkg_build_once > "$tmp/st.out" 2>&1; then
+      pr_why="the unmutated scratch install did not build"
+    else
+      pr_src=$(sed -n '1p' "$pkg_dir/src.path")
+      if [ -e "$pr_src" ] || ! grep -qx 'PKG_STEP sources-deleted' "$tmp/pkg-install.out"; then pr_why="the unmutated install did not delete its scratch source"; fi
+      pkg_fresh
+      pkg_cut pkg-install '^rule-rmsrc' '^$'
+      if [ "$pm_deleted" -lt 2 ]; then pr_why="the copy still holds the deletion rules ($pm_deleted lines removed)"; fi
+      rm -rf "$tmp/st-rmsrc"
+      if DUOSPOOL_PKG_ROOT="$root" sh "$cp_dir/pkg-install" --out "$tmp/st-rmsrc" > "$tmp/st.out" 2>&1; then pr_r1=0; else pr_r1=$?; fi
+      if [ "$pr_r1" -ne 1 ] || ! grep -q '^PKG_SRC_PRESENT ' "$tmp/st.out"; then pr_why="the copy without the deletion exited $pr_r1 without PKG_SRC_PRESENT"; fi
+      if DUOSPOOL_PKG_ROOT="$root" sh "$cp_dir/consumer-proof" run "$tmp/st-rmsrc/prefix" "$root/build/gate/fixtures" "$root/consumer/expect" --gate-bin "$root/build/gate/duospool-run" > "$tmp/st.out" 2>&1; then pr_r2=0; else pr_r2=$?; fi
+      if [ "$pr_r2" -ne 1 ] || ! grep -q '^CONSUMER_PROOF sources-absent FAIL ' "$tmp/st.out"; then pr_why="the proof on the prefix without the deletion exited $pr_r2 without a sources-absent failure"; fi
+      rm -rf "$tmp/st-rmsrc"
+    fi
+    if [ -z "$pr_why" ]; then
+      echo "SELFTEST mutation-pkg-rmsrc PASS"
+    else
+      echo "SELFTEST mutation-pkg-rmsrc FAIL ($pr_why)"; failed=1
     fi
   fi
 
@@ -4257,6 +4377,7 @@ run_stage fixture-negatives stage_fixture_negatives
 run_stage named-controls stage_named_controls
 run_stage headless stage_headless
 run_stage consumer-proof stage_consumer_proof
+run_stage consumer-negatives stage_consumer_negatives
 
 if [ -n "$only_stage" ]; then
   # one stage: its own CHECK line is the whole output; the exit status is that stage's verdict
