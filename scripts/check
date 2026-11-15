@@ -1599,6 +1599,55 @@ stage_named_controls() {
   return "$nc_rc"
 }
 
+# headless (plan 06-04; RUN-01, D-253 to D-255, D-275, D-276, T-06-10, T-06-11): the headless runner duospool-run against its two verifiers. The stage builds the gate preset (ds_headless and ds_runner), flattens the cases and the input scripts into build/gate with the
+# same calls conformance-run makes, and works in scratch directories of its own: no artifact directory that an earlier run left is ever read. Its lines go to build/gate/headless.out (a passing stage prints only its CHECK line). HEADLESS_VERIFIERS NAME ok: the C verifier
+# (duospool-run --verify) and the awk verifier (scripts/run-check verify) print the same outcome name for the directory of a live run, two independent readings of one canonical layout. Then run_controls runs the static mini-roots of tests/gate/run-check, which hold only
+# text artifacts and a manifest (no binary is committed): ok-* must pass, every other case must give exactly the code of its EXPECT. Evidence tier E0: repeatability of a read-back, no accuracy or hardware claim.
+stage_headless() {
+  fixture_build_run || return $?
+  if cmake --preset gate > "$tmp/hl-build.out" 2>&1 && cmake --build --preset gate >> "$tmp/hl-build.out" 2>&1; then :; else
+    cat "$tmp/hl-build.out"
+    return 1
+  fi
+  if [ ! -x build/gate/duospool-run ] || [ ! -x build/gate/ds_runner ]; then
+    echo "HARNESS_ERROR build/gate/duospool-run or build/gate/ds_runner is missing after a clean build"
+    return 2
+  fi
+  # the flattened cases and input scripts, by the calls of conformance-run (the old file is removed first; a failed or END-less flatten leaves none)
+  rm -f build/gate/cases.tsv build/gate/flatten.err build/gate/inputs.tsv build/gate/inputs.err build/gate/headless.out
+  if sh "$here/conformance-flatten" tests/conformance/cases > build/gate/cases.tsv 2> build/gate/flatten.err; then hl_r=0; else hl_r=$?; fi
+  if [ "$hl_r" -ne 0 ]; then
+    cat build/gate/flatten.err
+    rm -f build/gate/cases.tsv
+    [ "$hl_r" -eq 1 ] || hl_r=2
+    return "$hl_r"
+  fi
+  if sh "$here/conformance-flatten" --inputs tests/conformance/inputs > build/gate/inputs.tsv 2> build/gate/inputs.err; then hl_r=0; else hl_r=$?; fi
+  if [ "$hl_r" -ne 0 ] || [ "$(tail -n 1 build/gate/inputs.tsv | cut -c1-3)" != "END" ]; then
+    cat build/gate/inputs.err
+    rm -f build/gate/inputs.tsv
+    [ "$hl_r" -eq 1 ] || hl_r=2
+    return "$hl_r"
+  fi
+  hl_work="$tmp/hl"
+  rm -rf "$hl_work"
+  mkdir -p "$hl_work" || { echo "HARNESS_ERROR cannot create $hl_work"; return 2; }
+  : > build/gate/headless.out || { echo "HARNESS_ERROR cannot write build/gate/headless.out"; return 2; }
+  # one live ds_proto run in a scratch directory: both verifiers must print the same outcome name (and the run itself ends pass)
+  hl_bind="--bind io_1000_d6_value=1 --bind io_1000_d7_value=1 --bind lines_per_frame=262 --bind psg_tick_divisor=6 --bind content_byte_order=pce --bind content_copier_header=refuse --bind powerup_policy=zero"
+  # shellcheck disable=SC2086
+  if build/gate/duospool-run --rom build/gate/fixtures/ds-proto.pce --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $hl_bind --until-mclk 4000000 --verdict dsv1:1:8 --out "$hl_work/ds_proto" > "$hl_work/ds_proto.stdout" 2> "$hl_work/ds_proto.stderr"; then hl_r=0; else hl_r=$?; fi
+  hl_c=$(build/gate/duospool-run --verify "$hl_work/ds_proto" | sed -n 's/^VERIFY outcome=\([a-z_]*\) evidence=E0-repeatability-only$/\1/p')
+  hl_a=$(sh "$here/run-check" verify "$hl_work/ds_proto" | sed -n 's/^OUTCOME \([a-z_]*\)$/\1/p')
+  if [ "$hl_r" -ne 0 ] || [ "$hl_c" != pass ] || [ "$hl_a" != "$hl_c" ]; then
+    echo "CONTROL BROKEN headless-verifiers (the run exited $hl_r; the C verifier printed '$hl_c' and the awk verifier '$hl_a', wanted pass twice)"
+    sed 's/^/  /' "$hl_work/ds_proto.stderr"
+    return 1
+  fi
+  echo "HEADLESS_VERIFIERS ds_proto ok" | tee -a build/gate/headless.out
+  run_controls --ok-prefix --require-negative tests/gate/run-check tests/gate/run-check sh "$here/run-check" verify @DIR@ @EXPECT@
+}
+
 # ---- self-test: prove the gate is alive (not vacuous). Mutates a COPY of scripts/ only ----
 
 # st_want NAME: true when no mutation was selected (run them all) or NAME is the selected one
@@ -2234,6 +2283,52 @@ selftest() {
       echo "SELFTEST mutation-public-api-nm PASS"
     else
       echo "SELFTEST mutation-public-api-nm FAIL (alive $st_alive, tagged lines $before then $after, flipped $st_flip)"; failed=1
+    fi
+  fi
+
+  # (q4) the digest rule of run-check is what turns the digest-mismatch control red (T-06-11, D-255): the control, run with --expect RUN_DIGEST, is met on an unmutated copy of scripts/ (exit 0, EXPECT_OK) while ok-minimal passes (the verifier is alive);
+  # with the lines tagged rule-digest deleted from the copy of the checker the code is no longer reported, so the same run must exit 1: the control flipped to broken. A verifier that cannot see an altered artifact would read a damaged directory as its recorded pass.
+  if st_want mutation-run-check-digest; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    rcr="tests/gate/run-check/digest-mismatch"
+    if sh "$cp_dir/run-check" verify "$rcr" --expect RUN_DIGEST > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    if sh "$cp_dir/run-check" verify tests/gate/run-check/ok-minimal > "$tmp/st.out" 2>&1 && grep -qx 'STATUS run-check ok' "$tmp/st.out"; then :; else st_alive=0; fi
+    before=$(grep -c 'rule-digest$' "$cp_dir/run-check" || true)
+    grep -v 'rule-digest$' "$cp_dir/run-check" > "$cp_dir/run-check.mutated" || true
+    mv "$cp_dir/run-check.mutated" "$cp_dir/run-check"
+    after=$(grep -c 'rule-digest$' "$cp_dir/run-check" || true)
+    if sh "$cp_dir/run-check" verify "$rcr" --expect RUN_DIGEST > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-run-check-digest PASS"
+    else
+      echo "SELFTEST mutation-run-check-digest FAIL (alive $st_alive, tagged lines $before then $after, exit $r)"; failed=1
+    fi
+  fi
+
+  # (q5) the missing-file rule of run-check is what turns the missing-file control red (T-06-11, D-255, the Phase 2 missing-artifact class): the control, run with --expect RUN_MISSING_FILE, is met on an unmutated copy of scripts/ (exit 0, EXPECT_OK)
+  # while ok-minimal passes; with the lines tagged rule-missing deleted from the copy of the checker the code is no longer reported, so the same run must exit 1: a verifier that cannot see an absent artifact would read it as present.
+  if st_want mutation-run-check-missing; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    rcr="tests/gate/run-check/missing-file"
+    if sh "$cp_dir/run-check" verify "$rcr" --expect RUN_MISSING_FILE > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    if sh "$cp_dir/run-check" verify tests/gate/run-check/ok-minimal > "$tmp/st.out" 2>&1 && grep -qx 'STATUS run-check ok' "$tmp/st.out"; then :; else st_alive=0; fi
+    before=$(grep -c 'rule-missing$' "$cp_dir/run-check" || true)
+    grep -v 'rule-missing$' "$cp_dir/run-check" > "$cp_dir/run-check.mutated" || true
+    mv "$cp_dir/run-check.mutated" "$cp_dir/run-check"
+    after=$(grep -c 'rule-missing$' "$cp_dir/run-check" || true)
+    if sh "$cp_dir/run-check" verify "$rcr" --expect RUN_MISSING_FILE > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-run-check-missing PASS"
+    else
+      echo "SELFTEST mutation-run-check-missing FAIL (alive $st_alive, tagged lines $before then $after, exit $r)"; failed=1
     fi
   fi
 
@@ -4093,6 +4188,7 @@ run_stage determinism-negatives stage_determinism_negatives
 run_stage fixtures stage_fixtures
 run_stage fixture-negatives stage_fixture_negatives
 run_stage named-controls stage_named_controls
+run_stage headless stage_headless
 
 if [ -n "$only_stage" ]; then
   # one stage: its own CHECK line is the whole output; the exit status is that stage's verdict
