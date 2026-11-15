@@ -3,7 +3,7 @@
 #
 # DuoSpool build (D-40, D-41). Internal targets: ds_core, the freestanding machine core (src/core), ds_text, the canonical record
 # printer (src/text, links ds_core, prints and never parses), ds_runner, the conformance runner (tests/conformance, never installed), ds_headless, the user binary
-# duospool-run (src/runner) and ds_fuzz_replay, the engine-free replay driver of the two fuzz targets (tests/fuzz, never installed). Dependencies point one way: ds_runner -> ds_text -> ds_core, and the runner reaches the core and the printer through the
+# duospool-run (src/runner), ds_fuzz_replay, the engine-free replay driver of the two fuzz targets (tests/fuzz, never installed) and ds_bench, the named-workload benchmark (tests/bench, never installed). Dependencies point one way: ds_runner -> ds_text -> ds_core, and the runner reaches the core and the printer through the
 # internal include directories src/core and src/text only. The static archive duospool is the core compiled again plus the wrapper of src/api behind the one public header
 # include/duospool/duospool.h, which is provisional 0.x with no stability promise (record 0003, D-239, D-248).
 # What is installed (plan 06-05; D-236, D-258): the archive lib/libduospool.a, the header include/duospool/duospool.h, the hand-written relocatable pkg-config file lib/pkgconfig/duospool.pc,
@@ -160,6 +160,55 @@ if(DS_FUZZ)
   endforeach()
 endif()
 
+# The named-workload benchmark (plan 06-08; D-271 to D-274): ds_bench, a host tool like ds_runner (a wall clock is legal in tests/bench and nowhere in src/core or src/api), never installed, with no dependency beyond ds_core and the DSV1 reading of src/runner/dsv1.c.
+# The three bench sources and dsv1.c are an object library (excluded from the default build) so that the toy bench executables below can link the same objects against a mutated core. ds_bench refuses a timed run on a build it cannot trust, so it must know
+# the state of the build: DS_BENCH_FLAGS_OPTIMIZED is 1 when the LAST optimisation flag of the effective flags is -O1, -O2, -O3, -Os, -Oz or -Ofast (-O0, -Og and no flag at all are not optimised), DS_BENCH_FLAGS_SANITIZED is 1 when any flag is
+# -fsanitize, DS_BENCH_ALLOC_SHIM is the option DS_ALLOC_SHIM, and bench.c reads the compiler macros as well. Check mode and the canned-clock mode run in any build; only measure mode refuses (BENCH_UNOPTIMIZED, BENCH_SANITIZER, BENCH_ALLOC_SHIM).
+string(TOUPPER "${CMAKE_BUILD_TYPE}" DS_BENCH_BUILD_TYPE)
+set(DS_BENCH_FLAG_TEXT "${DS_WARNING_FLAGS} ${DS_EXTRA_FLAGS} ${CMAKE_C_FLAGS}")
+if(DS_BENCH_BUILD_TYPE)
+  set(DS_BENCH_FLAG_TEXT "${DS_BENCH_FLAG_TEXT} ${CMAKE_C_FLAGS_${DS_BENCH_BUILD_TYPE}}")
+endif()
+set(DS_BENCH_OPTIMIZED 0)
+string(REGEX MATCHALL "(^| )-O[0-9a-z]*" DS_BENCH_O_FLAGS "${DS_BENCH_FLAG_TEXT}")
+if(DS_BENCH_O_FLAGS)
+  list(GET DS_BENCH_O_FLAGS -1 DS_BENCH_LAST_O)
+  string(STRIP "${DS_BENCH_LAST_O}" DS_BENCH_LAST_O)
+  if(DS_BENCH_LAST_O MATCHES "^-O(1|2|3|s|z|fast)$")
+    set(DS_BENCH_OPTIMIZED 1)
+  endif()
+endif()
+set(DS_BENCH_SANITIZED 0)
+if(DS_BENCH_FLAG_TEXT MATCHES "-fsanitize")
+  set(DS_BENCH_SANITIZED 1)
+endif()
+set(DS_BENCH_SHIM 0)
+if(DS_ALLOC_SHIM)
+  set(DS_BENCH_SHIM 1)
+endif()
+add_library(ds_bench_objs OBJECT EXCLUDE_FROM_ALL tests/bench/bench.c tests/bench/bench_clock.c tests/bench/bench_stats.c src/runner/dsv1.c)
+target_include_directories(ds_bench_objs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_SOURCE_DIR}/src/runner ${CMAKE_CURRENT_SOURCE_DIR}/tests/bench)
+target_compile_definitions(ds_bench_objs PRIVATE "DS_BUILD_ID=\"${DS_BUILD_ID}\"" DS_BENCH_FLAGS_OPTIMIZED=${DS_BENCH_OPTIMIZED} DS_BENCH_FLAGS_SANITIZED=${DS_BENCH_SANITIZED} DS_BENCH_ALLOC_SHIM=${DS_BENCH_SHIM})
+add_executable(ds_bench $<TARGET_OBJECTS:ds_bench_objs>)
+target_link_libraries(ds_bench PRIVATE ds_core)
+
+# The toys that also get a bench executable (tests/bench/TOYS, one name per line, # comments): for each name the toy loop below adds ds_toy_bench_NAME, the bench objects linked with the core objects of the toy (the mutated unit in place of the
+# live one) and nothing of the conformance runner. The fast gate runs it to show that a fast but wrong core turns the benchmark red. A name that is not a toy rule is a configure error.
+set(DS_BENCH_TOYS "")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench/TOYS")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench/TOYS")
+  file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench/TOYS" DS_BENCH_TOY_LINES)
+  foreach(toy_line IN LISTS DS_BENCH_TOY_LINES)
+    string(STRIP "${toy_line}" toy_line)
+    if(NOT toy_line STREQUAL "" AND NOT toy_line MATCHES "^#")
+      if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/controls/${toy_line}/RULE")
+        message(FATAL_ERROR "tests/bench/TOYS names ${toy_line}, which is not a toy rule (tests/controls/NAME/RULE)")
+      endif()
+      list(APPEND DS_BENCH_TOYS "${toy_line}")
+    endif()
+  endforeach()
+endif()
+
 # Toy control runners (D-85, D-55, D-176 lever 1): one runner per tests/controls/NAME/RULE, each linked from the ds_core sources with the one file
 # named by the rule's file= line replaced by a generated variant of the live file. scripts/control-mutate writes that variant to
 # ${CMAKE_BINARY_DIR}/controls/NAME/ before the build, so the source is marked GENERATED and need not exist at configure time. A
@@ -198,16 +247,24 @@ foreach(rule IN LISTS DS_CONTROL_RULES)
   set(toy_source "${CMAKE_BINARY_DIR}/controls/${name}/${rule_base}")
   set_source_files_properties("${toy_source}" PROPERTIES GENERATED TRUE)
   set(toy_objects $<TARGET_OBJECTS:ds_toy_runner_objs>)
+  set(toy_core_objects "")
   foreach(core_source IN LISTS DS_CORE_SOURCES)
     if(NOT core_source STREQUAL live_source)
       get_filename_component(core_base "${core_source}" NAME_WE)
       list(APPEND toy_objects $<TARGET_OBJECTS:ds_toy_core_${core_base}>)
+      list(APPEND toy_core_objects $<TARGET_OBJECTS:ds_toy_core_${core_base}>)
     endif()
   endforeach()
   add_executable(ds_toy_${name} EXCLUDE_FROM_ALL ${toy_objects} "${toy_source}")
   target_include_directories(ds_toy_${name} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_SOURCE_DIR}/src/text)
   target_compile_definitions(ds_toy_${name} PRIVATE "DS_BUILD_ID=\"${DS_BUILD_ID}\"" ${DS_SHIM_DEFINITION})
+  if(name IN_LIST DS_BENCH_TOYS)
+    add_executable(ds_toy_bench_${name} EXCLUDE_FROM_ALL $<TARGET_OBJECTS:ds_bench_objs> ${toy_core_objects} "${toy_source}")
+    target_include_directories(ds_toy_bench_${name} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_SOURCE_DIR}/src/text)
+    target_compile_definitions(ds_toy_bench_${name} PRIVATE "DS_BUILD_ID=\"${DS_BUILD_ID}\"" ${DS_SHIM_DEFINITION})
+  endif()
 endforeach()
 
 # Planted canaries (D-55, D-83): ds_canary has three modes, each a defect that a live sanitizer must report (a heap overflow, a signed
