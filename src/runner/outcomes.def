@@ -1,0 +1,16 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
+/*
+ * outcomes.def - the closed set of outcomes (D-57), defined once. It lives in src/runner since plan 06-03 (D-252): the product runner duospool-run reads it for its exit
+ * codes, which are the ordinals of the rows below (pass 0, guest_failure 1, timeout 2, harness_failure 3, skip 4, cancelled 5, missing_artifact 6), and product code must not include a test path.
+ * One X-macro row per outcome, lower snake case, one per line. C code includes this file for its enum and name table (the conformance runner and the headless runner);
+ * sh and awk checkers extract the same names by reading these rows, so no consumer keeps its own copy.
+ * Only the first row is green. Any other outcome, an unknown token or a missing token makes the gate red. The headless runner never emits skip: it has no skip flag.
+ */
+DS_OUTCOME(pass)
+DS_OUTCOME(guest_failure)
+DS_OUTCOME(timeout)
+DS_OUTCOME(harness_failure)
+DS_OUTCOME(skip)
+DS_OUTCOME(cancelled)
+DS_OUTCOME(missing_artifact)
