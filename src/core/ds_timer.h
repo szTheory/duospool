@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
- * ds_timer.h - the private entry points of the timer (plan 03-21; D-109, D-108, I16). Private to the core and its tests like ds_core.h; no public header exists (D-05).
+ * ds_timer.h - the private entry points of the timer (plan 03-21; D-109, D-108, I16). Private to the core and its tests like ds_core.h; the only public header is include/duospool/duospool.h, provisional 0.x.
  * The timer is a closed form on machine time (timer.c): a prescaler step every DS_TIMER_STEP_MCLK master clocks from the origin stamp (OSC1 / 3 / 1024, H8-20 and H8-21), a 7-bit down counter and a 7-bit reload register.
  * A borrow happens when the counter is 0 and a step arrives; the counter then holds the reload value, so the period between borrows is (reload + 1) steps (a derivation from the 143 usec to 18.3 msec range of H8-21, assumption A1 of the research).
  * Timer state changes ONLY inside a guest access at its stamp (ds_timer_write, and the acknowledge of ds_irq_write, which fold the elapsed time first); every other use is a pure query of the stored fields and a stamp, so the raw fields

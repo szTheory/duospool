@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
- * ds_psg.h - the private entry points of the PSG (plans 05-02, 05-03, 05-04; D-186, D-202, D-203, D-222, PR-1). Private to the core and its tests like ds_core.h; no public header exists (D-05).
+ * ds_psg.h - the private entry points of the PSG (plans 05-02, 05-03, 05-04; D-186, D-202, D-203, D-222, PR-1). Private to the core and its tests like ds_core.h; the only public header is include/duospool/duospool.h, provisional 0.x.
  * All PSG time advances through ONE function, ds_psg_advance (psg.c), called from exactly two places and from nowhere else: (1) at the head of every write to hardware window 2 ($1FE800-$1FEBFF), after the stamp and io_buffer and before the write is decoded,
  * with step_end 0 (bus.c); (2) at the end of every step, directly after the VDC fold, with the stamp start + total - 1 and step_end 1 (ds_cpu_step_obs, cpu.c). Never at a read (the PSG has no read function, H8-24) and never in the interrupt sample.
  * PR-1 (the D-222 carrier, no struct ds_bus member): inside a step machine_time is the step start, so the stored PSG distances stay relative to machine_time - 1 for the whole step; a step_end 0 call processes every event with time <= stamp without rebasing,

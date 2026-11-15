@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
- * ds_obs.h - the observer sinks of the core (plans 03-10, 03-19, 04-02 and 05-02; D-119, D-131, WR-02 extended, D-197, D-198). Private to the core and its tests, like ds_core.h; no public header exists (D-05).
+ * ds_obs.h - the observer sinks of the core (plans 03-10, 03-19, 04-02 and 05-02; D-119, D-131, WR-02 extended, D-197, D-198). Private to the core, the wrapper of src/api and the tests, like ds_core.h; the only public header is include/duospool/duospool.h, provisional 0.x.
  * A sink is caller memory: the instance holds machine state only and nothing here is part of it. Five sinks exist, all output only; insn, dev and psg share one header and one overflow policy, vid (plan 04-02) and pcm (plan 05-02) have their own, below.
  * The instruction sink (insn) receives one fixed-size record per executed instruction:
  *   record (DS_INSN_RECORD_BYTES = 24, little-endian, written byte by byte from widened unsigned values, the state BEFORE the instruction runs):

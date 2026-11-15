@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The cases of ds_api_test (tests/api/api_test.c), one name per line: the stage public-api of scripts/check fails on a missing, an extra or a FAIL line (T-06-01).
+# Add a name here in the same change that adds its case. E0 repeatability of the wrapper only; ds_api_test is not the independent consumer.
+abi_version_matches_macro
+machine_size_and_align
+boot_ds_proto_ok
+boot_null_memory
+boot_short
+boot_misaligned
+boot_overlap_content
+boot_overlap_request
+boot_overlap_result
+boot_bad_struct_size
+boot_reserved_nonzero
+boot_unknown_binding
+boot_duplicate_binding
+run_psg_tone_sinks_twice_identical
+run_sink_memory_reuse
+run_sink_duplicate_kind
+run_sink_over_capacity
+run_null_machine
+run_null_request
+run_chunk_equivalence
+peek_ram_bounds
+peek_ram_reads_dsv1_block
+run_pcm_first_index
+digest_equals_core_digest
+input_push_late_and_state
+refusal_names_round_trip
+no_write_on_refusal

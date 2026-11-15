@@ -900,11 +900,61 @@ PTEOF
   return "$pt_rc"
 }
 
-# public-api (D-247, D-248, T-06-01, T-06-03): the pin and shape rules over the real header, then the symbol rules over the real archive. The stage builds the duospool target of the gate
-# preset itself (incremental, a no-op when the build stage just ran), so it never judges a stale archive; a missing archive is a harness error, never a pass. The real tools are shown
-# alive by pa_tiny_controls. The output of the checker is kept in build/gate/public-api.out. E0: repeatability of a text and an archive, no accuracy claim.
+# pa_judge OUT (D-241 to D-245): the output of one ds_api_test run must name exactly the cases of tests/api/CASES (comment lines skipped), every line PASS, and APITEST_TOTAL must equal their
+# number. An empty output is a dead binary, a harness error and never a pass; a missing, an extra or a FAIL line is red. Prints the first reasons; returns 0, 1 or 2.
+pa_judge() {
+  pj_out=$1
+  if [ ! -s "$pj_out" ]; then
+    echo "HARNESS_ERROR $pj_out is empty or missing: ds_api_test printed nothing"
+    return 2
+  fi
+  awk '/^#/ { next } NF { print $1 }' tests/api/CASES > "$tmp/pj.want.raw" || return 2
+  sort "$tmp/pj.want.raw" > "$tmp/pj.want"
+  awk '$1 == "APITEST" && ($3 == "PASS" || $3 == "FAIL") { print $2 }' "$pj_out" > "$tmp/pj.got.raw" || return 2
+  sort "$tmp/pj.got.raw" > "$tmp/pj.got"
+  pj_rc=0
+  if ! cmp -s "$tmp/pj.want" "$tmp/pj.got"; then
+    echo "API_TEST_CASES the cases that ran differ from tests/api/CASES (< only in CASES, > only in the output):"
+    diff "$tmp/pj.want" "$tmp/pj.got" | sed 's/^/  /' || true
+    pj_rc=1
+  fi
+  if grep -q '^APITEST [A-Za-z0-9_]* FAIL' "$pj_out"; then
+    echo "API_TEST_FAIL a case failed in $pj_out:"
+    grep '^APITEST [A-Za-z0-9_]* FAIL' "$pj_out" | sed 's/^/  /' || true
+    pj_rc=1
+  fi
+  pj_n=$(sed -n '$=' "$tmp/pj.want")
+  if ! grep -qx "APITEST_TOTAL ${pj_n:-0}" "$pj_out"; then
+    echo "API_TEST_TOTAL the line APITEST_TOTAL ${pj_n:-0} is missing from $pj_out"
+    pj_rc=1
+  fi
+  return "$pj_rc"
+}
+
+# pa_sanitize_build: the sanitize preset's ds_api_test, built the way conformance-run builds the preset (D-55): /usr/bin/clang on Darwin, cc elsewhere, and a build directory that was configured
+# with another compiler is removed first. Incremental, a no-op after the sanitizers stage.
+pa_sanitize_build() {
+  case $(uname -s) in
+    Darwin) pa_cc=/usr/bin/clang ;;
+    *) pa_cc=cc ;;
+  esac
+  command -v "$pa_cc" > /dev/null 2>&1 || { echo "HARNESS_ERROR the sanitizer compiler $pa_cc is not available"; return 2; }
+  if [ -f build/sanitize/CMakeCache.txt ] && [ "$pa_cc" = /usr/bin/clang ] && ! grep -Fxq 'CMAKE_C_COMPILER:FILEPATH=/usr/bin/clang' build/sanitize/CMakeCache.txt; then
+    rm -rf build/sanitize
+  fi
+  if CC=$pa_cc cmake --preset sanitize > "$tmp/pa-san.out" 2>&1 && CC=$pa_cc cmake --build --preset sanitize --target ds_api_test >> "$tmp/pa-san.out" 2>&1; then return 0; fi
+  cat "$tmp/pa-san.out"
+  return 1
+}
+
+# public-api (D-241 to D-248, T-06-01, T-06-03, T-06-04): the pin and shape rules over the real header, then the symbol rules over the real archive, then the wrapper tests. The stage builds the
+# duospool and ds_api_test targets of the gate preset itself (incremental, a no-op when the build stage just ran), so it never judges a stale archive or binary; a missing archive or binary is a
+# harness error, never a pass. The real tools are shown alive by pa_tiny_controls. ds_api_test runs in the gate preset and in the sanitize preset (ASan and UBSan) over the fixtures that the
+# fixture build made in this run; the set of its APITEST lines must equal tests/api/CASES (pa_judge). Outputs: build/gate/public-api.out, build/gate/api-test.txt, build/sanitize/api-test.txt.
+# E0: repeatability of a text, an archive and a wrapper, no accuracy claim and not the independent consumer.
 stage_public_api() {
-  if cmake --preset gate > "$tmp/pa.out" 2>&1 && cmake --build --preset gate --target duospool >> "$tmp/pa.out" 2>&1; then r=0; else r=$?; fi
+  fixture_build_run || return $?
+  if cmake --preset gate > "$tmp/pa.out" 2>&1 && cmake --build --preset gate --target duospool ds_api_test >> "$tmp/pa.out" 2>&1; then r=0; else r=$?; fi
   if [ "$r" -ne 0 ]; then
     cat "$tmp/pa.out"
     return 1
@@ -916,7 +966,30 @@ stage_public_api() {
   if checker sh "$here/public-api-check" --archive build/gate/libduospool.a > build/gate/public-api.out; then r=0; else r=$?; fi
   cat build/gate/public-api.out
   [ "$r" -eq 0 ] || return "$r"
-  pa_tiny_controls
+  pa_tiny_controls || return $?
+  if [ ! -x build/gate/ds_api_test ]; then
+    echo "HARNESS_ERROR build/gate/ds_api_test is missing after the build"
+    return 2
+  fi
+  if build/gate/ds_api_test build/gate/fixtures > build/gate/api-test.txt 2> "$tmp/pa-gate.err"; then pa_g=0; else pa_g=$?; fi
+  pa_judge build/gate/api-test.txt || return $?
+  if [ "$pa_g" -ne 0 ]; then
+    echo "API_TEST_EXIT ds_api_test exited $pa_g in the gate preset"
+    sed 's/^/  /' "$tmp/pa-gate.err"
+    return 1
+  fi
+  pa_sanitize_build || return $?
+  mkdir -p build/sanitize
+  if [ "$(uname -s)" = Linux ]; then ASAN_OPTIONS=detect_leaks=1; export ASAN_OPTIONS; fi
+  if build/sanitize/ds_api_test build/gate/fixtures > build/sanitize/api-test.txt 2> "$tmp/pa-san.err"; then pa_s=0; else pa_s=$?; fi
+  pa_judge build/sanitize/api-test.txt || return $?
+  if [ "$pa_s" -ne 0 ]; then
+    echo "API_TEST_EXIT ds_api_test exited $pa_s in the sanitize preset"
+    sed 's/^/  /' "$tmp/pa-san.err"
+    return 1
+  fi
+  echo "API_TEST gate $(grep -c '^APITEST .* PASS$' build/gate/api-test.txt) PASS, sanitize $(grep -c '^APITEST .* PASS$' build/sanitize/api-test.txt) PASS (E0 repeatability of the wrapper, not the independent consumer)"
+  return 0
 }
 
 # determinism (D-55, D-86): the fresh-process half of CORE-01. scripts/determinism-run run reads the runner, cases.tsv, r1.tsv and oracle.tsv that the
