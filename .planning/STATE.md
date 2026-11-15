@@ -2,18 +2,18 @@
 gsd_state_version: "1.0"
 current_phase: 6
 current_phase_name: Headless Runner, Installed-Consumer Proof and Staged Verification
-current_plan: Not started
-status: planning
-stopped_at: Phase 5.1 complete, ready to plan Phase 6
-last_updated: "2026-11-14T14:21:22.695Z"
+current_plan: 2
+status: executing
+stopped_at: Completed 06-01-PLAN.md
+last_updated: "2026-11-15T01:24:12.218Z"
 last_activity: 2026-11-14
 last_activity_desc: Phase 5.1 complete, transitioned to Phase 6
-state_head: 807a13bef2a6f8dccc57f8042c0bbc59867322aa
+state_head: 18bb39f379d173d7e465671683fd53b680b57f94
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 114
-  completed_plans: 104
+  completed_plans: 105
   percent: 88
 ---
 
@@ -29,9 +29,9 @@ See: .planning/PROJECT.md (updated 2026-11-09)
 ## Current Position
 
 Phase: 6 — Headless Runner, Installed-Consumer Proof and Staged Verification
-Current Plan: 1
+Current Plan: 2
 Total Plans in Phase: 10
-Status: Ready to plan
+Status: Ready to execute
 Last activity: 2026-11-14 — Phase 5.1 complete, transitioned to Phase 6
 
 Progress: [█████████░] 88%
@@ -166,6 +166,7 @@ Progress: [█████████░] 88%
 | Phase 05.1 P01 | 45min | 3 tasks | 31 files |
 | Phase 05.1 P02 | 64min | 3 tasks | 16 files |
 | Phase 05.1 P03 | 144min | 3 tasks | 8 files |
+| Phase 06 P01 | about 8 h wall on a loaded shared host | 3 tasks | 159 files |
 
 ## Accumulated Context
 
@@ -392,6 +393,10 @@ Recent decisions affecting current work:
 - [Phase 05.1]: 05.1-02: no epoch, serial or text bump; the LFO scenes fill behaviour into the unreleased epoch 6 (C-08)
 - [Phase 05.1]: 05.1-03: LED-AUD-0002 stays assumed although every clause has a MAN group in a guest-fixture case; the ER-2 promotion edits were not made (orchestrator direction) and the clause table is recorded in the entry
 - [Phase 05.1]: 05.1-03: the README claims only the MAN LFO rows under the bound divisor 6 (P8-7 reading of the w - 16 extension named); the restart and the 12-bit wrap are labelled assumptions; trigger (3) fires on the instruction measure (+28.65 and +30.23 percent over 05-01), recorded not decided on
+- [Phase 06]: 06-01: duospool_boot writes its result on a refusal like ds_boot (status, field index, NULL machine); every other public refusal writes nothing into machine, sinks, descriptors, result or event arrays
+- [Phase 06]: 06-01: a host request or result struct that overlaps the machine block is refused as load.memory_invalid in the core order through a stand-in content pointer, because the core sees only the wrapper local copies
+- [Phase 06]: 06-01: status words are the core own numbers in the domains LOAD 1, RUN 2, INPUT 3 (MODEL, STIM, SNAPSHOT reserved), so duospool_refusal_name needs no table and the drift check is the round trip against the core names
+- [Phase 06]: 06-01: archive writability is judged by section (nm -m on Darwin, objdump -h on Linux with a non-zero size rule) and archive undefined symbols against core-boundary.allow, which holds the stack-protector pair (D-282)
 
 ### Pending Todos
 
@@ -415,6 +420,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-14T12:27:46.496Z
-Stopped at: Phase 5.1 complete, ready to plan Phase 6
+Last session: 2026-11-15T01:24:09.065Z
+Stopped at: Completed 06-01-PLAN.md
 Resume file: None

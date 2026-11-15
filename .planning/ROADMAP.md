@@ -280,10 +280,10 @@ Plans:
   3. Fuzzing of the content loader and the input-script parser runs as a staged job outside the fast PR path. An input saved from a crash replays in the fast gate as a regression case.
   4. A named-workload benchmark records workload identity, build, input, warm-up, measurements, and uncertainty. The same run asserts output correctness, and the benchmark fails when that assertion fails.
   5. A LibFuturo fit evaluation exists as one of two forms: a prototype adapter over the real core, or reproducible cases for each concrete mismatch (input mask width, sample point, palette/geometry, audio cadence, content spans). No LibFuturo dependency is added. If the owner has not authorized access to the contract, this criterion is reported as blocked.
-**Plans**: 0/10 plans complete in 10 sequential waves (every plan registers a stage in the shared scripts/check, so the file-overlap rule gives one plan per wave; plan 06-03 was split into 06-03 and 06-04 before execution by erratum D-280; stop-rule splits take 06-11 and 06-12)
+**Plans**: 1/10 plans executed in 10 sequential waves (every plan registers a stage in the shared scripts/check, so the file-overlap rule gives one plan per wave; plan 06-03 was split into 06-03 and 06-04 before execution by erratum D-280; stop-rule splits take 06-11 and 06-12)
 
 Plans:
-- [ ] 06-01-PLAN.md - the provisional public header (nine functions, pin manifest, guard and comment checks), the wrapper over the private core, the public-api stage and negatives, core-boundary-check over src/api, ds_api_test, baseline timing B0
+- [x] 06-01-PLAN.md - the provisional public header (nine functions, pin manifest, guard and comment checks), the wrapper over the private core, the public-api stage and negatives, core-boundary-check over src/api, ds_api_test, baseline timing B0
 - [ ] 06-02-PLAN.md - the .dsin parser with its closed refusal set, the table-driven refusal kind and coverage kind, five twins compared with the awk flattener and two drift controls
 - [ ] 06-03-PLAN.md - the headless runner core (duospool-run): the outcomes.def move, CLI, chunking, separate artifacts including trace, manifest, flags with verified effects, byte budget, signals and test hooks
 - [ ] 06-04-PLAN.md - the verify path, the awk verifier, the headless stage with its agreement matrix, cross-checks against the independent writers and 20 negative controls (completes RUN-01)
@@ -326,4 +326,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6. Phases 4 and 5
 | 04.1. VDC Sprites | 3/3 | Complete    | 2026-11-12 |
 | 5. PSG Raw Audio | 10/10 | Complete    | 2026-11-14 |
 | 05.1. PSG LFO (frequency modulation) | 3/3 | Complete    | 2026-11-14 |
-| 6. Headless Runner, Installed-Consumer Proof and Staged Verification | 0/TBD | Not started | - |
+| 6. Headless Runner, Installed-Consumer Proof and Staged Verification | 1/10 | In Progress | - |
