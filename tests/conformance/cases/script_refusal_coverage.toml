@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Deferred coverage row of the .dsin parser errors (plan 06-02; D-86 pattern, D-256): evaluated after every other case of the run, it requires that every code of src/runner/script_refusals.def was observed by at least two rows of script_parse_rows, that the name table has no gap, that every name prints as script.NAME and that the
+# limits are the 65,536 bytes, 1,024 events and 160 characters of D-256. An error code added to the .def without rows that observe it turns this case red. Evidence tier E0.
+id = "script_refusal_coverage"
+kind = "script_refusal_coverage"
+fixture = "none"
+request = "all-script-parse-rows"
+expect = "every-member-observed"
+meaning = "Every error code of script_refusals.def is returned by at least two script_parse rows, so no code is declared and never exercised, and the script limits are the 65,536 bytes, 1,024 events and 160 characters of D-256"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []

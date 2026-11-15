@@ -76,6 +76,7 @@ endif()
 # The runner sources: runner.c (reader, boot kinds, main) and one file per family of case kinds; synth.c holds the image recipes.
 # Plan 11 added mapkinds.c (moved out of runner.c) and refkinds.c, plan 13 digkinds.c, plan 14 reckinds.c, plan 16 ilvkinds.c, plan 17 fixlist.c, plan 03-03 hashkinds.c (the content identity kinds, moved out of runner.c), plan 03-10 sweepkinds.c (the mutation sweep) and obskinds.c (the observer kinds), plan 03-20 buskinds.c (the bus kinds).
 # Plan 03-26 added chunkkinds.c (the chunk_equiv kind) and randprog.c (the in-process random programs), plan 03-27 inputkinds.c (the input schedule of a case and the input refusal rows), plan 03-30 snapkinds.c (the snapshot and restore kinds), the code review fixes reviewkinds.c (brk_irq_sample, dev_record_pc); the toy runners below use the same list.
+# Plan 06-02 (D-256) added src/runner/script.c, the one parser of the .dsin input script, and tests/conformance/scriptkinds.c (the kinds that test it): src/runner is a private include directory of ds_runner and of the toy runner objects, so the runner and a toy compile the same list.
 set(DS_RUNNER_SOURCES
   tests/conformance/runner.c tests/conformance/profkinds.c tests/conformance/allockinds.c tests/conformance/mapkinds.c
   tests/conformance/refkinds.c tests/conformance/redkinds.c tests/conformance/powkinds.c tests/conformance/stepkinds.c
@@ -83,9 +84,11 @@ set(DS_RUNNER_SOURCES
   tests/conformance/spinkinds.c tests/conformance/synth.c tests/conformance/hashkinds.c tests/conformance/guestkinds.c
   tests/conformance/sweepkinds.c tests/conformance/obskinds.c tests/conformance/cpukinds.c tests/conformance/buskinds.c
   tests/conformance/chunkkinds.c tests/conformance/randprog.c tests/conformance/inputkinds.c tests/conformance/snapkinds.c tests/conformance/reviewkinds.c tests/conformance/videokinds.c tests/conformance/vdckinds.c
-  tests/conformance/psgkinds.c tests/conformance/audiokinds.c)
+  tests/conformance/psgkinds.c tests/conformance/audiokinds.c
+  src/runner/script.c tests/conformance/scriptkinds.c)
 add_executable(ds_runner ${DS_RUNNER_SOURCES} ${DS_SHIM_SOURCES})
 target_link_libraries(ds_runner PRIVATE ds_text ds_core)
+target_include_directories(ds_runner PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/runner)
 target_compile_definitions(ds_runner PRIVATE ${DS_SHIM_DEFINITION})
 
 # Toy control runners (D-85, D-55, D-176 lever 1): one runner per tests/controls/NAME/RULE, each linked from the ds_core sources with the one file
@@ -97,7 +100,7 @@ target_compile_definitions(ds_runner PRIVATE ${DS_SHIM_DEFINITION})
 # per toy and a header edit recompiles every unit once and not once per toy. The headers resolve through the private include directories of the objects.
 add_library(ds_toy_runner_objs OBJECT EXCLUDE_FROM_ALL ${DS_RUNNER_SOURCES} ${DS_SHIM_SOURCES} ${DS_TEXT_SOURCES})
 target_include_directories(ds_toy_runner_objs PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_SOURCE_DIR}/src/text)
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_SOURCE_DIR}/src/text ${CMAKE_CURRENT_SOURCE_DIR}/src/runner)
 target_compile_definitions(ds_toy_runner_objs PRIVATE "DS_BUILD_ID=\"${DS_BUILD_ID}\"" ${DS_SHIM_DEFINITION})
 foreach(core_source IN LISTS DS_CORE_SOURCES)
   get_filename_component(core_base "${core_source}" NAME_WE)
