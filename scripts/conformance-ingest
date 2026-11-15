@@ -9,7 +9,7 @@
 #   --root DIR       tree holding tests/conformance/REQUIRED and tests/conformance/cases/ (default: the repository root)
 #   --required FILE  default ROOT/tests/conformance/REQUIRED: one id per line, # comments and blank lines ignored
 #   --inventory DIR  default ROOT/tests/conformance/cases: every <id>.toml names a listed id
-#   --outcomes FILE  default tests/conformance/outcomes.def of the repository this script lives in; the outcome names are
+#   --outcomes FILE  default src/runner/outcomes.def of the repository this script lives in; the outcome names are
 #                    read from its DS_OUTCOME rows and are never repeated in this script
 #   --mode NAME      the mode this results file comes from (gate or sanitize); required with --excluded
 #   --excluded FILE  tests/conformance/EXCLUDED_IN_MODE (D-78): rows MODE ID, # comments and blank lines ignored. The rows of the
@@ -86,7 +86,7 @@ fi
 root=$(cd "$root" && pwd)
 [ -n "$required" ] || required="$root/tests/conformance/REQUIRED"
 [ -n "$inventory" ] || inventory="$root/tests/conformance/cases"
-[ -n "$outcomes" ] || outcomes="$here/../tests/conformance/outcomes.def"
+[ -n "$outcomes" ] || outcomes="$here/../src/runner/outcomes.def"
 if [ -n "$excluded" ] && [ -z "$gate_results" ]; then gate_results=$results; fi
 for f in "$results" "$required" "$outcomes" ${excluded:+"$excluded"} ${gate_results:+"$gate_results"}; do
   if [ ! -f "$f" ]; then
