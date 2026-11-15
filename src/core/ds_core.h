@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
- * ds_core.h - the private header of the freestanding core (D-40; ds_profile.h is folded in). It is reached only through the
- * internal include directory src/core: there is no public duospool.h and no install rule (D-05).
+ * ds_core.h - the private header of the freestanding core (D-40; ds_profile.h is folded in). This header is private and is never installed: it is reached
+ * through the internal include directory src/core only. The only public header is include/duospool/duospool.h, provisional 0.x (D-239), implemented by src/api over this one.
  * The core never allocates and never opens a file (D-42): the instance lives in caller memory, and the ROM bytes are copied into
  * a fixed 1 MiB array inside it. Only stddef.h, stdint.h and stdbool.h may ever be included here (D-54).
  */

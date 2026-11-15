@@ -49,6 +49,12 @@ target_include_directories(duospool PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_include_directories(duospool PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
 set_target_properties(duospool PROPERTIES C_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
 
+# The in-tree tests of the public header (D-241 to D-245, not the independent consumer): a host program linked to the duospool archive only, which also reads the private ds_core.h,
+# ds_obs.h and ds_serial.h through src/core for its comparison cases. Every preset builds it, so the gate and the sanitize presets both run it (scripts/check, stage public-api).
+add_executable(ds_api_test tests/api/api_test.c)
+target_link_libraries(ds_api_test PRIVATE duospool)
+target_include_directories(ds_api_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+
 file(GLOB DS_TEXT_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/text/*.c)
 add_library(ds_text STATIC ${DS_TEXT_SOURCES})
 target_include_directories(ds_text PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/text)

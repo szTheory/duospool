@@ -1,0 +1,896 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
+/*
+ * api_test.c - ds_api_test, the in-tree tests of the provisional public header include/duospool/duospool.h and of the wrapper behind it (D-241 to D-245).
+ * It is a host program: it links the duospool archive and nothing else, includes the public header, and includes the private ds_core.h and ds_serial.h for the
+ * comparison cases only (the core's own refusal names, the sink limits, the instance layout and the core digest). It is NOT the independent consumer: it shares the build and the
+ * private headers with the library, so a green run here is E0 repeatability of the wrapper, nothing more.
+ * usage: ds_api_test ROM_DIR     (ROM_DIR holds the assembled fixtures ds-proto.pce and psg-tone.pce, build/gate/fixtures after the fixture build)
+ * stdout: one line  APITEST NAME PASS|FAIL  per case (a FAIL carries a reason), then  APITEST_TOTAL N . exit 0 when every case passed, 1 otherwise, 2 for a harness error.
+ * The case names are pinned in tests/api/CASES; scripts/check fails on a missing, an extra or a FAIL line.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "duospool/duospool.h"
+#include "ds_core.h"
+#include "ds_obs.h"
+#include "ds_serial.h"
+
+#define POISON 0xA5u
+#define PSG_CAP 16384u
+#define PCM_CAP 16384u
+#define RUN_SHORT 1200000u
+#define RUN_PROTO 4000000u
+#define RUN_TONE 3000000u
+
+static unsigned char *g_proto;
+static size_t g_proto_len;
+static unsigned char *g_tone;
+static size_t g_tone_len;
+
+/* a case returns 1 for a pass; on a failure it writes the reason into why (cap bytes) and returns 0 */
+#define REQUIRE(cond, text) do { if (!(cond)) { snprintf(why, cap, "%s", (text)); return 0; } } while (0)
+/* the multi-step cases clean up at a label done: FAIL records the reason and jumps there */
+#define FAIL(text) do { snprintf(why, cap, "%s", (text)); goto done; } while (0)
+
+static const duospool_binding default_bind[7] = {
+    {"io_1000_d6_value", "1"}, {"io_1000_d7_value", "1"},      {"lines_per_frame", "262"},  {"psg_tick_divisor", "6"},
+    {"content_byte_order", "pce"}, {"content_copier_header", "refuse"}, {"powerup_policy", "zero"},
+};
+
+static void fill_request(duospool_boot_request *rq, const unsigned char *content, size_t len)
+{
+    memset(rq, 0, sizeof *rq);
+    rq->struct_size = (uint32_t)sizeof *rq;
+    rq->profile_id = "pce-hucard-2btn";
+    rq->profile_rev = 1u;
+    rq->binding_count = 7u;
+    rq->bindings = default_bind;
+    rq->mapper = "plain";
+    rq->byte_order = DUOSPOOL_BYTE_ORDER_PCE;
+    rq->header = DUOSPOOL_HEADER_NONE;
+    rq->content = content;
+    rq->length = len;
+}
+
+/* the memory of one machine, aligned as the library asks, with the raw pointer kept for free */
+struct mach { unsigned char *raw; unsigned char *mem; size_t size; duospool_machine *m; };
+
+static const struct mach mach_zero = {NULL, NULL, 0u, NULL};
+
+static int mach_alloc(struct mach *k)
+{
+    size_t align = duospool_machine_align();
+
+    k->size = duospool_machine_size();
+    k->raw = (unsigned char *)malloc(k->size + align);
+    if (k->raw == NULL) {
+        return 0;
+    }
+    k->mem = k->raw + ((align - ((uintptr_t)k->raw % align)) % align);
+    k->m = NULL;
+    return 1;
+}
+
+static void mach_free(struct mach *k)
+{
+    free(k->raw);
+    k->raw = NULL;
+    k->m = NULL;
+}
+
+/* boot a fresh machine over the ROM; returns the status (0 = booted) */
+static uint32_t mach_boot(struct mach *k, const unsigned char *rom, size_t len)
+{
+    duospool_boot_request rq;
+    duospool_boot_result res;
+    uint32_t st;
+
+    if (!mach_alloc(k)) {
+        return 0xffffffffu;
+    }
+    fill_request(&rq, rom, len);
+    memset(&res, POISON, sizeof res);
+    st = duospool_boot(k->mem, k->size, &rq, &res);
+    k->m = st == DUOSPOOL_OK ? res.machine : NULL;
+    if (st != DUOSPOOL_OK) {
+        mach_free(k);
+    }
+    return st;
+}
+
+/* the sink buffers and descriptors of one run */
+struct sinks {
+    duospool_sink s[2];
+    unsigned char *psg;
+    unsigned char *pcm;
+};
+
+static const struct sinks sinks_zero; /* all zero: a static object */
+
+static int sinks_new(struct sinks *k)
+{
+    memset(k, 0, sizeof *k);
+    k->psg = (unsigned char *)malloc((size_t)PSG_CAP * DUOSPOOL_PSG_RECORD_BYTES);
+    k->pcm = (unsigned char *)malloc((size_t)PCM_CAP * DUOSPOOL_PCM_FRAME_BYTES);
+    if (k->psg == NULL || k->pcm == NULL) {
+        free(k->psg);
+        free(k->pcm);
+        return 0;
+    }
+    memset(k->psg, (int)POISON, (size_t)PSG_CAP * DUOSPOOL_PSG_RECORD_BYTES);
+    memset(k->pcm, (int)POISON, (size_t)PCM_CAP * DUOSPOOL_PCM_FRAME_BYTES);
+    k->s[0].struct_size = (uint32_t)sizeof k->s[0];
+    k->s[0].kind = DUOSPOOL_SINK_PSG;
+    k->s[0].capacity = PSG_CAP;
+    k->s[0].data = k->psg;
+    k->s[1].struct_size = (uint32_t)sizeof k->s[1];
+    k->s[1].kind = DUOSPOOL_SINK_PCM;
+    k->s[1].capacity = PCM_CAP;
+    k->s[1].data = k->pcm;
+    return 1;
+}
+
+static void sinks_free(struct sinks *k)
+{
+    free(k->psg);
+    free(k->pcm);
+    k->psg = NULL;
+    k->pcm = NULL;
+}
+
+/* run machine m to the absolute bound with the given sinks (count 0 to 2); returns the status */
+static uint32_t run_to(duospool_machine *m, uint64_t until, duospool_sink *sinks, uint32_t count, duospool_run_result *res)
+{
+    duospool_run_request rq;
+
+    memset(&rq, 0, sizeof rq);
+    rq.struct_size = (uint32_t)sizeof rq;
+    rq.until_mclk = until;
+    rq.sink_count = count;
+    rq.sinks = sinks;
+    return duospool_run(m, &rq, res);
+}
+
+static int status_is(uint32_t st, const char *name)
+{
+    const char *got = duospool_refusal_name(st);
+
+    return st != DUOSPOOL_OK && got != NULL && strcmp(got, name) == 0;
+}
+
+static int load_file(const char *dir, const char *name, unsigned char **buf, size_t *len)
+{
+    char path[512];
+    FILE *f;
+    size_t n;
+
+    if (snprintf(path, sizeof path, "%.400s/%.40s", dir, name) >= (int)sizeof path || (f = fopen(path, "rb")) == NULL) {
+        return 0;
+    }
+    *buf = (unsigned char *)malloc(1u << 20);
+    n = *buf != NULL ? fread(*buf, 1u, 1u << 20, f) : 0u; /* the loader of the core refuses more than 1 MiB anyway */
+    fclose(f);
+    *len = n;
+    return n != 0u;
+}
+
+/* ---- cases ---- */
+
+static int t_abi_version_matches_macro(char *why, size_t cap)
+{
+    REQUIRE(duospool_abi_version() == DUOSPOOL_ABI_VERSION, "duospool_abi_version differs from the header macro");
+    REQUIRE(DUOSPOOL_ABI_VERSION == 1u, "the pinned manifest says abi 1");
+    return 1;
+}
+
+static int t_machine_size_and_align(char *why, size_t cap)
+{
+    size_t a = duospool_machine_align();
+
+    REQUIRE(duospool_machine_size() == ds_instance_size(), "the machine size differs from the core instance size");
+    REQUIRE(a == ds_instance_align(), "the machine alignment differs from the core alignment");
+    REQUIRE(a != 0u && (a & (a - 1u)) == 0u, "the alignment is not a power of two");
+    REQUIRE(duospool_machine_size() % a == 0u, "the size is not a multiple of the alignment");
+    return 1;
+}
+
+static int t_boot_ds_proto_ok(char *why, size_t cap)
+{
+    struct mach k = mach_zero;
+    duospool_boot_request rq;
+    duospool_boot_result res;
+    uint32_t st;
+
+    REQUIRE(mach_alloc(&k), "out of memory");
+    fill_request(&rq, g_proto, g_proto_len);
+    memset(&res, POISON, sizeof res);
+    st = duospool_boot(k.mem, k.size, &rq, &res);
+    if (st != DUOSPOOL_OK || res.status != DUOSPOOL_OK || res.machine == NULL || res.field_index != DUOSPOOL_NO_FIELD || duospool_refusal_name(st) != NULL) {
+        mach_free(&k);
+        REQUIRE(0, "a valid boot of ds-proto was refused or its result is wrong");
+    }
+    mach_free(&k);
+    return 1;
+}
+
+/* a boot over a poisoned block: the block must be byte identical afterwards, the result must carry the refusal and no machine */
+static int boot_refused(struct mach *k, void *mem, size_t cap_bytes, const duospool_boot_request *rq, const char *name, char *why, size_t cap)
+{
+    unsigned char *snap = (unsigned char *)malloc(k->size);
+    duospool_boot_result res;
+    uint32_t st;
+    int same;
+    int named;
+
+    if (snap == NULL) {
+        snprintf(why, cap, "%s", "out of memory");
+        return 0;
+    }
+    memset(k->mem, (int)POISON, k->size);
+    memcpy(snap, k->mem, k->size);
+    memset(&res, POISON, sizeof res);
+    st = duospool_boot(mem, cap_bytes, rq, &res);
+    same = memcmp(snap, k->mem, k->size) == 0;
+    named = status_is(st, name);
+    free(snap);
+    if (!named) {
+        snprintf(why, cap, "the boot was not refused as %.40s (status %lx)", name, (unsigned long)st);
+        return 0;
+    }
+    if (!same || res.status != st || res.machine != NULL || res.field_index != DUOSPOOL_NO_FIELD) {
+        snprintf(why, cap, "%s", "a refused boot wrote the block, or the result differs from the status or names a machine");
+        return 0;
+    }
+    return 1;
+}
+
+/* the memory block refusals: NULL, one byte short, misaligned. A refusal never writes the block, and the result carries the refusal, no field and no machine */
+static int boot_block_case(unsigned v, char *why, size_t cap)
+{
+    struct mach k = mach_zero;
+    duospool_boot_request rq;
+    int ok;
+
+    REQUIRE(mach_alloc(&k), "out of memory");
+    fill_request(&rq, g_proto, g_proto_len);
+    ok = boot_refused(&k, v == 0u ? NULL : (v == 1u ? k.mem : k.mem + 1u), v == 1u ? k.size - 1u : k.size, &rq, "load.memory_invalid", why, cap);
+    mach_free(&k);
+    return ok;
+}
+
+static int t_boot_null_memory(char *why, size_t cap) { return boot_block_case(0u, why, cap); }
+static int t_boot_short(char *why, size_t cap) { return boot_block_case(1u, why, cap); }
+static int t_boot_misaligned(char *why, size_t cap) { return boot_block_case(2u, why, cap); }
+
+/* the arena of the overlap cases: one content-sized gap before the block and one after it, so that a content can touch the block without sharing a byte */
+struct arena { unsigned char *raw; unsigned char *mem; size_t size; };
+
+static int arena_new(struct arena *a, size_t gap)
+{
+    size_t align = duospool_machine_align();
+
+    a->size = duospool_machine_size();
+    a->raw = (unsigned char *)malloc(gap + a->size + gap + align);
+    if (a->raw == NULL) {
+        return 0;
+    }
+    a->mem = a->raw + gap;
+    a->mem += (align - ((uintptr_t)a->mem % align)) % align;
+    return 1;
+}
+
+/*
+ * One boot over the block of the arena with the pattern written first, the ROM bytes written at content (after the pattern, so a content inside the block keeps
+ * them), the request copied to rq_at (a host struct that may lie inside the block) and the result at res_at. With want_refusal the boot must be refused as
+ * load.memory_invalid with no machine and the block must be as it was, except the result struct itself when the host put it inside (a refusal writes the
+ * result, like the core). Otherwise the boot must succeed.
+ */
+static int overlap_one(struct arena *a, unsigned char *content, unsigned char *rq_at, unsigned char *res_at, int want_refusal, char *why, size_t cap)
+{
+    unsigned char *snap = (unsigned char *)malloc(a->size);
+    duospool_boot_request rq;
+    duospool_boot_result *res = (duospool_boot_result *)(void *)res_at;
+    uint32_t st;
+    size_t i;
+    size_t differ = 0u;
+
+    REQUIRE(snap != NULL, "out of memory");
+    for (i = 0u; i < a->size; i++) {
+        a->mem[i] = (unsigned char)((i * 131u + 7u) & 0xffu);
+    }
+    memcpy(content, g_proto, g_proto_len);
+    fill_request(&rq, content, g_proto_len);
+    memcpy(rq_at, &rq, sizeof rq);
+    memset(res, POISON, sizeof *res);
+    memcpy(snap, a->mem, a->size);
+    st = duospool_boot(a->mem, a->size, (const duospool_boot_request *)(const void *)rq_at, res);
+    if (want_refusal) {
+        for (i = 0u; i < a->size; i++) {
+            const unsigned char *at = a->mem + i;
+
+            if (at >= res_at && at < res_at + sizeof *res) {
+                continue;
+            }
+            differ += a->mem[i] != snap[i] ? 1u : 0u;
+        }
+        free(snap);
+        REQUIRE(status_is(st, "load.memory_invalid") && res->status == st && res->machine == NULL, "an overlapping block was not refused as load.memory_invalid");
+        REQUIRE(differ == 0u, "a refused overlapping boot changed the block");
+        return 1;
+    }
+    free(snap);
+    REQUIRE(st == DUOSPOOL_OK && res->machine != NULL, "a block that only touches the content was not booted");
+    return 1;
+}
+
+/* v 0: the content inside the block and touching it on either side; v 1: the request struct inside the block; v 2: the result struct inside the block */
+static int overlap_case(unsigned v, char *why, size_t cap)
+{
+    struct arena a;
+    duospool_boot_request rq_store;
+    duospool_boot_result res_store;
+    unsigned char *rq = (unsigned char *)&rq_store;
+    unsigned char *res = (unsigned char *)&res_store;
+    int ok;
+
+    REQUIRE(arena_new(&a, g_proto_len), "out of memory");
+    if (v == 0u) {
+        ok = overlap_one(&a, a.mem + offsetof(struct ds_instance, rom), rq, res, 1, why, cap) /* the content inside the block */
+             && overlap_one(&a, a.mem - g_proto_len, rq, res, 0, why, cap)                    /* the content ends exactly where the block starts */
+             && overlap_one(&a, a.mem - g_proto_len + 1u, rq, res, 1, why, cap)               /* one byte further in */
+             && overlap_one(&a, a.mem + a.size, rq, res, 0, why, cap)                         /* the content starts exactly where the block ends */
+             && overlap_one(&a, a.mem + a.size - 1u, rq, res, 1, why, cap);                   /* one byte further in */
+    } else {
+        ok = overlap_one(&a, a.raw, v == 1u ? a.mem + 64u : rq, v == 2u ? a.mem + 64u : res, 1, why, cap); /* the content in the gap before the block */
+    }
+    free(a.raw);
+    return ok;
+}
+
+static int t_boot_overlap_content(char *why, size_t cap) { return overlap_case(0u, why, cap); }
+static int t_boot_overlap_request(char *why, size_t cap) { return overlap_case(1u, why, cap); }
+static int t_boot_overlap_result(char *why, size_t cap) { return overlap_case(2u, why, cap); }
+
+/* the mutations of a valid boot request that the library must refuse as load.request_invalid (the struct size, the reserved words, the bindings), applied one at a time */
+enum { BAD_SIZE_LOW, BAD_SIZE_HIGH, BAD_RESERVED, BAD_RESERVED2, BAD_UNKNOWN, BAD_NULL_NAME, BAD_NULL_VALUE, BAD_DUPLICATE, BAD_COUNT, BAD_NULL_ARRAY, BAD_END };
+
+static void bad_request(duospool_boot_request *rq, duospool_binding *b, unsigned v)
+{
+    uint32_t i;
+
+    memcpy(b, default_bind, sizeof default_bind);
+    b[7].name = "no_such_field";
+    b[7].value = "1";
+    rq->bindings = b;
+    switch (v) {
+    case BAD_SIZE_LOW: rq->struct_size -= 1u; break;
+    case BAD_SIZE_HIGH: rq->struct_size += 8u; break;
+    case BAD_RESERVED: rq->reserved = 1u; break;
+    case BAD_RESERVED2: rq->reserved2 = 1u; break;
+    case BAD_UNKNOWN: rq->binding_count = 8u; break;
+    case BAD_NULL_NAME: rq->binding_count = 8u; b[7].name = NULL; break;
+    case BAD_NULL_VALUE: rq->binding_count = 8u; b[7].name = "media_slot"; b[7].value = NULL; break;
+    case BAD_DUPLICATE: rq->binding_count = 8u; b[7] = default_bind[2]; break; /* lines_per_frame twice */
+    case BAD_COUNT:
+        for (i = 0u; i < 16u; i++) {
+            b[i] = default_bind[i % 7u];
+        }
+        rq->binding_count = 16u; /* above the number of profile fields */
+        break;
+    default: rq->bindings = NULL; rq->binding_count = 1u; break; /* a NULL array with a count */
+    }
+}
+
+static int boot_bad_range(unsigned lo, unsigned hi, char *why, size_t cap)
+{
+    struct mach k = mach_zero;
+    duospool_boot_request rq;
+    duospool_binding b[16];
+    unsigned v;
+    int ok = 1;
+
+    REQUIRE(mach_alloc(&k), "out of memory");
+    for (v = lo; v < hi && ok; v++) {
+        fill_request(&rq, g_proto, g_proto_len);
+        bad_request(&rq, b, v);
+        ok = boot_refused(&k, k.mem, k.size, &rq, "load.request_invalid", why, cap);
+    }
+    mach_free(&k);
+    return ok;
+}
+
+static int t_boot_bad_struct_size(char *why, size_t cap) { return boot_bad_range(BAD_SIZE_LOW, BAD_RESERVED, why, cap); }
+static int t_boot_reserved_nonzero(char *why, size_t cap) { return boot_bad_range(BAD_RESERVED, BAD_UNKNOWN, why, cap); }
+static int t_boot_unknown_binding(char *why, size_t cap) { return boot_bad_range(BAD_UNKNOWN, BAD_DUPLICATE, why, cap); }
+static int t_boot_duplicate_binding(char *why, size_t cap) { return boot_bad_range(BAD_DUPLICATE, BAD_END, why, cap); }
+
+/* run the psg-tone machine with both sinks to the bound; the machine stays booted in k */
+static int tone_run(struct mach *k, struct sinks *sk, uint64_t until, duospool_run_result *res, char *why, size_t cap)
+{
+    REQUIRE(mach_boot(k, g_tone, g_tone_len) == DUOSPOOL_OK, "psg-tone was refused");
+    REQUIRE(sinks_new(sk), "out of memory");
+    REQUIRE(run_to(k->m, until, sk->s, 2u, res) == DUOSPOOL_OK, "a valid run was refused");
+    return 1;
+}
+
+static int same_digest(duospool_machine *a, duospool_machine *b)
+{
+    uint8_t da[32];
+    uint8_t db[32];
+
+    return duospool_digest(a, da) == DUOSPOOL_OK && duospool_digest(b, db) == DUOSPOOL_OK && memcmp(da, db, 32u) == 0;
+}
+
+static int t_run_psg_tone_sinks_twice_identical(char *why, size_t cap)
+{
+    struct mach ka = mach_zero;
+    struct mach kb = mach_zero;
+    struct sinks sa = sinks_zero;
+    struct sinks sb = sinks_zero;
+    duospool_run_result ra;
+    duospool_run_result rb;
+    int ok = 0;
+
+    if (!tone_run(&ka, &sa, RUN_TONE, &ra, why, cap) || !tone_run(&kb, &sb, RUN_TONE, &rb, why, cap)) {
+        goto done;
+    }
+    if (ra.reason != DUOSPOOL_RUN_UNTIL || ra.machine_time < RUN_TONE || ra.steps == 0u) {
+        FAIL("the run did not reach the bound");
+    }
+    if (sa.s[0].count == 0u || sa.s[1].count == 0u || sa.s[0].lost != 0u || sa.s[1].lost != 0u) {
+        FAIL("a sink holds no record or lost records");
+    }
+    if (sa.s[0].seq != sa.s[0].count || sa.s[1].seq != sa.s[1].count || sa.s[0].bytes != (uint64_t)sa.s[0].count * DUOSPOOL_PSG_RECORD_BYTES ||
+        sa.s[1].bytes != (uint64_t)sa.s[1].count * DUOSPOOL_PCM_FRAME_BYTES) {
+        FAIL("the counters of a sink are inconsistent");
+    }
+    if (ra.machine_time != rb.machine_time || ra.steps != rb.steps || ra.overshoot != rb.overshoot || sa.s[0].count != sb.s[0].count || sa.s[1].count != sb.s[1].count ||
+        sa.s[1].first != sb.s[1].first || sa.s[0].first != 0u) {
+        FAIL("two fresh machines gave different results or counters");
+    }
+    if (memcmp(sa.psg, sb.psg, (size_t)sa.s[0].bytes) != 0 || memcmp(sa.pcm, sb.pcm, (size_t)sa.s[1].bytes) != 0 || !same_digest(ka.m, kb.m)) {
+        FAIL("two fresh machines gave different sink bytes or digests");
+    }
+    ok = 1;
+done:
+    sinks_free(&sa);
+    sinks_free(&sb);
+    mach_free(&ka);
+    mach_free(&kb);
+    return ok;
+}
+
+/* machine A runs to a first bound into buffers that are then freed, and on to the second bound into new buffers; machine B runs to the second bound in one call */
+static int t_run_sink_memory_reuse(char *why, size_t cap)
+{
+    struct mach ka = mach_zero;
+    struct mach kb = mach_zero;
+    struct sinks s1 = sinks_zero;
+    struct sinks s2 = sinks_zero;
+    struct sinks sb = sinks_zero;
+    duospool_run_result r1;
+    duospool_run_result r2;
+    duospool_run_result rb;
+    int ok = 0;
+
+    if (!tone_run(&ka, &s1, RUN_SHORT, &r1, why, cap)) {
+        goto done;
+    }
+    sinks_free(&s1);
+    if (!sinks_new(&s2) || run_to(ka.m, RUN_TONE, s2.s, 2u, &r2) != DUOSPOOL_OK || !tone_run(&kb, &sb, RUN_TONE, &rb, why, cap)) {
+        FAIL("the second run was refused");
+    }
+    if (r1.steps + r2.steps != rb.steps || r2.machine_time != rb.machine_time || !same_digest(ka.m, kb.m)) {
+        FAIL("freed and renewed sink memory changed the result");
+    }
+    ok = 1;
+done:
+    sinks_free(&s1);
+    sinks_free(&s2);
+    sinks_free(&sb);
+    mach_free(&ka);
+    mach_free(&kb);
+    return ok;
+}
+
+/* the descriptors, the result and the buffers of a refused run are as the poison left them */
+static int run_refused(duospool_machine *m, duospool_run_request *rq, const char *name, char *why, size_t cap)
+{
+    duospool_run_result res;
+    duospool_run_result want;
+    duospool_sink keep[2];
+    uint32_t st;
+    uint32_t n = rq != NULL && rq->sinks != NULL && rq->sink_count <= 2u ? rq->sink_count : 0u;
+
+    memset(&res, POISON, sizeof res);
+    memcpy(&want, &res, sizeof res);
+    if (n != 0u) {
+        memcpy(keep, rq->sinks, n * sizeof keep[0]);
+    }
+    st = duospool_run(m, rq, &res);
+    if (!status_is(st, name)) {
+        snprintf(why, cap, "the run was not refused as %.40s (status %lx)", name, (unsigned long)st);
+        return 0;
+    }
+    if (memcmp(&res, &want, sizeof res) != 0 || (n != 0u && memcmp(keep, rq->sinks, n * sizeof keep[0]) != 0)) {
+        snprintf(why, cap, "%s", "a refused run wrote the result or a descriptor");
+        return 0;
+    }
+    return 1;
+}
+
+/* the mutations of a valid run request that the library must refuse, each with the refusal it names; the machine, the descriptors, the result and the buffers must not change */
+enum { RB_DUP_KIND, RB_OVER_PSG, RB_OVER_PCM, RB_THREE, RB_BAD_KIND, RB_WRAP, RB_SIZE, RB_RESERVED, RB_SINK_RESERVED, RB_NULL_DATA, RB_END };
+
+static const char *run_bad(duospool_run_request *rq, struct sinks *sk, unsigned v)
+{
+    rq->sink_count = 2u;
+    switch (v) {
+    case RB_DUP_KIND: sk->s[1].kind = DUOSPOOL_SINK_PSG; sk->s[1].data = sk->psg; return "run.sink_unsupported"; /* two PSG sinks */
+    case RB_OVER_PSG: sk->s[0].capacity = DS_SINK_MAX_RECORDS + 1u; return "run.sink_unsupported"; /* the core's limits, passed through */
+    case RB_OVER_PCM: sk->s[1].capacity = DS_PCM_SINK_MAX_FRAMES + 1u; return "run.sink_unsupported";
+    case RB_THREE: rq->sink_count = 3u; return "run.sink_unsupported";
+    case RB_BAD_KIND: sk->s[1].kind = 99u; return "run.sink_unsupported";
+    case RB_WRAP: rq->until_mclk = UINT64_MAX; return "run.time_wrap"; /* a deadline that wraps machine time */
+    case RB_SIZE: rq->struct_size += 1u; return "run.struct_size";
+    case RB_RESERVED: rq->reserved = 1u; return "run.reserved";
+    case RB_SINK_RESERVED: sk->s[0].reserved = 1u; return "run.reserved";
+    default: sk->s[0].data = NULL; return "run.memory_invalid"; /* a NULL buffer with a capacity: the core names it */
+    }
+}
+
+static int run_bad_range(unsigned lo, unsigned hi, char *why, size_t cap)
+{
+    struct mach k = mach_zero;
+    struct sinks sk;
+    duospool_run_request rq;
+    uint8_t before[32];
+    uint8_t after[32];
+    unsigned char *pwant;
+    size_t pbytes = (size_t)PSG_CAP * DUOSPOOL_PSG_RECORD_BYTES;
+    unsigned v;
+    int ok = 1;
+
+    memset(&sk, 0, sizeof sk);
+    REQUIRE(mach_boot(&k, g_tone, g_tone_len) == DUOSPOOL_OK, "psg-tone was refused");
+    pwant = (unsigned char *)malloc(pbytes);
+    if (pwant == NULL || !sinks_new(&sk) || duospool_digest(k.m, before) != DUOSPOOL_OK) {
+        free(pwant);
+        sinks_free(&sk);
+        mach_free(&k);
+        REQUIRE(0, "out of memory or a digest was refused");
+    }
+    memcpy(pwant, sk.psg, pbytes);
+    for (v = lo; v < hi && ok; v++) {
+        struct sinks fresh = sk;
+        const char *want;
+
+        memset(&rq, 0, sizeof rq);
+        rq.struct_size = (uint32_t)sizeof rq;
+        rq.until_mclk = RUN_SHORT;
+        want = run_bad(&rq, &fresh, v);
+        rq.sinks = fresh.s;
+        ok = run_refused(k.m, &rq, want, why, cap);
+    }
+    if (ok && (memcmp(sk.psg, pwant, pbytes) != 0 || duospool_digest(k.m, after) != DUOSPOOL_OK || memcmp(before, after, 32u) != 0)) {
+        snprintf(why, cap, "%s", "a refused run wrote sink memory or changed the machine");
+        ok = 0;
+    }
+    free(pwant);
+    sinks_free(&sk);
+    mach_free(&k);
+    return ok;
+}
+
+static int t_run_sink_duplicate_kind(char *why, size_t cap) { return run_bad_range(RB_DUP_KIND, RB_OVER_PSG, why, cap); }
+static int t_run_sink_over_capacity(char *why, size_t cap) { return run_bad_range(RB_OVER_PSG, RB_WRAP, why, cap); }
+static int t_no_write_on_refusal(char *why, size_t cap) { return run_bad_range(RB_WRAP, RB_END, why, cap); }
+
+static int t_run_null_machine(char *why, size_t cap)
+{
+    duospool_run_request rq = {(uint32_t)sizeof rq, 0u, 1000u, 0u, 0u, NULL};
+
+    return run_refused(NULL, &rq, "run.instance_null", why, cap);
+}
+
+static int t_run_null_request(char *why, size_t cap)
+{
+    struct mach k = mach_zero;
+    int ok;
+
+    REQUIRE(mach_boot(&k, g_proto, g_proto_len) == DUOSPOOL_OK, "ds-proto was refused");
+    ok = run_refused(k.m, NULL, "run.request_null", why, cap);
+    mach_free(&k);
+    return ok;
+}
+
+static int t_run_chunk_equivalence(char *why, size_t cap)
+{
+    struct mach ka = mach_zero;
+    struct mach kb = mach_zero;
+    duospool_run_result r1;
+    duospool_run_result r2;
+    duospool_run_result rb;
+    int ok = 0;
+
+    if (mach_boot(&ka, g_proto, g_proto_len) != DUOSPOOL_OK || mach_boot(&kb, g_proto, g_proto_len) != DUOSPOOL_OK || run_to(ka.m, 1234567u, NULL, 0u, &r1) != DUOSPOOL_OK ||
+        run_to(ka.m, RUN_PROTO, NULL, 0u, &r2) != DUOSPOOL_OK || run_to(kb.m, RUN_PROTO, NULL, 0u, &rb) != DUOSPOOL_OK) {
+        FAIL("a boot or a run was refused");
+    }
+    if (r1.steps + r2.steps != rb.steps || r2.machine_time != rb.machine_time || !same_digest(ka.m, kb.m)) {
+        FAIL("run(N) then run(M) differs from run(M)");
+    }
+    ok = 1;
+done:
+    mach_free(&ka);
+    mach_free(&kb);
+    return ok;
+}
+
+/* a refused peek leaves the output buffer as the poison left it */
+static int peek_refused(const duospool_machine *m, uint32_t offset, int null_out, uint32_t length, const char *name, char *why, size_t cap)
+{
+    uint8_t out[64];
+    uint8_t want[64];
+    uint32_t st;
+
+    memset(out, (int)POISON, sizeof out);
+    memcpy(want, out, sizeof out);
+    st = duospool_peek_ram(m, offset, null_out ? NULL : out, length);
+    if (!status_is(st, name) || memcmp(out, want, sizeof out) != 0) {
+        snprintf(why, cap, "peek_ram at %lu length %lu was not refused as %.30s, or wrote the output", (unsigned long)offset, (unsigned long)length, name);
+        return 0;
+    }
+    return 1;
+}
+
+static int t_peek_ram_bounds(char *why, size_t cap)
+{
+    struct mach k = mach_zero;
+    uint8_t whole[DUOSPOOL_RAM_BYTES];
+    uint8_t out[64];
+    const struct ds_instance *inst;
+    duospool_run_result r;
+    int ok = 0;
+
+    REQUIRE(mach_boot(&k, g_proto, g_proto_len) == DUOSPOOL_OK, "ds-proto was refused");
+    inst = (const struct ds_instance *)(const void *)k.m;
+    if (run_to(k.m, RUN_PROTO, NULL, 0u, &r) != DUOSPOOL_OK) {
+        FAIL("a valid run was refused");
+    }
+    if (duospool_peek_ram(k.m, 0u, whole, DUOSPOOL_RAM_BYTES) != DUOSPOOL_OK || memcmp(whole, inst->ram8k, DUOSPOOL_RAM_BYTES) != 0) {
+        FAIL("the whole work RAM read differs from the machine");
+    }
+    if (duospool_peek_ram(k.m, DUOSPOOL_RAM_BYTES - 64u, out, 64u) != DUOSPOOL_OK || memcmp(out, inst->ram8k + DUOSPOOL_RAM_BYTES - 64u, 64u) != 0) {
+        FAIL("the read at the edge differs from the machine");
+    }
+    if (duospool_peek_ram(k.m, DUOSPOOL_RAM_BYTES, out, 0u) != DUOSPOOL_OK) {
+        FAIL("a zero-length read at the end was refused");
+    }
+    if (!peek_refused(k.m, DUOSPOOL_RAM_BYTES - 16u, 0, 17u, "run.memory_invalid", why, cap) || !peek_refused(k.m, DUOSPOOL_RAM_BYTES + 1u, 0, 0u, "run.memory_invalid", why, cap) ||
+        !peek_refused(k.m, 0u, 1, 16u, "run.memory_invalid", why, cap) || !peek_refused(k.m, 16u, 0, 0xfffffff0u, "run.memory_invalid", why, cap) ||
+        !peek_refused(k.m, 0xffffffffu, 0, 1u, "run.memory_invalid", why, cap) || !peek_refused(NULL, 0u, 0, 16u, "run.instance_null", why, cap)) {
+        goto done;
+    }
+    ok = 1;
+done:
+    mach_free(&k);
+    return ok;
+}
+
+static int t_peek_ram_reads_dsv1_block(char *why, size_t cap)
+{
+    struct mach k = mach_zero;
+    uint8_t b[256];
+    duospool_run_result r;
+    int ok = 0;
+
+    REQUIRE(mach_boot(&k, g_proto, g_proto_len) == DUOSPOOL_OK, "ds-proto was refused");
+    /* the layout of the DSV1 block is the one of fixtures/lib/verdict.inc: magic, state $A5 with its complement, version, checks, fixture id, pass, fail (a repeatability read, not a judge) */
+    if (run_to(k.m, RUN_PROTO, NULL, 0u, &r) != DUOSPOOL_OK || duospool_peek_ram(k.m, 0x1F00u, b, 256u) != DUOSPOOL_OK) {
+        FAIL("the run or the read was refused");
+    }
+    if (b[0] != 0x44u || b[1] != 0x53u || b[2] != 0x56u || b[3] != 0x31u || b[4] != 0xA5u || b[5] != 0x5Au || b[6] != 1u || b[7] != 8u || b[8] != 1u || b[9] != 8u || b[10] != 0u) {
+        FAIL("the block at work RAM offset 0x1F00 is not a done DSV1 block of 8 passing checks");
+    }
+    ok = 1;
+done:
+    mach_free(&k);
+    return ok;
+}
+
+static int t_run_pcm_first_index(char *why, size_t cap)
+{
+    struct mach k = mach_zero;
+    struct sinks s1 = sinks_zero;
+    struct sinks s2 = sinks_zero;
+    duospool_run_result r1;
+    duospool_run_result r2;
+    int ok = 0;
+
+    if (!tone_run(&k, &s1, RUN_SHORT, &r1, why, cap)) {
+        goto done;
+    }
+    if (!sinks_new(&s2) || run_to(k.m, RUN_TONE, s2.s, 2u, &r2) != DUOSPOOL_OK) {
+        FAIL("the second run was refused");
+    }
+    if (s1.s[1].first != 0u || s1.s[0].first != 0u) {
+        FAIL("the first PCM index of a run from time 0 is not 0");
+    }
+    if (s2.s[1].first != (r1.machine_time + (DUOSPOOL_PCM_MCLK_PER_FRAME - 1u)) / DUOSPOOL_PCM_MCLK_PER_FRAME) {
+        FAIL("the first PCM index of a second run is not the ceiling of the start time over 192");
+    }
+    ok = 1;
+done:
+    sinks_free(&s1);
+    sinks_free(&s2);
+    mach_free(&k);
+    return ok;
+}
+
+static int t_digest_equals_core_digest(char *why, size_t cap)
+{
+    struct mach k = mach_zero;
+    uint8_t pub[32];
+    uint8_t core[32];
+    uint8_t zero[32] = {0};
+    uint8_t keep[32];
+    duospool_run_result r;
+    int ok = 0;
+
+    REQUIRE(mach_boot(&k, g_proto, g_proto_len) == DUOSPOOL_OK, "ds-proto was refused");
+    if (run_to(k.m, RUN_SHORT, NULL, 0u, &r) != DUOSPOOL_OK || duospool_digest(k.m, pub) != DUOSPOOL_OK || ds_digest((const struct ds_instance *)(const void *)k.m, core) != DS_OK) {
+        FAIL("a run or a digest was refused");
+    }
+    if (memcmp(pub, core, 32u) != 0 || memcmp(pub, zero, 32u) == 0) {
+        FAIL("duospool_digest differs from ds_digest, or is all zero");
+    }
+    memset(keep, (int)POISON, sizeof keep);
+    memcpy(pub, keep, sizeof pub);
+    if (!status_is(duospool_digest(k.m, NULL), "run.memory_invalid") || !status_is(duospool_digest(NULL, pub), "run.memory_invalid") || memcmp(pub, keep, 32u) != 0) {
+        FAIL("a digest with a NULL argument was not refused as run.memory_invalid, or wrote the output");
+    }
+    ok = 1;
+done:
+    mach_free(&k);
+    return ok;
+}
+
+static int t_input_push_late_and_state(char *why, size_t cap)
+{
+    struct mach ka = mach_zero;
+    struct mach kb = mach_zero;
+    duospool_input_event ev[2] = {{1000u, 1u, 0x01u}, {5000u, 1u, 0x08u}};
+    duospool_input_event *big = (duospool_input_event *)calloc(1025u, sizeof big[0]);
+    duospool_run_result r;
+    int ok = 0;
+
+    REQUIRE(big != NULL, "out of memory");
+    if (mach_boot(&ka, g_proto, g_proto_len) != DUOSPOOL_OK || mach_boot(&kb, g_proto, g_proto_len) != DUOSPOOL_OK || duospool_input_push(ka.m, ev, 2u) != DUOSPOOL_OK) {
+        FAIL("a boot was refused, or a valid schedule was refused");
+    }
+    if (!status_is(duospool_input_push(ka.m, ev, 2u), "input.state")) {
+        FAIL("a second push was not refused as input.state");
+    }
+    if (run_to(kb.m, RUN_SHORT, NULL, 0u, &r) != DUOSPOOL_OK || !status_is(duospool_input_push(kb.m, ev, 2u), "input.late")) {
+        FAIL("a push after the first step was not refused as input.late");
+    }
+    if (!status_is(duospool_input_push(NULL, ev, 2u), "input.state") || !status_is(duospool_input_push(ka.m, big, 1025u), "input.queue_full") ||
+        !status_is(duospool_input_push(ka.m, NULL, 1u), "input.queue_full")) {
+        FAIL("a NULL machine or an oversized list was not refused with the core's code");
+    }
+    ev[1].port = 2u; /* the profile populates port 1 only */
+    if (!status_is(duospool_input_push(ka.m, ev, 2u), "input.port")) {
+        FAIL("an event on an empty port was not refused as input.port");
+    }
+    ok = 1;
+done:
+    free(big);
+    mach_free(&ka);
+    mach_free(&kb);
+    return ok;
+}
+
+static int t_refusal_names_round_trip(char *why, size_t cap)
+{
+    static const uint32_t domain[3] = {DUOSPOOL_DOMAIN_LOAD, DUOSPOOL_DOMAIN_RUN, DUOSPOOL_DOMAIN_INPUT};
+    uint32_t d;
+    uint32_t code;
+    unsigned named[3] = {0u, 0u, 0u};
+
+    for (d = 0u; d < 3u; d++) {
+        REQUIRE(duospool_refusal_name(DUOSPOOL_STATUS_MAKE(domain[d], 0u)) == NULL, "a status with code 0 has a name");
+        for (code = 1u; code <= 31u; code++) {
+            const char *want = d == 0u ? ds_refusal_name(code) : (d == 1u ? ds_run_refusal_name(code) : ds_input_refusal_name(code));
+            const char *got = duospool_refusal_name(DUOSPOOL_STATUS_MAKE(domain[d], code));
+
+            if ((want == NULL) != (got == NULL) || (want != NULL && strcmp(want, got) != 0)) {
+                snprintf(why, cap, "domain %lu code %lu: the public name differs from the core's", (unsigned long)domain[d], (unsigned long)code);
+                return 0;
+            }
+            named[d] += got != NULL ? 1u : 0u;
+        }
+        REQUIRE(duospool_refusal_name(DUOSPOOL_STATUS_MAKE(domain[d], 32u)) == NULL && duospool_refusal_name(DUOSPOOL_STATUS_MAKE(domain[d], 0xffffu)) == NULL, "a code above the core's table has a name");
+    }
+    REQUIRE(named[0] == 22u && named[1] == 7u && named[2] == 6u, "the number of refusal names of a domain changed: the manifest of this test needs a review");
+    REQUIRE(duospool_refusal_name(DUOSPOOL_STATUS_MAKE(DUOSPOOL_DOMAIN_MODEL, 1u)) == NULL && duospool_refusal_name(DUOSPOOL_STATUS_MAKE(DUOSPOOL_DOMAIN_STIM, 1u)) == NULL &&
+                duospool_refusal_name(DUOSPOOL_STATUS_MAKE(DUOSPOOL_DOMAIN_SNAPSHOT, 1u)) == NULL && duospool_refusal_name(DUOSPOOL_STATUS_MAKE(0u, 1u)) == NULL &&
+                duospool_refusal_name(DUOSPOOL_STATUS_MAKE(7u, 1u)) == NULL && duospool_refusal_name(0xffffffffu) == NULL,
+            "a reserved or unknown domain has a name");
+    return 1;
+}
+
+/* ---- the table: the names are pinned in tests/api/CASES ---- */
+
+struct tcase {
+    const char *name;
+    int (*fn)(char *why, size_t cap);
+};
+
+static const struct tcase cases[] = {
+    {"abi_version_matches_macro", t_abi_version_matches_macro},
+    {"machine_size_and_align", t_machine_size_and_align},
+    {"boot_ds_proto_ok", t_boot_ds_proto_ok},
+    {"boot_null_memory", t_boot_null_memory},
+    {"boot_short", t_boot_short},
+    {"boot_misaligned", t_boot_misaligned},
+    {"boot_overlap_content", t_boot_overlap_content},
+    {"boot_overlap_request", t_boot_overlap_request},
+    {"boot_overlap_result", t_boot_overlap_result},
+    {"boot_bad_struct_size", t_boot_bad_struct_size},
+    {"boot_reserved_nonzero", t_boot_reserved_nonzero},
+    {"boot_unknown_binding", t_boot_unknown_binding},
+    {"boot_duplicate_binding", t_boot_duplicate_binding},
+    {"run_psg_tone_sinks_twice_identical", t_run_psg_tone_sinks_twice_identical},
+    {"run_sink_memory_reuse", t_run_sink_memory_reuse},
+    {"run_sink_duplicate_kind", t_run_sink_duplicate_kind},
+    {"run_sink_over_capacity", t_run_sink_over_capacity},
+    {"run_null_machine", t_run_null_machine},
+    {"run_null_request", t_run_null_request},
+    {"run_chunk_equivalence", t_run_chunk_equivalence},
+    {"peek_ram_bounds", t_peek_ram_bounds},
+    {"peek_ram_reads_dsv1_block", t_peek_ram_reads_dsv1_block},
+    {"run_pcm_first_index", t_run_pcm_first_index},
+    {"digest_equals_core_digest", t_digest_equals_core_digest},
+    {"input_push_late_and_state", t_input_push_late_and_state},
+    {"refusal_names_round_trip", t_refusal_names_round_trip},
+    {"no_write_on_refusal", t_no_write_on_refusal},
+};
+
+int main(int argc, char **argv)
+{
+    size_t i;
+    unsigned fails = 0u;
+
+    if (argc != 2) {
+        fprintf(stderr, "usage: ds_api_test ROM_DIR\n");
+        return 2;
+    }
+    if (!load_file(argv[1], "ds-proto.pce", &g_proto, &g_proto_len) || !load_file(argv[1], "psg-tone.pce", &g_tone, &g_tone_len)) {
+        fprintf(stderr, "HARNESS_NO_FILE ds-proto.pce or psg-tone.pce is missing in the ROM directory (run the fixture build first)\n");
+        return 2;
+    }
+    for (i = 0u; i < sizeof cases / sizeof cases[0]; i++) {
+        char why[160];
+        int pass;
+
+        why[0] = '\0';
+        pass = cases[i].fn(why, sizeof why);
+        if (pass) {
+            printf("APITEST %s PASS\n", cases[i].name);
+        } else {
+            printf("APITEST %s FAIL %.150s\n", cases[i].name, why[0] != '\0' ? why : "no reason recorded");
+            fails++;
+        }
+    }
+    printf("APITEST_TOTAL %lu\n", (unsigned long)(sizeof cases / sizeof cases[0]));
+    printf("APITEST E0 repeatability of the wrapper only, not the independent consumer, no accuracy claim\n");
+    free(g_proto);
+    free(g_tone);
+    return fails == 0u ? 0 : 1;
+}

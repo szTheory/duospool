@@ -16,7 +16,8 @@
 #     gawk              the same two commands with awk selected as gawk and cc = gcc
 #     gate-gcc          cmake --preset gate-gcc and the build (-std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror)
 #     gate-clang        the same on the preset gate-clang
-#     core-boundary-gcc sh scripts/core-boundary-check --cc gcc, and the stage core-boundary run with cc = gcc
+#     core-boundary-gcc sh scripts/core-boundary-check --cc gcc, the stage core-boundary run with cc = gcc, and the stage public-api (the position-independent public archive with the
+#                       section-based writable rule of scripts/public-api-check and the wrapper tests ds_api_test under gcc and under the sanitize preset; the fixtures build needs cc65, which is installed above)
 #   build/ is removed before every part (a cache from another compiler must never be judged). The awk and compiler versions in use are printed
 #   per part. A failing part prints the failing CHECK lines and the tail of its log; the full logs stay in the scratch directory named at the end.
 # stdout: banner, per-part lines, LINUX_REPRO RESULT PASS|FAIL, LINUX_REPRO_DURATION seconds
@@ -140,7 +141,7 @@ core_part() {
   echo "LINUX_REPRO part $name begins"
   versions
   if sh scripts/core-boundary-check --cc gcc > "/out/$name.log" 2>&1 && grep -qx 'STATUS core-boundary ok' "/out/$name.log" \
-    && sh scripts/check --stage core-boundary >> "/out/$name.log" 2>&1; then
+    && sh scripts/check --stage core-boundary >> "/out/$name.log" 2>&1 && sh scripts/check --stage public-api >> "/out/$name.log" 2>&1; then
     grep -E '^(STATUS|CORE)' "/out/$name.log" | head -3 | sed 's/^/  /'
     echo "LINUX_REPRO $name PASS"
     return 0
