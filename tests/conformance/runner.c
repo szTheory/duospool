@@ -1124,6 +1124,8 @@ static const struct {
     {"snapshot_refusal_coverage", kind_snapshot_refusal_coverage, 1},
     {"brk_irq_sample", kind_brk_irq_sample, 0},
     {"dev_record_pc", kind_dev_record_pc, 0},
+    {"script_parse", kind_script_parse, 0},
+    {"script_refusal_coverage", kind_script_refusal_coverage, 1},
 };
 
 static const char *outcome_of(const struct ctx *c, enum outcome *oc)

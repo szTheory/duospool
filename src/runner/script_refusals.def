@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
+/*
+ * script_refusals.def - the closed error set of ds_script_parse, the one parser of the .dsin input script (plan 06-02; D-256, D-257, T-06-05, T-06-07), defined once.
+ * One X-macro row per error: DS_SCRIPTREF(name, number). 0 is "accepted" and has no row. The string form is script.NAME, never input.NAME: these codes belong to the text of a script alone, and the semantic rules of a schedule (port populated,
+ * UP with DOWN, order, late) stay with ds_input_push and its input_refusals.def, so there is no second rule set.
+ * Numbers are stable and never reused; a new error takes the next free number, and the name table has DS_SCRIPTREF_SLOTS slots (a number at or above it fails to compile).
+ * The checks run in this order, and the error reported is the first of it (D-256): size, then the bytes outside 0x20 to 0x7E other than LF and CR, then carriage returns, then the length of each line, then the header line, then the event lines in order,
+ * then the event count, then the end line, then any text after it. The numbers below are the order of the decision text, which is the order of the checks except that non_ascii (3), cr (4) and line_too_long (5) are found before header (2).
+ *
+ * name              number  reported when (line is 1-based; 0 when no line is meant)
+ * too_large         1       the buffer is longer than 65,536 bytes (line 0)
+ * header            2       the first line is not exactly "duospool-input 1" (an empty buffer is this error at line 1)
+ * non_ascii         3       a byte outside 0x20 to 0x7E other than LF and CR: NUL, TAB, 0x7F, every byte from 0x80 (the line of the first such byte)
+ * cr                4       a carriage return, the first one (a CRLF file is this error at line 1)
+ * line_too_long     5       a line of more than 160 characters, not counting its LF (the first such line)
+ * syntax            6       an empty line, a leading, a trailing or a doubled space, or an event line with no PORT or no button list
+ * number            7       the AT field is not 1 to 20 digits or is above 18446744073709551615
+ * port              8       the PORT field is not digits only with a value of 1 to 5
+ * button            9       a token that is none of i ii select run up right down left or none, or none beside another token
+ * duplicate_button  10      a button name twice on one line
+ * too_many          11      more than 1,024 events (or more than the cap of the caller): the line of the first event past the limit
+ * no_end            12      no LF-terminated end line (a missing final LF is this error): the line is the number of LF bytes plus one
+ * trailing          13      any text after the end line: the line after it
+ */
+DS_SCRIPTREF(too_large, 1)
+DS_SCRIPTREF(header, 2)
+DS_SCRIPTREF(non_ascii, 3)
+DS_SCRIPTREF(cr, 4)
+DS_SCRIPTREF(line_too_long, 5)
+DS_SCRIPTREF(syntax, 6)
+DS_SCRIPTREF(number, 7)
+DS_SCRIPTREF(port, 8)
+DS_SCRIPTREF(button, 9)
+DS_SCRIPTREF(duplicate_button, 10)
+DS_SCRIPTREF(too_many, 11)
+DS_SCRIPTREF(no_end, 12)
+DS_SCRIPTREF(trailing, 13)
