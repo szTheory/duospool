@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# psg_tone.txt - the two lines the independent consumer prints for the authored fixture psg_tone with --pcm (plan 06-06; D-260). The second line is structure only: the first PCM frame index is 0 and the
+# frame count is within one of the machine time divided by the 192-clock grid. No sample value, digest or machine time is pinned. Lines that start with # are not compared.
+outcome=pass fixture=psg_tone id=27 checks=10 pass=10 fail=0 stop=until evidence=E0-repeatability-only
+pcm structure=ok grid_mclk=192 evidence=E0-repeatability-only

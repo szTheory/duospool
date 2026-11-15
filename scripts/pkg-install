@@ -7,20 +7,22 @@
 # usage: pkg-install [--out DIR] [--leaky-archive]
 #        pkg-install check-files PREFIX
 #        pkg-install check-reloc PREFIX
-#        pkg-install check-leak PREFIX [--src DIR]
+#        pkg-install check-leak PREFIX [--src DIR] [--file PATH]...
 #   default flow  Scratch directory DIR (--out: it must not exist, it is created and kept; without --out a mktemp directory that is removed on exit). Inside it: a copy of  git ls-files -co --exclude-standard  (untracked files are
 #                 included so a new file is not a false red, a tracked file deleted in the work tree is skipped) in DIR/src, cmake --preset release and cmake --build --preset release for the targets duospool and ds_headless in that copy,
 #                 cmake --install with --prefix DIR/prefix, then the copy of the sources and its build trees are DELETED with rm -rf (never chmod: the Linux container runs as root) and asserted absent, then the three checks below.
 #                 --leaky-archive builds the duospool target once more inside the copy before it is deleted, with debug info and without the prefix map, and keeps that archive as DIR/leaky/libduospool.a: the control archive of the leak scan.
+#                 DIR/src.path receives the scratch source path (a path inside the scratch, never committed), so that the leak scan and the consumer proof (plan 06-06) can use it after the deletion.
 #   check-files   find PREFIX -type f (sorted, relative) against consumer/INSTALLED_FILES after the word LIBDIR is replaced by the library directory read from where libduospool.a was installed. PKG_ALLOWLIST: an extra file, a missing file or an entry that is not a file.
 #   check-reloc   moves PREFIX to a sibling name, points PKG_CONFIG_LIBDIR at its pkgconfig directory only (system .pc files are ignored) and requires: the cflags and libs follow the move and name no old path, the flags reach the header and the archive,
 #                 pkgconf --exact-version passes for the version of the installed header (0.N.0, N the DUOSPOOL_ABI_VERSION macro) and fails for another, and the .pc text holds no absolute path; the prefix is moved back. PKG_RELOC otherwise.
 #   check-leak    counts with grep -c -a -F the repository root, its pwd -P spelling, the scratch source path (--src), the install prefix and HOME (skipped when HOME is shorter than six characters or a single slash) in libduospool.a, the .pc and
-#                 bin/duospool-run: every count must be 0. PKG_LEAK names the file and the pattern.
+#                 bin/duospool-run, and in every further file named with --file PATH (the consumer binary of plan 06-06; shown as extra:NAME): every count must be 0. PKG_LEAK names the file and the pattern.
 #   The scripts probe pkgconf first and pkg-config second, so the same text runs on macOS (brew install pkgconf), Ubuntu (apt-get install pkgconf) and the container. Each rule is a single line with a rule-NAME tag so that a selftest can delete it.
 # stdout: PKG_STEP lines, the violation lines (PKG_ALLOWLIST, PKG_RELOC, PKG_LEAK, PKG_SRC_PRESENT, PKG_BUILD), PKG_CHECK files|reloc|leak ok per check and, at the end of the default flow, PKG_INSTALL ok libdir=NAME
 # exit  : 0 clean | 1 a violation (a red build, an extra or missing file, a baked path, a leaked path) | 2 a harness error (a tool is missing, a usage error, an output directory that exists)
 # Writes only into its scratch directory; the install prefix is always that directory's prefix, never a default prefix (T-06-15). Nothing is published and nothing is installed system-wide.
+# DUOSPOOL_PKG_ROOT names the repository root when this script runs as a mutated copy of scripts/ (the selftests of plan 06-06); it is never set otherwise.
 set -eu
 LC_ALL=C; export LC_ALL
 
@@ -29,11 +31,11 @@ case $0 in
   *) here=. ;;
 esac
 here=$(cd "$here" && pwd)
-root=$(cd "$here/.." && pwd)
+root=${DUOSPOOL_PKG_ROOT:-$(cd "$here/.." && pwd)}
 
 usage() {
   echo "usage: pkg-install [--out DIR] [--leaky-archive]" >&2
-  echo "       pkg-install check-files PREFIX | check-reloc PREFIX | check-leak PREFIX [--src DIR]" >&2
+  echo "       pkg-install check-files PREFIX | check-reloc PREFIX | check-leak PREFIX [--src DIR] [--file PATH]..." >&2
   exit 2
 }
 
@@ -73,9 +75,7 @@ cleanup() {
   if [ -n "$reloc_moved" ] && [ -d "$reloc_moved" ] && [ ! -e "$reloc_home" ]; then
     mv "$reloc_moved" "$reloc_home" || echo "HARNESS_ERROR the moved prefix could not be moved back: $reloc_moved" >&2
   fi
-  if [ -n "$scratch" ] && [ -d "$scratch/src" ]; then
-    remove_under "$scratch" "$scratch/src"
-  fi
+  if [ -n "$scratch" ] && [ -d "$scratch/src" ]; then remove_under "$scratch" "$scratch/src"; fi # rule-rmsrc-exit
   if [ "$scratch_owned" -eq 1 ] && [ -n "$scratch" ] && [ -f "$scratch/.pkg-install-scratch" ]; then
     remove_under "${scratch%/*}" "$scratch"
   fi
@@ -196,18 +196,20 @@ check_reloc() {
 # check_leak_one FILE LABEL PATTERN: the count of the pattern in the file must be 0
 leak_files=0
 leak_patterns=0
+cl_shown=""
 check_leak_one() {
   cl_n=$(grep -c -a -F -e "$3" "$1" || true)
   case $cl_n in '' | *[!0-9]*) harness "grep gave no count for $1" ;; esac
   leak_patterns=$((leak_patterns + 1))
-  if [ "$cl_n" -ne 0 ]; then bad "PKG_LEAK ${1#"$cl_prefix"/} holds $cl_n line(s) with the $2: $3"; fi # rule-leak-count
+  if [ "$cl_n" -ne 0 ]; then bad "PKG_LEAK $cl_shown holds $cl_n line(s) with the $2: $3"; fi # rule-leak-count
 }
 
-# check_leak PREFIX SRCPATH: the leak scan over the archive, the .pc and the runner
+# check_leak PREFIX SRCPATH EXTRAFILE: the leak scan over the archive, the .pc, the runner and every file named in EXTRAFILE (one path per line, may be empty)
 check_leak() {
   cl_v0=$viol
   cl_prefix=$(abs_dir "$1") || harness "no such prefix: $1"
   cl_src=$2
+  cl_extra=$3
   if ! libdir_of "$cl_prefix"; then bad "PKG_LEAK cannot read the library directory from the layout of the prefix, so the archive is not scanned"; return 0; fi # rule-leak-libdir
   cl_root_p=$(cd "$root" && pwd -P)
   : > "$tmp/leak.patterns"
@@ -217,14 +219,19 @@ check_leak() {
   if [ -n "$cl_src" ]; then printf 'scratch-source-path\t%s\n' "$cl_src" >> "$tmp/leak.patterns"; fi
   cl_home=${HOME:-}
   if [ "${#cl_home}" -ge 6 ] && [ "$cl_home" != "/" ]; then printf 'home\t%s\n' "$cl_home" >> "$tmp/leak.patterns"; fi
-  for cl_f in "$cl_prefix/$libdir/libduospool.a" "$cl_prefix/$libdir/pkgconfig/duospool.pc" "$cl_prefix/bin/duospool-run"; do
-    if [ ! -f "$cl_f" ]; then bad "PKG_LEAK ${cl_f#"$cl_prefix"/} is absent, so it cannot be scanned"; continue; fi # rule-leak-present
+  { printf '%s\n' "$cl_prefix/$libdir/libduospool.a" "$cl_prefix/$libdir/pkgconfig/duospool.pc" "$cl_prefix/bin/duospool-run"; [ -z "$cl_extra" ] || cat "$cl_extra"; } > "$tmp/leak.files"
+  while IFS= read -r cl_f; do
+    case $cl_f in
+      "$cl_prefix"/*) cl_shown=${cl_f#"$cl_prefix"/} ;;
+      *) cl_shown=extra:${cl_f##*/} ;;
+    esac
+    if [ ! -f "$cl_f" ]; then bad "PKG_LEAK $cl_shown is absent, so it cannot be scanned"; continue; fi # rule-leak-present
     leak_files=$((leak_files + 1))
     while IFS=$tab read -r cl_label cl_pat; do
       [ -n "$cl_pat" ] || continue
       check_leak_one "$cl_f" "$cl_label" "$cl_pat"
     done < "$tmp/leak.patterns"
-  done
+  done < "$tmp/leak.files"
   if [ "$viol" -eq "$cl_v0" ]; then echo "PKG_CHECK leak ok files=$leak_files patterns=$leak_patterns"; fi
   return 0
 }
@@ -252,13 +259,15 @@ if [ "$mode" = check-leak ]; then
   cl_arg_prefix=$1
   shift
   cl_arg_src=""
+  : > "$tmp/leak.extra"
   while [ $# -gt 0 ]; do
     case $1 in
       --src) [ $# -ge 2 ] || usage; cl_arg_src=$2; shift 2 ;;
+      --file) [ $# -ge 2 ] || usage; printf '%s\n' "$2" >> "$tmp/leak.extra"; shift 2 ;;
       *) usage ;;
     esac
   done
-  check_leak "$cl_arg_prefix" "$cl_arg_src"
+  check_leak "$cl_arg_prefix" "$cl_arg_src" "$tmp/leak.extra"
   [ "$viol" -eq 0 ] || exit 1
   exit 0
 fi
@@ -301,6 +310,7 @@ src=$scratch/src
 prefix=$scratch/prefix
 mkdir "$src" || harness "cannot create $src"
 mkdir "$prefix" || harness "cannot create $prefix"
+printf '%s\n' "$src" > "$scratch/src.path" || harness "cannot write $scratch/src.path"
 
 git -C "$root" -c core.quotepath=off ls-files -co --exclude-standard > "$tmp/ls.raw" || harness "git ls-files failed"
 if grep -q '^"' "$tmp/ls.raw"; then harness "a path that git quotes is not supported here"; fi
@@ -336,7 +346,8 @@ if [ ! -e "$src" ]; then echo "PKG_STEP sources-deleted"; fi
 
 check_files "$prefix"
 check_reloc "$prefix"
-check_leak "$prefix" "$src"
+: > "$tmp/leak.extra"
+check_leak "$prefix" "$src" "$tmp/leak.extra"
 if [ "$viol" -ne 0 ]; then
   echo "PKG_INSTALL failed"
   exit 1

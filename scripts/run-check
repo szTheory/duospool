@@ -5,7 +5,7 @@
 # run-check - the independent verifier of a headless-runner artifact directory (plan 06-04; D-253 to D-255, D-275, D-276, T-06-10, T-06-11).
 # Every green here is E0 repeatability: a matching digest proves the same bytes were read back, never that they are right, and the C verifier (duospool-run --verify) and this awk verifier are two readings of one canonical layout, not an accuracy oracle.
 # usage: run-check verify DIR [--root DIR] [--expect CODE[,CODE...]]
-#        run-check agree --bin PATH --runner PATH --work DIR [--gate DIR]
+#        run-check agree --bin PATH --runner PATH --work DIR [--gate DIR] [--installed-bin PATH]
 #   verify  re-reads DIR/run.manifest (the canonical [table] and key = value layout of src/runner/artifact.c) with awk and recomputes the size and sha256 of every expected artifact with the host sha tool. The file names come from a fixed table in this script,
 #           never from the manifest text. DIR may also be given as --root (the mini-root form of the controls). Codes, each with a rule-NAME tag on its lines so that a selftest can delete a rule:
 #             RUN_NO_MANIFEST (outcome missing_artifact)
@@ -18,6 +18,8 @@
 #           Every expected value is read from the flattened conformance cases, from src/runner/outcomes.def, from src/core (the model rows, the refusal set, the ROM cap) or from scripts/conformance-run, never typed here. Lines, each counted by the stage:
 #             HEADLESS_AGREE NAME outcome=X ok        eleven runs whose outcome is the verdict the conformance case declares (ds_proto and its trace row, the four broken variants, pad_2btn with its correct, wrong and no script, psg_tone, spr_limit)
 #             HEADLESS_REPEAT NAME ok                 two runs and the chunk sizes 2^20 and 2^18 give byte-identical artifacts and manifests (E0 repeatability, not correctness)
+#             HEADLESS_XOPT NAME ok                   only with --installed-bin (plan 06-06): the installed -O2 runner and the gate build give byte-identical artifacts and manifests for ds_proto and psg_tone, with identity.record and the identity table of the manifest
+#                                                     left out (they hold the build id), and equal machine time and digest in the [machine] table of identity.record (E0 repeatability across optimisation levels, not correctness)
 #             HEADLESS_XCHECK CASE ARTIFACT ok        the runner artifact equals, by host sha256, the file of the independent writer ds_runner --audio-out, --video-out or --trace-out for the same case
 #             HEADLESS_TIMEPROG NAME ok               time.txt equals the machine time and stop of the RESULT line of ds_runner --only, and the last progress row is the done state with pass equal to the check count
 #             HEADLESS_FLAG NAME ok                   the effect of a flag compared: seed, --model, --byte-order, --header, --stop-on-verdict, --expect
@@ -35,7 +37,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 usage() {
   echo "usage: run-check verify DIR [--root DIR] [--expect CODE[,CODE...]]" >&2
-  echo "       run-check agree --bin PATH --runner PATH --work DIR [--gate DIR]" >&2
+  echo "       run-check agree --bin PATH --runner PATH --work DIR [--gate DIR] [--installed-bin PATH]" >&2
   exit 2
 }
 
@@ -83,8 +85,10 @@ cmd_agree() {
   a_runner=""
   a_work=""
   a_gate=build/gate
+  a_installed=""
   while [ $# -gt 0 ]; do
     case $1 in
+      --installed-bin) [ $# -ge 2 ] || usage; a_installed=$2; shift 2 ;;
       --bin) [ $# -ge 2 ] || usage; a_bin=$2; shift 2 ;;
       --runner) [ $# -ge 2 ] || usage; a_runner=$2; shift 2 ;;
       --work) [ $# -ge 2 ] || usage; a_work=$2; shift 2 ;;
@@ -105,6 +109,7 @@ cmd_agree() {
   outdef=src/runner/outcomes.def
   [ -x "$bin" ] || harness "HARNESS_NO_FILE $bin"
   [ -x "$runner" ] || harness "HARNESS_NO_FILE $runner"
+  if [ -n "$a_installed" ]; then [ -x "$a_installed" ] || harness "HARNESS_NO_FILE $a_installed"; fi
   [ -d "$work" ] || harness "HARNESS_NO_FILE $work"
   for a_f in "$cases" "$inputs" "$outdef" scripts/conformance-run src/core/model_params.def src/core/refusals.def src/core/ds_core.h src/runner/script_refusals.def "$fx/ds-proto.pce"; do
     [ -f "$a_f" ] || harness "HARNESS_NO_FILE $a_f"
@@ -118,6 +123,7 @@ cmd_agree() {
   n_flag=0
   n_neg=0
   n_ver=0
+  n_xopt=0
   hb=$(bind_args)
 
   # the value of a key of a case in the flattened case file (the one parser of hand-edited data); nothing about a case is typed here
@@ -288,6 +294,48 @@ cmd_agree() {
     verifiers "rep_${rp_case}_b" "$work/rep_${rp_case}_b" || true
     verifiers "rep_${rp_case}_c" "$work/rep_${rp_case}_c" || true
   done
+
+  # ---- HEADLESS_XOPT (plan 06-06, only with --installed-bin): the installed -O2 runner of the release preset against the Debug gate build, for ds_proto and psg_tone; E0 repeatability across optimisation levels, not correctness ----
+  if [ -n "$a_installed" ]; then
+    # ident_machine DIR: the time and digest lines of the [machine] table of the identity record (the record also holds the build id, which differs between the two builds)
+    ident_machine() {
+      awk '/^\[machine\]$/ { m = 1; next } /^\[/ { m = 0 } m && (/^time = / || /^digest = /) { print }' "$1/identity.record"
+    }
+    # manifest_core DIR: the manifest without the table of the identity artifact (its size and sha256 follow the build id)
+    manifest_core() {
+      awk '/^\[artifact_identity\]$/ { skip = 1; next } /^\[/ { skip = 0 } !skip { print }' "$1/run.manifest"
+    }
+    # files_core DIR: every file by name and host sha256 except identity.record and run.manifest
+    files_core() {
+      dir_digest "$1" | awk '$1 != "identity.record" && $1 != "run.manifest" { print }'
+    }
+    xopt() {
+      xo_name=$1
+      xo_case=$2
+      xo_exp=$3
+      xo_bin=$bin
+      bin=$a_installed
+      rrun "xopt_$xo_name" "$xo_case" "$xo_exp"
+      bin=$xo_bin
+      if ! got_run "CONTROL BROKEN" "xopt_$xo_name" "$ca_want"; then return 0; fi
+      xo_fa=$(files_core "$work/$xo_name" || true)
+      xo_fb=$(files_core "$work/xopt_$xo_name" || true)
+      xo_ma=$(manifest_core "$work/$xo_name" || true)
+      xo_mb=$(manifest_core "$work/xopt_$xo_name" || true)
+      xo_ia=$(ident_machine "$work/$xo_name" || true)
+      xo_ib=$(ident_machine "$work/xopt_$xo_name" || true)
+      if [ -n "$xo_fa" ] && [ "$xo_fa" = "$xo_fb" ] && [ -n "$xo_ma" ] && [ "$xo_ma" = "$xo_mb" ] && [ -n "$xo_ia" ] && [ "$xo_ia" = "$xo_ib" ]; then
+        echo "HEADLESS_XOPT $xo_name ok (E0 repeatability across optimisation levels: the installed -O2 runner against the gate build; identity.record and the identity table of the manifest are left out, they hold the build id; not correctness)"
+        n_xopt=$((n_xopt + 1))
+      else
+        echo "CONTROL BROKEN xopt $xo_name (an artifact, the manifest or the [machine] table of the installed -O2 runner differs from the gate build)"
+        hl_bad=1
+      fi
+      verifiers "xopt_$xo_name" "$work/xopt_$xo_name" "$ca_want" || true
+    }
+    xopt ds_proto ds_proto progress,time,video,psg,pcm
+    xopt psg_tone psg_tone progress,time,psg,pcm
+  fi
 
   # ---- cross-checks against the independent writers of the conformance runner: ds_runner --audio-out, --video-out and --trace-out for the cases its stage uses (read from scripts/conformance-run) ----
   x_audio=$(sed -n 's/^  ao_id=\([a-z0-9_]*\)$/\1/p' scripts/conformance-run | sed -n '1p')
@@ -613,7 +661,7 @@ cmd_agree() {
   rrun neg_bad_chunk ds_proto progress,time --chunk-mclk 3
   neg_run neg_bad_chunk harness_failure usage_chunk_mclk && no_out neg_bad_chunk
 
-  echo "HEADLESS_COUNTS agree=$n_agree repeat=$n_repeat xcheck=$n_xcheck timeprog=$n_timeprog flag=$n_flag neg=$n_neg verifiers=$n_ver"
+  echo "HEADLESS_COUNTS agree=$n_agree repeat=$n_repeat xcheck=$n_xcheck timeprog=$n_timeprog flag=$n_flag neg=$n_neg verifiers=$n_ver xopt=$n_xopt"
   echo "E0 headless: repeatability of runs, agreement with the independent writers and values of the conformance runner and the two verifiers; no accuracy, compatibility or hardware claim"
   if [ "$hl_bad" -ne 0 ]; then
     exit 1
