@@ -6,6 +6,7 @@
 # Everything here is E0 repeatability and packaging hygiene: it shows that a separate C program, built against the INSTALLED package alone, reproduces the verdict of an authored fixture through the
 # public header, and that the proof procedure can fail; it says nothing about hardware, game support or the quality of the emulation. No API or ABI is declared frozen (record 0003).
 # usage: consumer-proof run PREFIX ROMDIR EXPECTDIR --gate-bin PATH
+#        consumer-proof negatives PREFIX ROMDIR [--leaky ARCHIVE] [--only NAME]
 #   PREFIX     an install prefix made by scripts/pkg-install --out DIR --leaky-archive (PREFIX is DIR/prefix; DIR/src.path names the scratch source tree, which pkg-install deleted; DIR/leaky/libduospool.a is the control archive)
 #   ROMDIR     the directory of the assembled fixtures (build/gate/fixtures)      EXPECTDIR  consumer/expect
 #   run        steps 4 to 9 of D-260 on a fresh directory that holds only consumer/ and the six ROMs, under env -i with PATH, a scratch HOME, PKG_CONFIG_LIBDIR for the prefix only and, on macOS, DEVELOPER_DIR and
@@ -20,6 +21,10 @@
 #                cli                consumer/run-cli.sh over the installed bin/duospool-run passes, and its machine state equals the consumer's
 #                leak               the leak scan of scripts/pkg-install over the archive, the pc file, the runner and both consumer binaries finds no build path
 #              then  CONSUMER_PROOF_RESULT ok  with the E0 label. The first six names are the contract that scripts/check counts; the headless stage extension prints HEADLESS_XOPT elsewhere.
+#   negatives  the controls, each on a scratch copy of the prefix, printing  CONSUMER_NEG NAME ok exit=N reason=TEXT  (the exit code observed and the reason the consumer printed, empty when none) when the control behaves, and
+#              CONTROL BROKEN NAME  when it does not. Controls: header-removed, wrong-exact-version, abi-mismatch (exit 3, reason=abi_mismatch), ds_proto_badsum, ds_proto_nodone, ds_proto_predone, ds_proto_wrongid,
+#              cli-suppressed-artifact, leak-planted, leak-no-prefix-map, allowlist-extra-file, reloc-baked-prefix, deps-outside-prefix. The tenth item of D-261, a header edit without a re-pin, is the control
+#              header-edit-no-repin of the public-api-negatives stage (plan 06-01) and is not repeated here. --only NAME runs one control (the selftests use it).
 # exit  : 0 clean | 1 a step failed or a control is broken | 2 a harness error (a tool is missing, a usage error, a prefix that is not the one pkg-install made)
 # The checks of the installed package are the callable steps of scripts/pkg-install (check-files, check-reloc, check-leak), reached through this script's own directory, so a mutated copy of scripts/ uses its own.
 # Each rule is a single line with a rule-NAME tag. Nothing is written outside the scratch directory made by mktemp, which a trap removes. DUOSPOOL_PKG_ROOT names the repository root when this script runs as a mutated copy.
@@ -37,6 +42,7 @@ label="evidence=E0-repeatability-only"
 
 usage() {
   echo "usage: consumer-proof run PREFIX ROMDIR EXPECTDIR --gate-bin PATH" >&2
+  echo "       consumer-proof negatives PREFIX ROMDIR [--leaky ARCHIVE] [--only NAME]" >&2
   exit 2
 }
 
@@ -110,7 +116,7 @@ tone_until=12000000
 [ $# -ge 1 ] || usage
 mode=$1
 shift
-case $mode in run) ;; *) usage ;; esac
+case $mode in run | negatives) ;; *) usage ;; esac
 [ $# -ge 2 ] || usage
 prefix_arg=$1
 romdir_arg=$2
@@ -327,3 +333,184 @@ if [ "$mode" = run ]; then
   echo "CONSUMER_PROOF_RESULT ok steps=9 $label (E0 repeatability of the packaging and the consumer; no accuracy, hardware or game-support claim)"
   exit 0
 fi
+
+# ---- negatives ----
+leaky=""
+only=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --leaky) [ $# -ge 2 ] || usage; leaky=$2; shift 2 ;;
+    --only) [ $# -ge 2 ] || usage; only=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+if [ -z "$leaky" ] && [ -f "$scratch_out/leaky/libduospool.a" ]; then leaky=$scratch_out/leaky/libduospool.a; fi
+
+neg_bad=0
+neg_n=0
+neg_ran=0
+neg=$tmp/neg
+mkdir "$neg" || harness "cannot create $neg"
+
+# ctl NAME: true when the control is selected
+ctl() {
+  [ -z "$only" ] || [ "$only" = "$1" ]
+}
+
+neg_ok() {
+  echo "CONSUMER_NEG $1 ok exit=$2 reason=$3"
+  neg_n=$((neg_n + 1))
+}
+
+neg_broken() {
+  echo "CONTROL BROKEN $1 ($2)"
+  neg_bad=1
+}
+
+# copy_prefix NAME: a scratch copy of the prefix, $neg/NAME/prefix
+copy_prefix() {
+  mkdir -p "$neg/$1" || harness "cannot create $neg/$1"
+  cp -R "$prefix" "$neg/$1/prefix" || harness "cannot copy the prefix"
+}
+
+# reason_of FILE: the reason= word of the first output line, empty when none
+reason_of() {
+  sed -n '1s/^.* reason=\([^ ]*\).*$/\1/p' "$1"
+}
+
+good_bin=""
+need_good_bin() {
+  [ -z "$good_bin" ] || return 0
+  need_roms
+  if ! build_consumer "$prefix" "$proj/consumer-bin"; then cat "$tmp/build.log"; harness "the consumer did not build against the prefix: the controls cannot run"; fi
+  good_bin=$proj/consumer-bin
+}
+
+# a broken ROM: the consumer must give outcome NAME with exit N and never outcome=pass
+rom_control() {
+  rc_name=$1
+  rc_rom=$2
+  rc_outcome=$3
+  rc_exit=$4
+  need_good_bin
+  run_bin "$good_bin" --rom "$proj/roms/$rc_rom" --fixture "$rc_name" --id "$proto_id" --checks "$proto_checks" --until "$proto_until"
+  if grep -q '^outcome=pass ' "$tmp/run.out"; then neg_broken "$rc_name" "the consumer printed outcome=pass for a broken ROM"; return 0; fi
+  if [ "$run_rc" -ne "$rc_exit" ] || ! grep -q "^outcome=$rc_outcome " "$tmp/run.out"; then neg_broken "$rc_name" "wanted outcome=$rc_outcome with exit $rc_exit, got exit $run_rc: $(sed -n '1p' "$tmp/run.out")"; return 0; fi
+  neg_ok "$rc_name" "$run_rc" "$(reason_of "$tmp/run.out")"
+}
+
+if ctl header-removed; then
+  neg_ran=1
+  copy_prefix header-removed
+  rm -f "$neg/header-removed/prefix/include/duospool/duospool.h"
+  if build_consumer "$neg/header-removed/prefix" "$proj/cons-nohdr"; then hr_rc=0; else hr_rc=$?; fi
+  if [ "$hr_rc" -eq 0 ]; then neg_broken header-removed "the consumer built without the installed header"
+  elif ! grep -q 'duospool.h' "$tmp/build.log"; then neg_broken header-removed "the build failed for another reason: $(sed -n '1p' "$tmp/build.log")"
+  else neg_ok header-removed "$hr_rc" ""; fi
+fi
+
+if ctl wrong-exact-version; then
+  neg_ran=1
+  pc_exact() {
+    env -i "PATH=$PATH" "PKG_CONFIG_LIBDIR=$prefix/$libdir/pkgconfig" "$PKGCONF" --exact-version="$1" duospool > /dev/null 2>&1
+  }
+  right=$(env -i "PATH=$PATH" "PKG_CONFIG_LIBDIR=$prefix/$libdir/pkgconfig" "$PKGCONF" --modversion duospool 2> /dev/null || true)
+  if [ -z "$right" ] || ! pc_exact "$right"; then neg_broken wrong-exact-version "the exact version of the installed pc file ('$right') is not accepted: the control cannot tell"
+  else
+    if pc_exact 0.999.0; then we_rc=0; else we_rc=$?; fi
+    if [ "$we_rc" -eq 0 ]; then neg_broken wrong-exact-version "$PKGCONF --exact-version=0.999.0 duospool passed"; else neg_ok wrong-exact-version "$we_rc" ""; fi
+  fi
+fi
+
+if ctl abi-mismatch; then
+  neg_ran=1
+  need_roms
+  copy_prefix abi-mismatch
+  am_hdr=$neg/abi-mismatch/prefix/include/duospool/duospool.h
+  am_cur=$(sed -n 's/^#define DUOSPOOL_ABI_VERSION \([0-9][0-9]*\)u.*$/\1/p' "$am_hdr")
+  case $am_cur in '' | *[!0-9]*) harness "the installed header holds no single DUOSPOOL_ABI_VERSION number" ;; esac
+  sed "s/^#define DUOSPOOL_ABI_VERSION ${am_cur}u/#define DUOSPOOL_ABI_VERSION $((am_cur + 1))u/" "$am_hdr" > "$neg/abi-mismatch/header.edited"
+  if cmp -s "$neg/abi-mismatch/header.edited" "$am_hdr"; then harness "the edit of the ABI macro changed nothing"; fi
+  mv "$neg/abi-mismatch/header.edited" "$am_hdr"
+  if ! build_consumer "$neg/abi-mismatch/prefix" "$proj/cons-abi"; then cat "$tmp/build.log"; neg_broken abi-mismatch "the consumer did not build against the edited header"
+  else
+    run_bin "$proj/cons-abi" --rom "$proj/roms/$proto_rom" --fixture ds_proto --id "$proto_id" --checks "$proto_checks" --until "$proto_until"
+    am_reason=$(reason_of "$tmp/run.out")
+    if [ "$run_rc" -eq 3 ] && [ "$am_reason" = abi_mismatch ]; then neg_ok abi-mismatch "$run_rc" "$am_reason"
+    else neg_broken abi-mismatch "wanted exit 3 with reason=abi_mismatch, got exit $run_rc reason='$am_reason'"; fi
+  fi
+fi
+
+if ctl ds_proto_badsum; then neg_ran=1; rom_control ds_proto_badsum ds-proto-badsum.pce guest_failure 1; fi
+if ctl ds_proto_nodone; then neg_ran=1; rom_control ds_proto_nodone ds-proto-nodone.pce timeout 2; fi
+if ctl ds_proto_predone; then neg_ran=1; rom_control ds_proto_predone ds-proto-predone.pce guest_failure 1; fi
+if ctl ds_proto_wrongid; then neg_ran=1; rom_control ds_proto_wrongid ds-proto-wrongid.pce harness_failure 3; fi
+
+if ctl cli-suppressed-artifact; then
+  neg_ran=1
+  need_roms
+  if clean_run "$prefix/$libdir/pkgconfig" sh "$proj/consumer/run-cli.sh" "$prefix" "$proj/roms/$proto_rom" "$proto_id" "$proto_checks" "$neg/cli-suppressed" --suppress pcm > "$tmp/cli.out" 2>&1; then cs_rc=0; else cs_rc=$?; fi
+  if [ "$cs_rc" -eq 6 ] && grep -q '^outcome=missing_artifact ' "$tmp/cli.out"; then neg_ok cli-suppressed-artifact "$cs_rc" "$(reason_of "$tmp/cli.out")"
+  else neg_broken cli-suppressed-artifact "wanted exit 6 with outcome=missing_artifact, got exit $cs_rc: $(sed -n '1p' "$tmp/cli.out")"; fi
+fi
+
+if ctl leak-planted; then
+  neg_ran=1
+  copy_prefix leak-planted
+  printf '%s' "$root" >> "$neg/leak-planted/prefix/bin/duospool-run"
+  if sh "$here/pkg-install" check-leak "$neg/leak-planted/prefix" --src "$src_path" > "$tmp/ctl.out" 2>&1; then lp_rc=0; else lp_rc=$?; fi
+  if [ "$lp_rc" -eq 1 ] && grep -q '^PKG_LEAK bin/duospool-run holds' "$tmp/ctl.out"; then neg_ok leak-planted "$lp_rc" ""
+  else neg_broken leak-planted "check-leak exit $lp_rc on a runner that holds the repository root: $(sed -n '1p' "$tmp/ctl.out")"; fi
+fi
+
+if ctl leak-no-prefix-map; then
+  neg_ran=1
+  [ -n "$leaky" ] && [ -f "$leaky" ] || harness "the leaky control archive is absent: pkg-install --leaky-archive makes it"
+  [ -n "$src_path" ] || harness "no $src_path_file next to the prefix: the scratch source path is unknown"
+  copy_prefix leak-no-prefix-map
+  cp "$leaky" "$neg/leak-no-prefix-map/prefix/$libdir/libduospool.a" || harness "cannot swap the leaky archive in"
+  if sh "$here/pkg-install" check-leak "$neg/leak-no-prefix-map/prefix" --src "$src_path" > "$tmp/ctl.out" 2>&1; then nm_rc=0; else nm_rc=$?; fi
+  nm_count=$(sed -n "s|^PKG_LEAK $libdir/libduospool.a holds \([0-9][0-9]*\) line(s) with the scratch-source-path:.*$|\1|p" "$tmp/ctl.out" | sed -n '1p')
+  case $nm_count in '' | *[!0-9]*) nm_count=0 ;; esac
+  if [ "$nm_rc" -eq 1 ] && [ "$nm_count" -gt 0 ]; then neg_ok leak-no-prefix-map "$nm_rc" ""
+  else neg_broken leak-no-prefix-map "check-leak exit $nm_rc, scratch-source-path count $nm_count on the archive built without the prefix map"; fi
+fi
+
+if ctl allowlist-extra-file; then
+  neg_ran=1
+  copy_prefix allowlist-extra-file
+  printf 'stray\n' > "$neg/allowlist-extra-file/prefix/stray.txt"
+  if sh "$here/pkg-install" check-files "$neg/allowlist-extra-file/prefix" > "$tmp/ctl.out" 2>&1; then ae_rc=0; else ae_rc=$?; fi
+  if [ "$ae_rc" -eq 1 ] && grep -q '^PKG_ALLOWLIST extra stray.txt$' "$tmp/ctl.out"; then neg_ok allowlist-extra-file "$ae_rc" ""
+  else neg_broken allowlist-extra-file "check-files exit $ae_rc on a prefix with a stray file: $(sed -n '1p' "$tmp/ctl.out")"; fi
+fi
+
+if ctl reloc-baked-prefix; then
+  neg_ran=1
+  copy_prefix reloc-baked-prefix
+  rb_pc=$neg/reloc-baked-prefix/prefix/$libdir/pkgconfig/duospool.pc
+  sed 's|^prefix=.*$|prefix=/opt/duospool|' "$rb_pc" > "$neg/reloc-baked-prefix/pc.edited"
+  if cmp -s "$neg/reloc-baked-prefix/pc.edited" "$rb_pc"; then harness "the edit of the pc prefix changed nothing"; fi
+  mv "$neg/reloc-baked-prefix/pc.edited" "$rb_pc"
+  if sh "$here/pkg-install" check-reloc "$neg/reloc-baked-prefix/prefix" > "$tmp/ctl.out" 2>&1; then rb_rc=0; else rb_rc=$?; fi
+  if [ "$rb_rc" -eq 1 ] && grep -q '^PKG_RELOC ' "$tmp/ctl.out"; then neg_ok reloc-baked-prefix "$rb_rc" ""
+  else neg_broken reloc-baked-prefix "check-reloc exit $rb_rc on a pc file with a baked prefix: $(sed -n '1p' "$tmp/ctl.out")"; fi
+fi
+
+# deps-outside-prefix: the dependency check accepts a dot-dot path that stays under the prefix and refuses a path under the repository and a dot-dot path that leaves the prefix (a thirteenth control of this plan)
+if ctl deps-outside-prefix; then
+  neg_ran=1
+  printf 'out: \\\n  %s \\\n  %s/%s/pkgconfig/../../include/duospool/duospool.h\n' "$main_src" "$prefix" "$libdir" > "$neg/deps-good.d"
+  printf 'out: \\\n  %s \\\n  %s/include/duospool/duospool.h\n' "$main_src" "$root" > "$neg/deps-repo.d"
+  printf 'out: \\\n  %s \\\n  %s/%s/pkgconfig/../../../elsewhere/duospool.h\n' "$main_src" "$prefix" "$libdir" > "$neg/deps-escape.d"
+  dp_why=""
+  deps_check "$neg/deps-good.d" "$prefix" "$src_path" "$main_src" > /dev/null || dp_why="a dot-dot path that stays under the prefix was refused"
+  if deps_check "$neg/deps-repo.d" "$prefix" "$src_path" "$main_src" > /dev/null; then dp_why="a dependency under the repository was accepted"; fi
+  if deps_check "$neg/deps-escape.d" "$prefix" "$src_path" "$main_src" > /dev/null; then dp_why="a dot-dot path that leaves the prefix was accepted"; fi
+  if [ -z "$dp_why" ]; then neg_ok deps-outside-prefix 1 ""; else neg_broken deps-outside-prefix "$dp_why"; fi
+fi
+
+[ "$neg_ran" -eq 1 ] || usage
+if [ "$neg_bad" -ne 0 ]; then exit 1; fi
+echo "CONSUMER_NEG_RESULT ok controls=$neg_n $label (E0: each control is a check that can fail; no accuracy, hardware or game-support claim)"
+exit 0
