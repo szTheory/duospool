@@ -2,18 +2,18 @@
 gsd_state_version: "1.0"
 current_phase: 6
 current_phase_name: Headless Runner, Installed-Consumer Proof and Staged Verification
-current_plan: 2
+current_plan: 3
 status: executing
-stopped_at: Completed 06-01-PLAN.md
-last_updated: "2026-11-15T01:24:12.218Z"
+stopped_at: Completed 06-02-PLAN.md
+last_updated: "2026-11-15T02:19:17.961Z"
 last_activity: 2026-11-14
 last_activity_desc: Phase 5.1 complete, transitioned to Phase 6
-state_head: 18bb39f379d173d7e465671683fd53b680b57f94
+state_head: b8477357938391769ecd88d6f745a9c262b2a9cd
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 114
-  completed_plans: 105
+  completed_plans: 106
   percent: 88
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-11-09)
 ## Current Position
 
 Phase: 6 — Headless Runner, Installed-Consumer Proof and Staged Verification
-Current Plan: 2
+Current Plan: 3
 Total Plans in Phase: 10
 Status: Ready to execute
 Last activity: 2026-11-14 — Phase 5.1 complete, transitioned to Phase 6
@@ -167,6 +167,7 @@ Progress: [█████████░] 88%
 | Phase 05.1 P02 | 64min | 3 tasks | 16 files |
 | Phase 05.1 P03 | 144min | 3 tasks | 8 files |
 | Phase 06 P01 | about 8 h wall on a loaded shared host | 3 tasks | 159 files |
+| Phase 06 P02 | 55min | 2 tasks | 22 files |
 
 ## Accumulated Context
 
@@ -397,6 +398,9 @@ Recent decisions affecting current work:
 - [Phase 06]: 06-01: a host request or result struct that overlaps the machine block is refused as load.memory_invalid in the core order through a stand-in content pointer, because the core sees only the wrapper local copies
 - [Phase 06]: 06-01: status words are the core own numbers in the domains LOAD 1, RUN 2, INPUT 3 (MODEL, STIM, SNAPSHOT reserved), so duospool_refusal_name needs no table and the drift check is the round trip against the core names
 - [Phase 06]: 06-01: archive writability is judged by section (nm -m on Darwin, objdump -h on Linux with a non-zero size rule) and archive undefined symbols against core-boundary.allow, which holds the stack-protector pair (D-282)
+- [Phase 06]: 06-02: ds_script_parse reports the first error of a fixed pass order: size, bytes outside 0x20 to 0x7E other than LF and CR, carriage returns, line length, header, event lines, event count, end line, trailing text
+- [Phase 06]: 06-02: the last segment of a buffer that does not end in LF is never an event line (a script that stops there is no_end); a field that is not digits is the error of its own field (number, port, button) after the structure (syntax) is judged
+- [Phase 06]: 06-02: the script limits are tied to the core's DS_INPUT_MAX and DS_PORT_COUNT by static asserts in script.c, so script.h keeps to stddef and stdint; script_refusal_coverage requires every code observed at least twice
 
 ### Pending Todos
 
@@ -420,6 +424,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-15T01:24:09.065Z
-Stopped at: Completed 06-01-PLAN.md
+Last session: 2026-11-15T02:19:16.930Z
+Stopped at: Completed 06-02-PLAN.md
 Resume file: None
