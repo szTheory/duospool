@@ -1,0 +1,331 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# run-check - the independent verifier of a headless-runner artifact directory (plan 06-04; D-253 to D-255, D-275, D-276, T-06-10, T-06-11).
+# Every green here is E0 repeatability: a matching digest proves the same bytes were read back, never that they are right, and the C verifier (duospool-run --verify) and this awk verifier are two readings of one canonical layout, not an accuracy oracle.
+# usage: run-check verify DIR [--root DIR] [--expect CODE[,CODE...]]
+#   verify  re-reads DIR/run.manifest (the canonical [table] and key = value layout of src/runner/artifact.c) with awk and recomputes the size and sha256 of every expected artifact with the host sha tool. The file names come from a fixed table in this script,
+#           never from the manifest text. DIR may also be given as --root (the mini-root form of the controls). Codes, each with a rule-NAME tag on its lines so that a selftest can delete a rule:
+#             RUN_NO_MANIFEST (outcome missing_artifact)
+#             RUN_MISSING_FILE, RUN_SHORT_FILE (a size that differs, short or long), RUN_DIGEST (all missing_artifact: an artifact the manifest lists as expected and present is absent, has another size or another sha256)
+#             RUN_MANIFEST_SHAPE (harness_failure): larger than 64 KiB, a byte outside printable ASCII and LF, no final LF, or not the canonical layout (tables, keys, quoted strings, canonical decimals, an outcome name of the table)
+#             RUN_PATH (harness_failure): a file name in the manifest with a path separator, so not the fixed name     RUN_CLAIMS (harness_failure): the claims table or its E0 tier text is absent or altered
+#             RUN_OUTCOME_PRECEDENCE: the recorded outcome has a lower precedence than the manifest's own tables imply (a lost count above zero implies harness_failure; an expected artifact that is not present implies missing_artifact)
+#           The printed outcome is the highest precedence (harness_failure, cancelled, missing_artifact, guest_failure, timeout, pass) of the recorded outcome, the check of the artifacts and what the tables imply: the rule of the C verifier.
+# stdout: sorted violations  FILE<TAB>CODE<TAB>LINE<TAB>DETAIL , then the line  OUTCOME NAME , then on a clean run the marker line  STATUS run-check ok
+# stdout on a met --expect: the line OUTCOME NAME and the single line EXPECT_OK (scripts/check treats a silent exit 0 as a dead checker)
+# exit  : 0 pass (or --expect met) | 1 violations (or --expect not met) | 2 usage or harness error
+# portability: sh and awk (gawk, mawk and the BSD awk): no interval expressions, no gensub, asort or strtonum, no printf %d on a 64-bit value; digests, sizes and counts stay strings (D-276).
+set -eu
+LC_ALL=C; export LC_ALL
+
+usage() {
+  echo "usage: run-check verify DIR [--root DIR] [--expect CODE[,CODE...]]" >&2
+  exit 2
+}
+
+harness() {
+  echo "$1" >&2
+  exit 2
+}
+
+[ $# -ge 1 ] || usage
+mode=$1
+shift
+[ "$mode" = verify ] || usage
+
+# the fixed artifact names, in the order of the manifest tables (src/runner/artifact.c): the only names that are ever opened
+art_names="progress.tsv time.txt video.dsvr psg.dspe pcm.dspa trace.insn trace.dev identity.record"
+
+if command -v sha256sum > /dev/null 2>&1; then
+  sha_cmd="sha256sum"
+elif command -v shasum > /dev/null 2>&1; then
+  sha_cmd="shasum -a 256"
+else
+  harness "HARNESS_NO_TOOL sha256sum or shasum"
+fi
+
+v_dir=""
+v_expect=""
+v_have=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --expect) [ $# -ge 2 ] || usage; v_expect=$2; v_have=1; shift 2 ;;
+    --root) [ $# -ge 2 ] || usage; if [ -n "$v_dir" ] && [ "$v_dir" != "$2" ]; then usage; fi; v_dir=$2; shift 2 ;;
+    -*) usage ;;
+    *) if [ -n "$v_dir" ] && [ "$v_dir" != "$1" ]; then usage; fi; v_dir=$1; shift ;;
+  esac
+done
+[ -n "$v_dir" ] || usage
+# an --expect that names no code would make a control assert nothing: with no violations got and want are both empty and the control would pass vacuously. Exit 2, never 0.
+if [ "$v_have" -eq 1 ] && [ -z "$(printf '%s' "$v_expect" | tr -d ', \t\r\n')" ]; then
+  harness "HARNESS_EMPTY_EXPECT --expect names no code"
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+viol0="$tmp/viol0"
+viol="$tmp/viol"
+: > "$viol0"
+
+# addv FILE CODE LINE DETAIL: one violation, TAB separated (a TAB inside the detail is turned into a space)
+addv() {
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$(printf '%s' "$4" | tr '\t' ' ')" >> "$viol0"
+}
+
+man="$v_dir/run.manifest"
+outcome=""
+if [ ! -f "$man" ]; then
+  addv run.manifest RUN_NO_MANIFEST 0 "no run.manifest in the directory: the run is incomplete, never a pass" # rule-nomanifest
+  outcome=missing_artifact
+else
+  shape=0
+  msize=$(wc -c < "$man" | tr -d ' ')
+  if [ "$msize" -gt 65536 ]; then addv run.manifest RUN_MANIFEST_SHAPE 0 "the manifest is larger than 64 KiB"; shape=1; fi # rule-oversize
+  if [ "$shape" -eq 0 ]; then
+    nonprint=$(tr -d '\n -~' < "$man" | wc -c | tr -d ' ')
+    if [ "$nonprint" -ne 0 ]; then addv run.manifest RUN_MANIFEST_SHAPE 0 "the manifest holds a byte outside printable ASCII and LF"; shape=1; fi # rule-ascii
+  fi
+  if [ "$shape" -eq 0 ]; then
+    lastb=$(tail -c 1 "$man" | od -An -tx1 | tr -d ' \n')
+    if [ "$lastb" != 0a ]; then addv run.manifest RUN_MANIFEST_SHAPE 0 "the manifest has no final LF"; shape=1; fi # rule-lf
+  fi
+  if [ "$shape" -eq 1 ]; then
+    outcome=harness_failure
+  else
+    # the size and the sha256 of every fixed name that exists in the directory: one call of the host sha tool and one of wc (a name that is absent is simply not listed)
+    : > "$tmp/files.tsv"
+    list=""
+    for an in $art_names; do
+      if [ -f "$v_dir/$an" ]; then list="$list $an"; fi
+    done
+    if [ -n "$list" ]; then
+      # shellcheck disable=SC2086
+      (cd "$v_dir" && $sha_cmd $list) > "$tmp/sha.out" || harness "HARNESS_SHA256_FAILED $sha_cmd"
+      # shellcheck disable=SC2086
+      (cd "$v_dir" && wc -c $list) > "$tmp/wc.out" || harness "HARNESS_WC_FAILED"
+      awk 'FILENAME == ARGV[1] { size[$2] = $1; next } { nm = $2; if (substr(nm, 1, 1) == "*") nm = substr(nm, 2); printf "%s\t%s\t%s\n", nm, size[nm], $1 }' "$tmp/wc.out" "$tmp/sha.out" > "$tmp/files.tsv" || harness "HARNESS_AWK_FAILED run-check (files)"
+    fi
+    # the manifest: one awk pass of a line grammar that mirrors the canonical layout; the first line that is not canonical ends the pass with one violation (RUN_MANIFEST_SHAPE, RUN_PATH or RUN_CLAIMS)
+    awk -v ftsv="$tmp/files.tsv" '
+function addv(file, code, ln, detail) {
+  printf "V\t%s\t%s\t%s\t%s\n", file, code, ln, detail
+}
+function maxo(a, b) {
+  return rk[b] > rk[a] ? b : a
+}
+function add(kind, key, arg, cap, cls) {
+  n++
+  sk[n] = kind; skey[n] = key; sarg[n] = arg; scap[n] = cap; scls[n] = cls
+}
+function desc(i) {
+  if (sk[i] == "B") return "a blank line"
+  if (sk[i] == "T") return "the table header [" skey[i] "]"
+  if (sk[i] == "V") return "a bind_ or model_ line or the key " skey[i + 1]
+  return "the line " skey[i] " = value"
+}
+function fail(i, ln, why,   code) {
+  bad = 1
+  code = "RUN_MANIFEST_SHAPE"
+  if (scls[i] == "claims") code = "RUN_CLAIMS" # rule-claims
+  if (sk[i] == "F" && badpath) code = "RUN_PATH" # rule-path
+  addv("run.manifest", code, ln, why)
+}
+function unq(s,   m) {
+  m = length(s)
+  if (m < 2 || m > 202 || substr(s, 1, 1) != "\"" || substr(s, m, 1) != "\"") return BAD
+  s = substr(s, 2, m - 2)
+  if (index(s, "\"") > 0 || index(s, "\\") > 0) return BAD
+  return s
+}
+function canon(s) {
+  if (s !~ /^(0|[1-9][0-9]*)$/) return 0
+  if (length(s) > 20) return 0
+  if (length(s) == 20 && (s "") > "18446744073709551615") return 0
+  return 1
+}
+function okvar(ln,   m, nm, pre) {
+  m = index(ln, " = ")
+  if (m < 2) return 0
+  nm = substr(ln, 1, m - 1)
+  if (nm !~ /^(bind|model)_[a-z0-9_]+$/) return 0
+  pre = (substr(nm, 1, 5) == "bind_") ? 5 : 6
+  if (length(nm) - pre > 60) return 0
+  return unq(substr(ln, m + 3)) != BAD
+}
+function okline(i, ln,   k, key, v, t, a) {
+  k = sk[i]; key = skey[i]
+  if (k == "B") return ln == ""
+  if (k == "T") return ln == "[" key "]"
+  if (index(ln, key " = ") != 1) return 0
+  v = substr(ln, length(key) + 4)
+  if (k == "N") {
+    if (!canon(v)) return 0
+    if (sarg[i] != "" && (v "") != (sarg[i] "")) return 0
+    if (scap[i] != "") val[scap[i]] = v
+    return 1
+  }
+  t = unq(v)
+  if (t == BAD) return 0
+  if (k == "S") return 1
+  if (k == "L") return (t "") == (sarg[i] "")
+  if (k == "Y") {
+    if (t != "yes" && t != "no") return 0
+    val[scap[i]] = t
+    return 1
+  }
+  if (k == "F") {
+    if ((t "") != (sarg[i] "")) {
+      badpath = (index(t, "/") > 0 || index(t, "\\") > 0)
+      return 0
+    }
+    return 1
+  }
+  if (k == "H") {
+    a = sarg[i]
+    if (val["pres" a] == "yes") {
+      if (length(t) != 64 || t !~ /^[0-9a-f]+$/) return 0
+    } else if (t != "none") return 0
+    val[scap[i]] = t
+    return 1
+  }
+  if (k == "O") {
+    if (!(t in rk)) return 0
+    val["outcome"] = t
+    return 1
+  }
+  return 0
+}
+BEGIN {
+  BAD = "\001"
+  rk["pass"] = 0; rk["skip"] = 1; rk["timeout"] = 2; rk["guest_failure"] = 3; rk["missing_artifact"] = 4; rk["cancelled"] = 5; rk["harness_failure"] = 6
+  split("progress.tsv time.txt video.dsvr psg.dspe pcm.dspa trace.insn trace.dev identity.record", fname, " ")
+  split("artifact_progress artifact_time artifact_video artifact_psg artifact_pcm artifact_trace_insn artifact_trace_dev artifact_identity", tname, " ")
+  add("T", "manifest", "", "", "")
+  add("N", "format", "1", "", "")
+  add("L", "tool", "duospool-run", "", "")
+  add("N", "abi_version", "", "", "")
+  add("N", "progress_grid_mclk", "", "", "")
+  add("B", "", "", "", "")
+  add("T", "request", "", "", "")
+  add("S", "profile", "", "", "")
+  add("N", "rev", "", "", "")
+  add("S", "mapper", "", "", "")
+  add("S", "byte_order", "", "", "")
+  add("S", "header", "", "", "")
+  add("S", "has_seed", "", "", "")
+  add("N", "seed", "", "", "")
+  add("V", "", "", "", "")
+  add("N", "until_mclk", "", "", "")
+  add("S", "verdict", "", "", "")
+  add("S", "stop_on_verdict", "", "", "")
+  add("S", "expect", "", "", "")
+  add("N", "max_bytes", "", "", "")
+  add("B", "", "", "", "")
+  add("T", "inputs", "", "", "")
+  add("S", "content_sha256", "", "", "")
+  add("N", "content_len", "", "", "")
+  add("S", "input_sha256", "", "", "")
+  add("N", "input_events", "", "", "")
+  for (a = 1; a <= 8; a++) {
+    add("B", "", "", "", "")
+    add("T", tname[a], "", "", "")
+    add("F", "file", fname[a], "", "")
+    add("Y", "expected", "", "exp" a, "")
+    add("Y", "present", "", "pres" a, "")
+    add("N", "bytes", "", "bytes" a, "")
+    add("N", "records", "", "", "")
+    add("N", "lost", "", "lost" a, "")
+    add("H", "sha256", a, "sha" a, "")
+  }
+  add("B", "", "", "", "")
+  add("T", "outcome", "", "", "")
+  add("O", "outcome", "", "", "")
+  add("S", "reason", "", "", "")
+  add("S", "stop", "", "", "")
+  add("S", "judged_by", "", "", "")
+  add("B", "", "", "", "claims")
+  add("T", "claims", "", "", "claims")
+  add("L", "tier", "E0 repeatability only", "", "claims")
+  add("L", "statement", "no accuracy or hardware claim", "", "claims")
+  while ((getline row < ftsv) > 0) {
+    split(row, p, "\t")
+    fsize[p[1]] = p[2]
+    fsha[p[1]] = p[3]
+  }
+  close(ftsv)
+  pos = 1
+}
+{
+  if (bad) next
+  while (1) {
+    if (pos > n) {
+      fail(n, NR, "text after the last line of the claims table")
+      break
+    }
+    if (sk[pos] == "V") {
+      if (okvar($0)) break
+      pos++
+      continue
+    }
+    if (okline(pos, $0)) pos++
+    else fail(pos, NR, "line " NR " is not " desc(pos))
+    break
+  }
+}
+END {
+  if (!bad && pos <= n) fail(pos, NR + 1, "the manifest ends before " desc(pos))
+  if (bad) {
+    print "O\tharness_failure"
+    exit 0
+  }
+  rec = val["outcome"]
+  implied = "pass"
+  filebad = 0
+  for (a = 1; a <= 8; a++) {
+    nm = fname[a]
+    if (val["lost" a] != "0") implied = maxo(implied, "harness_failure")
+    if (val["exp" a] == "yes" && val["pres" a] == "no") implied = maxo(implied, "missing_artifact")
+    if (val["exp" a] != "yes" || val["pres" a] != "yes") continue
+    miss = !(nm in fsize)
+    if (miss) { addv(nm, "RUN_MISSING_FILE", 0, "the manifest lists " nm " as present but the directory has no such file"); filebad = 1 } # rule-missing
+    if (!miss && (fsize[nm] "") != (val["bytes" a] "")) { addv(nm, "RUN_SHORT_FILE", 0, nm " holds " fsize[nm] " bytes, the manifest says " val["bytes" a]); filebad = 1 } # rule-short
+    if (!miss && (fsize[nm] "") == (val["bytes" a] "") && (fsha[nm] "") != (val["sha" a] "")) { addv(nm, "RUN_DIGEST", 0, "the sha256 of " nm " is " fsha[nm] ", the manifest says " val["sha" a]); filebad = 1 } # rule-digest
+  }
+  if (rk[rec] < rk[implied]) addv("run.manifest", "RUN_OUTCOME_PRECEDENCE", 0, "the manifest records " rec " but its own tables imply " implied) # rule-precedence
+  printed = rec
+  if (filebad) printed = maxo(printed, "missing_artifact")
+  printed = maxo(printed, implied)
+  print "O\t" printed
+}
+' "$man" > "$tmp/run.out" || harness "HARNESS_AWK_FAILED run-check (manifest)"
+    awk -F'\t' '$1 == "V" { printf "%s\t%s\t%s\t%s\n", $2, $3, $4, $5 }' "$tmp/run.out" >> "$viol0" || harness "HARNESS_AWK_FAILED run-check (violations)"
+    outcome=$(awk -F'\t' '$1 == "O" { print $2 }' "$tmp/run.out") || harness "HARNESS_AWK_FAILED run-check (outcome)"
+    [ -n "$outcome" ] || harness "HARNESS_NO_OUTCOME the manifest pass printed no outcome"
+  fi
+fi
+
+sort -u "$viol0" > "$viol"
+
+if [ "$v_have" -eq 1 ]; then
+  got=$(awk -F'\t' '{ print $2 }' "$viol" | sort -u | tr '\n' ',' | sed 's/,$//')
+  want=$(printf '%s\n' "$v_expect" | tr ',' '\n' | sort -u | tr '\n' ',' | sed 's/,$//')
+  if [ "$got" = "$want" ]; then
+    echo "OUTCOME $outcome"
+    echo "EXPECT_OK"
+    exit 0
+  fi
+  echo "EXPECT_MISMATCH wanted '$want' got '${got:-<none>}'" >&2
+  cat "$viol" >&2
+  exit 1
+fi
+
+cat "$viol"
+echo "OUTCOME $outcome"
+if [ -s "$viol" ]; then
+  exit 1
+fi
+echo "E0 run-check: the directory holds what its manifest says and the manifest is the canonical layout; repeatability of a read-back only, no accuracy or hardware claim"
+echo "STATUS run-check ok"
+exit 0
