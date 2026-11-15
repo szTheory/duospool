@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The named workloads of ds_bench (plan 06-08; D-272, D-273). Hand-edited data, read through the repository's one TOML parser (scripts/conformance-flatten) into a TSV that ds_bench reads; the C tool has no parser of its own.
+# A workload is the identity of what is timed: one authored fixture (rom, the stem of its build/gate/fixtures image), the profile pce-hucard-2btn revision 1 with the zero power-up policy and no input script, one ds_run call to
+# until_mclk, and the sinks that call carries (the sink configuration is part of the identity: bare-spr-limit is video-spr-limit without its sink, so the difference between the two is the cost of observation). dsv1_id and dsv1_checks
+# say what the fixture's DSV1 block must name when it is done.
+# Pins. machine_time, steps, digest (the state digest after the run) and sink_digest (the SHA-256 of the stored sink bytes, video then psg then pcm) are REPEATABILITY CHANGE DETECTORS: no hardware speed or accuracy claim.
+# They are the benchmark's own values, measured by sh scripts/bench --print-pins NAME (which prints and never rewrites this file) and not copied from the conformance goldens, so they do not churn with them. A run asserts them on every
+# iteration, warm-up included, so a fast run that produced something else is a failed workload and not a good number.
+# A pin changes only when a human decides that the machine changed: put the old and the new value in the comment above the key, with the plan or commit that moved it and the reason. The first values have no old value.
+
+[video_spr_limit]
+id = "video-spr-limit"
+rom = "spr-limit"
+until_mclk = 7500000
+sinks = "video"
+dsv1_id = 26
+dsv1_checks = 8
+# first values, no old value (plan 06-08, tree 7ce1a99 plus the bench; repeatability change detector, no hardware speed or accuracy claim)
+machine_time = 7500006
+steps = 770725
+digest = "bf5b36667cf7bb8c456a519a40f1d09f550846d5eeeaf4213fe380685d7da632"
+sink_digest = "7cd436b1e5f6f3c4c5697ba599265b260263bc6a882509e8e9ee515f4049c43f"
+
+[bare_spr_limit]
+id = "bare-spr-limit"
+rom = "spr-limit"
+until_mclk = 7500000
+sinks = "none"
+dsv1_id = 26
+dsv1_checks = 8
+# first values, no old value (plan 06-08, tree 7ce1a99 plus the bench; repeatability change detector, no hardware speed or accuracy claim)
+machine_time = 7500006
+steps = 770725
+digest = "bf5b36667cf7bb8c456a519a40f1d09f550846d5eeeaf4213fe380685d7da632"
+
+[audio_psg_tone]
+id = "audio-psg-tone"
+rom = "psg-tone"
+until_mclk = 12000000
+sinks = "psg,pcm"
+dsv1_id = 27
+dsv1_checks = 10
+# first values, no old value (plan 06-08, tree 7ce1a99 plus the bench; repeatability change detector, no hardware speed or accuracy claim)
+machine_time = 12000036
+steps = 313155
+digest = "4bb8eb37a61e3f26269cc39b7b67b4aa2f80cc7d584b1e92788067da8514361f"
+sink_digest = "e2e49255beb1f3aa90480cdc32d2c66a8fd88e15a753cc9a06c5e6dafbf75167"
+
