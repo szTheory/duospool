@@ -4,8 +4,10 @@
 #
 # public-api-check - the pin and shape checks of the provisional public header include/duospool/duospool.h and its manifest api/duospool.api (D-239 to D-249).
 # A clean run is evidence that the header text matches its pin and obeys its shape rules, E0 repeatability of a text, nothing about the machine behind it.
-# usage: public-api-check [--root DIR] [--expect CODE[,CODE...]] [--cc CMD] [--cxx CMD] [--print-pin]      (--root defaults to the repository root, --cc to cc, --cxx to c++)
+# usage: public-api-check [--root DIR] [--expect CODE[,CODE...]] [--cc CMD] [--cxx CMD] [--print-pin] [--archive PATH | --canned FILE]      (--root defaults to the repository root, --cc to cc, --cxx to c++)
 #   --print-pin prints the pin line  abi N sha256 H  for the header of ROOT (N the macro DUOSPOOL_ABI_VERSION, H the sha256 of the file) and rewrites nothing.
+#   --archive PATH adds the symbol layer on a built static archive; --canned FILE adds it on canned tool text instead (the controls): FILE holds the word darwin or linux, and the
+#   files nm-g.txt, nm-u.txt and sections.txt beside it hold the text of nm -P -g, nm -P -u and, for darwin, nm -m, for linux, objdump -h, so that each format is parsed on every host.
 # Static layers, in this order, each with one code and a rule-NAME tag on its lines so that a selftest can delete a rule:
 #   manifest   api/duospool.api holds comment lines (#), blank lines, exactly one pin line  abi N sha256 H  (API_PIN_MISSING) and the lines  function NAME  in
 #              strictly sorted order (API_MANIFEST_MALFORMED for any other line, a bad hash form or an unsorted or repeated name)
@@ -17,6 +19,14 @@
 #              preprocessor line) without the words provisional and 0.x (API_NO_PROVISIONAL, D-249) or without the word thread (API_NO_THREAD_STATEMENT, D-245)
 #   compile    the header alone at -std=c11 -pedantic -Wall -Wextra -Werror (API_COMPILE_C), and as C++ when a C++ compiler exists (API_COMPILE_CXX), else the line
 #              NOTE public-api cxx skipped
+#   archive    (D-247, D-282) the defined globals come from nm -P -g, the undefined ones from nm -P -u, a Darwin leading underscore stripped; every archive member counts.
+#              The defined duospool_ globals equal the manifest functions (API_ARCHIVE_EXTRA, API_ARCHIVE_MISSING); every other defined global is ds_ prefixed (API_NAMESPACE);
+#              no writable data (API_WRITABLE); every undefined symbol, once the archive's own definitions are removed, is on scripts/core-boundary.allow (API_UNDEF), which since
+#              D-282 holds the stack-protector pair __stack_chk_fail and __stack_chk_guard as libc-provided hardening. Writability is judged by SECTION, never by the nm type
+#              letters: a position-independent archive on Linux keeps its const pointer tables in .data.rel.ro sections that GNU nm types d. Darwin reads nm -m: a __DATA data, bss,
+#              common or thread section is writable, __DATA const is not. Linux reads objdump -h per member: a section is writable only when its Size is non-zero (GCC objects carry
+#              empty .data and .bss sections) and its name is .data or .data.* other than .data.rel.ro*, .bss*, .tdata* or .tbss*; COMMON is an nm notion, not an objdump section.
+#              core-boundary-check keeps its own letter rule because it compiles with -fno-pie. On success the line ARCHIVE duospool_globals=N precedes the STATUS line.
 #   No identifier is extracted from comment-stripped C: the function names come from the declaration lines of the header only, by sed.
 #   A header edit needs a new pin and a version bump in the same commit; a new pin without a bump is a human review item that no tool checks (D-246).
 # stdout: sorted violations  FILE<TAB>CODE<TAB>LINE<TAB>DETAIL , then on a clean run the marker line  STATUS public-api ok
@@ -27,7 +37,7 @@ LC_ALL=C; export LC_ALL
 here=$(cd "$(dirname "$0")" && pwd)
 
 usage() {
-  echo "usage: public-api-check [--root DIR] [--expect CODE[,CODE...]] [--cc CMD] [--cxx CMD] [--print-pin]" >&2
+  echo "usage: public-api-check [--root DIR] [--expect CODE[,CODE...]] [--cc CMD] [--cxx CMD] [--print-pin] [--archive PATH | --canned FILE]" >&2
   exit 2
 }
 
@@ -42,6 +52,8 @@ root=$(cd "$here/.." && pwd)
 cc=cc
 cxx=c++
 print_pin=0
+archive=""
+canned=""
 while [ $# -gt 0 ]; do
   case $1 in
     --expect) [ $# -ge 2 ] || usage; expect=$2; have_expect=1; shift 2 ;;
@@ -49,9 +61,12 @@ while [ $# -gt 0 ]; do
     --cc) [ $# -ge 2 ] || usage; cc=$2; shift 2 ;;
     --cxx) [ $# -ge 2 ] || usage; cxx=$2; shift 2 ;;
     --print-pin) print_pin=1; shift ;;
+    --archive) [ $# -ge 2 ] || usage; archive=$2; shift 2 ;;
+    --canned) [ $# -ge 2 ] || usage; canned=$2; shift 2 ;;
     *) usage ;;
   esac
 done
+if [ -n "$archive" ] && [ -n "$canned" ]; then usage; fi
 # an --expect that names no code would make a control assert nothing: with no violations got and want are both empty and the control would pass vacuously. Exit 2, never 0.
 if [ "$have_expect" -eq 1 ] && [ -z "$(printf '%s' "$expect" | tr -d ', \t\r\n')" ]; then
   harness "HARNESS_EMPTY_EXPECT --expect names no code"
@@ -197,6 +212,102 @@ else
   cxx_note=1
 fi
 
+# ---- layer 6: the built archive (or canned tool text) ----
+arch_n=""
+if [ -n "$archive" ] || [ -n "$canned" ]; then
+  if [ -n "$canned" ]; then
+    [ -f "$canned" ] || harness "HARNESS_NO_FILE $canned"
+    afmt=$(tr -d ' \t\r\n' < "$canned")
+    cdir=$(cd "$(dirname "$canned")" && pwd)
+    for ar_f in nm-g.txt nm-u.txt sections.txt; do
+      [ -f "$cdir/$ar_f" ] || harness "HARNESS_NO_FILE $cdir/$ar_f"
+    done
+    cp "$cdir/nm-g.txt" "$tmp/nm-g.txt"
+    cp "$cdir/nm-u.txt" "$tmp/nm-u.txt"
+    cp "$cdir/sections.txt" "$tmp/sections.txt"
+  else
+    [ -f "$archive" ] || harness "HARNESS_NO_FILE $archive"
+    case $(uname -s) in
+      Darwin) afmt=darwin ;;
+      *) afmt=linux ;;
+    esac
+    command -v nm > /dev/null 2>&1 || harness "HARNESS_NO_TOOL nm"
+    nm -P -g "$archive" > "$tmp/nm-g.txt" 2> /dev/null || harness "HARNESS_ERROR nm -P -g failed on the archive"
+    nm -P -u "$archive" > "$tmp/nm-u.txt" 2> /dev/null || harness "HARNESS_ERROR nm -P -u failed on the archive"
+    if [ "$afmt" = darwin ]; then
+      nm -m "$archive" > "$tmp/sections.txt" 2> /dev/null || harness "HARNESS_ERROR nm -m failed on the archive"
+    else
+      command -v objdump > /dev/null 2>&1 || harness "HARNESS_NO_TOOL objdump"
+      objdump -h "$archive" > "$tmp/sections.txt" 2> /dev/null || harness "HARNESS_ERROR objdump -h failed on the archive"
+    fi
+  fi
+  case $afmt in
+    darwin) aos=Darwin ;;
+    linux) aos=Linux ;;
+    *) harness "HARNESS_BAD_FORMAT the format word is '$afmt', wanted darwin or linux" ;;
+  esac
+  # an archive with no symbol at all gives no evidence about anything: a harness error, never a pass
+  if [ -z "$(tr -d ' \t\r\n' < "$tmp/nm-g.txt")" ]; then
+    harness "HARNESS_ERROR the archive has no symbols"
+  fi
+  # the defined global names, a Darwin leading underscore stripped; member header lines (they end with a colon) are skipped. Each awk writes a file and its own status is tested.
+  awk -v fmt="$afmt" '
+  NF >= 2 && $1 !~ /:$/ && $2 != "U" { s = $1; if (fmt == "darwin" && substr(s, 1, 1) == "_") s = substr(s, 2); print s }
+  ' "$tmp/nm-g.txt" > "$tmp/def.raw" || harness "HARNESS_AWK_FAILED public-api-check (defined symbols)"
+  sort -u "$tmp/def.raw" > "$tmp/def"
+  awk -v fmt="$afmt" '
+  NF >= 2 && $1 !~ /:$/ { s = $1; if (fmt == "darwin" && substr(s, 1, 1) == "_") s = substr(s, 2); print s }
+  ' "$tmp/nm-u.txt" > "$tmp/undef.raw" || harness "HARNESS_AWK_FAILED public-api-check (undefined symbols)"
+  sort -u "$tmp/undef.raw" > "$tmp/undef"
+  grep '^duospool_' "$tmp/def" > "$tmp/def.pub" || true
+  grep -v '^duospool_' "$tmp/def" > "$tmp/def.other" || true
+  arch_n=$(sed -n '$=' "$tmp/def.pub")
+  arch_n=${arch_n:-0}
+  comm -23 "$tmp/def.pub" "$tmp/man.fn" > "$tmp/ar.extra"
+  comm -13 "$tmp/def.pub" "$tmp/man.fn" > "$tmp/ar.missing"
+  while IFS= read -r ar_s; do # rule-archive-extra
+    [ -n "$ar_s" ] || continue # rule-archive-extra
+    addv "$api_rel" API_ARCHIVE_EXTRA 0 "the archive defines the global $ar_s, which the manifest does not list" # rule-archive-extra
+  done < "$tmp/ar.extra" # rule-archive-extra
+  while IFS= read -r ar_s; do # rule-archive-missing
+    [ -n "$ar_s" ] || continue # rule-archive-missing
+    addv "$api_rel" API_ARCHIVE_MISSING 0 "the manifest lists $ar_s, which the archive does not define" # rule-archive-missing
+  done < "$tmp/ar.missing" # rule-archive-missing
+  grep -v '^ds_' "$tmp/def.other" > "$tmp/ar.ns" || true
+  while IFS= read -r ar_s; do # rule-namespace
+    [ -n "$ar_s" ] || continue # rule-namespace
+    addv "$api_rel" API_NAMESPACE 0 "the archive defines the global $ar_s, which is neither duospool_ nor ds_ prefixed" # rule-namespace
+  done < "$tmp/ar.ns" # rule-namespace
+  # writable data, by section (see the head comment); member header lines name the object that holds it
+  if [ "$afmt" = darwin ]; then
+    awk '
+    $0 ~ /:$/ { m = $0; next }
+    $2 ~ /^\(__DATA,__(data|bss|common)\)$/ || $2 ~ /^\(__DATA,__thread/ || $0 ~ /\(common\)/ { s = $NF; if (substr(s, 1, 1) == "_") s = substr(s, 2); printf "%s\t%s\n", m, s }
+    ' "$tmp/sections.txt" > "$tmp/ar.wr" || harness "HARNESS_AWK_FAILED public-api-check (writable symbols)"
+  else
+    awk '
+    $0 ~ /: +file format / { m = $1; sub(/:$/, "", m); next }
+    $1 ~ /^[0-9]+$/ && $2 ~ /^\./ && $3 ~ /^[0-9a-fA-F]+$/ && $3 !~ /^0+$/ {
+      n = $2
+      if (n == ".data" || (n ~ /^\.data\./ && n !~ /^\.data\.rel\.ro/) || n ~ /^\.bss/ || n ~ /^\.tdata/ || n ~ /^\.tbss/) printf "%s\t%s\n", m, n
+    }
+    ' "$tmp/sections.txt" > "$tmp/ar.wr" || harness "HARNESS_AWK_FAILED public-api-check (writable sections)"
+  fi
+  while IFS="$(printf '\t')" read -r ar_m ar_s; do # rule-writable
+    [ -n "$ar_s" ] || continue # rule-writable
+    addv "$api_rel" API_WRITABLE 0 "writable data in a member of the archive: ${ar_m:-?} $ar_s" # rule-writable
+  done < "$tmp/ar.wr" # rule-writable
+  # undefined symbols: the allow-list of core-boundary-check (comment lines skipped, the first TAB field is the name, a second field limits an entry to one platform), plus what the archive defines
+  [ -f "$here/core-boundary.allow" ] || harness "HARNESS_NO_FILE $here/core-boundary.allow"
+  awk -F'\t' -v os="$aos" '/^[ \t]*#/ { next } $1 ~ /^[ \t\r]*$/ { next } { if (NF >= 2 && $2 != "" && $2 != os) next; print $1 }' "$here/core-boundary.allow" > "$tmp/allow.raw" || harness "HARNESS_AWK_FAILED public-api-check (allowlist)"
+  cat "$tmp/allow.raw" "$tmp/def" | sort -u > "$tmp/allowed"
+  comm -23 "$tmp/undef" "$tmp/allowed" > "$tmp/undef.bad"
+  while IFS= read -r ar_s; do # rule-undef
+    [ -n "$ar_s" ] || continue # rule-undef
+    addv "$api_rel" API_UNDEF 0 "the archive leaves $ar_s undefined, which is not on scripts/core-boundary.allow" # rule-undef
+  done < "$tmp/undef.bad" # rule-undef
+fi
+
 sort -u "$viol0" > "$viol"
 
 if [ "$have_expect" -eq 1 ]; then
@@ -218,6 +329,9 @@ fi
 if [ -s "$viol" ]; then
   exit 1
 fi
-echo "E0 public-api: the pin, shape and compile rules hold for the header text; repeatability of a text only, no accuracy or compatibility claim"
+echo "E0 public-api: the pin, shape, compile and symbol rules hold; repeatability of a text and an archive only, no accuracy or compatibility claim"
+if [ -n "$arch_n" ]; then
+  echo "ARCHIVE duospool_globals=$arch_n"
+fi
 echo "STATUS public-api ok"
 exit 0

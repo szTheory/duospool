@@ -5,10 +5,12 @@
 # core-boundary-check - CORE-02 as a build-time fact (D-54, D-65): the core uses no host clock, file, thread, environment, device, UI or
 # allocator. This check enforces the boundary of the sources it can see; a clean run is not evidence that the machine behaves correctly.
 # usage: core-boundary-check [--expect CODE[,CODE...]] [--root DIR] [--cc CMD]      (--root defaults to the repository root, --cc to cc)
-#   Scans ROOT/src/core/*.c (and the .h and .def files beside them for the include rule). Layers, in order:
+#   Scans ROOT/src/core/*.c (and the .h and .def files beside them for the include rule) and, when the directory exists, ROOT/src/api/*.c under the same rules with one
+#   include exception, the quoted public header duospool/duospool.h, which is found through ROOT/include (D-247). Layers, in order:
 #   1. include rule: only <stddef.h> <stdint.h> <stdbool.h>, quoted ds_*.h and quoted *.def may be included (CB_INCLUDE). The freestanding
 #      compile cannot do this alone: with -nostdinc -isystem the compiler's own directory also exposes float.h, stdarg.h and others, and
 #      limits.h on clang. A file that fails this rule is not compiled, so each control yields one deterministic code set on every compiler.
+#      The wrapper files of src/api may also include "duospool/duospool.h"; no core file may.
 #   2. freestanding compile of each remaining .c file standalone at -O0 (CB_COMPILE, with the first compiler message). Plain objects only;
 #      a sanitizer build is never scanned.
 #   3. undefined symbols of each object (nm -P -u, a leading underscore stripped on Darwin) must be a subset of scripts/core-boundary.allow
@@ -18,7 +20,7 @@
 #   4. a float or double token in comment-stripped, literal-stripped source (CB_FLOAT).
 #   Codes: CB_INCLUDE CB_COMPILE CB_UNDEF_SYMBOL CB_WRITABLE CB_FLOAT, plus the harness errors (exit 2) CB_NO_SOURCES (no .c file under
 #   ROOT/src/core) and CB_NO_SYMBOLS (a compiled object with no symbol at all).
-# stdout: sorted violations  FILE<TAB>CODE<TAB>LINE<TAB>DETAIL , then on a clean run the marker line  STATUS core-boundary ok
+# stdout: sorted violations  FILE<TAB>CODE<TAB>LINE<TAB>DETAIL , then on a clean run the lines  SCANNED sources=N objects=M api=K  (N core sources, M objects compiled, K api sources) and  STATUS core-boundary ok
 # stdout on a met --expect: the single line EXPECT_OK (scripts/check treats a silent exit 0 as a dead checker)
 # exit  : 0 pass (or --expect met) | 1 violations (or --expect not met) | 2 usage or harness error
 set -eu
@@ -55,6 +57,7 @@ fi
 [ -d "$root" ] || harness "HARNESS_NO_FILE $root"
 root=$(cd "$root" && pwd)
 src="$root/src/core"
+api="$root/src/api"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -63,12 +66,17 @@ viol="$tmp/viol"
 : > "$viol0"
 os=$(uname -s)
 
-# the sources: every .c file directly under ROOT/src/core. None at all is a harness error, never a pass (T-02-30).
+# the sources: every .c file directly under ROOT/src/core. None at all is a harness error, never a pass (T-02-30). The files of ROOT/src/api (when the directory exists) follow in their own list.
 find "$src" -type f -name '*.c' 2>/dev/null | sort > "$tmp/c.list" || true
 nsrc=$(wc -l < "$tmp/c.list" | tr -d ' ')
 if [ "$nsrc" -eq 0 ]; then
   harness "CB_NO_SOURCES no .c file under $src"
 fi
+: > "$tmp/api.list"
+if [ -d "$api" ]; then
+  find "$api" -type f -name '*.c' | sort > "$tmp/api.list" || harness "HARNESS_ERROR find failed under $api"
+fi
+napi=$(wc -l < "$tmp/api.list" | tr -d ' ')
 
 # the scanner: one awk program, two modes. It first removes comments (block and line) and, in mode flt, the contents of string and
 # character literals, keeping the line count, so prose such as the words double quote in a comment cannot trigger a rule.
@@ -126,6 +134,7 @@ function inc_bad(s,    t, w, rest, c, cq, k, name) {
     return "<" name ">"
   }
   if (name ~ /^ds_[A-Za-z0-9_]+\.h$/ || name ~ /^[A-Za-z0-9_]+\.def$/) return ""
+  if (api == 1 && name == "duospool/duospool.h") return ""
   return "\"" name "\""
 }
 # fnum(s) : the first floating constant of s, or "". The line is walked pp-number by pp-number: a pp-number starts at a digit, or a point and a
@@ -164,10 +173,13 @@ AWK_END
 
 # ---- layer 1: the include rule, over every .c, .h and .def file of the core ----
 find "$src" -type f \( -name '*.c' -o -name '*.h' -o -name '*.def' \) | sort > "$tmp/all.list"
+cat "$tmp/api.list" >> "$tmp/all.list"
 : > "$tmp/badinc"
 while IFS= read -r f; do
   rel=${f#"$root"/}
-  awk -v mode=inc -f "$tmp/scan.awk" "$f" > "$tmp/inc.out"
+  isapi=0
+  case $f in "$api"/*) isapi=1 ;; esac
+  awk -v mode=inc -v api=$isapi -f "$tmp/scan.awk" "$f" > "$tmp/inc.out"
   if [ -s "$tmp/inc.out" ]; then
     printf '%s\n' "$f" >> "$tmp/badinc"
     while IFS="$(printf '\t')" read -r ln op; do
@@ -193,18 +205,21 @@ if [ "$os" = "Darwin" ]; then fortify="-D_FORTIFY_SOURCE=0"; fi
 # compile SRC OBJ : the exact flag set of D-54; -Werror=date-time makes the compile-time stamp macros an error
 compile() {
   # shellcheck disable=SC2086
-  "$cc" -std=c11 -O0 -ffreestanding -nostdinc -isystem "$cc_inc" -I "$src" -fno-common -fno-stack-protector -fno-pie \
+  "$cc" -std=c11 -O0 -ffreestanding -nostdinc -isystem "$cc_inc" -I "$src" ${3:+-I "$3"} -fno-common -fno-stack-protector -fno-pie \
     -Werror=date-time -Wall -Wextra $fortify -c "$1" -o "$2"
 }
 
 : > "$tmp/objs"
 nobj=0
+cat "$tmp/c.list" "$tmp/api.list" > "$tmp/cc.list"
 while IFS= read -r f; do
   rel=${f#"$root"/}
   if grep -Fxq -e "$f" "$tmp/badinc"; then continue; fi
   nobj=$((nobj + 1))
   o="$tmp/o$nobj.o"
-  if compile "$f" "$o" 2> "$tmp/cc.err"; then
+  extra=""
+  case $f in "$api"/*) extra="$root/include" ;; esac
+  if compile "$f" "$o" "$extra" 2> "$tmp/cc.err"; then
     printf '%s\t%s\n' "$rel" "$o" >> "$tmp/objs"
   else
     det=$(grep -i 'error' "$tmp/cc.err" | sed -n '1p')
@@ -212,7 +227,7 @@ while IFS= read -r f; do
     det=$(printf '%s' "$det" | tr '\t' ' ' | awk -v r="$root/" '{ while ((k = index($0, r)) > 0) $0 = substr($0, 1, k - 1) substr($0, k + length(r)); print }')
     printf '%s\tCB_COMPILE\t0\t%s\n' "$rel" "$det" >> "$viol0"
   fi
-done < "$tmp/c.list"
+done < "$tmp/cc.list"
 
 # ---- layer 3: undefined symbols (L2) and writable symbols (L3) of every compiled object ----
 # the allowlist: comment lines are skipped, the first TAB-separated field is the name, a second field limits the entry to that platform
@@ -293,6 +308,6 @@ cat "$viol"
 if [ -s "$viol" ]; then
   exit 1
 fi
-echo "SCANNED sources=$nsrc objects=$nscan"
+echo "SCANNED sources=$nsrc objects=$nscan api=$napi"
 echo "STATUS core-boundary ok"
 exit 0

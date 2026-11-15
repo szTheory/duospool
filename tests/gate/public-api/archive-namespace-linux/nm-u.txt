@@ -1,0 +1,2 @@
+toy.a[toy.c.o]:
+memcpy U 0 0
