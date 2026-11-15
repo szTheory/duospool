@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The .dsin twin of the no-input script of the two-button pad fixture (plan 06-02; D-256, T-06-06): tests/conformance/inputs/pad_2btn_none.dsin is the explicit empty script, the header line and the end line, for the C parser of the headless runner (src/runner/script.c). The kind script_twin parses it and compares the event count (0) with the SCRIPT
+# row of the awk flattener for pad_2btn_none.toml, which is the oracle: an empty twin must still be a script that was read, never a missing one. The same case runs in the sanitize mode. The twin is data under the licence of its TOML sibling (0BSD). A test input declared by a case, never a claim about any pad. Evidence tier E0.
+id = "script_twin_pad_2btn_none"
+kind = "script_twin"
+fixture = "none"
+request = "pad_2btn_none"
+expect = "equal"
+meaning = "The .dsin twin of the no-input pad script parses to an empty event list, exactly what the awk flattener holds for its TOML sibling: the same count of zero events"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+input = "pad_2btn_none"

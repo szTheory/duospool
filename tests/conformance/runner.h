@@ -469,5 +469,6 @@ void kind_dev_record_pc(const struct kase *k, struct ctx *c, char *got, size_t g
 /* plan 06-02 (scriptkinds.c; D-256): the .dsin input script parser of src/runner/script.c. script_parse is the table of rows (every code, the boundaries, the order of the passes), script_refusal_coverage the DEFERRED coverage of script_refusals.def (every code observed at least twice) */
 void kind_script_parse(const struct kase *k, struct ctx *c, char *got, size_t gotcap);
 void kind_script_refusal_coverage(const struct kase *k, struct ctx *c, char *got, size_t gotcap);
+void kind_script_twin(const struct kase *k, struct ctx *c, char *got, size_t gotcap); /* the .dsin twins of the pad scripts against the rows of conformance-flatten --inputs, and the two drift controls of the comparator */
 
 #endif

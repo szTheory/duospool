@@ -1,0 +1,6 @@
+duospool-input 1
+0 1 select up
+140000 1 run left
+320000 1 i down
+510000 1 none
+end

@@ -5,6 +5,8 @@
  *   script_parse            a literal table of rows: each is a buffer (a string, or a recipe for the large and boundary buffers built in memory), the code and the 1-based line the parser must report, and for an accepted row the events written by hand from the grammar. Every
  *                           row is parsed twice with different poison in the event arrays and must give the same result. Besides the table: a cap of 0, a NULL buffer, event, count and error argument, events written only below the limit, and the names of the codes.
  *   script_refusal_coverage DEFERRED (D-86 pattern, evaluated after every other case): every member of script_refusals.def must have been observed, at least twice, by a script_parse row, the name table has no gap, and the limits are the 65,536 bytes, 1,024 events and 160 characters of D-256.
+ *   script_twin             the .dsin twin of a pad script (tests/conformance/inputs/STEM.dsin) parsed by the C parser and compared field by field with the rows scripts/conformance-flatten --inputs printed for the TOML sibling, which the runner already loaded (the awk flattener is the oracle, so the two parsers cannot drift unseen),
+ *                           plus two drift controls that show the comparator able to fail (plan 06-02 Task 2, T-06-06).
  * Evidence tier E0: the rows pin the decisions of D-256 and the order of the passes of script.c; they are not a claim about any pad, and the semantic rules of a schedule stay with ds_input_push (a parsed script may still be refused there).
  */
 #include <stdint.h>
@@ -475,4 +477,142 @@ void kind_script_refusal_coverage(const struct kase *k, struct ctx *c, char *got
     check(c, !gap, "the name table of script_refusals.def has a gap");
     check(c, (unsigned)DS_SCRIPT_MAX_BYTES == 65536u && (unsigned)DS_SCRIPT_MAX_EVENTS == 1024u && (unsigned)DS_SCRIPT_MAX_LINE == 160u && (unsigned)DS_SCRIPT_PORTS == 5u, "the script limits are not the 65,536 bytes, 1,024 events, 160 characters and five ports of D-256");
     snprintf(got, gotcap, "members=%u observed=%u", members, seen);
+}
+
+/*
+ * script_twin (plan 06-02 Task 2; D-256, T-06-06): the .dsin twin of one of the five pad scripts is parsed by the C parser and compared, field by field, with the rows that scripts/conformance-flatten --inputs printed for its TOML sibling (the rows the runner already loaded for the case key input: the awk flattener is the oracle,
+ * so the two parsers of the same data cannot drift unseen). The request and the input key of the case name the same stem; the twin is tests/conformance/inputs/STEM.dsin, read with a bound of 65,537 bytes (a file past 65,536 bytes is a fault of the case) and parsed with ds_script_parse, which must accept it. One assertion for the event count and one
+ * per time, port and mask, so a twin that is shorter, longer or different in one bit fails. A twin whose TOML sibling is not among the loaded rows is a fault of the case, never a pass.
+ * expect equal is the twin comparison. expect drift=move and expect drift=drop are the controls of the comparator (a comparator that compared the parse with itself would pass every real twin and fail these two): the parsed events of the twin are compared once unperturbed (they must be equal) and once after one event time is moved by one clock or the last
+ * event is dropped, and the case passes only if the comparison reports exactly that difference.
+ */
+#define TWIN_DIR "tests/conformance/inputs/"
+
+/* the number of fields (time, port, mask) of the common events that differ, and in *count_diff whether the numbers of events differ; with assert_each every comparison is also one assertion of the case */
+static unsigned twin_compare(struct ctx *c, int assert_each, const struct ds_script_event *p, uint32_t pn, const struct ds_input_event *r, uint32_t rn, unsigned *count_diff)
+{
+    unsigned fields = 0u;
+    uint32_t common = pn < rn ? pn : rn;
+    uint32_t i;
+    char msg[120];
+
+    *count_diff = pn != rn ? 1u : 0u;
+    if (assert_each) {
+        check(c, pn == rn, "the twin and its TOML sibling hold different numbers of events");
+    }
+    for (i = 0u; i < common; i++) {
+        int at_eq = p[i].at == r[i].at;
+        int port_eq = p[i].port == r[i].port;
+        int mask_eq = p[i].mask == r[i].mask;
+
+        fields += (at_eq ? 0u : 1u) + (port_eq ? 0u : 1u) + (mask_eq ? 0u : 1u);
+        if (assert_each) {
+            snprintf(msg, sizeof msg, "event %u: the time of the twin differs from the flattener row", (unsigned)(i + 1u));
+            check(c, at_eq, msg);
+            snprintf(msg, sizeof msg, "event %u: the port of the twin differs from the flattener row", (unsigned)(i + 1u));
+            check(c, port_eq, msg);
+            snprintf(msg, sizeof msg, "event %u: the mask of the twin differs from the flattener row", (unsigned)(i + 1u));
+            check(c, mask_eq, msg);
+        }
+    }
+    return fields;
+}
+
+/* the twin file of a stem into sbuf: NULL and its length, or why not (a fault of the case) */
+static const char *twin_read(const char *stem, size_t *len)
+{
+    char path[96];
+    FILE *fp;
+    size_t got;
+    int n = snprintf(path, sizeof path, TWIN_DIR "%.40s.dsin", stem);
+
+    *len = 0u;
+    if (n < 0 || (size_t)n >= sizeof path) {
+        return "the stem of a script_twin case is too long";
+    }
+    fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return "the .dsin twin of a script_twin case cannot be opened under tests/conformance/inputs";
+    }
+    got = fread(sbuf, 1u, (size_t)DS_SCRIPT_MAX_BYTES + 1u, fp);
+    if (ferror(fp)) {
+        fclose(fp);
+        return "the .dsin twin of a script_twin case cannot be read";
+    }
+    fclose(fp);
+    if (got > (size_t)DS_SCRIPT_MAX_BYTES) {
+        return "the .dsin twin of a script_twin case is longer than the 65,536 bytes of a script";
+    }
+    *len = got;
+    return NULL;
+}
+
+void kind_script_twin(const struct kase *k, struct ctx *c, char *got, size_t gotcap)
+{
+    static struct ds_input_event rows_ev[INPUT_PARSE_MAX];
+    struct ds_script_error er;
+    const char *stem = k->val[K_REQUEST];
+    const char *err;
+    char msg[160];
+    size_t len = 0u;
+    unsigned rn = 0u;
+    unsigned cd = 0u;
+    uint32_t pn = 0u;
+    uint32_t res;
+    int declared = 0;
+    int drift = 0; /* 1 move, 2 drop */
+    unsigned diffs;
+
+    if (!k->has[K_INPUT] || strcmp(stem, k->val[K_INPUT]) != 0) {
+        harness_error(c, "a script_twin case names one stem in its request and in its input key");
+        return;
+    }
+    if (strcmp(k->val[K_EXPECT], "drift=move") == 0) {
+        drift = 1;
+    } else if (strcmp(k->val[K_EXPECT], "drift=drop") == 0) {
+        drift = 2;
+    } else if (strcmp(k->val[K_EXPECT], "equal") != 0) {
+        harness_error(c, "the expect of a script_twin case is equal, drift=move or drift=drop");
+        return;
+    }
+    err = input_events(k, rows_ev, INPUT_PARSE_MAX, &rn, &declared);
+    if (err == NULL && !declared) {
+        err = "a script_twin case names its TOML sibling in the input key";
+    }
+    if (err == NULL) {
+        err = twin_read(stem, &len);
+    }
+    if (err != NULL) {
+        harness_error(c, err);
+        return;
+    }
+    res = ds_script_parse(sbuf, len, sev1, (uint32_t)INPUT_PARSE_MAX, &pn, &er);
+    if (res != 0u) {
+        snprintf(msg, sizeof msg, "the twin %.40s is refused by the parser as %.40s at line %u", stem, ds_script_error_name(res) != NULL ? ds_script_error_name(res) : "an unnamed code", (unsigned)er.line);
+        check(c, 0, msg);
+        return;
+    }
+    if (drift == 0) {
+        (void)twin_compare(c, 1, sev1, pn, rows_ev, rn, &cd);
+    } else {
+        /* the control: equal before the perturbation (so the difference below is the perturbation's), exactly the perturbation's difference after it */
+        diffs = twin_compare(c, 0, sev1, pn, rows_ev, rn, &cd);
+        check(c, diffs == 0u && cd == 0u, "the drift control twin is not equal to its TOML sibling before the perturbation");
+        if ((drift == 1 && pn < 2u) || (drift == 2 && pn < 1u)) {
+            harness_error(c, "the twin of a drift control has too few events to perturb");
+            return;
+        }
+        if (drift == 1) {
+            sev1[1].at += 1u; /* one clock later */
+        } else {
+            pn -= 1u; /* the last event dropped */
+        }
+        diffs = twin_compare(c, 0, sev1, pn, rows_ev, rn, &cd);
+        if (drift == 1) {
+            check(c, diffs == 1u && cd == 0u, "the comparison did not report exactly the one event time that was moved by one clock");
+        } else {
+            check(c, diffs == 0u && cd == 1u, "the comparison did not report exactly the one event that was dropped");
+        }
+    }
+    snprintf(got, gotcap, "events=%u", (unsigned)pn);
 }
