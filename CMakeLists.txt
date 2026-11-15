@@ -1,17 +1,21 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
-# DuoSpool build (D-40, D-41). Three internal targets: ds_core, the freestanding machine core (src/core), ds_text, the canonical record
-# printer (src/text, links ds_core, prints and never parses) and ds_runner, the conformance runner (tests/conformance, never
-# installed). Dependencies point one way: ds_runner -> ds_text -> ds_core, and the runner reaches the core and the printer through the
-# internal include directories src/core and src/text only. The fourth target, duospool, is the static archive of the core and of the wrapper
-# of src/api behind the one public header include/duospool/duospool.h, provisional 0.x (D-239, D-248); the install rule arrives with the package plan.
+# DuoSpool build (D-40, D-41). Internal targets: ds_core, the freestanding machine core (src/core), ds_text, the canonical record
+# printer (src/text, links ds_core, prints and never parses), ds_runner, the conformance runner (tests/conformance, never installed) and ds_headless, the user binary
+# duospool-run (src/runner). Dependencies point one way: ds_runner -> ds_text -> ds_core, and the runner reaches the core and the printer through the
+# internal include directories src/core and src/text only. The static archive duospool is the core compiled again plus the wrapper of src/api behind the one public header
+# include/duospool/duospool.h, which is provisional 0.x with no stability promise (record 0003, D-239, D-248).
+# What is installed (plan 06-05; D-236, D-258): the archive lib/libduospool.a, the header include/duospool/duospool.h, the hand-written relocatable pkg-config file lib/pkgconfig/duospool.pc,
+# bin/duospool-run and the three LICENSE files under share/doc/duospool. NOTHING else is installed: no fixture or ROM, no ds_runner, ds_canary or toy, no internal header, no shared library, no CMake package
+# config, no tarball. The preset release is the only package and benchmark build preset. The scripts install only into a scratch prefix (scripts/pkg-install).
 # Compiler flags come from the presets in CMakePresets.json through two cache variables, so each preset adds to the shared
 # warning set instead of replacing it: DS_WARNING_FLAGS (the warning set, in the hidden base preset) and DS_EXTRA_FLAGS
 # (per preset: -fwrapv on the gate presets, the sanitizer flags on a later preset). A plain cmake call without a preset
 # builds with the compiler defaults and no warning gate; the gate is the preset.
 cmake_minimum_required(VERSION 3.25)
 project(duospool C)
+include(GNUInstallDirs)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -92,12 +96,37 @@ target_include_directories(ds_runner PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/run
 target_compile_definitions(ds_runner PRIVATE ${DS_SHIM_DEFINITION})
 
 # The headless runner (plan 06-03; D-250 to D-257): the user binary duospool-run, in the default build so that every preset compiles it. It links ds_text and ds_core only (no new dependency), reads the one .dsin parser of
-# src/runner/script.c and reaches the public header include/duospool/duospool.h for the ABI number macro only. It is the in-tree runner of the private core, not installed until the package plan (06-05) and not the independent
+# src/runner/script.c and reaches the public header include/duospool/duospool.h for the ABI number macro only. It is the in-tree runner of the private core, installed as bin/duospool-run by the package plan (06-05, the install rules below) and not the independent
 # installed-package consumer. The outcome names come from src/runner/outcomes.def, which the conformance runner shares through the same include directory. verify.c (plan 06-04) is the verify path: --verify DIR and the final outcome of a run.
 add_executable(ds_headless src/runner/main.c src/runner/artifact.c src/runner/dsv1.c src/runner/script.c src/runner/verify.c)
 set_target_properties(ds_headless PROPERTIES OUTPUT_NAME duospool-run)
 target_link_libraries(ds_headless PRIVATE ds_text ds_core)
 target_include_directories(ds_headless PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/runner ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+# The install rules (plan 06-05; D-236, D-246, D-258): exactly the five items listed in the head comment, each by an explicit name (the header is installed by its path, never by a glob).
+# The directories come from GNUInstallDirs, so the library directory is never assumed to be lib: a platform that says lib64 or lib/<triple> gets it. The pkg-config file is hand-written
+# (packaging/duospool.pc.in) and relocatable: its prefix is the directory of the file plus the relative path from the pkgconfig directory up to the prefix, so no absolute install prefix is
+# baked into it. The package version is 0.N.0 with N read from DUOSPOOL_ABI_VERSION in the header (one source of the number, D-246). The scripts install only into a scratch prefix.
+if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}" OR IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
+  message(FATAL_ERROR "CMAKE_INSTALL_LIBDIR and CMAKE_INSTALL_INCLUDEDIR must be relative to the install prefix: the pkg-config file is relocatable")
+endif()
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/include/duospool/duospool.h" DS_ABI_LINE REGEX "^#define DUOSPOOL_ABI_VERSION [0-9]+u")
+list(LENGTH DS_ABI_LINE DS_ABI_LINE_COUNT)
+if(NOT DS_ABI_LINE_COUNT EQUAL 1)
+  message(FATAL_ERROR "include/duospool/duospool.h must hold exactly one #define DUOSPOOL_ABI_VERSION N followed by u, found ${DS_ABI_LINE_COUNT}")
+endif()
+string(REGEX REPLACE "^#define DUOSPOOL_ABI_VERSION ([0-9]+)u.*$" "\\1" DS_ABI_NUMBER "${DS_ABI_LINE}")
+set(DS_PACKAGE_VERSION "0.${DS_ABI_NUMBER}.0")
+file(RELATIVE_PATH DS_PC_PREFIX_REL "/${CMAKE_INSTALL_LIBDIR}/pkgconfig" "/")
+string(REGEX REPLACE "/$" "" DS_PC_PREFIX_REL "${DS_PC_PREFIX_REL}")
+configure_file(packaging/duospool.pc.in "${CMAKE_CURRENT_BINARY_DIR}/duospool.pc" @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/duospool/duospool.h")
+
+install(TARGETS duospool ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+install(TARGETS ds_headless RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES include/duospool/duospool.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/duospool")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/duospool.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
+install(FILES LICENSE-MIT LICENSE-APACHE LICENSE-0BSD DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/duospool")
 
 # Toy control runners (D-85, D-55, D-176 lever 1): one runner per tests/controls/NAME/RULE, each linked from the ds_core sources with the one file
 # named by the rule's file= line replaced by a generated variant of the live file. scripts/control-mutate writes that variant to

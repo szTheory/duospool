@@ -50,6 +50,18 @@
         "DS_EXTRA_FLAGS": "-fwrapv",
         "CMAKE_C_COMPILER": "clang"
       }
+    },
+    {
+      "name": "release",
+      "inherits": "gate-base",
+      "binaryDir": "${sourceDir}/build/release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "",
+        "DS_EXTRA_FLAGS": "-O2 -fwrapv -ffile-prefix-map=${sourceDir}=.",
+        "DS_ALLOC_SHIM": "OFF",
+        "DS_SANITIZE": "OFF",
+        "DS_BUILD_ID": "release"
+      }
     }
   ],
   "buildPresets": [
@@ -68,6 +80,10 @@
     {
       "name": "gate-clang",
       "configurePreset": "gate-clang"
+    },
+    {
+      "name": "release",
+      "configurePreset": "release"
     }
   ]
 }
