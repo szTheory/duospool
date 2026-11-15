@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# accepted: a 256 KiB image, plain mapper, pce byte order, no header, zero power-up, the default bindings; two NOPs and a branch loop through the reset vector
+120001010000030000000000eaea80fc00f0

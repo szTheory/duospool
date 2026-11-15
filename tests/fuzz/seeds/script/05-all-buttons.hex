@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# script-ok, push input.bits: all eight buttons in one event press UP with DOWN, which the core refuses
+64756f73706f6f6c2d696e70757420310a313030203120692069692073656c65
+63742072756e20757020726967687420646f776e206c6566740a656e640a

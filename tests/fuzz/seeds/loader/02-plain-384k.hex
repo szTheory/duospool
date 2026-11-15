@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# accepted: a 384 KiB image; SEI, CSH, LDA #$55, STA $00, INC $00 in a loop from the reset vector
+13000101000003000000000078d4a9558500e60080fc00f0
