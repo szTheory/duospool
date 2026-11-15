@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
- * duospool_run.h - the internal header of the headless runner duospool-run (plan 06-03; D-250 to D-257, D-277). Private to src/runner: main.c, artifact.c and dsv1.c include it, and nothing else does.
+ * duospool_run.h - the internal header of the headless runner duospool-run (plan 06-03; D-250 to D-257, D-277). Private to src/runner: main.c, artifact.c, dsv1.c and verify.c include it, and nothing else does.
  * The runner is a user binary and an in-tree consumer of the private core (it reads inst->ram8k in dsv1.c); it is not the independent installed-package consumer of the package plan. It links ds_core and ds_text only.
  * Evidence tier E0 (repeatability): every verdict it prints carries evidence=E0-repeatability-only and none of it is a claim about accuracy or hardware.
  *
@@ -150,5 +150,21 @@ struct dsr_manifest {
 
 /* write DIR/run.manifest (exclusive mode); 0 on success. Canonical text, no path, pid, time or build id (D-255) */
 int dsr_manifest_write(const char *dir, const struct dsr_manifest *m);
+
+/* ---- the verify path (verify.c; plan 06-04, D-255): the one reader of a manifest, used by --verify and by the run itself after the manifest is written ---- */
+
+#define DSR_MANIFEST_MAX 65536u /* the bounded read of run.manifest: more than this is harness_failure */
+
+struct dsr_verify {
+    unsigned outcome;    /* the final outcome: the higher precedence of the recorded outcome and the check of the directory */
+    unsigned recorded;   /* the outcome the manifest records (harness_failure when it could not be read, missing_artifact when it is absent) */
+    unsigned check;      /* pass, missing_artifact (an expected artifact absent, not present, short, long or with another sha256) or harness_failure (a lost count above zero) */
+    const char *reason;  /* a token without spaces: as_recorded when the directory holds what the manifest says, otherwise the first finding of the highest rank */
+};
+
+/* read DIR/run.manifest and check every expected artifact by its fixed name; never fails, the result says what was found */
+void dsr_verify_dir(const char *dir, struct dsr_verify *out);
+/* duospool-run --verify DIR: prints the one line  VERIFY outcome=NAME evidence=E0-repeatability-only  (a reason line on standard error unless the outcome is pass) and returns the outcome ordinal, the exit code */
+int dsr_verify_main(const char *dir);
 
 #endif
