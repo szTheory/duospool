@@ -730,6 +730,23 @@ stage_fixture_build() {
   return "$fb_rc"
 }
 
+# pkg_build_once (plan 06-06; D-260, D-275, D-278): the one scratch install of the gate run. The release preset is configured and built in a scratch copy of the tracked and new files, installed into a scratch prefix, the copy is deleted and the install is checked
+# (scripts/pkg-install, with the leaky control archive); the headless stage (the installed -O2 runner) and the consumer stages all use this one prefix, so it is made once per gate run and a stage run alone makes it itself.
+# pkg_dir is the scratch directory (prefix, leaky/libduospool.a, src.path); a prefix that is not intact (a failed relocation left it moved) is built again. Returns the exit code of pkg-install when it fails.
+pkg_dir=""
+pkg_build_once() {
+  if [ -n "$pkg_dir" ] && [ -f "$pkg_dir/prefix/include/duospool/duospool.h" ] && [ -f "$pkg_dir/leaky/libduospool.a" ] && [ -f "$pkg_dir/src.path" ]; then return 0; fi
+  pkg_try="$tmp/pkg"
+  rm -rf "$pkg_try"
+  if sh "$here/pkg-install" --out "$pkg_try" --leaky-archive > "$tmp/pkg-install.out" 2>&1; then pkg_r=0; else pkg_r=$?; fi
+  if [ "$pkg_r" -ne 0 ]; then
+    cat "$tmp/pkg-install.out"
+    return "$pkg_r"
+  fi
+  pkg_dir=$pkg_try
+  return 0
+}
+
 # build (D-60, D-41): configure and build the gate preset, warnings as errors. The compiler output is shown only when something
 # fails, and a build that finishes without producing the runner is a harness error (the later conformance stage would judge a
 # stale binary otherwise).
@@ -1604,7 +1621,8 @@ stage_named_controls() {
 # prints only its CHECK line). First the static mini-roots of tests/gate/run-check (text artifacts and a manifest only, no binary committed) through run_controls: ok-* must pass, every other case must give exactly the code of its EXPECT. Then scripts/run-check agree runs the live
 # matrix: HEADLESS_AGREE (eleven runs whose outcome is the verdict the conformance case declares), HEADLESS_REPEAT (two runs and the chunk sizes 2^20 and 2^18 byte identical), HEADLESS_XCHECK (the runner streams equal ds_runner --audio-out, --video-out and --trace-out by host sha256),
 # HEADLESS_TIMEPROG (time.txt and the last progress row against the RESULT line of ds_runner --only), HEADLESS_FLAG (compared flag effects), HEADLESS_NEG (the negative controls) and HEADLESS_VERIFIERS (the C verifier duospool-run --verify and the awk verifier print the same outcome
-# name for every directory). A matrix with fewer rows than the plan names (agree 11, neg 20, xcheck 5, timeprog 4, flag 6, no repeat line) is a dead matrix and a harness error, never a pass. build/gate/audio, video and traces are made and removed by the matrix and removed again here
+# name for every directory), and HEADLESS_XOPT (plan 06-06: the installed -O2 runner of the shared scratch install and the gate build give identical artifacts and manifest for ds_proto and psg_tone, identity.record and the identity table left out).
+# A matrix with fewer rows than the plan names (agree 11, neg 20, xcheck 5, timeprog 4, flag 6, xopt 2, no repeat line) is a dead matrix and a harness error, never a pass. build/gate/audio, video and traces are made and removed by the matrix and removed again here
 # (the conformance stage requires build/gate/traces absent when it starts). Evidence tier E0: repeatability and agreement with independent writers, no accuracy, compatibility or hardware claim.
 stage_headless() {
   fixture_build_run || return $?
@@ -1616,6 +1634,8 @@ stage_headless() {
     echo "HARNESS_ERROR build/gate/duospool-run or build/gate/ds_runner is missing after a clean build"
     return 2
   fi
+  # the installed -O2 runner of the release preset (plan 06-06): the one scratch install of this gate run, shared with consumer-proof and consumer-negatives
+  pkg_build_once || return $?
   # the flattened cases and input scripts, by the calls of conformance-run (the old file is removed first; a failed or END-less flatten leaves none)
   rm -f build/gate/cases.tsv build/gate/flatten.err build/gate/inputs.tsv build/gate/inputs.err build/gate/headless.out
   if sh "$here/conformance-flatten" tests/conformance/cases > build/gate/cases.tsv 2> build/gate/flatten.err; then hl_r=0; else hl_r=$?; fi
@@ -1639,14 +1659,14 @@ stage_headless() {
   # the static mini-roots first, then the live matrix; the worse of the two verdicts is the verdict of the stage
   run_controls --ok-prefix --require-negative tests/gate/run-check tests/gate/run-check sh "$here/run-check" verify @DIR@ @EXPECT@
   hl_ctl=$?
-  if sh "$here/run-check" agree --bin build/gate/duospool-run --runner build/gate/ds_runner --work "$hl_work" --gate build/gate > "$tmp/hl-agree.out" 2>&1; then hl_r=0; else hl_r=$?; fi
+  if sh "$here/run-check" agree --bin build/gate/duospool-run --runner build/gate/ds_runner --work "$hl_work" --gate build/gate --installed-bin "$pkg_dir/prefix/bin/duospool-run" > "$tmp/hl-agree.out" 2>&1; then hl_r=0; else hl_r=$?; fi
   cat "$tmp/hl-agree.out" >> build/gate/headless.out
   cat "$tmp/hl-agree.out"
   rm -rf build/gate/audio build/gate/video build/gate/traces
   if [ "$hl_r" -eq 0 ]; then
     # a dead matrix is never a pass: every family of rows must be as large as the plan names it
     hl_bad=""
-    for hl_row in HEADLESS_AGREE:11 HEADLESS_NEG:20 HEADLESS_XCHECK:5 HEADLESS_TIMEPROG:4 HEADLESS_FLAG:6 HEADLESS_REPEAT:1; do
+    for hl_row in HEADLESS_AGREE:11 HEADLESS_NEG:20 HEADLESS_XCHECK:5 HEADLESS_TIMEPROG:4 HEADLESS_FLAG:6 HEADLESS_REPEAT:1 HEADLESS_XOPT:2; do
       hl_n=$(awk -v tag="${hl_row%%:*}" '$1 == tag { n++ } END { print n + 0 }' build/gate/headless.out)
       if [ "$hl_n" -lt "${hl_row#*:}" ]; then hl_bad="$hl_bad ${hl_row%%:*}=$hl_n(wanted ${hl_row#*:})"; fi
     done
@@ -1659,6 +1679,37 @@ stage_headless() {
   if [ "$hl_r" -eq 2 ]; then return 2; fi
   if [ "$hl_r" -ne 0 ]; then return 1; fi
   return "$hl_ctl"
+}
+
+# consumer-proof (plan 06-06; PKG-01, D-259, D-260, D-278, T-06-19 to T-06-22): the independent consumer (consumer/main.c) built and run against the INSTALLED package alone, with the scratch source and build trees deleted, under env -i with PATH, a scratch HOME and
+# PKG_CONFIG_LIBDIR for the prefix only. The stage builds the fixtures and the gate preset runner (the in-tree duospool-run whose machine time and digest the consumer's must equal, computed in this run), makes or reuses the one scratch install of the run (pkg_build_once) and runs
+# scripts/consumer-proof run: sources-absent, deps-under-prefix, pass-line, repeat, evidence-equal, pcm-structure, relocation, cli and leak. Its lines go to build/gate/consumer-proof.out. A run that does not print all nine step lines is a dead proof and a harness error, never a pass.
+# Evidence tier E0: repeatability and packaging hygiene; no accuracy, hardware or game-support claim.
+stage_consumer_proof() {
+  fixture_build_run || return $?
+  if cmake --preset gate > "$tmp/cp-build.out" 2>&1 && cmake --build --preset gate --target ds_headless >> "$tmp/cp-build.out" 2>&1; then :; else
+    cat "$tmp/cp-build.out"
+    return 1
+  fi
+  if [ ! -x build/gate/duospool-run ]; then
+    echo "HARNESS_ERROR build/gate/duospool-run is missing after the build"
+    return 2
+  fi
+  pkg_build_once || return $?
+  rm -f build/gate/consumer-proof.out
+  if sh "$here/consumer-proof" run "$pkg_dir/prefix" build/gate/fixtures consumer/expect --gate-bin build/gate/duospool-run > build/gate/consumer-proof.out 2>&1; then cp_r=0; else cp_r=$?; fi
+  cat build/gate/consumer-proof.out
+  if [ "$cp_r" -eq 0 ]; then
+    cp_bad=""
+    for cp_name in sources-absent deps-under-prefix pass-line repeat evidence-equal pcm-structure relocation cli leak; do
+      if ! grep -qx "CONSUMER_PROOF $cp_name ok" build/gate/consumer-proof.out; then cp_bad="$cp_bad $cp_name"; fi
+    done
+    if [ -n "$cp_bad" ]; then
+      echo "HARNESS_ERROR the consumer proof is dead: no ok line for$cp_bad"
+      return 2
+    fi
+  fi
+  return "$cp_r"
 }
 
 # ---- self-test: prove the gate is alive (not vacuous). Mutates a COPY of scripts/ only ----
@@ -4205,6 +4256,7 @@ run_stage fixtures stage_fixtures
 run_stage fixture-negatives stage_fixture_negatives
 run_stage named-controls stage_named_controls
 run_stage headless stage_headless
+run_stage consumer-proof stage_consumer_proof
 
 if [ -n "$only_stage" ]; then
   # one stage: its own CHECK line is the whole output; the exit status is that stage's verdict

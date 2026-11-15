@@ -1,0 +1,329 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# consumer-proof - the proof procedure of the independent consumer and its negative controls (plan 06-06; PKG-01, D-259, D-260, D-261, D-276, T-06-19 to T-06-22).
+# Everything here is E0 repeatability and packaging hygiene: it shows that a separate C program, built against the INSTALLED package alone, reproduces the verdict of an authored fixture through the
+# public header, and that the proof procedure can fail; it says nothing about hardware, game support or the quality of the emulation. No API or ABI is declared frozen (record 0003).
+# usage: consumer-proof run PREFIX ROMDIR EXPECTDIR --gate-bin PATH
+#   PREFIX     an install prefix made by scripts/pkg-install --out DIR --leaky-archive (PREFIX is DIR/prefix; DIR/src.path names the scratch source tree, which pkg-install deleted; DIR/leaky/libduospool.a is the control archive)
+#   ROMDIR     the directory of the assembled fixtures (build/gate/fixtures)      EXPECTDIR  consumer/expect
+#   run        steps 4 to 9 of D-260 on a fresh directory that holds only consumer/ and the six ROMs, under env -i with PATH, a scratch HOME, PKG_CONFIG_LIBDIR for the prefix only and, on macOS, DEVELOPER_DIR and
+#              SDKROOT. Each step prints  CONSUMER_PROOF NAME ok , or  CONSUMER_PROOF NAME FAIL detail  and exits 1 at once. Names, in the order they run:
+#                sources-absent     the scratch source and build trees that pkg-install used are absent
+#                deps-under-prefix  every dependency path of the -MD file is under the prefix (dot-dot components that stay under it count as text) or a system root, and none is the repository or the scratch source
+#                pass-line          the consumer prints exactly the lines of consumer/expect/ds_proto.txt (verdict fields only, no digest and no machine time) and exits 0
+#                repeat             a second separate process, with and without --evidence, gives byte-identical output
+#                evidence-equal     the machine time and the digest of --evidence equal the [machine] table of the identity.record that the in-tree duospool-run (--gate-bin) writes for the same ROM and profile in this run
+#                pcm-structure      psg_tone with --pcm prints the lines of consumer/expect/psg_tone.txt
+#                relocation         the prefix is moved to another name, the consumer is rebuilt and run again, and the prefix is moved back (also when a step fails)
+#                cli                consumer/run-cli.sh over the installed bin/duospool-run passes, and its machine state equals the consumer's
+#                leak               the leak scan of scripts/pkg-install over the archive, the pc file, the runner and both consumer binaries finds no build path
+#              then  CONSUMER_PROOF_RESULT ok  with the E0 label. The first six names are the contract that scripts/check counts; the headless stage extension prints HEADLESS_XOPT elsewhere.
+# exit  : 0 clean | 1 a step failed or a control is broken | 2 a harness error (a tool is missing, a usage error, a prefix that is not the one pkg-install made)
+# The checks of the installed package are the callable steps of scripts/pkg-install (check-files, check-reloc, check-leak), reached through this script's own directory, so a mutated copy of scripts/ uses its own.
+# Each rule is a single line with a rule-NAME tag. Nothing is written outside the scratch directory made by mktemp, which a trap removes. DUOSPOOL_PKG_ROOT names the repository root when this script runs as a mutated copy.
+set -eu
+LC_ALL=C; export LC_ALL
+
+case $0 in
+  */*) here=${0%/*} ;;
+  *) here=. ;;
+esac
+here=$(cd "$here" && pwd)
+root=${DUOSPOOL_PKG_ROOT:-$(cd "$here/.." && pwd)}
+
+label="evidence=E0-repeatability-only"
+
+usage() {
+  echo "usage: consumer-proof run PREFIX ROMDIR EXPECTDIR --gate-bin PATH" >&2
+  exit 2
+}
+
+harness() {
+  echo "HARNESS_ERROR $*" >&2
+  exit 2
+}
+
+tmpbase=${TMPDIR:-/tmp}
+tmpbase=${tmpbase%/}
+tmp=$(mktemp -d "$tmpbase/consumer-proof.XXXXXX") || harness "cannot create a scratch directory"
+reloc_moved=""
+reloc_home=""
+
+# the trap restores a prefix that a relocation step moved (the prefix is shared by later stages of one gate run), then removes the scratch directory this script made
+cleanup() {
+  cl_rc=$?
+  trap - EXIT
+  if [ -n "$reloc_moved" ] && [ -d "$reloc_moved" ] && [ ! -e "$reloc_home" ]; then
+    mv "$reloc_moved" "$reloc_home" || echo "HARNESS_ERROR the moved prefix could not be moved back: $reloc_moved" >&2
+  fi
+  case $tmp in
+    "$tmpbase"/consumer-proof.?*) if [ -d "$tmp" ] && [ ! -L "$tmp" ]; then rm -rf "$tmp"; fi ;;
+  esac
+  exit "$cl_rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+abs_dir() {
+  (cd "$1" 2> /dev/null && pwd)
+}
+
+step_ok() {
+  echo "CONSUMER_PROOF $1 ok"
+}
+
+step_fail() {
+  echo "CONSUMER_PROOF $1 FAIL $2"
+  exit 1
+}
+
+if command -v pkgconf > /dev/null 2>&1; then
+  PKGCONF=pkgconf
+elif command -v pkg-config > /dev/null 2>&1; then
+  PKGCONF=pkg-config
+else
+  echo "PREFLIGHT_MISSING pkgconf|pkg-config" >&2
+  exit 2
+fi
+
+# the macOS compiler shim: the developer directory and the SDK root, taken from the tools that name them (empty on Linux)
+dev_dir=""
+sdk_root=""
+if [ "$(uname -s)" = Darwin ]; then
+  dev_dir=$(xcode-select -p 2> /dev/null || true)
+  sdk_root=$(xcrun --show-sdk-path 2> /dev/null || true)
+fi
+
+# the fixtures of the proof: the profile bindings are literals of the consumer (main.c) and of run-cli.sh; the ids, check counts and bounds below are the request an outside user would write
+proto_rom=ds-proto.pce
+proto_id=1
+proto_checks=8
+proto_until=4000000
+tone_rom=psg-tone.pce
+tone_id=27
+tone_checks=10
+tone_until=12000000
+
+[ $# -ge 1 ] || usage
+mode=$1
+shift
+case $mode in run) ;; *) usage ;; esac
+[ $# -ge 2 ] || usage
+prefix_arg=$1
+romdir_arg=$2
+shift 2
+prefix=$(abs_dir "$prefix_arg") || harness "no such prefix: $prefix_arg"
+romdir=$(abs_dir "$romdir_arg") || harness "no such ROM directory: $romdir_arg"
+scratch_out=${prefix%/*}
+src_path_file=$scratch_out/src.path
+
+# prefix_libdir PREFIX: the library directory of the layout, read by the allow-list step of pkg-install (never assumed to be lib)
+libdir=""
+prefix_libdir() {
+  pl_out=$(sh "$here/pkg-install" check-files "$1" 2> /dev/null) || harness "the prefix $1 does not pass the allow-list of pkg-install check-files: $pl_out"
+  libdir=$(printf '%s\n' "$pl_out" | sed -n 's/^PKG_CHECK files ok libdir=\([^ ]*\) .*$/\1/p' | sed -n '1p')
+  [ -n "$libdir" ] || harness "check-files printed no libdir for $1"
+}
+
+home=$tmp/home
+mkdir "$home" || harness "cannot create $home"
+
+# clean_run PCDIR CMD...: CMD under env -i with only PATH, a scratch HOME, PKG_CONFIG_LIBDIR for the one pkgconfig directory and, on macOS, DEVELOPER_DIR and SDKROOT (the shim variables)
+clean_run() {
+  cr_pc=$1
+  shift
+  env -i "PATH=$PATH" "HOME=$home" "PKG_CONFIG_LIBDIR=$cr_pc" ${dev_dir:+"DEVELOPER_DIR=$dev_dir"} ${sdk_root:+"SDKROOT=$sdk_root"} "$@"
+}
+
+# run_bin BIN ARGS...: the consumer binary, with no library path and no repository variable; stdout to $tmp/run.out, the exit code to run_rc
+run_rc=0
+run_bin() {
+  if env -i "PATH=$PATH" "HOME=$home" "$@" > "$tmp/run.out" 2> "$tmp/run.err"; then run_rc=0; else run_rc=$?; fi
+}
+
+# the lexical normalisation of a path: . and the component before .. are dropped (text only, no link is followed)
+norm_path() {
+  np_out=""
+  np_ifs=$IFS
+  IFS=/
+  set -f
+  for np_c in $1; do
+    case $np_c in
+      '' | .) ;;
+      ..) np_out=${np_out%/*} ;;
+      *) np_out=$np_out/$np_c ;;
+    esac
+  done
+  set +f
+  IFS=$np_ifs
+  printf '%s\n' "${np_out:-/}"
+}
+
+# dep_ok PATH PREFIX SRC MAIN: 0 when the normalised path is the consumer's own main.c, under the prefix (either spelling) or under a system root, and is neither under the repository nor under the scratch source
+dep_ok() {
+  do_n=$(norm_path "$1")
+  do_pp=$(cd "$2" 2> /dev/null && pwd -P || true)
+  case $do_n in "$root" | "$root"/*) return 1 ;; esac # rule-deps-repo
+  if [ -n "$3" ]; then case $do_n in "$3" | "$3"/*) return 1 ;; esac; fi # rule-deps-src
+  case $do_n in
+    "$4") return 0 ;;
+    "$2" | "$2"/*) return 0 ;;
+    /usr/* | /Library/Developer/* | /Applications/Xcode* | /System/*) return 0 ;;
+  esac
+  if [ -n "$do_pp" ]; then case $do_n in "$do_pp" | "$do_pp"/*) return 0 ;; esac; fi
+  if [ -n "$dev_dir" ]; then case $do_n in "$dev_dir"/*) return 0 ;; esac; fi
+  if [ -n "$sdk_root" ]; then case $do_n in "$sdk_root"/*) return 0 ;; esac; fi
+  return 1 # rule-deps-outside
+}
+
+# deps_check DEPFILE PREFIX SRC MAIN: every dependency path of the -MD file passes dep_ok; the offenders are printed, one per line, and the return is 1
+deps_check() {
+  dc_bad=0
+  sed -e 's/\\$//' "$1" | tr ' ' '\n' | sed -e '/^$/d' -e '/:$/d' > "$tmp/deps.list"
+  [ -s "$tmp/deps.list" ] || { echo "no dependency path in $1"; return 1; }
+  while IFS= read -r dc_p; do
+    case $dc_p in
+      *\\) echo "a dependency path that ends in a backslash (a space in a path is not supported): $dc_p"; dc_bad=1; continue ;;
+      /*) ;;
+      *) echo "a relative dependency path: $dc_p"; dc_bad=1; continue ;;
+    esac
+    if ! dep_ok "$dc_p" "$2" "$3" "$4"; then echo "$dc_p"; dc_bad=1; fi
+  done < "$tmp/deps.list"
+  return "$dc_bad"
+}
+
+# the work directory: only consumer/ and the six ROMs, the only things the consumer needs besides the installed package (the controls that need no ROM do not require the fixture build)
+work=$tmp/work
+proj=$work/proj
+mkdir -p "$proj/roms" "$work/out" || harness "cannot create $work"
+cp -R "$root/consumer" "$proj/consumer" || harness "cannot copy consumer/"
+roms_copied=0
+need_roms() {
+  [ "$roms_copied" -eq 0 ] || return 0
+  for nr_rom in ds-proto.pce ds-proto-badsum.pce ds-proto-nodone.pce ds-proto-predone.pce ds-proto-wrongid.pce psg-tone.pce; do
+    [ -f "$romdir/$nr_rom" ] || harness "the fixture $nr_rom is missing from $romdir (run the fixture build first)"
+    cp "$romdir/$nr_rom" "$proj/roms/$nr_rom" || harness "cannot copy $nr_rom"
+  done
+  roms_copied=1
+}
+
+prefix_libdir "$prefix"
+src_path=""
+if [ -f "$src_path_file" ]; then src_path=$(sed -n '1p' "$src_path_file"); fi
+main_src=$proj/consumer/main.c
+
+# build_consumer PREFIX OUT: the consumer built in the work directory under env -i against the prefix alone; the log is $tmp/build.log, the dependency file OUT.d
+build_consumer() {
+  if (cd "$proj" && clean_run "$1/$libdir/pkgconfig" sh "$proj/consumer/build-cc.sh" "$2") > "$tmp/build.log" 2>&1; then return 0; else return $?; fi
+}
+
+# request the consumer: consumer_args ROM ID CHECKS UNTIL NAME [FLAGS...]  prints the argument words for run_bin
+if [ "$mode" = run ]; then
+  expectdir_arg=${1:-}
+  [ -n "$expectdir_arg" ] || usage
+  shift
+  gate_bin=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --gate-bin) [ $# -ge 2 ] || usage; gate_bin=$2; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  [ -n "$gate_bin" ] || usage
+  expectdir=$(abs_dir "$expectdir_arg") || harness "no such expect directory: $expectdir_arg"
+  [ -n "$src_path" ] || harness "no $src_path_file next to the prefix: the scratch source path is unknown"
+
+  # want FILE: the lines of an expect file after its comment lines, in $tmp/want.out
+  want() {
+    grep -v '^#' "$expectdir/$1" > "$tmp/want.out" || true
+    [ -s "$tmp/want.out" ] || harness "the expect file $1 holds no line"
+  }
+
+  # sources-absent (D-260 step 4): deletion, not chmod; the scratch source and its build tree must be gone
+  if [ -e "$src_path" ] || [ -e "$src_path/build/release" ]; then step_fail sources-absent "the scratch source tree still exists: the proof would not show an installed-only build"; fi # rule-sources-absent
+  step_ok sources-absent
+  need_roms
+  [ -x "$gate_bin" ] || harness "--gate-bin names no executable in-tree duospool-run"
+  gate_bin=$(cd "${gate_bin%/*}" && pwd)/${gate_bin##*/}
+
+  # the first build and its dependency check
+  bin1=$proj/consumer-bin
+  if ! build_consumer "$prefix" "$bin1"; then cat "$tmp/build.log"; step_fail deps-under-prefix "the consumer did not build against the installed prefix"; fi
+  if ! deps_check "$bin1.d" "$prefix" "$src_path" "$main_src" > "$tmp/deps.out"; then cat "$tmp/deps.out"; step_fail deps-under-prefix "a dependency path is outside the prefix and the system roots"; fi
+  step_ok deps-under-prefix
+
+  # pass-line: the verdict fields only, byte for byte; no digest and no machine time are pinned
+  run_bin "$bin1" --rom "$proj/roms/$proto_rom" --fixture ds_proto --id "$proto_id" --checks "$proto_checks" --until "$proto_until"
+  want ds_proto.txt
+  if [ "$run_rc" -ne 0 ] || ! cmp -s "$tmp/run.out" "$tmp/want.out"; then cat "$tmp/run.out" "$tmp/run.err"; step_fail pass-line "the consumer output differs from consumer/expect/ds_proto.txt or the exit code is $run_rc"; fi # rule-pass-line
+  cp "$tmp/run.out" "$work/pass1.out"
+  step_ok pass-line
+
+  # repeat: a second separate process gives the same bytes, with and without --evidence
+  run_bin "$bin1" --rom "$proj/roms/$proto_rom" --fixture ds_proto --id "$proto_id" --checks "$proto_checks" --until "$proto_until"
+  if [ "$run_rc" -ne 0 ] || ! cmp -s "$tmp/run.out" "$work/pass1.out"; then step_fail repeat "a second process gave other output"; fi # rule-repeat
+  run_bin "$bin1" --rom "$proj/roms/$proto_rom" --fixture ds_proto --id "$proto_id" --checks "$proto_checks" --until "$proto_until" --evidence
+  cp "$tmp/run.out" "$work/ev1.out"
+  run_bin "$bin1" --rom "$proj/roms/$proto_rom" --fixture ds_proto --id "$proto_id" --checks "$proto_checks" --until "$proto_until" --evidence
+  if [ "$run_rc" -ne 0 ] || ! cmp -s "$tmp/run.out" "$work/ev1.out"; then step_fail repeat "a second process with --evidence gave other output"; fi # rule-repeat
+  step_ok repeat
+
+  # evidence-equal: the machine time and the digest of the consumer equal the [machine] table of the in-tree runner for the same ROM and profile, computed now
+  ev_time=$(sed -n 's/^machine_time=\([0-9][0-9]*\) digest=.*$/\1/p' "$work/ev1.out" | sed -n '1p')
+  ev_digest=$(sed -n 's/^machine_time=[0-9][0-9]* digest=\([0-9a-f]*\) .*$/\1/p' "$work/ev1.out" | sed -n '1p')
+  [ -n "$ev_time" ] && [ -n "$ev_digest" ] || step_fail evidence-equal "the consumer printed no machine time and digest"
+  # gate_run BIN ROM ID CHECKS UNTIL EXPECT NAME: the in-tree runner with the common request into $work/out/NAME
+  gate_run() {
+    "$1" --rom "$2" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none \
+      --bind io_1000_d6_value=1 --bind io_1000_d7_value=1 --bind lines_per_frame=262 --bind psg_tick_divisor=6 \
+      --bind content_byte_order=pce --bind content_copier_header=refuse --bind powerup_policy=zero \
+      --until-mclk "$5" --verdict "dsv1:$3:$4" --expect "$6" --out "$work/out/$7" > "$tmp/gate.out" 2>&1
+  }
+  if ! gate_run "$gate_bin" "$proj/roms/$proto_rom" "$proto_id" "$proto_checks" "$proto_until" progress,time gate; then cat "$tmp/gate.out"; step_fail evidence-equal "the in-tree runner did not pass ds_proto"; fi
+  # machine_table DIR KEY: a key of the [machine] table of identity.record
+  machine_table() {
+    awk -v k="$2" '/^\[machine\]$/ { m = 1; next } /^\[/ { m = 0 } m && index($0, k " = ") == 1 { v = substr($0, length(k) + 4); gsub(/"/, "", v); print v; exit }' "$1/identity.record"
+  }
+  gate_time=$(machine_table "$work/out/gate" time)
+  gate_digest=$(machine_table "$work/out/gate" digest)
+  if [ -z "$gate_time" ] || [ "$gate_time" != "$ev_time" ] || [ "$gate_digest" != "$ev_digest" ]; then step_fail evidence-equal "the consumer says $ev_time $ev_digest, the in-tree runner says '$gate_time' '$gate_digest'"; fi # rule-evidence-equal
+  step_ok evidence-equal
+
+  # pcm-structure: only the structure of the PCM sink, never a sample value
+  run_bin "$bin1" --rom "$proj/roms/$tone_rom" --fixture psg_tone --id "$tone_id" --checks "$tone_checks" --until "$tone_until" --pcm
+  want psg_tone.txt
+  if [ "$run_rc" -ne 0 ] || ! cmp -s "$tmp/run.out" "$tmp/want.out"; then cat "$tmp/run.out" "$tmp/run.err"; step_fail pcm-structure "the consumer output differs from consumer/expect/psg_tone.txt or the exit code is $run_rc"; fi # rule-pcm-structure
+  step_ok pcm-structure
+
+  # relocation: the prefix moves to another name (the old path is gone), the consumer is rebuilt and run, the prefix moves back
+  moved=$scratch_out/consumer-proof-moved.$$
+  [ ! -e "$moved" ] || harness "the sibling name $moved exists"
+  mv "$prefix" "$moved" || harness "cannot move the prefix"
+  reloc_moved=$moved
+  reloc_home=$prefix
+  if [ -e "$prefix" ]; then step_fail relocation "the old prefix path still exists after the move"; fi
+  bin2=$proj/consumer-bin-moved
+  if ! build_consumer "$moved" "$bin2"; then cat "$tmp/build.log"; step_fail relocation "the consumer did not build against the moved prefix"; fi # rule-relocation
+  if ! deps_check "$bin2.d" "$moved" "$src_path" "$main_src" > "$tmp/deps.out"; then cat "$tmp/deps.out"; step_fail deps-under-prefix "a dependency path of the rebuilt consumer is outside the moved prefix and the system roots"; fi
+  run_bin "$bin2" --rom "$proj/roms/$proto_rom" --fixture ds_proto --id "$proto_id" --checks "$proto_checks" --until "$proto_until"
+  if [ "$run_rc" -ne 0 ] || ! cmp -s "$tmp/run.out" "$work/pass1.out"; then step_fail relocation "the consumer rebuilt against the moved prefix gave other output"; fi # rule-relocation
+  mv "$moved" "$prefix" || harness "cannot move the prefix back"
+  reloc_moved=""
+  step_ok relocation
+
+  # cli: the second-language check over the installed runner; its machine state equals the consumer's (an -O2 build against the consumer's view of the library)
+  cli_out=$work/out/cli
+  if clean_run "$prefix/$libdir/pkgconfig" sh "$proj/consumer/run-cli.sh" "$prefix" "$proj/roms/$proto_rom" "$proto_id" "$proto_checks" "$cli_out" > "$tmp/cli.out" 2>&1; then cli_rc=0; else cli_rc=$?; fi
+  if [ "$cli_rc" -ne 0 ] || [ "$(cat "$tmp/cli.out")" != "outcome=pass artifacts=7 $label" ]; then cat "$tmp/cli.out"; step_fail cli "run-cli.sh over the installed runner did not pass"; fi # rule-cli
+  if [ "$(machine_table "$cli_out" time)" != "$ev_time" ] || [ "$(machine_table "$cli_out" digest)" != "$ev_digest" ]; then step_fail cli "the installed runner's machine time or digest differs from the consumer's"; fi
+  step_ok cli
+
+  # leak: the same scan as the install, over the archive, the pc file, the runner and both consumer binaries
+  if ! sh "$here/pkg-install" check-leak "$prefix" --src "$src_path" --file "$bin1" --file "$bin2" > "$tmp/leak.out" 2>&1; then cat "$tmp/leak.out"; step_fail leak "a build path is present in an installed file or in a consumer binary"; fi # rule-leak
+  step_ok leak
+  echo "CONSUMER_PROOF_RESULT ok steps=9 $label (E0 repeatability of the packaging and the consumer; no accuracy, hardware or game-support claim)"
+  exit 0
+fi

@@ -1,0 +1,538 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
+/*
+ * main.c - the independent consumer of the installed DuoSpool package (plan 06-06; D-249, D-259, D-260, D-261; T-06-19 to T-06-22). A copyable example of a host.
+ * It includes only <duospool/duospool.h> and the C library, shares no source, header or data with tests/conformance or src/, and judges the DSV1 guest-progress block
+ * by itself from the documented layout (below), reading raw work RAM through duospool_peek_ram. It is built against the INSTALLED header and archive alone (consumer/build-cc.sh).
+ * Evidence tier E0, repeatability: a pass line shows that this host, through the public boundary, saw the verdict block of one authored fixture; it says nothing about
+ * hardware, game support or the quality of the emulation. Every printed line carries the label evidence=E0-repeatability-only.
+ *
+ * usage: consumer --rom FILE --fixture NAME --id N --checks N --until N [--evidence] [--pcm]
+ *   --rom       the fixture image (a HuCard image, read with a bounded read and never a path from the image)
+ *   --fixture   the fixture name as printed, lowercase letters, digits and underscores, at most 40 characters
+ *   --id        the fixture id the guest must report in its DSV1 block (1 to 255)      --checks  the number of checks it must report (1 to 96)
+ *   --until     the absolute machine-time bound, in master clocks of the machine, for the one duospool_run call
+ *   --evidence  a second line with the final machine time and the SHA-256 of the machine state (duospool_digest), lowercase hex
+ *   --pcm       attaches the PSG and PCM sinks and prints a second line  pcm structure=ok|bad grid_mclk=N : the first PCM frame index is 0 and the frame count is within
+ *               one of the machine time divided by the grid
+ * stdout: outcome=NAME fixture=NAME id=N checks=N pass=N fail=N stop=until|none [reason=TEXT] evidence=E0-repeatability-only
+ * exit  : the outcome ordinal: 0 pass | 1 guest_failure | 2 timeout | 3 harness_failure (a refused call, a bad request, an unreadable image, an ABI mismatch with reason=abi_mismatch)
+ *         A structure=bad PCM line exits 1. No path is ever printed.
+ *
+ * The profile is pce-hucard-2btn revision 1 with mapper plain, byte order pce, header none and the seven default bindings below, all literals of this file.
+ *
+ * The DSV1 block (256 bytes at work-RAM offset 0x1F00, written by the guest):
+ *   00..03 "DSV1"  04 state: 00 idle (complement FF), 01 running (FE), A5 done (5A)  05 the complement  06 version, 1  07 the check count  08 the fixture id
+ *   09 pass count  0A fail count  0B not-run count  0C progress, equal to the check count when done  0D error flags  0E and 0F zero
+ *   10..6F one result byte per check: 50 passed, 46 failed, 00 not run (bytes past the check count are zero)  70..7F zero
+ *   80..DF one observed byte per check (bytes past the check count are zero)  E0 E1 the 16-bit little-endian sum of bytes 06..DF  E2..FD zero  FE 5A  FF A5 (the trailer)
+ * Outcomes: no magic at the deadline is timeout; a state that is not done is timeout, unless the guest wrote an error flag or a failed check first (guest_failure); a done block
+ * is harness_failure when the check count or the id differs from the request or the count is zero, guest_failure for any structural fault or failed check, and pass only when
+ * every check byte is 50 and the block is consistent.
+ */
+#include <duospool/duospool.h>
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define ABI_PIN 1u /* the ABI number this source was written against: compared with the library and with the header macro before anything else (D-259) */
+
+#define ROM_CAP 1048576u /* the largest image the profile accepts; a host-side bound for the read, the library refuses more as well */
+#define ROM_READ_CAP (ROM_CAP + 513u) /* a copier-prefixed image is refused by the library, never stripped; the read is bounded so that it can name the refusal */
+#define BLOCK_OFFSET 0x1F00u
+#define BLOCK_SIZE 256u
+#define MAX_CHECKS 96u
+#define PSG_CAPACITY 4096u
+#define PCM_SLACK 64u
+#define PCM_FRAME_LIMIT (1u << 20)
+#define FIXTURE_MAX 40u
+#define LABEL "evidence=E0-repeatability-only"
+
+enum { OUT_PASS = 0, OUT_GUEST_FAILURE = 1, OUT_TIMEOUT = 2, OUT_HARNESS_FAILURE = 3 };
+
+static const duospool_binding profile_binding[7] = {
+    {"io_1000_d6_value", "1"}, {"io_1000_d7_value", "1"},          {"lines_per_frame", "262"}, {"psg_tick_divisor", "6"},
+    {"content_byte_order", "pce"}, {"content_copier_header", "refuse"}, {"powerup_policy", "zero"},
+};
+
+struct options {
+    const char *rom;
+    const char *fixture;
+    unsigned id;
+    unsigned checks;
+    uint64_t until;
+    int evidence;
+    int pcm;
+};
+
+struct verdict {
+    int outcome;
+    const char *reason; /* NULL for a pass */
+    unsigned pass;
+    unsigned fail;
+};
+
+static const char *outcome_name(int outcome)
+{
+    switch (outcome) {
+    case OUT_PASS:
+        return "pass";
+    case OUT_GUEST_FAILURE:
+        return "guest_failure";
+    case OUT_TIMEOUT:
+        return "timeout";
+    default:
+        return "harness_failure";
+    }
+}
+
+static void say(const struct options *o, const struct verdict *v, const char *stop)
+{
+    printf("outcome=%s fixture=%s id=%u checks=%u pass=%u fail=%u stop=%s", outcome_name(v->outcome), o->fixture, o->id, o->checks, v->pass, v->fail, stop);
+    if (v->reason != NULL) {
+        printf(" reason=%s", v->reason);
+    }
+    printf(" " LABEL "\n");
+}
+
+static void set_verdict(struct verdict *v, int outcome, const char *reason)
+{
+    v->outcome = outcome;
+    v->reason = reason;
+}
+
+/* ---- the DSV1 judge, written from the layout in the head comment ---- */
+
+static int state_pair_ok(unsigned state, unsigned complement)
+{
+    return (state == 0x00u && complement == 0xFFu) || (state == 0x01u && complement == 0xFEu) || (state == 0xA5u && complement == 0x5Au);
+}
+
+/* a byte that the layout fixes at zero: the two spare bytes, the gap after the results, the gap after the observed bytes, the unused entries past the check count */
+static int must_be_zero(unsigned i, unsigned checks)
+{
+    if (i == 0x0Eu || i == 0x0Fu || (i >= 0x70u && i <= 0x7Fu) || (i >= 0xE2u && i <= 0xFDu)) {
+        return 1;
+    }
+    if (i >= 0x10u + checks && i < 0x10u + MAX_CHECKS) {
+        return 1;
+    }
+    return i >= 0x80u + checks && i < 0x80u + MAX_CHECKS;
+}
+
+static void judge(const uint8_t *b, unsigned want_id, unsigned want_checks, struct verdict *v)
+{
+    unsigned i;
+    unsigned checks = b[7];
+    unsigned npass = 0u;
+    unsigned nfail = 0u;
+    unsigned nnot = 0u;
+    unsigned sum = 0u;
+    unsigned stored;
+
+    v->pass = 0u;
+    v->fail = 0u;
+    if (b[0] != 'D' || b[1] != 'S' || b[2] != 'V' || b[3] != '1') {
+        set_verdict(v, OUT_TIMEOUT, "no_block");
+        return;
+    }
+    if (!state_pair_ok(b[4], b[5])) {
+        set_verdict(v, OUT_GUEST_FAILURE, "state_invalid");
+        return;
+    }
+    if (b[4] != 0xA5u) {
+        int any_failed = 0;
+
+        for (i = 0u; i < MAX_CHECKS; i++) {
+            any_failed = any_failed || b[0x10u + i] == 0x46u;
+        }
+        if (b[0x0D] != 0u) {
+            set_verdict(v, OUT_GUEST_FAILURE, "error_flag_before_done");
+        } else if (any_failed) {
+            set_verdict(v, OUT_GUEST_FAILURE, "fail_before_done");
+        } else {
+            set_verdict(v, OUT_TIMEOUT, "not_done");
+        }
+        return;
+    }
+    if (checks == 0u) {
+        set_verdict(v, OUT_HARNESS_FAILURE, "zero_checks");
+        return;
+    }
+    if (checks != want_checks || b[8] != want_id) {
+        set_verdict(v, OUT_HARNESS_FAILURE, "id_or_count_differs");
+        return;
+    }
+    if (b[6] != 1u) {
+        set_verdict(v, OUT_GUEST_FAILURE, "version");
+        return;
+    }
+    if (checks > MAX_CHECKS) {
+        set_verdict(v, OUT_GUEST_FAILURE, "count_above_96");
+        return;
+    }
+    if (b[0xFE] != 0x5Au || b[0xFF] != 0xA5u) {
+        set_verdict(v, OUT_GUEST_FAILURE, "trailer");
+        return;
+    }
+    for (i = 0u; i < BLOCK_SIZE; i++) {
+        if (must_be_zero(i, checks) && b[i] != 0u) {
+            set_verdict(v, OUT_GUEST_FAILURE, "reserved_byte");
+            return;
+        }
+        if (i >= 0x06u && i <= 0xDFu) {
+            sum += b[i];
+        }
+    }
+    for (i = 0u; i < checks; i++) {
+        unsigned r = b[0x10u + i];
+
+        if (r == 0x50u) {
+            npass++;
+        } else if (r == 0x46u) {
+            nfail++;
+        } else if (r == 0x00u) {
+            nnot++;
+        } else {
+            set_verdict(v, OUT_GUEST_FAILURE, "result_byte");
+            return;
+        }
+    }
+    v->pass = npass;
+    v->fail = nfail;
+    if (b[0x09] != npass || b[0x0A] != nfail || b[0x0B] != nnot || b[0x0C] != checks) {
+        set_verdict(v, OUT_GUEST_FAILURE, "summary");
+        return;
+    }
+    if (b[0x0D] != 0u) {
+        set_verdict(v, OUT_GUEST_FAILURE, "error_flags");
+        return;
+    }
+    stored = (unsigned)b[0xE0] | ((unsigned)b[0xE1] << 8);
+    if ((sum & 0xFFFFu) != stored) {
+        set_verdict(v, OUT_GUEST_FAILURE, "checksum");
+        return;
+    }
+    if (npass != checks) {
+        set_verdict(v, OUT_GUEST_FAILURE, nnot != 0u && nfail == 0u ? "check_not_run" : "check_failed");
+        return;
+    }
+    set_verdict(v, OUT_PASS, NULL);
+}
+
+/* ---- options ---- */
+
+static int parse_u64(const char *s, uint64_t *out)
+{
+    uint64_t acc = 0u;
+    size_t i;
+
+    if (s == NULL || s[0] == '\0') {
+        return 0;
+    }
+    for (i = 0u; s[i] != '\0'; i++) {
+        uint64_t digit;
+
+        if (s[i] < '0' || s[i] > '9') {
+            return 0;
+        }
+        digit = (uint64_t)(s[i] - '0');
+        if (acc > (UINT64_MAX - digit) / 10u) {
+            return 0;
+        }
+        acc = acc * 10u + digit;
+    }
+    *out = acc;
+    return 1;
+}
+
+static int name_ok(const char *s)
+{
+    size_t i;
+
+    if (s == NULL || s[0] == '\0') {
+        return 0;
+    }
+    for (i = 0u; s[i] != '\0'; i++) {
+        int lower = s[i] >= 'a' && s[i] <= 'z';
+        int digit = s[i] >= '0' && s[i] <= '9';
+
+        if (i >= FIXTURE_MAX || !(lower || digit || s[i] == '_')) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int parse_options(int argc, char **argv, struct options *o)
+{
+    int i;
+    int have_rom = 0;
+    int have_fixture = 0;
+    int have_id = 0;
+    int have_checks = 0;
+    int have_until = 0;
+    uint64_t n;
+
+    memset(o, 0, sizeof *o);
+    o->fixture = "unnamed";
+    for (i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        const char *next = i + 1 < argc ? argv[i + 1] : NULL;
+
+        if (strcmp(a, "--evidence") == 0) {
+            o->evidence = 1;
+        } else if (strcmp(a, "--pcm") == 0) {
+            o->pcm = 1;
+        } else if (strcmp(a, "--rom") == 0 && next != NULL) {
+            o->rom = next;
+            have_rom = 1;
+            i++;
+        } else if (strcmp(a, "--fixture") == 0 && name_ok(next)) {
+            o->fixture = next;
+            have_fixture = 1;
+            i++;
+        } else if (strcmp(a, "--id") == 0 && parse_u64(next, &n) && n >= 1u && n <= 255u) {
+            o->id = (unsigned)n;
+            have_id = 1;
+            i++;
+        } else if (strcmp(a, "--checks") == 0 && parse_u64(next, &n) && n >= 1u && n <= MAX_CHECKS) {
+            o->checks = (unsigned)n;
+            have_checks = 1;
+            i++;
+        } else if (strcmp(a, "--until") == 0 && parse_u64(next, &n) && n >= 1u) {
+            o->until = n;
+            have_until = 1;
+            i++;
+        } else {
+            return 0;
+        }
+    }
+    return have_rom && have_fixture && have_id && have_checks && have_until;
+}
+
+/* ---- the host's memory ---- */
+
+struct host {
+    uint8_t *rom;
+    size_t rom_len;
+    void *machine_memory;
+    uint8_t *psg;
+    uint8_t *pcm;
+};
+
+static void host_free(struct host *h)
+{
+    free(h->rom);
+    free(h->machine_memory);
+    free(h->psg);
+    free(h->pcm);
+    memset(h, 0, sizeof *h);
+}
+
+/* the bounded read: at most ROM_READ_CAP bytes are taken, a longer file is refused (the buffer never grows with the file) */
+static const char *read_rom(const char *path, struct host *h)
+{
+    FILE *f = fopen(path, "rb");
+    size_t got;
+
+    if (f == NULL) {
+        return "rom_unreadable";
+    }
+    h->rom = (uint8_t *)malloc((size_t)ROM_READ_CAP + 1u);
+    if (h->rom == NULL) {
+        fclose(f);
+        return "out_of_memory";
+    }
+    got = fread(h->rom, 1u, (size_t)ROM_READ_CAP + 1u, f);
+    if (ferror(f)) {
+        fclose(f);
+        return "rom_unreadable";
+    }
+    fclose(f);
+    if (got > (size_t)ROM_READ_CAP) {
+        return "rom_too_large";
+    }
+    h->rom_len = got;
+    return NULL;
+}
+
+static void hex32(const uint8_t d[32], char out[65])
+{
+    static const char digits[] = "0123456789abcdef";
+    size_t i;
+
+    for (i = 0u; i < 32u; i++) {
+        out[2u * i] = digits[d[i] >> 4];
+        out[2u * i + 1u] = digits[d[i] & 0x0Fu];
+    }
+    out[64] = '\0';
+}
+
+static const char *status_text(uint32_t status)
+{
+    const char *name = duospool_refusal_name(status);
+
+    return name != NULL ? name : "unknown_status";
+}
+
+/* one consumer run; returns the exit code. host_free is the caller's. */
+static int consume(const struct options *o, struct host *h)
+{
+    struct verdict v;
+    duospool_boot_request rq;
+    duospool_boot_result br;
+    duospool_run_request rr;
+    duospool_run_result res;
+    duospool_sink sinks[2];
+    uint8_t block[BLOCK_SIZE];
+    uint8_t digest[DUOSPOOL_DIGEST_BYTES];
+    char hex[65];
+    const char *why;
+    size_t size;
+    size_t align;
+    size_t rounded;
+    uint32_t st;
+    uint32_t abi;
+    uint32_t sink_count = 0u;
+    uint64_t pcm_frames = 0u;
+    int pcm_ok = 1;
+    int code;
+
+    memset(&v, 0, sizeof v);
+    /* the ABI comparison comes first: the library, the header macro and the number this source was written against must all be equal */
+    abi = duospool_abi_version();
+    if (abi != DUOSPOOL_ABI_VERSION || abi != ABI_PIN) {
+        set_verdict(&v, OUT_HARNESS_FAILURE, "abi_mismatch");
+        say(o, &v, "none");
+        return OUT_HARNESS_FAILURE;
+    }
+    why = read_rom(o->rom, h);
+    if (why != NULL) {
+        set_verdict(&v, OUT_HARNESS_FAILURE, why);
+        say(o, &v, "none");
+        return OUT_HARNESS_FAILURE;
+    }
+    size = duospool_machine_size();
+    align = duospool_machine_align();
+    if (size == 0u || align == 0u || (align & (align - 1u)) != 0u) {
+        set_verdict(&v, OUT_HARNESS_FAILURE, "machine_size_or_align");
+        say(o, &v, "none");
+        return OUT_HARNESS_FAILURE;
+    }
+    rounded = ((size + align - 1u) / align) * align;
+    h->machine_memory = aligned_alloc(align, rounded);
+    if (h->machine_memory == NULL) {
+        set_verdict(&v, OUT_HARNESS_FAILURE, "out_of_memory");
+        say(o, &v, "none");
+        return OUT_HARNESS_FAILURE;
+    }
+    memset(&rq, 0, sizeof rq);
+    rq.struct_size = (uint32_t)sizeof rq;
+    rq.profile_id = "pce-hucard-2btn";
+    rq.profile_rev = 1u;
+    rq.binding_count = (uint32_t)(sizeof profile_binding / sizeof profile_binding[0]);
+    rq.bindings = profile_binding;
+    rq.mapper = "plain";
+    rq.byte_order = DUOSPOOL_BYTE_ORDER_PCE;
+    rq.header = DUOSPOOL_HEADER_NONE;
+    rq.content = h->rom;
+    rq.length = h->rom_len;
+    memset(&br, 0, sizeof br);
+    st = duospool_boot(h->machine_memory, rounded, &rq, &br);
+    if (st != DUOSPOOL_OK || br.machine == NULL) {
+        set_verdict(&v, OUT_HARNESS_FAILURE, st != DUOSPOOL_OK ? status_text(st) : "no_machine");
+        say(o, &v, "none");
+        return OUT_HARNESS_FAILURE;
+    }
+    memset(sinks, 0, sizeof sinks);
+    if (o->pcm) {
+        uint64_t frames = o->until / DUOSPOOL_PCM_MCLK_PER_FRAME + PCM_SLACK;
+
+        if (frames > PCM_FRAME_LIMIT) {
+            set_verdict(&v, OUT_HARNESS_FAILURE, "pcm_capacity");
+            say(o, &v, "none");
+            return OUT_HARNESS_FAILURE;
+        }
+        h->psg = (uint8_t *)malloc((size_t)PSG_CAPACITY * DUOSPOOL_PSG_RECORD_BYTES);
+        h->pcm = (uint8_t *)malloc((size_t)frames * DUOSPOOL_PCM_FRAME_BYTES);
+        if (h->psg == NULL || h->pcm == NULL) {
+            set_verdict(&v, OUT_HARNESS_FAILURE, "out_of_memory");
+            say(o, &v, "none");
+            return OUT_HARNESS_FAILURE;
+        }
+        sinks[0].struct_size = (uint32_t)sizeof sinks[0];
+        sinks[0].kind = DUOSPOOL_SINK_PSG;
+        sinks[0].capacity = PSG_CAPACITY;
+        sinks[0].data = h->psg;
+        sinks[1].struct_size = (uint32_t)sizeof sinks[1];
+        sinks[1].kind = DUOSPOOL_SINK_PCM;
+        sinks[1].capacity = (uint32_t)frames;
+        sinks[1].data = h->pcm;
+        sink_count = 2u;
+    }
+    memset(&rr, 0, sizeof rr);
+    rr.struct_size = (uint32_t)sizeof rr;
+    rr.until_mclk = o->until;
+    rr.sink_count = sink_count;
+    rr.sinks = sinks;
+    memset(&res, 0, sizeof res);
+    st = duospool_run(br.machine, &rr, &res);
+    if (st != DUOSPOOL_OK || res.reason != DUOSPOOL_RUN_UNTIL) {
+        set_verdict(&v, OUT_HARNESS_FAILURE, st != DUOSPOOL_OK ? status_text(st) : "run_reason");
+        say(o, &v, "none");
+        return OUT_HARNESS_FAILURE;
+    }
+    st = duospool_peek_ram(br.machine, BLOCK_OFFSET, block, BLOCK_SIZE);
+    if (st != DUOSPOOL_OK) {
+        set_verdict(&v, OUT_HARNESS_FAILURE, status_text(st));
+        say(o, &v, "until");
+        return OUT_HARNESS_FAILURE;
+    }
+    judge(block, o->id, o->checks, &v);
+    if (o->pcm) {
+        /* a lost record is never a truncation: a sink that overflowed is a failure of this host's setup */
+        if (sinks[0].lost != 0u || sinks[1].lost != 0u) {
+            set_verdict(&v, OUT_HARNESS_FAILURE, "sink_lost");
+        }
+        pcm_frames = res.machine_time / DUOSPOOL_PCM_MCLK_PER_FRAME;
+        pcm_ok = sinks[1].first == 0u && sinks[1].lost == 0u && sinks[1].seq == sinks[1].count && sinks[1].bytes == (uint64_t)sinks[1].count * DUOSPOOL_PCM_FRAME_BYTES &&
+                 (sinks[1].count >= pcm_frames ? (uint64_t)sinks[1].count - pcm_frames <= 1u : pcm_frames - (uint64_t)sinks[1].count <= 1u);
+    }
+    say(o, &v, "until");
+    code = v.outcome;
+    if (o->evidence) {
+        st = duospool_digest(br.machine, digest);
+        if (st != DUOSPOOL_OK) {
+            printf("outcome=harness_failure fixture=%s id=%u checks=%u pass=0 fail=0 stop=until reason=%s " LABEL "\n", o->fixture, o->id, o->checks, status_text(st));
+            return OUT_HARNESS_FAILURE;
+        }
+        hex32(digest, hex);
+        printf("machine_time=%llu digest=%s " LABEL "\n", (unsigned long long)res.machine_time, hex);
+    }
+    if (o->pcm) {
+        printf("pcm structure=%s grid_mclk=%u " LABEL "\n", pcm_ok ? "ok" : "bad", (unsigned)DUOSPOOL_PCM_MCLK_PER_FRAME);
+        if (!pcm_ok && code == OUT_PASS) {
+            code = OUT_GUEST_FAILURE;
+        }
+    }
+    return code;
+}
+
+int main(int argc, char **argv)
+{
+    struct options o;
+    struct host h;
+    int code;
+
+    memset(&h, 0, sizeof h);
+    if (!parse_options(argc, argv, &o)) {
+        fprintf(stderr, "usage: consumer --rom FILE --fixture NAME --id N --checks N --until N [--evidence] [--pcm]\n");
+        return OUT_HARNESS_FAILURE;
+    }
+    code = consume(&o, &h);
+    host_free(&h);
+    return code;
+}
