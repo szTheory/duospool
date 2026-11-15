@@ -2,18 +2,18 @@
 gsd_state_version: "1.0"
 current_phase: 6
 current_phase_name: Headless Runner, Installed-Consumer Proof and Staged Verification
-current_plan: 5
+current_plan: 6
 status: executing
-stopped_at: Completed 06-04-PLAN.md
-last_updated: "2026-11-15T04:22:20.698Z"
+stopped_at: Completed 06-05-PLAN.md
+last_updated: "2026-11-15T13:37:18.519Z"
 last_activity: 2026-11-14
 last_activity_desc: Phase 5.1 complete, transitioned to Phase 6
-state_head: 9d05ae9814831a57007e314c38135bc31f4501b7
+state_head: b1b8834796e53a18a6f2f5df121e375816c4fb9a
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 114
-  completed_plans: 108
+  completed_plans: 109
   percent: 88
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-11-09)
 ## Current Position
 
 Phase: 6 — Headless Runner, Installed-Consumer Proof and Staged Verification
-Current Plan: 5
+Current Plan: 6
 Total Plans in Phase: 10
 Status: Ready to execute
 Last activity: 2026-11-14 — Phase 5.1 complete, transitioned to Phase 6
@@ -170,6 +170,7 @@ Progress: [█████████░] 88%
 | Phase 06 P02 | 55min | 2 tasks | 22 files |
 | Phase 06 P03 | 45min | 2 tasks | 17 files |
 | Phase 06 P04 | 87min | 3 tasks | 44 files |
+| Phase 06 P05 | 1.5h | 2 tasks | 64 files |
 
 ## Accumulated Context
 
@@ -411,6 +412,10 @@ Recent decisions affecting current work:
 - [Phase 06]: 06-04: the headless matrix reads every expected value from the flattened conformance cases, outcomes.def, src/core and scripts/conformance-run; the core refusal names of the flag rows were read from boot.c and boot_order.def and are checked against refusals.def
 - [Phase 06]: 06-04: the plan's copier-prefixed image row cannot hold (the core refuses a declared copier header in every case, LED-LOAD-0002, D-277), so the rows assert load.profile_mismatch, load.header_unsupported and load.size_not_bank_multiple; 06-07 must move its copier-header seed to the refused class
 - [Phase 06]: 06-04: psg_tone and spr_limit are guest-kind cases that run to their deadline (stop=until); --stop-on-verdict is for the audio and video kind cases only (audio_tone_sel0 9747960 and video_vce_pal 3500052, stop=callback); the 06-03 summary names the fixtures psg-tone and spr-limit for the callback group, but the cases of those names are guest kind
+- [Phase 06]: 06-05: the release preset sets the build type empty and carries -O2 -fwrapv and a prefix map in DS_EXTRA_FLAGS (no NDEBUG, no CMake optimisation level, build id the constant word release)
+- [Phase 06]: 06-05: the pkg-config prefix is pcfiledir plus the relative path computed from the install library directory, so pkgconf prints un-normalised flags with dot-dot components that follow a moved prefix
+- [Phase 06]: 06-05: pkgconf or pkg-config sits before ca65 and ld65 in the default preflight list so the mutation-preflight-ca65 selftest keeps matching
+- [Phase 06]: 06-05: the leak scan also counts the install prefix path, a fifth pattern beyond the plan's four; decision 12 is recorded owner-recorded as ADR 0009
 
 ### Pending Todos
 
@@ -434,6 +439,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-15T04:22:19.156Z
-Stopped at: Completed 06-04-PLAN.md
+Last session: 2026-11-15T13:37:17.487Z
+Stopped at: Completed 06-05-PLAN.md
 Resume file: None
