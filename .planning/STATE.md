@@ -2,18 +2,18 @@
 gsd_state_version: "1.0"
 current_phase: 6
 current_phase_name: Headless Runner, Installed-Consumer Proof and Staged Verification
-current_plan: 4
+current_plan: 5
 status: executing
-stopped_at: Completed 06-03-PLAN.md
-last_updated: "2026-11-15T02:57:33.818Z"
+stopped_at: Completed 06-04-PLAN.md
+last_updated: "2026-11-15T04:22:20.698Z"
 last_activity: 2026-11-14
 last_activity_desc: Phase 5.1 complete, transitioned to Phase 6
-state_head: a64ba2b70402a336ce3ab696a6b9f706b2f95711
+state_head: 9d05ae9814831a57007e314c38135bc31f4501b7
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 114
-  completed_plans: 107
+  completed_plans: 108
   percent: 88
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-11-09)
 ## Current Position
 
 Phase: 6 — Headless Runner, Installed-Consumer Proof and Staged Verification
-Current Plan: 4
+Current Plan: 5
 Total Plans in Phase: 10
 Status: Ready to execute
 Last activity: 2026-11-14 — Phase 5.1 complete, transitioned to Phase 6
@@ -169,6 +169,7 @@ Progress: [█████████░] 88%
 | Phase 06 P01 | about 8 h wall on a loaded shared host | 3 tasks | 159 files |
 | Phase 06 P02 | 55min | 2 tasks | 22 files |
 | Phase 06 P03 | 45min | 2 tasks | 17 files |
+| Phase 06 P04 | 87min | 3 tasks | 44 files |
 
 ## Accumulated Context
 
@@ -405,6 +406,11 @@ Recent decisions affecting current work:
 - [Phase 06]: 06-03: every failure that can be found before the run starts happens before OUT is created, so a boot, model, script or budget-estimate refusal leaves no directory (exit 3); a failure after OUT exists (lost record, counted budget, write error) still ends with a finished manifest of outcome harness_failure
 - [Phase 06]: 06-03: the stop token of the manifest and time.txt is until, callback, cancelled or aborted, the reason is a token without spaces, and the DSPA stream header takes first and sample_mclk from the sink header of the first call
 - [Phase 06]: 06-03: the conformance guest kind runs to its bound with no stop callback while the audio, video, bus, cpu and vdc kinds stop at the done block, so the 06-04 agreement runs use --stop-on-verdict only for the second group
+- [Phase 06]: 06-04: a verify returns the highest precedence of the recorded outcome, the artifact check (absent, not present, short, long or another sha256 is missing_artifact) and what the manifest's own tables imply (a lost count above zero is harness_failure); the C verifier and the awk verifier apply the same rule and the run takes its final outcome and exit code from the C one after writing its manifest
+- [Phase 06]: 06-04: RUN_OUTCOME_PRECEDENCE means the recorded outcome ranks below what the manifest's own tables imply; a deleted file under a recorded pass is RUN_MISSING_FILE alone
+- [Phase 06]: 06-04: the headless matrix reads every expected value from the flattened conformance cases, outcomes.def, src/core and scripts/conformance-run; the core refusal names of the flag rows were read from boot.c and boot_order.def and are checked against refusals.def
+- [Phase 06]: 06-04: the plan's copier-prefixed image row cannot hold (the core refuses a declared copier header in every case, LED-LOAD-0002, D-277), so the rows assert load.profile_mismatch, load.header_unsupported and load.size_not_bank_multiple; 06-07 must move its copier-header seed to the refused class
+- [Phase 06]: 06-04: psg_tone and spr_limit are guest-kind cases that run to their deadline (stop=until); --stop-on-verdict is for the audio and video kind cases only (audio_tone_sel0 9747960 and video_vce_pal 3500052, stop=callback); the 06-03 summary names the fixtures psg-tone and spr-limit for the callback group, but the cases of those names are guest kind
 
 ### Pending Todos
 
@@ -428,6 +434,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-15T02:57:32.527Z
-Stopped at: Completed 06-03-PLAN.md
+Last session: 2026-11-15T04:22:19.156Z
+Stopped at: Completed 06-04-PLAN.md
 Resume file: None
