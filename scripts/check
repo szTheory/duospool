@@ -1599,10 +1599,13 @@ stage_named_controls() {
   return "$nc_rc"
 }
 
-# headless (plan 06-04; RUN-01, D-253 to D-255, D-275, D-276, T-06-10, T-06-11): the headless runner duospool-run against its two verifiers. The stage builds the gate preset (ds_headless and ds_runner), flattens the cases and the input scripts into build/gate with the
-# same calls conformance-run makes, and works in scratch directories of its own: no artifact directory that an earlier run left is ever read. Its lines go to build/gate/headless.out (a passing stage prints only its CHECK line). HEADLESS_VERIFIERS NAME ok: the C verifier
-# (duospool-run --verify) and the awk verifier (scripts/run-check verify) print the same outcome name for the directory of a live run, two independent readings of one canonical layout. Then run_controls runs the static mini-roots of tests/gate/run-check, which hold only
-# text artifacts and a manifest (no binary is committed): ok-* must pass, every other case must give exactly the code of its EXPECT. Evidence tier E0: repeatability of a read-back, no accuracy or hardware claim.
+# headless (plan 06-04; RUN-01, D-253 to D-255, D-275, D-276, T-06-10, T-06-11): the headless runner duospool-run against its two verifiers, the independent writers and values of the conformance runner, and its own negative controls. The stage builds the gate preset (ds_headless
+# and ds_runner), flattens the cases and the input scripts into build/gate with the same calls conformance-run makes, and works in scratch directories of its own: no artifact directory that an earlier run left is ever read. Its lines go to build/gate/headless.out (a passing stage
+# prints only its CHECK line). First the static mini-roots of tests/gate/run-check (text artifacts and a manifest only, no binary committed) through run_controls: ok-* must pass, every other case must give exactly the code of its EXPECT. Then scripts/run-check agree runs the live
+# matrix: HEADLESS_AGREE (eleven runs whose outcome is the verdict the conformance case declares), HEADLESS_REPEAT (two runs and the chunk sizes 2^20 and 2^18 byte identical), HEADLESS_XCHECK (the runner streams equal ds_runner --audio-out, --video-out and --trace-out by host sha256),
+# HEADLESS_TIMEPROG (time.txt and the last progress row against the RESULT line of ds_runner --only), HEADLESS_FLAG (compared flag effects), HEADLESS_NEG (the negative controls) and HEADLESS_VERIFIERS (the C verifier duospool-run --verify and the awk verifier print the same outcome
+# name for every directory). A matrix with fewer rows than the plan names (agree 11, neg 20, xcheck 5, timeprog 4, flag 6, no repeat line) is a dead matrix and a harness error, never a pass. build/gate/audio, video and traces are made and removed by the matrix and removed again here
+# (the conformance stage requires build/gate/traces absent when it starts). Evidence tier E0: repeatability and agreement with independent writers, no accuracy, compatibility or hardware claim.
 stage_headless() {
   fixture_build_run || return $?
   if cmake --preset gate > "$tmp/hl-build.out" 2>&1 && cmake --build --preset gate >> "$tmp/hl-build.out" 2>&1; then :; else
@@ -1633,19 +1636,29 @@ stage_headless() {
   rm -rf "$hl_work"
   mkdir -p "$hl_work" || { echo "HARNESS_ERROR cannot create $hl_work"; return 2; }
   : > build/gate/headless.out || { echo "HARNESS_ERROR cannot write build/gate/headless.out"; return 2; }
-  # one live ds_proto run in a scratch directory: both verifiers must print the same outcome name (and the run itself ends pass)
-  hl_bind="--bind io_1000_d6_value=1 --bind io_1000_d7_value=1 --bind lines_per_frame=262 --bind psg_tick_divisor=6 --bind content_byte_order=pce --bind content_copier_header=refuse --bind powerup_policy=zero"
-  # shellcheck disable=SC2086
-  if build/gate/duospool-run --rom build/gate/fixtures/ds-proto.pce --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $hl_bind --until-mclk 4000000 --verdict dsv1:1:8 --out "$hl_work/ds_proto" > "$hl_work/ds_proto.stdout" 2> "$hl_work/ds_proto.stderr"; then hl_r=0; else hl_r=$?; fi
-  hl_c=$(build/gate/duospool-run --verify "$hl_work/ds_proto" | sed -n 's/^VERIFY outcome=\([a-z_]*\) evidence=E0-repeatability-only$/\1/p')
-  hl_a=$(sh "$here/run-check" verify "$hl_work/ds_proto" | sed -n 's/^OUTCOME \([a-z_]*\)$/\1/p')
-  if [ "$hl_r" -ne 0 ] || [ "$hl_c" != pass ] || [ "$hl_a" != "$hl_c" ]; then
-    echo "CONTROL BROKEN headless-verifiers (the run exited $hl_r; the C verifier printed '$hl_c' and the awk verifier '$hl_a', wanted pass twice)"
-    sed 's/^/  /' "$hl_work/ds_proto.stderr"
-    return 1
-  fi
-  echo "HEADLESS_VERIFIERS ds_proto ok" | tee -a build/gate/headless.out
+  # the static mini-roots first, then the live matrix; the worse of the two verdicts is the verdict of the stage
   run_controls --ok-prefix --require-negative tests/gate/run-check tests/gate/run-check sh "$here/run-check" verify @DIR@ @EXPECT@
+  hl_ctl=$?
+  if sh "$here/run-check" agree --bin build/gate/duospool-run --runner build/gate/ds_runner --work "$hl_work" --gate build/gate > "$tmp/hl-agree.out" 2>&1; then hl_r=0; else hl_r=$?; fi
+  cat "$tmp/hl-agree.out" >> build/gate/headless.out
+  cat "$tmp/hl-agree.out"
+  rm -rf build/gate/audio build/gate/video build/gate/traces
+  if [ "$hl_r" -eq 0 ]; then
+    # a dead matrix is never a pass: every family of rows must be as large as the plan names it
+    hl_bad=""
+    for hl_row in HEADLESS_AGREE:11 HEADLESS_NEG:20 HEADLESS_XCHECK:5 HEADLESS_TIMEPROG:4 HEADLESS_FLAG:6 HEADLESS_REPEAT:1; do
+      hl_n=$(awk -v tag="${hl_row%%:*}" '$1 == tag { n++ } END { print n + 0 }' build/gate/headless.out)
+      if [ "$hl_n" -lt "${hl_row#*:}" ]; then hl_bad="$hl_bad ${hl_row%%:*}=$hl_n(wanted ${hl_row#*:})"; fi
+    done
+    if ! grep -q '^HEADLESS_XCHECK ds_proto trace.insn ok$' build/gate/headless.out || ! grep -q '^HEADLESS_VERIFIERS ds_proto ok$' build/gate/headless.out; then hl_bad="$hl_bad missing-ds_proto-lines"; fi
+    if [ -n "$hl_bad" ]; then
+      echo "HARNESS_ERROR the headless matrix is dead:$hl_bad"
+      return 2
+    fi
+  fi
+  if [ "$hl_r" -eq 2 ]; then return 2; fi
+  if [ "$hl_r" -ne 0 ]; then return 1; fi
+  return "$hl_ctl"
 }
 
 # ---- self-test: prove the gate is alive (not vacuous). Mutates a COPY of scripts/ only ----
