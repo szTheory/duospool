@@ -1,0 +1,3 @@
+toy.a[toy.c.o]:
+_memcpy U 0 0
+_malloc U 0 0

@@ -850,9 +850,73 @@ stage_core_boundary_negatives() {
 # public-api-negatives (D-241 to D-249, T-06-02): every tests/gate/public-api/<case>/ is a mini-root holding include/duospool/duospool.h and api/duospool.api (a pinned toy header
 # and its manifest). A case with an EXPECT must fail with exactly that code set (a header edited without a re-pin, a version macro that differs from the pin, a forbidden token,
 # an include, a missing guard, a callback, a missing provisional or thread statement, a function count above nine, a malformed or pin-less manifest, a header that is not valid
-# C); ok-minimal must pass, which shows the pin machinery alive. The controls are never part of the CMake build, so only public-api-check reads them. E0: a check of a text.
+# C); ok-minimal must pass, which shows the pin machinery alive. The archive cases (archive-*, ok-sections-linux, ok-stack-protector-*) hold a word file format (darwin or linux) that
+# overrides uname and the canned text of nm -P -g, nm -P -u and nm -m or objdump -h beside it, so each format is parsed on every host: the extra, missing, foreign-prefix, writable
+# and undefined-symbol codes, a gcc-style Linux member that must stay clean, and the stack-protector pair plus memcpy that must pass (D-282), with malloc still failing per format.
+# The controls are never part of the CMake build, so only public-api-check reads them. E0: a check of a text.
 stage_public_api_negatives() {
-  run_controls --ok-prefix --require-negative tests/gate/public-api tests/gate/public-api sh "$here/public-api-check" --root @DIR@ @EXPECT@
+  run_controls --ok-prefix --require-negative --opt-file @DIR@format --canned tests/gate/public-api tests/gate/public-api sh "$here/public-api-check" --root @DIR@ @OPT@ @EXPECT@
+}
+
+# pa_tiny_controls (D-247): the nm layer against the REAL tools of this host. Three tiny archives are built from scratch C files with the host cc and ar, and judged against the toy header and
+# manifest of ok-minimal (two functions): one defining an extra duospool_ global (API_ARCHIVE_EXTRA), one with a writable initialised global (API_WRITABLE), and one clean archive that holds
+# a const pointer table compiled with -fPIC, which must pass on every host, Linux's .data.rel.ro.local sections included. Output of a broken control goes to stdout; returns 0 or 1.
+pa_tiny_controls() {
+  pt_d="$tmp/pa-tiny"
+  pt_root=tests/gate/public-api/ok-minimal
+  pt_rc=0
+  rm -rf "$pt_d"
+  mkdir -p "$pt_d"
+  command -v ar > /dev/null 2>&1 || { echo "HARNESS_NO_TOOL ar"; return 2; }
+  cat > "$pt_d/clean.c" <<'PTEOF'
+#include <stdint.h>
+static const char *const names[2] = { "a", "b" };
+uint32_t duospool_toy_one(void) { return (uint32_t)names[0][0]; }
+uint32_t duospool_toy_two(void) { return (uint32_t)names[1][0]; }
+PTEOF
+  { cat "$pt_d/clean.c"; echo 'uint32_t duospool_toy_extra(void) { return 3u; }'; } > "$pt_d/extra.c"
+  { cat "$pt_d/clean.c"; echo 'uint32_t ds_counter = 5u;'; } > "$pt_d/writable.c"
+  for pt_n in clean extra writable; do
+    if cc -std=c11 -fPIC -c "$pt_d/$pt_n.c" -o "$pt_d/$pt_n.o" > "$tmp/pt.out" 2>&1 && ar rcs "$pt_d/$pt_n.a" "$pt_d/$pt_n.o" >> "$tmp/pt.out" 2>&1; then :; else
+      echo "HARNESS_ERROR the tiny archive $pt_n could not be built"
+      sed 's/^/  /' "$tmp/pt.out"
+      return 2
+    fi
+  done
+  if sh "$here/public-api-check" --root "$pt_root" --archive "$pt_d/clean.a" > "$tmp/pt.out" 2>&1 && grep -qx 'STATUS public-api ok' "$tmp/pt.out" && grep -qx 'ARCHIVE duospool_globals=2' "$tmp/pt.out"; then :; else
+    echo "CONTROL BROKEN public-api-tiny-clean (the clean archive with a PIC const pointer table was rejected, or the status line is missing)"
+    sed 's/^/  /' "$tmp/pt.out"
+    pt_rc=1
+  fi
+  for pt_c in extra:API_ARCHIVE_EXTRA writable:API_WRITABLE; do
+    pt_n=${pt_c%%:*}
+    pt_e=${pt_c#*:}
+    if sh "$here/public-api-check" --root "$pt_root" --archive "$pt_d/$pt_n.a" --expect "$pt_e" > "$tmp/pt.out" 2>&1 && grep -qx 'EXPECT_OK' "$tmp/pt.out"; then :; else
+      echo "CONTROL BROKEN public-api-tiny-$pt_n (the real tools did not report $pt_e)"
+      sed 's/^/  /' "$tmp/pt.out"
+      pt_rc=1
+    fi
+  done
+  return "$pt_rc"
+}
+
+# public-api (D-247, D-248, T-06-01, T-06-03): the pin and shape rules over the real header, then the symbol rules over the real archive. The stage builds the duospool target of the gate
+# preset itself (incremental, a no-op when the build stage just ran), so it never judges a stale archive; a missing archive is a harness error, never a pass. The real tools are shown
+# alive by pa_tiny_controls. The output of the checker is kept in build/gate/public-api.out. E0: repeatability of a text and an archive, no accuracy claim.
+stage_public_api() {
+  if cmake --preset gate > "$tmp/pa.out" 2>&1 && cmake --build --preset gate --target duospool >> "$tmp/pa.out" 2>&1; then r=0; else r=$?; fi
+  if [ "$r" -ne 0 ]; then
+    cat "$tmp/pa.out"
+    return 1
+  fi
+  if [ ! -f build/gate/libduospool.a ]; then
+    echo "HARNESS_ERROR build/gate/libduospool.a is missing after the build"
+    return 2
+  fi
+  if checker sh "$here/public-api-check" --archive build/gate/libduospool.a > build/gate/public-api.out; then r=0; else r=$?; fi
+  cat build/gate/public-api.out
+  [ "$r" -eq 0 ] || return "$r"
+  pa_tiny_controls
 }
 
 # determinism (D-55, D-86): the fresh-process half of CORE-01. scripts/determinism-run run reads the runner, cases.tsv, r1.tsv and oracle.tsv that the
@@ -2064,6 +2128,36 @@ selftest() {
       echo "SELFTEST mutation-public-api-pin PASS"
     else
       echo "SELFTEST mutation-public-api-pin FAIL"; failed=1
+    fi
+  fi
+
+  # (q3) the writable rule of public-api-check is what turns the archive-writable controls red (T-06-01, D-247): each control (canned Linux section text with a non-empty .data, canned Darwin
+  # nm -m text with a __DATA data section), run with --expect API_WRITABLE, is met on an unmutated copy of scripts/ (exit 0, EXPECT_OK) and ok-sections-linux (the gcc-style member with empty
+  # .data and .bss and a non-empty .data.rel.ro.local) still passes; with the lines tagged rule-writable deleted from the copy of the checker the code is no longer reported, so the same runs must exit 1.
+  if st_want mutation-public-api-nm; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    st_alive=0
+    for pnr in tests/gate/public-api/archive-writable-linux tests/gate/public-api/archive-writable-darwin; do
+      if sh "$cp_dir/public-api-check" --root "$pnr" --canned "$pnr/format" --expect API_WRITABLE > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+      if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=$((st_alive + 1)); fi
+    done
+    pnr=tests/gate/public-api/ok-sections-linux
+    if sh "$cp_dir/public-api-check" --root "$pnr" --canned "$pnr/format" > "$tmp/st.out" 2>&1 && grep -qx 'STATUS public-api ok' "$tmp/st.out"; then st_alive=$((st_alive + 1)); fi
+    before=$(grep -c 'rule-writable$' "$cp_dir/public-api-check" || true)
+    grep -v 'rule-writable$' "$cp_dir/public-api-check" > "$cp_dir/public-api-check.mutated" || true
+    mv "$cp_dir/public-api-check.mutated" "$cp_dir/public-api-check"
+    after=$(grep -c 'rule-writable$' "$cp_dir/public-api-check" || true)
+    st_flip=0
+    for pnr in tests/gate/public-api/archive-writable-linux tests/gate/public-api/archive-writable-darwin; do
+      if sh "$cp_dir/public-api-check" --root "$pnr" --canned "$pnr/format" --expect API_WRITABLE > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+      if [ "$r" -eq 1 ]; then st_flip=$((st_flip + 1)); fi
+    done
+    if [ "$st_alive" -eq 3 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$st_flip" -eq 2 ]; then
+      echo "SELFTEST mutation-public-api-nm PASS"
+    else
+      echo "SELFTEST mutation-public-api-nm FAIL (alive $st_alive, tagged lines $before then $after, flipped $st_flip)"; failed=1
     fi
   fi
 
@@ -3911,6 +4005,7 @@ run_stage record-lint-negatives stage_record_lint_negatives
 run_stage core-boundary stage_core_boundary
 run_stage core-boundary-negatives stage_core_boundary_negatives
 run_stage public-api-negatives stage_public_api_negatives
+run_stage public-api stage_public_api
 run_stage determinism stage_determinism
 run_stage determinism-negatives stage_determinism_negatives
 run_stage fixtures stage_fixtures

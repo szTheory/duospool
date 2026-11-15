@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
-# DuoSpool build (D-40, D-41). Three targets: ds_core, the freestanding machine core (src/core), ds_text, the canonical record
+# DuoSpool build (D-40, D-41). Three internal targets: ds_core, the freestanding machine core (src/core), ds_text, the canonical record
 # printer (src/text, links ds_core, prints and never parses) and ds_runner, the conformance runner (tests/conformance, never
-# installed). Dependencies point one way: ds_runner -> ds_text -> ds_core. There is no public header and no install rule (D-05):
-# the runner reaches the core and the printer through the internal include directories src/core and src/text only.
+# installed). Dependencies point one way: ds_runner -> ds_text -> ds_core, and the runner reaches the core and the printer through the
+# internal include directories src/core and src/text only. The fourth target, duospool, is the static archive of the core and of the wrapper
+# of src/api behind the one public header include/duospool/duospool.h, provisional 0.x (D-239, D-248); the install rule arrives with the package plan.
 # Compiler flags come from the presets in CMakePresets.json through two cache variables, so each preset adds to the shared
 # warning set instead of replacing it: DS_WARNING_FLAGS (the warning set, in the hidden base preset) and DS_EXTRA_FLAGS
 # (per preset: -fwrapv on the gate presets, the sanitizer flags on a later preset). A plain cmake call without a preset
@@ -38,6 +39,15 @@ set(DS_BUILD_ID "unset" CACHE STRING "Build id printed in the run record")
 file(GLOB DS_CORE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/core/*.c)
 add_library(ds_core STATIC ${DS_CORE_SOURCES})
 target_include_directories(ds_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+
+# The public archive (D-239, D-248, D-249): the core sources compiled a second time (about 0.7 s) plus the wrapper of src/api, with hidden visibility and position independent code,
+# so the nine duospool_ functions of the public header are the only default-visibility symbols. ds_text is not in it. The ds_ symbols stay link-visible in a static archive, which
+# cannot hide them portably: the header is the contract and scripts/public-api-check reads the archive. The toy-control targets below never touch it.
+file(GLOB DS_API_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/api/*.c)
+add_library(duospool STATIC ${DS_CORE_SOURCES} ${DS_API_SOURCES})
+target_include_directories(duospool PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(duospool PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+set_target_properties(duospool PROPERTIES C_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
 
 file(GLOB DS_TEXT_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/text/*.c)
 add_library(ds_text STATIC ${DS_TEXT_SOURCES})
