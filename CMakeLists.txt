@@ -91,6 +91,14 @@ target_link_libraries(ds_runner PRIVATE ds_text ds_core)
 target_include_directories(ds_runner PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/runner)
 target_compile_definitions(ds_runner PRIVATE ${DS_SHIM_DEFINITION})
 
+# The headless runner (plan 06-03; D-250 to D-257): the user binary duospool-run, in the default build so that every preset compiles it. It links ds_text and ds_core only (no new dependency), reads the one .dsin parser of
+# src/runner/script.c and reaches the public header include/duospool/duospool.h for the ABI number macro only. It is the in-tree runner of the private core, not installed until the package plan (06-05) and not the independent
+# installed-package consumer. The outcome names come from src/runner/outcomes.def, which the conformance runner shares through the same include directory.
+add_executable(ds_headless src/runner/main.c src/runner/artifact.c src/runner/dsv1.c src/runner/script.c)
+set_target_properties(ds_headless PROPERTIES OUTPUT_NAME duospool-run)
+target_link_libraries(ds_headless PRIVATE ds_text ds_core)
+target_include_directories(ds_headless PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/runner ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
 # Toy control runners (D-85, D-55, D-176 lever 1): one runner per tests/controls/NAME/RULE, each linked from the ds_core sources with the one file
 # named by the rule's file= line replaced by a generated variant of the live file. scripts/control-mutate writes that variant to
 # ${CMAKE_BINARY_DIR}/controls/NAME/ before the build, so the source is marked GENERATED and need not exist at configure time. A
