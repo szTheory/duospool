@@ -1,0 +1,4 @@
+REPLAY loader tests/fuzz/seeds/loader/01-a.hex 18 outcome=refusal boot=load.empty
+REPLAY loader tests/fuzz/seeds/loader/02-b.hex 12 outcome=refusal boot=load.empty
+REPLAY script tests/fuzz/seeds/script/01-a.hex 26 outcome=script-ok parse=ok push=ok
+REPLAY script tests/fuzz/seeds/script/02-b.hex 0 outcome=refusal parse=script.header push=none

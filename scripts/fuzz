@@ -1,0 +1,139 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# fuzz - the commands around the fuzz corpus (plan 06-07; D-268). This plan has one: promote. The staged commands liveness and ci belong to plan 06-09 and are not here.
+# usage: sh scripts/fuzz promote TARGET CRASH_FILE [--origin RUN] [--plant NAME] [--bin PATH] [--out-root DIR]
+#   TARGET      loader or script
+#   CRASH_FILE  the raw bytes of an input that crashed a build (at most 4096 bytes, the cap of the harness); a libFuzzer crash-* file is such a file
+#   --origin RUN   the id of the run that found it (letters, digits, dot, underscore, dash); default local
+#   --plant NAME   pass --plant NAME to the replay binary for the confirmation (trap, heap or shift), for a crash that only a plant makes
+#   --bin PATH     the replay binary the input must crash (default build/sanitize/ds_fuzz_replay of the repository)
+#   --out-root DIR write below DIR/tests/fuzz/regress instead of the repository (the stage fuzz-replay uses a scratch root)
+# promote checks the size cap and the count cap, CONFIRMS that the input crashes the binary it is given (an exit of 1 or above 2, a signal death included) and refuses an input that does not (exit 1, nothing written),
+# then writes tests/fuzz/regress/TARGET/NNNN-SHA12.hex (the 0BSD SPDX header, a comment and lines of 64 hex digits, made by the replay binary's --hex) and appends one MANIFEST row: file, sha256 of the decoded bytes, byte
+# count, origin, class crash. There is no fixed-in column: a regression file stays in the corpus and must replay clean once the defect is fixed. NNNN is the highest number in the directory plus one. A hex file is text,
+# so no binary is ever committed; the rights of an input that came from content are those of the content (D-257): promote takes harness inputs only.
+# stdout: PROMOTED FILE and the MANIFEST row. exit: 0 written | 1 refused (does not crash, over a cap, already promoted) | 2 usage or harness error. Evidence tier E0.
+set -eu
+LC_ALL=C; export LC_ALL
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/.." && pwd)
+
+REGRESS_MAX_BYTES=4096
+REGRESS_MAX_FILES=64
+
+usage() {
+  echo "usage: sh scripts/fuzz promote TARGET CRASH_FILE [--origin RUN] [--plant NAME] [--bin PATH] [--out-root DIR]" >&2
+  exit 2
+}
+
+[ $# -ge 1 ] || usage
+cmd=$1
+shift
+[ "$cmd" = promote ] || { echo "fuzz: unknown command '$cmd' (this script has promote; liveness and ci come with plan 06-09)" >&2; exit 2; }
+[ $# -ge 2 ] || usage
+target=$1
+crash=$2
+shift 2
+case $target in
+  loader|script) ;;
+  *) echo "fuzz: the target is loader or script, not '$target'" >&2; exit 2 ;;
+esac
+origin=local
+plant=""
+bin="$repo/build/sanitize/ds_fuzz_replay"
+out_root=$repo
+while [ $# -gt 0 ]; do
+  case $1 in
+    --origin) [ $# -ge 2 ] || usage; origin=$2; shift 2 ;;
+    --plant) [ $# -ge 2 ] || usage; plant=$2; shift 2 ;;
+    --bin) [ $# -ge 2 ] || usage; bin=$2; shift 2 ;;
+    --out-root) [ $# -ge 2 ] || usage; out_root=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+case $origin in
+  ''|*[!A-Za-z0-9._-]*) echo "fuzz: the origin is letters, digits, dot, underscore and dash" >&2; exit 2 ;;
+esac
+case $plant in
+  ''|trap|heap|shift) ;;
+  *) echo "fuzz: the plant is trap, heap or shift" >&2; exit 2 ;;
+esac
+[ -f "$crash" ] || { echo "HARNESS_NO_FILE $crash" >&2; exit 2; }
+[ -x "$bin" ] || { echo "HARNESS_NO_FILE the replay binary $bin is not built" >&2; exit 2; }
+[ -d "$out_root" ] || mkdir -p "$out_root" || { echo "HARNESS_NO_FILE $out_root" >&2; exit 2; }
+if command -v sha256sum > /dev/null 2>&1; then sha_tool="sha256sum"; else sha_tool="shasum -a 256"; fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+size=$(wc -c < "$crash" | tr -d ' ')
+if [ "$size" -gt "$REGRESS_MAX_BYTES" ]; then # rule-promote-cap
+  echo "fuzz: the input is $size bytes: a regression file is at most $REGRESS_MAX_BYTES decoded bytes" >&2
+  exit 1
+fi
+dir="$out_root/tests/fuzz/regress/$target"
+count=0
+next=1
+if [ -d "$dir" ]; then
+  for f in "$dir"/*.hex; do
+    [ -f "$f" ] || continue
+    count=$((count + 1))
+    n=$(basename "$f" | sed -n 's/^\([0-9][0-9][0-9][0-9]\)-.*$/\1/p')
+    n=$(printf '%s' "$n" | sed 's/^0*//')
+    [ -n "$n" ] || n=0
+    if [ "$n" -ge "$next" ]; then next=$((n + 1)); fi
+  done
+fi
+if [ "$count" -ge "$REGRESS_MAX_FILES" ]; then # rule-promote-count
+  echo "fuzz: $count regression files already: at most $REGRESS_MAX_FILES per target" >&2
+  exit 1
+fi
+
+# the confirmation: the input must crash the build it is given. A copy under a neutral name makes the driver read raw bytes whatever the name of the crash file was.
+# An inner sh runs the binary so that the shell's own notice of a child killed by a signal stays out of the output; its status is echoed (128 and above for a signal).
+cp "$crash" "$tmp/crash.raw"
+if [ -n "$plant" ]; then
+  r=$(sh -c 'o=$1; shift; "$@" > "$o" 2>&1; echo $?' sh "$tmp/confirm.out" "$bin" --plant "$plant" "$target" "$tmp/crash.raw" 2> /dev/null) || r=2
+else
+  r=$(sh -c 'o=$1; shift; "$@" > "$o" 2>&1; echo $?' sh "$tmp/confirm.out" "$bin" "$target" "$tmp/crash.raw" 2> /dev/null) || r=2
+fi
+if [ "$r" -eq 2 ]; then
+  echo "fuzz: the replay binary refused the input (a harness error, exit 2), so it was not confirmed as a crash; nothing was written" >&2
+  sed 's/^/  /' "$tmp/confirm.out" >&2
+  exit 2
+fi
+if [ "$r" -eq 0 ]; then # rule-promote-confirm
+  echo "fuzz: the input does not crash $bin (exit 0): a regression file must reproduce the crash it came from; nothing was written" >&2
+  exit 1
+fi
+
+sha=$($sha_tool "$tmp/crash.raw" | awk '{ print $1 }')
+sha12=$(printf '%.12s' "$sha")
+if ls "$dir"/*-"$sha12".hex > /dev/null 2>&1; then
+  echo "fuzz: an input with the sha256 $sha is already in $dir" >&2
+  exit 1
+fi
+"$bin" --hex "$tmp/crash.raw" > "$tmp/crash.hexlines"
+name=$(printf '%04d-%s.hex' "$next" "$sha12")
+mkdir -p "$dir"
+{
+  echo "# SPDX-License-Identifier: 0BSD"
+  echo "# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors"
+  echo "# a regression input promoted from a crash: target $target, origin $origin, $size bytes, class crash"
+  cat "$tmp/crash.hexlines"
+} > "$dir/$name"
+manifest="$out_root/tests/fuzz/regress/MANIFEST"
+if [ ! -f "$manifest" ]; then
+  {
+    echo "# SPDX-License-Identifier: 0BSD"
+    echo "# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors"
+    printf '# file\tsha256\tbytes\torigin\tclass\n'
+  } > "$manifest"
+fi
+row=$(printf '%s/%s\t%s\t%s\t%s\tcrash' "$target" "$name" "$sha" "$size" "$origin")
+printf '%s\n' "$row" >> "$manifest"
+echo "PROMOTED tests/fuzz/regress/$target/$name"
+echo "$row"
+exit 0

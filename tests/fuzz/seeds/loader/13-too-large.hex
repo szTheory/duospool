@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# refused: 1 MiB plus the 512 copier bytes, over the 1 MiB limit
+140101010000030000000000eaea80fc00f0
