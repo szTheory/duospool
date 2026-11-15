@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# refused: 8192 bytes is a bank multiple but not a supported size class
+100001010000030000000000eaea80fc00f0

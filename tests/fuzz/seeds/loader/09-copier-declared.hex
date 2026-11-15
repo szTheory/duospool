@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# refused (load.header_unsupported): a copier header declared and bound declared-512. The core never strips or detects a header (LED-LOAD-0002, conformance case ref_header_copier512)
+120001020000230000000000eaea80fc00f0

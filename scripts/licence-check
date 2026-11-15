@@ -14,7 +14,8 @@
 #   .c, .h and .def file under ROOT/src/ and ROOT/tests/ (D-71), with the same MIT OR Apache-2.0 id; the one exclusion is
 #   ROOT/tests/licence/, which holds deliberately headerless controls (a control must be able to lack a header). Every regular
 #   file under ROOT/fixtures/ must carry the holder line and the id 0BSD (fixture sources are 0BSD, D-01). So must every regular file under ROOT/tests/oracle/
-#   (numeric data transcribed from cited manual pages, 0BSD like the fixtures; plan 03-08, D-131).
+#   (numeric data transcribed from cited manual pages, 0BSD like the fixtures; plan 03-08, D-131). So must every regular file under ROOT/tests/fuzz/seeds, ROOT/tests/fuzz/regress and ROOT/tests/fuzz/plant (the hex corpus,
+#   its MANIFEST and the plant triggers: 0BSD, plan 06-07).
 # stdout: sorted violations  FILE<TAB>CODE<TAB>LINE<TAB>DETAIL , then one line  RECORDS n
 # stdout on a met --expect: the single line EXPECT_OK (scripts/check treats a silent exit 0 as a dead checker)
 # exit  : 0 pass (or --expect met) | 1 violations (or --expect not met) | 2 usage or harness error
@@ -141,6 +142,16 @@ if [ -d "$root/tests/oracle" ]; then
   find "$root/tests/oracle" -type f > "$tmp/oracle.list"
   spdx_scan "$tmp/oracle.list" "$spdx_fixture_id"
 fi
+
+# tests/fuzz/seeds, tests/fuzz/regress and tests/fuzz/plant: every regular file, 0BSD (the hand-written hex corpus, the MANIFEST of the regression files and the plant triggers, plan 06-07, D-238, D-268; the C sources of tests/fuzz
+# are code and are covered by the src and tests rule above). A root without these directories is unaffected.
+: > "$tmp/fuzz.list"
+for fuzz_dir in seeds regress plant; do
+  if [ -d "$root/tests/fuzz/$fuzz_dir" ]; then
+    find "$root/tests/fuzz/$fuzz_dir" -type f ! -name '.*' >> "$tmp/fuzz.list"
+  fi
+done
+spdx_scan "$tmp/fuzz.list" "$spdx_fixture_id" # rule-fuzz-corpus
 
 sort -u "$viol0" > "$viol"
 
