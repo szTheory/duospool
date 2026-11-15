@@ -9,7 +9,7 @@
 # usage: sh scripts/linux-repro            (LINUX_REPRO_PARTS="NAME ..." runs only the named parts; LINUX_REPRO_IMAGE overrides the image)
 #   The working tree (without build/) is copied to a writable directory inside an ubuntu:24.04 linux/amd64 container, git safe.directory is set,
 #   and git, gcc, clang with its sanitizer runtime (libclang-rt-18-dev: the sanitizers stage links ASan and UBSan, and Ubuntu ships those runtimes
-#   apart from clang itself) and llvm-18 (the symbolizer), cmake, ninja, make, pkg-config, binutils, perl, mawk, gawk and cc65 (the fixture assembler, from the Ubuntu archive) are installed. Parts, each printed as
+#   apart from clang itself) and llvm-18 (the symbolizer), cmake, ninja, make, pkg-config, pkgconf (reads the installed package's duospool.pc, plan 06-05, D-236), binutils, perl, mawk, gawk and cc65 (the fixture assembler, from the Ubuntu archive) are installed. Parts, each printed as
 #   LINUX_REPRO <part> PASS|FAIL , in this order:
 #     default-awk       sh scripts/check and sh scripts/check --selftest with the image's stock awk (mawk, installed before gawk) and cc = gcc
 #     mawk              the same two commands with awk selected as mawk and cc = clang
@@ -18,6 +18,8 @@
 #     gate-clang        the same on the preset gate-clang
 #     core-boundary-gcc sh scripts/core-boundary-check --cc gcc, the stage core-boundary run with cc = gcc, and the stage public-api (the position-independent public archive with the
 #                       section-based writable rule of scripts/public-api-check and the wrapper tests ds_api_test under gcc and under the sanitize preset; the fixtures build needs cc65, which is installed above)
+#     release-gcc       cmake --preset release and the build of every default target of it under gcc (-O2 with the gate warning set and -Werror: until plan 06-05 the repository had only ever built Debug), then the stage preflight
+#                       (pkgconf or pkg-config named as a required tool) and sh scripts/pkg-install --out into the scratch directory of the container (the install, the allow-list, the relocation test and the leak scan on Linux)
 #   build/ is removed before every part (a cache from another compiler must never be judged). The awk and compiler versions in use are printed
 #   per part. A failing part prints the failing CHECK lines and the tail of its log; the full logs stay in the scratch directory named at the end.
 # stdout: banner, per-part lines, LINUX_REPRO RESULT PASS|FAIL, LINUX_REPRO_DURATION seconds
@@ -39,7 +41,7 @@ if ! docker info > /dev/null 2>&1; then
   exit 2
 fi
 
-parts=${LINUX_REPRO_PARTS:-"default-awk mawk gawk gate-gcc gate-clang core-boundary-gcc"}
+parts=${LINUX_REPRO_PARTS:-"default-awk mawk gawk gate-gcc gate-clang core-boundary-gcc release-gcc"}
 image=${LINUX_REPRO_IMAGE:-ubuntu:24.04}
 out=$(mktemp -d)
 start=$(date +%s)
@@ -58,7 +60,7 @@ cd /work
 echo "LINUX_REPRO env $(uname -sm) $(. /etc/os-release && echo "$PRETTY_NAME")"
 apt-get update -qq > /out/apt-update.log 2>&1 || { echo "LINUX_REPRO HARNESS apt-get update failed"; tail -5 /out/apt-update.log; exit 2; }
 # stock awk first: gawk is installed later, because its alternatives priority would take over the name awk
-apt-get install -y -qq --no-install-recommends git ca-certificates gcc libc6-dev clang libclang-rt-18-dev llvm-18 cmake ninja-build make pkg-config binutils perl mawk cc65 > /out/apt-install.log 2>&1 \
+apt-get install -y -qq --no-install-recommends git ca-certificates gcc libc6-dev clang libclang-rt-18-dev llvm-18 cmake ninja-build make pkg-config pkgconf binutils perl mawk cc65 > /out/apt-install.log 2>&1 \
   || { echo "LINUX_REPRO HARNESS apt-get install failed"; tail -8 /out/apt-install.log; exit 2; }
 git_safe
 # llvm-symbolizer, so that a sanitizer report names functions and lines instead of offsets
@@ -151,6 +153,34 @@ core_part() {
   return 1
 }
 
+# release_part (plan 06-05; D-258, D-277): the release preset (-O2, -fwrapv, the gate warning set, -Werror, no allocation shim, no sanitizer) builds every default target under gcc, then the scratch install of scripts/pkg-install runs on Linux
+release_part() {
+  name=release-gcc
+  rm -rf /work/build
+  select_cc gcc
+  echo "LINUX_REPRO part $name begins"
+  versions
+  echo "  pkgconf: $(pkgconf --version 2>&1 | head -1)"
+  if cmake --preset release > "/out/$name.log" 2>&1 && cmake --build --preset release >> "/out/$name.log" 2>&1; then
+    echo "  compiler: $(grep -m1 'CMAKE_C_COMPILER:' /work/build/release/CMakeCache.txt 2>/dev/null)"
+    echo "  built with $(grep -m1 -o 'DS_EXTRA_FLAGS:[A-Z]*=.*' /work/build/release/CMakeCache.txt 2>/dev/null)"
+    if sh scripts/check --stage preflight > "/out/$name.preflight.log" 2>&1 && grep -qx 'CHECK preflight PASS' "/out/$name.preflight.log" \
+      && sh scripts/pkg-install --out /work/build/pkg-release > "/out/$name.pkg.log" 2>&1 && grep -q '^PKG_INSTALL ok libdir=' "/out/$name.pkg.log"; then
+      grep -E '^PREFLIGHT_OK (pkgconf|pkg-config)' "/out/$name.preflight.log" | sed 's/^/  /'
+      grep -E '^PKG_(CHECK|INSTALL)' "/out/$name.pkg.log" | sed 's/^/  /'
+      echo "LINUX_REPRO $name PASS"
+      return 0
+    fi
+    tail -20 "/out/$name.preflight.log" | sed 's/^/  /'
+    tail -30 "/out/$name.pkg.log" 2>/dev/null | sed 's/^/  /'
+    echo "LINUX_REPRO $name FAIL"
+    return 1
+  fi
+  tail -40 "/out/$name.log" | sed 's/^/  /'
+  echo "LINUX_REPRO $name FAIL"
+  return 1
+}
+
 for p in $PARTS; do
   case $p in
     default-awk) gate_part default-awk stock gcc || fail=1 ;;
@@ -159,6 +189,7 @@ for p in $PARTS; do
     gate-gcc) preset_part gate-gcc gate-gcc gcc || fail=1 ;;
     gate-clang) preset_part gate-clang gate-clang clang || fail=1 ;;
     core-boundary-gcc) core_part || fail=1 ;;
+    release-gcc) release_part || fail=1 ;;
     *) echo "LINUX_REPRO HARNESS unknown part $p"; exit 2 ;;
   esac
 done
@@ -167,8 +198,8 @@ INNER
 
 for p in $parts; do
   case $p in
-    default-awk | mawk | gawk | gate-gcc | gate-clang | core-boundary-gcc) ;;
-    *) echo "usage: unknown part $p (parts: default-awk mawk gawk gate-gcc gate-clang core-boundary-gcc)" >&2; rm -rf "$out"; exit 2 ;;
+    default-awk | mawk | gawk | gate-gcc | gate-clang | core-boundary-gcc | release-gcc) ;;
+    *) echo "usage: unknown part $p (parts: default-awk mawk gawk gate-gcc gate-clang core-boundary-gcc release-gcc)" >&2; rm -rf "$out"; exit 2 ;;
   esac
 done
 
