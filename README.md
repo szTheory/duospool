@@ -44,6 +44,17 @@ audio: any pitch in Hz, the PSG clock, any absolute period or frequency ratio as
 noise sequence or spectrum, the volume curve or dB values, DC level or centring, the HuC6280A, leak, filtering, F = 0, NFc = 0 or FLF = 0
 behaviour, R6 writes while playing, the key-on phase, LFO timing, an LFO rate or depth, the sum-15 boundary, PSG read values, and how any commercial software sounds.
 
+Phase 6 (headless runner, installed-consumer proof and staged verification) is complete locally, and every result in it is E0 repeatability.
+`include/duospool/duospool.h` is a provisional 0.x public header with nine functions and an exact-version pin; nothing in it is frozen. `duospool-run` is a
+headless runner that writes raw video, the PSG log and raw audio as separate hashed artifacts with a manifest written last, and an absent, short, long or altered
+artifact is the outcome `missing_artifact`, never a pass. A separate C consumer, built against an installed prefix after the source and build trees were
+deleted, links the static archive (no shared library) and prints the same machine time and digest as the in-tree runner; that proof runs on Linux and macOS and nothing
+is published. The fast gate replays the fuzz seeds and crash inputs under AddressSanitizer and UndefinedBehaviorSanitizer, and `ds_bench` asserts the output of three named workloads
+while it times them (the fast gate runs it without timing). A staged weekly workflow for fuzzing and benchmarks exists and has not yet run on a hosted runner.
+`docs/integration/libfuturo/MISMATCHES.tsv` records where the public header may differ from an outside C interface that is known here only from one secondhand paragraph,
+as reproducible cases on the DuoSpool side: every statement about the outside interface is assumed, nothing from it is in this repository, and a fit is not accuracy,
+compatibility or qualification.
+
 Supported entries (evidence tier E1, documentary): LED-CPU-0001, LED-CPU-0002, LED-CPU-0005, LED-CPU-0014, LED-CPU-0016,
 LED-IRQ-0002, LED-IRQ-0004 (part a only), LED-VID-0006, LED-VID-0008, LED-VID-0009, LED-VID-0014, LED-VID-0016,
 LED-VID-0017, LED-AUD-0005 and LED-AUD-0008. Supported here means the model equals the cited manual page: a documentary comparison, not a hardware measurement.
@@ -100,6 +111,9 @@ Ubuntu's clang needs the separate package `libclang-rt-18-dev` (a link error nam
 ## Where things are
 
 - `docs/decisions/` holds the decision records and their index.
+- `include/duospool/` holds the provisional public header and `api/` its reviewed function list and pin; `src/api/` is the wrapper over the private core and `src/runner/` the headless runner.
+- `consumer/` and `packaging/` hold the independent installed-package consumer and the pkg-config template; `tests/api/`, `tests/fuzz/` and `tests/bench/` hold the wrapper tests, the fuzz targets with their seeds and the benchmark.
+- `docs/integration/` holds the mismatch record of the outside C interface; `docs/ci-timings.md` records the gate timings.
 - `ledger/` holds the claim ledger and its schema.
 - `PROVENANCE.md` is the register of any code copied from another project.
 
