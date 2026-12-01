@@ -30,6 +30,8 @@
 #     WF_FORBIDDEN_KEY         a secrets reference, self-hosted, a continue-on-error key, or || true / || : in a run block
 #     WF_CONCURRENCY           the top-level concurrency block lacks the exact group or the exact cancel-in-progress expression (D-62)
 #     WF_DEPENDABOT            ROOT/.github/dependabot.yml is missing or lacks version 2, the github-actions ecosystem, monthly, or the group
+#     WF_STAGED                staged.yml only (plan 06-09, D-270): a trigger other than schedule and workflow_dispatch (pull request and push among them), a
+#                              dispatch input, or a strategy or matrix key
 #     WF_UNPARSABLE            YAML outside the accepted subset: printed, then exit 2 (a file the checker cannot read is never a pass,
 #                              and an --expect cannot name it)
 # stdout: sorted violations  FILE<TAB>CODE<TAB>LINE<TAB>DETAIL , then (clean) a line  WORKFLOWS n  and  STATUS workflow ok
@@ -97,8 +99,10 @@ for f in "$wfdir"/*.yml "$wfdir"/*.yaml; do
   fi
   needgate=0
   [ "$base" = "gate.yml" ] && needgate=1
+  staged=0
+  [ "$base" = "staged.yml" ] && staged=1
   # no pipeline: a failing awk must not read as no violations
-  if awk -v needgate="$needgate" -f "$here/lib/workflow-rules.awk" "$f" > "$tmp/s2" 2> /dev/null; then :; else
+  if awk -v needgate="$needgate" -v staged="$staged" -f "$here/lib/workflow-rules.awk" "$f" > "$tmp/s2" 2> /dev/null; then :; else
     echo "HARNESS_AWK_FAILED $rel" >&2
     exit 2
   fi
