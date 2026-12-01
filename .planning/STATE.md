@@ -2,18 +2,18 @@
 gsd_state_version: "1.0"
 current_phase: 6
 current_phase_name: Headless Runner, Installed-Consumer Proof and Staged Verification
-current_plan: 9
+current_plan: 10
 status: executing
-stopped_at: Completed 06-08-PLAN.md
-last_updated: "2026-12-01T20:22:38.091Z"
+stopped_at: Completed 06-09-PLAN.md
+last_updated: "2026-12-01T21:29:49.760Z"
 last_activity: 2026-11-14
 last_activity_desc: Phase 5.1 complete, transitioned to Phase 6
-state_head: 557258ae7e0bcb5fa57fb5169dc39c6f367b6e3c
+state_head: ed17563a568e12a3c84620b822ae745598d64f47
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 114
-  completed_plans: 112
+  completed_plans: 113
   percent: 88
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-11-09)
 ## Current Position
 
 Phase: 6 — Headless Runner, Installed-Consumer Proof and Staged Verification
-Current Plan: 9
+Current Plan: 10
 Total Plans in Phase: 10
 Status: Ready to execute
 Last activity: 2026-11-14 — Phase 5.1 complete, transitioned to Phase 6
@@ -174,6 +174,7 @@ Progress: [█████████░] 88%
 | Phase 06 P06 | 2h | 2 tasks | 9 files |
 | Phase 06 P07 | 2h | 3 tasks | 252 files |
 | Phase 06 P08 | resumed | 3 tasks | 30 files |
+| Phase 6 P09 | about 4 h wall (incl. Linux runs) | 2 tasks | 31 files |
 
 ## Accumulated Context
 
@@ -428,6 +429,8 @@ Recent decisions affecting current work:
 - [Phase 06]: 06-07: a loader refusal is judged by its LOAD-domain name, a field index of none or below 64 (the public header names no field count), no machine and a host block byte-identical against 0xA5
 - [Phase 06]: 06-07: fuzz-check takes an --opts file for the mini-root caps and the replay log, so a control needs no half-megabyte file; the real stage never passes it
 - [Phase 06]: 06-08: test-clock mode is selected by --test-clock alone and applies no pin; bench-check runs 13 correctness controls and takes no timing
+- [Phase 6]: 06-09: liveness corpus holds the seeds and the saved plant input; mutation alone did not find the 4-byte-magic plants (0/9 in 30 s, 0/3 in 300 s), so liveness proves report, artifact and replay, not discovery
+- [Phase 6]: 06-09: WF_STAGED is three tagged rule lines for staged.yml; a list directly under on is WF_UNPARSABLE
 
 ### Pending Todos
 
@@ -451,6 +454,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-01T20:22:37.214Z
-Stopped at: Completed 06-08-PLAN.md
+Last session: 2026-12-01T21:29:48.937Z
+Stopped at: Completed 06-09-PLAN.md
 Resume file: None
