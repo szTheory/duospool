@@ -1,0 +1,189 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# ci-projection - the measured stop rule of Phase 6 (plan 06-10; D-275, D-278): the projected CI critical path, computed from timing files and never typed.
+# The figure is an estimate and advisory (a load swing of one heavy stage moves it by as much as the band is wide); the first CI run is the real measurement.
+# usage: ci-projection [--b0 FILE --final FILE [--cut FILE --cut-note FILE]] | [--dir DIR] | [--auto [--root DIR]]   [--expect CODE[,CODE...]]
+#   A timing file is TAB separated, one row per stage: name, verdict, seconds (the shape of build/gate/results.tsv), plus the rows @clang-build and @gcc-build, the cold wall
+#   seconds of the two CI build steps. --dir DIR reads DIR/b0.tsv, DIR/final.tsv and, when present, DIR/cut.tsv with DIR/cutnote.txt; the optional file DIR/MIN_STAGES holds two
+#   numbers, the stage-row floors of the B0 file and of the final and cut files (default 58 and 65). --auto reads docs/ci-timings-b0.tsv, docs/ci-timings-final.tsv and, when present,
+#   docs/ci-timings-cut.tsv with docs/ci-timings-cut.txt, under ROOT (the repository root).
+# Arithmetic, written once:  ADDED_GATE_S is the sum over the stages of the later file of max(0, later minus B0), a stage absent from B0 counting in full (a faster stage never offsets a
+#   slower one); ADDED_STEP_S likewise over the two @ rows;  PROJECTION_CI_S = 483 + (ADDED_GATE_S * 84 + 50) / 100 (integer division) + ADDED_STEP_S: 483 s is the critical path of the first
+#   Phase 5 and 5.1 CI run, 84 percent the CI-to-local ratio of the sanitizers stage (186 s on CI against 221 s local), and every stage is counted in both CI jobs. The sum of the two build
+#   steps is conservative: they sit on different jobs and only one is on the critical path. With a cut the same formula over B0 and the cut file gives CUT_PROJECTION_CI_S, and the
+#   effective value is that one. The limit is 540.
+# Codes (one rule each, the rule-NAME tag on its line so that a selftest can delete it):
+#   CIP_NUMERIC       a row that is not name, verdict, seconds; an empty, non-numeric or negative seconds field; a repeated name
+#   CIP_VERDICT       a verdict that is not PASS
+#   CIP_ROWS          a file without the row @clang-build or without the row @gcc-build
+#   CIP_MISSING_STAGE a stage of the B0 file that is absent from the final file or the cut file
+#   CIP_MIN_STAGES    fewer stage rows (rows that do not start with @) than the floor of the file
+#   CIP_CUT_NOTE      a cut file without a non-empty note naming the cut
+#   CIP_OVER          the effective projection is above 540
+# stdout: sorted violations  FILE<TAB>CODE<TAB>0<TAB>DETAIL , then on a clean run the lines ADDED_GATE_S=N ADDED_STEP_S=N PROJECTION_CI_S=N (and CUT_PROJECTION_CI_S=N with a cut) and  STATUS ci-projection ok
+# stdout on a met --expect: the single line EXPECT_OK (scripts/check treats a silent exit 0 as a dead checker); any detected code can be expected, the malformed-input class included
+# exit  : 0 within the limit (or --expect met) | 1 CIP_OVER (or --expect not met) | 2 malformed input or a usage or harness error
+set -eu
+LC_ALL=C; export LC_ALL
+here=$(cd "$(dirname "$0")" && pwd)
+
+usage() {
+  echo "usage: ci-projection [--b0 FILE --final FILE [--cut FILE --cut-note FILE]] | [--dir DIR] | [--auto [--root DIR]]  [--expect CODE[,CODE...]]" >&2
+  exit 2
+}
+
+harness() {
+  echo "$1" >&2
+  exit 2
+}
+
+expect=""
+have_expect=0
+root=$(cd "$here/.." && pwd)
+b0=""
+fin=""
+cut=""
+note=""
+dir=""
+auto=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --expect) [ $# -ge 2 ] || usage; expect=$2; have_expect=1; shift 2 ;;
+    --root) [ $# -ge 2 ] || usage; root=$2; shift 2 ;;
+    --b0) [ $# -ge 2 ] || usage; b0=$2; shift 2 ;;
+    --final) [ $# -ge 2 ] || usage; fin=$2; shift 2 ;;
+    --cut) [ $# -ge 2 ] || usage; cut=$2; shift 2 ;;
+    --cut-note) [ $# -ge 2 ] || usage; note=$2; shift 2 ;;
+    --dir) [ $# -ge 2 ] || usage; dir=$2; shift 2 ;;
+    --auto) auto=1; shift ;;
+    *) usage ;;
+  esac
+done
+if [ "$have_expect" -eq 1 ] && [ -z "$(printf '%s' "$expect" | tr -d ', \t\r\n')" ]; then
+  harness "HARNESS_EMPTY_EXPECT --expect names no code"
+fi
+minfile=""
+if [ -n "$dir" ]; then
+  [ -d "$dir" ] || harness "HARNESS_NO_FILE $dir"
+  b0=$dir/b0.tsv
+  fin=$dir/final.tsv
+  if [ -f "$dir/cut.tsv" ]; then cut=$dir/cut.tsv; note=$dir/cutnote.txt; fi
+  minfile=$dir/MIN_STAGES
+elif [ "$auto" -eq 1 ]; then
+  b0=$root/docs/ci-timings-b0.tsv
+  fin=$root/docs/ci-timings-final.tsv
+  if [ -f "$root/docs/ci-timings-cut.tsv" ]; then cut=$root/docs/ci-timings-cut.tsv; note=$root/docs/ci-timings-cut.txt; fi
+fi
+[ -n "$b0" ] && [ -n "$fin" ] || usage
+[ -f "$b0" ] || harness "HARNESS_NO_FILE $b0"
+[ -f "$fin" ] || harness "HARNESS_NO_FILE $fin"
+hascut=0
+notegood=0
+if [ -n "$cut" ]; then
+  [ -f "$cut" ] || harness "HARNESS_NO_FILE $cut"
+  hascut=1
+  if [ -f "$note" ] && [ -n "$(tr -d ' \t\r\n' < "$note")" ]; then notegood=1; fi
+fi
+floor0=58
+floor1=65
+if [ -n "$minfile" ] && [ -f "$minfile" ]; then
+  # shellcheck disable=SC2162
+  read floor0 floor1 < "$minfile" || true
+  case $floor0 in ''|*[!0-9]*) harness "HARNESS_BAD_MIN_STAGES $minfile" ;; esac
+  case $floor1 in ''|*[!0-9]*) harness "HARNESS_BAD_MIN_STAGES $minfile" ;; esac
+fi
+
+for f in $b0 $fin $cut; do
+  [ -s "$f" ] || harness "HARNESS_EMPTY_FILE $f"
+done
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+out="$tmp/out"
+files="$b0 $fin"
+[ "$hascut" -eq 0 ] || files="$files $cut"
+
+awk -v hascut="$hascut" -v notegood="$notegood" -v floor0="$floor0" -v floor1="$floor1" '
+  function viol(f, code, detail) { printf "VIOL %s\t%s\t0\t%s\n", f, code, detail }
+  function proj(fa,    k, p, name, base, d, ag, st, i, names) {
+    ag = 0
+    for (k in sec) {
+      split(k, p, SUBSEP)
+      if (p[1] + 0 != fa || substr(p[2], 1, 1) == "@") continue
+      base = ((1 SUBSEP p[2]) in sec) ? sec[1 SUBSEP p[2]] : 0
+      d = sec[k] - base
+      if (d > 0) ag += d
+    }
+    st = 0
+    names = "@clang-build @gcc-build"
+    split(names, nm, " ")
+    for (i = 1; i <= 2; i++) {
+      d = sec[fa SUBSEP nm[i]] - sec[1 SUBSEP nm[i]]
+      if (d > 0) st += d
+    }
+    gate[fa] = ag; step[fa] = st
+    return 483 + int((ag * 84 + 50) / 100) + st
+  }
+  BEGIN { FS = "\t"; lab[1] = "b0"; lab[2] = "final"; lab[3] = "cut"; nfiles = 2 + hascut; nviol = 0 }
+  FNR == 1 { fno++ }
+  /^[ \t\r]*$/ { next }
+  {
+    if (NF != 3 || $1 == "") { viol(lab[fno], "CIP_NUMERIC", "line " FNR " is not name, verdict, seconds"); nviol++; next } # rule-numeric
+    name = $1
+    if ((fno SUBSEP name) in present) { viol(lab[fno], "CIP_NUMERIC", "the name " name " is repeated"); nviol++; next } # rule-numeric
+    present[fno SUBSEP name] = 1
+    if (substr(name, 1, 1) != "@") nstage[fno]++
+    if ($2 != "PASS") { viol(lab[fno], "CIP_VERDICT", name " has the verdict " $2); nviol++ } # rule-verdict
+    if ($3 !~ /^[0-9]+$/ || length($3) > 9) { viol(lab[fno], "CIP_NUMERIC", name " has the seconds field [" $3 "]"); nviol++ } # rule-numeric
+    else sec[fno SUBSEP name] = $3 + 0
+  }
+  END {
+    for (f = 1; f <= nfiles; f++) {
+      if (!((f SUBSEP "@clang-build") in present) || !((f SUBSEP "@gcc-build") in present)) { viol(lab[f], "CIP_ROWS", "a row @clang-build or @gcc-build is missing"); nviol++ } # rule-rows
+    }
+    if (nstage[1] + 0 < floor0 + 0) { viol(lab[1], "CIP_MIN_STAGES", nstage[1] + 0 " stage rows, floor " floor0); nviol++ } # rule-floor
+    if (nstage[2] + 0 < floor1 + 0) { viol(lab[2], "CIP_MIN_STAGES", nstage[2] + 0 " stage rows, floor " floor1); nviol++ } # rule-floor
+    if (hascut + 0 == 1 && nstage[3] + 0 < floor1 + 0) { viol(lab[3], "CIP_MIN_STAGES", nstage[3] + 0 " stage rows, floor " floor1); nviol++ } # rule-floor
+    for (k in present) {
+      split(k, p, SUBSEP)
+      if (p[1] + 0 != 1 || substr(p[2], 1, 1) == "@") continue
+      for (f = 2; f <= nfiles; f++) {
+        if (!((f SUBSEP p[2]) in present)) { viol(lab[f], "CIP_MISSING_STAGE", "the B0 stage " p[2] " is absent"); nviol++ } # rule-missing
+      }
+    }
+    if (hascut + 0 == 1 && notegood + 0 == 0) { viol(lab[3], "CIP_CUT_NOTE", "a cut file needs a non-empty note naming the cut"); nviol++ } # rule-cutnote
+    if (nviol > 0) exit 0
+    eff = proj(2)
+    printf "ADDED_GATE_S=%d\n", gate[2]
+    printf "ADDED_STEP_S=%d\n", step[2]
+    printf "PROJECTION_CI_S=%d\n", eff
+    if (hascut + 0 == 1) { eff = proj(3); printf "CUT_PROJECTION_CI_S=%d\n", eff }
+    if (eff > 540) viol("final", "CIP_OVER", "the effective projection " eff " is above 540") # rule-cap
+  }
+' $files > "$out" || harness "HARNESS_AWK_FAILED ci-projection"
+
+sed -n 's/^VIOL //p' "$out" | sort -u > "$tmp/viol"
+grep -v '^VIOL ' "$out" > "$tmp/vals" || true
+
+if [ "$have_expect" -eq 1 ]; then
+  got=$(awk -F'\t' '{ print $2 }' "$tmp/viol" | sort -u | tr '\n' ',' | sed 's/,$//')
+  want=$(printf '%s\n' "$expect" | tr ',' '\n' | sort -u | tr '\n' ',' | sed 's/,$//')
+  if [ "$got" = "$want" ]; then
+    echo "EXPECT_OK"
+    exit 0
+  fi
+  echo "EXPECT_MISMATCH wanted '$want' got '${got:-<none>}'" >&2
+  cat "$tmp/viol" >&2
+  exit 1
+fi
+
+if [ -s "$tmp/viol" ]; then
+  cat "$tmp/viol"
+  if awk -F'\t' '$2 != "CIP_OVER" { bad = 1 } END { exit bad ? 0 : 1 }' "$tmp/viol"; then exit 2; fi
+  exit 1
+fi
+cat "$tmp/vals"
+echo "STATUS ci-projection ok"
+exit 0
