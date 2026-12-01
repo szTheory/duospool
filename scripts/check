@@ -1792,6 +1792,10 @@ stage_workflow_negatives() {
     echo "CONTROL_DRIFT tests/workflow/ok-gate/.github/workflows/gate.yml differs from .github/workflows/gate.yml"
     [ "$wn_rc" -eq 2 ] || wn_rc=1
   fi
+  if cmp -s .github/workflows/staged.yml tests/workflow/ok-staged/.github/workflows/staged.yml; then :; else
+    echo "CONTROL_DRIFT tests/workflow/ok-staged/.github/workflows/staged.yml differs from .github/workflows/staged.yml"
+    [ "$wn_rc" -eq 2 ] || wn_rc=1
+  fi
   # the unparsable shape fails closed (T-02-41): flow-map syntax is outside the accepted YAML subset, so the checker must exit 2, with no --expect and
   # with an --expect that names the code (an unreadable file is never a pass and never an expected outcome). The scratch workflow is the ok-gate one
   # with its permissions block turned into a flow map.
@@ -3422,7 +3426,8 @@ selftest() {
     "mutation-workflow-agg-line|rule-agg-line|agg-early-exit" \
     "mutation-workflow-agg-oneline|rule-agg-oneline|agg-run-oneline" \
     "mutation-workflow-agg-step-if|rule-agg-step-if|agg-step-if" \
-    "mutation-workflow-agg-skipped|rule-agg-result rule-agg-line|agg-skipped-ok"; do
+    "mutation-workflow-agg-skipped|rule-agg-result rule-agg-line|agg-skipped-ok" \
+    "mutation-workflow-staged|rule-staged-trigger rule-staged-inputs rule-staged-matrix|staged-pull-request staged-push staged-inputs staged-matrix"; do
     wm_name=${wm_row%%|*}
     wm_rest=${wm_row#*|}
     wm_tags=${wm_rest%%|*}
