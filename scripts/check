@@ -1576,7 +1576,7 @@ stage_video_check() {
 }
 
 # audio-check (AUD-03; D-206..D-210, D-224, D-230, D-232, D-233, ER-15..ER-20, F-51, F-52, F-72, F-73, PR-15, PR-18; plan 05-05): the audio literal files fixtures/src/*.aexp against the grammar (closed keys, limits), the class ceilings of tests/audio/KINDCLASS, the disputed points of tests/audio/DISPUTED, the arithmetic lint,
-# the rule map tests/audio/RULES, the kill, vacuity and hash rules, the silence pairing, the toy registry and the inventory link. Static, so it is registered right after video-check, before the build: ONE stage (F-51), 58 stages in all (PR-18). The stage runs the checker on this repository, then the negative
+# the rule map tests/audio/RULES, the kill, vacuity and hash rules, the silence pairing, the toy registry and the inventory link. Static, so it is registered right after video-check, before the build: ONE stage (F-51; 58 stages through Phase 5.1, PR-18). Phase 6 added seven stages (public-api, public-api-negatives, headless, consumer-proof, consumer-negatives, fuzz-replay and bench-check), so the gate now has 65 stages; the CONTEXT estimate of about 63 (D-275) counted each stage and its negatives as one group. The stage runs the checker on this repository, then the negative
 # mini-roots of tests/audio (every tests/audio/<case>/ is a mini-root with fixtures/src/t.aexp; ok-<case> must pass and every other case must fail with exactly the codes in its EXPECT; the data files KINDCLASS, DISPUTED and RULES beside them are plain files, which run_controls skips), then the generated lex controls, then the exit-2 size control.
 # ac_gen_limits DIR: one mini-root per stage 1 limit of scripts/lib/aexp-lex.awk under DIR, built on the body of tests/audio/ok-audio (lex-line-too-long, lex-non-ascii, lex-no-spdx, lex-too-many-rows with 513 rows under the byte cap), and ok-size-cap, a valid file of exactly 49,152 bytes (the cap of D-233) that must pass
 # (D-230: the cap is inclusive). Generated, not committed: no committed file may hold a line over 400 characters, a byte outside ASCII or 513 rows.
@@ -1892,6 +1892,37 @@ stage_ci_timings_controls() {
   else
     echo "CI_TIMINGS_CONTROL_BROKEN bad-run-id (exit $ct_r)"
     ct_rc=1
+  fi
+
+  # (4b) scripts/ci-projection (plan 06-10, D-278): every tests/gate/ci-projection/<case>/ is a mini root of invented numbers (b0.tsv, final.tsv, optionally cut.tsv and cutnote.txt,
+  # MIN_STAGES): ok-<case> must pass and every other case holds an EXPECT of one code that the script must report (CIP_OVER included). The cases that hold an EXPECT_OUT also pin the
+  # arithmetic by numbers: the output of the script, less its STATUS line, must equal that file byte for byte (at least four such cases).
+  ct_r=0
+  run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@b0.tsv tests/gate/ci-projection tests/gate/ci-projection sh "$here/ci-projection" --dir @DIR@ @EXPECT@ > "$tmp/ct5" 2>&1 || ct_r=$?
+  if [ "$ct_r" -eq 0 ]; then
+    echo "CI_TIMINGS_CONTROL ci-projection-cases OK"
+  else
+    cat "$tmp/ct5"
+    echo "CI_TIMINGS_CONTROL_BROKEN ci-projection-cases (exit $ct_r)"
+    [ "$ct_r" -eq 2 ] && ct_rc=2
+    [ "$ct_rc" -ne 0 ] || ct_rc=1
+  fi
+  ct_nout=0
+  for ct_d in tests/gate/ci-projection/*/; do
+    [ -f "${ct_d}EXPECT_OUT" ] || continue
+    ct_nout=$((ct_nout + 1))
+    if sh "$here/ci-projection" --dir "$ct_d" > "$tmp/ct6" 2>&1; then ct_r=0; else ct_r=$?; fi
+    grep -v '^STATUS ' "$tmp/ct6" > "$tmp/ct6b" || true
+    if [ "$ct_r" -eq 0 ] && cmp -s "$tmp/ct6b" "${ct_d}EXPECT_OUT"; then
+      echo "CI_TIMINGS_CONTROL projection-out $(basename "$ct_d") OK"
+    else
+      echo "CI_TIMINGS_CONTROL_BROKEN projection-out $(basename "$ct_d") (exit $ct_r, the output differs from EXPECT_OUT)"
+      [ "$ct_rc" -ne 0 ] || ct_rc=1
+    fi
+  done
+  if [ "$ct_nout" -lt 4 ]; then
+    echo "CI_TIMINGS_CONTROL_BROKEN projection-out ($ct_nout cases hold an EXPECT_OUT, wanted at least 4)"
+    [ "$ct_rc" -ne 0 ] || ct_rc=1
   fi
 
   # (5) the repository tree is unchanged by all of it
@@ -3516,6 +3547,28 @@ selftest() {
       echo "SELFTEST mutation-docs-lfm-pin PASS"
     else
       echo "SELFTEST mutation-docs-lfm-pin FAIL (alive $st_alive, tagged lines $before then $after, mutated run exit $r)"; failed=1
+    fi
+  fi
+
+  # (w4) the cap rule of ci-projection (plan 06-10, D-278) is what turns the over-541 control red: the control, run with --expect CIP_OVER, is met on an unmutated copy of scripts/;
+  # with the one line tagged rule-cap deleted from the copy a projection of 541 is no longer reported, so the same run must exit 1.
+  if st_want mutation-ci-projection-cap; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    cp_case="tests/gate/ci-projection/over-541"
+    if sh "$cp_dir/ci-projection" --dir "$cp_case" --expect CIP_OVER > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    before=$(grep -c 'rule-cap' "$cp_dir/ci-projection" || true)
+    grep -v 'rule-cap' "$cp_dir/ci-projection" > "$cp_dir/ci-projection.mutated" || true
+    mv "$cp_dir/ci-projection.mutated" "$cp_dir/ci-projection"
+    after=$(grep -c 'rule-cap' "$cp_dir/ci-projection" || true)
+    if sh "$cp_dir/ci-projection" --dir "$cp_case" --expect CIP_OVER > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -eq 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-ci-projection-cap PASS"
+    else
+      echo "SELFTEST mutation-ci-projection-cap FAIL (alive $st_alive, tagged lines $before then $after, mutated run exit $r)"; failed=1
     fi
   fi
 
