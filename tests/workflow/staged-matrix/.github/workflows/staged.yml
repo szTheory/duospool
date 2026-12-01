@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# staged - the weekly and manual verification that does not belong in the fast pull request path (plan 06-09; D-267, D-269, D-270, CI-02, PERF-01).
+# Three jobs, each on its own runner: fuzz-loader and fuzz-script run sh scripts/fuzz ci TARGET (the liveness proof of the fuzz pipeline first, then a
+# libFuzzer run of 300 seconds seeded from the hand-written corpus and the saved crash inputs), and bench runs sh scripts/bench (the named-workload
+# benchmark on the release build). Every result is evidence tier E0: repeatability and a search for crashes, never a claim of accuracy, speed or security.
+# A crash input found here is promoted by hand (sh scripts/fuzz promote) into the fast gate as a regression case; nothing here is read by the gate.
+# These jobs are never needed by the gate aggregator and are not a required check: a red staged run informs, it does not block a merge.
+# Triggers: a weekly schedule and a manual dispatch, nothing else (no pull request, no push, no dispatch input, no matrix; scripts/workflow-check enforces it).
+# Recorded hand-offs, none of them acted on by the plan that wrote this file:
+#   1. A workflow can be scheduled or dispatched only from the default branch, so this file cannot run until it is merged there. The first run is an owner-side step.
+#   2. GitHub disables a scheduled workflow after 60 days without repository activity; a dispatch or any push re-arms it.
+#   3. The failure mail of a scheduled run goes to the user who last edited the cron line below.
+#   4. The apt package of the libFuzzer runtime (libclang-rt-MAJOR-dev, the major version read from the clang on the runner) is proved in the Linux container run
+#      of scripts/linux-repro, not on a hosted runner; the first run of this workflow is its first check there.
+# The expressions below are the exact concurrency block of gate.yml (a scheduled run is never cancelled by another run of the same ref). No run block holds an
+# expression, so nothing from the event reaches a shell; the only text that reaches the step summary is made by the repository's own scripts.
+name: staged
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: sh -eu {0}
+jobs:
+  fuzz-loader:
+    name: fuzz-loader
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The libFuzzer runtime comes from the same Ubuntu archive as the compiler, as the package of the clang major version on the runner.
+      - name: Install clang, the libFuzzer runtime, cmake and ninja
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang cmake ninja-build
+          major=$(clang --version | sed -n 's/.*version \([0-9][0-9]*\)\..*/\1/p' | sed -n 1p)
+          test -n "$major"
+          sudo apt-get install -y -qq "libclang-rt-${major}-dev"
+      - name: Tool versions
+        run: |
+          {
+            echo "image: ${ImageVersion:-unknown}"
+            cmake --version | sed -n 1p
+            ninja --version
+            clang --version | sed -n 1p
+            echo "nproc: $(nproc)"
+            sed -n '/^model name/{p;q;}' /proc/cpuinfo
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Fuzz the HuCard loader
+        run: sh scripts/fuzz ci loader
+  fuzz-script:
+    name: fuzz-script
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install clang, the libFuzzer runtime, cmake and ninja
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang cmake ninja-build
+          major=$(clang --version | sed -n 's/.*version \([0-9][0-9]*\)\..*/\1/p' | sed -n 1p)
+          test -n "$major"
+          sudo apt-get install -y -qq "libclang-rt-${major}-dev"
+      - name: Tool versions
+        run: |
+          {
+            echo "image: ${ImageVersion:-unknown}"
+            cmake --version | sed -n 1p
+            ninja --version
+            clang --version | sed -n 1p
+            echo "nproc: $(nproc)"
+            sed -n '/^model name/{p;q;}' /proc/cpuinfo
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Fuzz the input script parser
+        run: sh scripts/fuzz ci script
+  bench:
+    name: bench
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # cc65 builds the fixtures the workloads boot; gcc, cmake and ninja build the release preset.
+      - name: Install cc65, gcc, cmake and ninja
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cc65 gcc cmake ninja-build
+      - name: Tool versions
+        run: |
+          {
+            echo "image: ${ImageVersion:-unknown}"
+            cmake --version | sed -n 1p
+            ninja --version
+            gcc --version | sed -n 1p
+            echo "nproc: $(nproc)"
+            sed -n '/^model name/{p;q;}' /proc/cpuinfo
+          } >> "$GITHUB_STEP_SUMMARY"
+      # The record goes to the job log and to the step summary inside a fenced block; it is the sanitised text of scripts/bench.
+      - name: Named-workload benchmark
+        run: |
+          sh scripts/bench
+          {
+            echo '```'
+            cat build/bench/bench.toml
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

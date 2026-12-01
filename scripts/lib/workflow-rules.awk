@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # workflow-rules.awk - the restricted YAML line checker and the structural rules of scripts/workflow-check (CI-01, D-62).
-# usage: awk -v needgate=0|1 -f workflow-rules.awk WORKFLOW.yml
+# usage: awk -v needgate=0|1 -v staged=0|1 -f workflow-rules.awk WORKFLOW.yml   (staged=1 for a file named staged.yml, the weekly and manual fuzz and bench workflow, plan 06-09, D-270)
 # This is not a YAML parser. It reads the small block-style subset that a workflow here may use and refuses everything else, so a
 # construct it cannot see (a flow map, an anchor, a tag, a second document, a tab, a multi-line plain value) is WF_UNPARSABLE and
 # the caller exits 2: a file the checker cannot read is never a pass. Accepted line shapes, all at two-space indents:
@@ -13,7 +13,7 @@
 # Output records, one per line:  V TAB CODE TAB LINE TAB DETAIL   and a single last  E TAB LINES  (a run that prints no E line is dead).
 # Codes owned here: WF_NO_PERMISSIONS WF_EXCESS_PERMISSION WF_UNPINNED_ACTION WF_UNEXPECTED_ACTION WF_FORBIDDEN_TRIGGER
 #   WF_MISSING_FETCH_DEPTH WF_PERSIST_CREDENTIALS WF_SHELL WF_RUNNER WF_NO_GATE_STEP WF_EXPR_IN_RUN WF_UNTRUSTED_EXPR
-#   WF_FORBIDDEN_KEY WF_CONCURRENCY WF_NO_CC65_STEP WF_NO_TIMEOUT WF_AGGREGATOR WF_UNPARSABLE.
+#   WF_FORBIDDEN_KEY WF_CONCURRENCY WF_NO_CC65_STEP WF_NO_TIMEOUT WF_AGGREGATOR WF_STAGED WF_UNPARSABLE.
 # The expression rules read every ${{ }} on every line that is not a YAML comment (the content of a run block included, a shell comment
 # in it too: the runner expands it before the shell sees the text). An expression inside a run value or run block is WF_EXPR_IN_RUN;
 # an expression anywhere that is not on the allowlist is WF_UNTRUSTED_EXPR (D-62, T-02-38). Allowed: github.event.pull_request.base.sha,
@@ -34,6 +34,9 @@
 # test "$VAR" = success for that entry (only the result success passes). Nothing else may run in that job: its run block may hold only those test
 # lines and plain echo lines, it may not carry a one-line run value, and no step in it may carry an if key (each of those could end the job early).
 # The expression needs.JOB.result is allowed in the job gate only.
+# WF_STAGED (staged=1 only): the staged workflow runs from a schedule and a manual dispatch and nothing else, with no dispatch input and no matrix. A key directly under on
+# that is neither schedule nor workflow_dispatch (the pull request and push triggers among them) or the scalar form of on, a key under workflow_dispatch (inputs), and a
+# strategy or matrix key anywhere in the file are each one violation. A list item directly under on is outside the shape of the file and is WF_UNPARSABLE.
 # Every rule is one self-contained statement ending in a tag comment (rule-NAME), so a selftest can delete the line and show the
 # control that depends on it flip. Awk dialect: no regex intervals, no gensub, no length of an array (BWK, mawk and gawk all read it).
 
@@ -317,6 +320,7 @@ BEGIN {
     if (inperm) viol("WF_EXCESS_PERMISSION", ln, "a list item inside a permissions block")  # rule-perm-scope
     if (top == "jobs" && jobid == "gate" && ind == 6 && ((ind - 2) in par) && par[ind - 2] == "needs") aneed[val] = 1
     if (top == "on" && (val == "pull_request_target" || val == "workflow_run")) viol("WF_FORBIDDEN_TRIGGER", ln, val " is a forbidden trigger")  # rule-trigger
+    if (staged && top == "on" && ind == 2) bad(ln, "a list directly under on is outside the shape of the staged workflow")
     next
   }
 
@@ -370,6 +374,11 @@ BEGIN {
   # triggers
   if (top == "on" && ki > 0 && (key == "pull_request_target" || key == "workflow_run")) viol("WF_FORBIDDEN_TRIGGER", ln, key " is a forbidden trigger")  # rule-trigger
   if (ki == 0 && key == "on" && (val == "pull_request_target" || val == "workflow_run")) viol("WF_FORBIDDEN_TRIGGER", ln, val " is a forbidden trigger")  # rule-trigger
+
+  # the staged workflow: a schedule and a manual dispatch only, no dispatch input, no matrix (plan 06-09, D-270)
+  if (staged && ((top == "on" && ki == 2 && key != "schedule" && key != "workflow_dispatch") || (ki == 0 && key == "on" && val != ""))) viol("WF_STAGED", ln, "the staged workflow may only be triggered by schedule and workflow_dispatch")  # rule-staged-trigger
+  if (staged && top == "on" && ki == 4 && ((ki - 2) in par) && par[ki - 2] == "workflow_dispatch") viol("WF_STAGED", ln, "a dispatch input is not allowed in the staged workflow")  # rule-staged-inputs
+  if (staged && (key == "strategy" || key == "matrix")) viol("WF_STAGED", ln, "a strategy or matrix is not allowed in the staged workflow")  # rule-staged-matrix
 
   # forbidden keys
   if (key == "secrets" || key == "continue-on-error") viol("WF_FORBIDDEN_KEY", ln, key " is a forbidden key")  # rule-forbidden-key
