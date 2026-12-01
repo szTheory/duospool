@@ -1629,3 +1629,66 @@ Slowest gate stages, from the gaps between `CHECK` lines (gawk job, then mawk jo
 - **Duplicated set-up.** Checkout, tool versions and cc65 install are paid twice: 23 s in `gate-gawk` and 35 s in `gate-mawk`, about 6 percent of runner seconds. A cache is still not worth it.
 - **Levers (b) and (c) stay unapplied.** Neither is needed at a 483 s critical path.
 - **Nothing was weakened.** No stage, control, selftest, case or workflow step was skipped, merged or shortened, and no workflow file changed for this review.
+
+## Phase 6 close-out (plan 06-10; local runs, not CI runs)
+
+CI for Phase 6: unverified. No push is authorised, so no Phase 6 commit has run on a GitHub runner and this section makes no CI claim. Every run is E0 repeatability and no time here is a pass or fail criterion except the measured stop rule of plan 06-10 (D-278), which is computed from files by `scripts/ci-projection` and is an estimate.
+Machine: the development machine of the earlier close-outs (Apple M5 Pro, macOS, BWK awk, Apple clang), 2026-12-01. **The machine was never quiet**: other projects' jobs held the one-minute load average between about 8 and 30 during every run below, and the baseline B0 of plan 06-01 was taken at load 14 to 57.
+The stage count is now 65: the 58 stages of Phase 5.1 plus `public-api-negatives`, `public-api`, `headless`, `consumer-proof`, `consumer-negatives`, `fuzz-replay` and `bench-check`. D-275 estimated about 63 because it counted each stage and its negatives as one group; the gate runs each as its own stage.
+Every stage runs in both CI jobs (D-278): there is no stage-skip helper, no skip line in the gate output and no job-keyed handling in `scripts/check`, `gate.yml` or `workflow-check`.
+
+### The whole-gate readings (sum of the stage seconds of `build/gate/results.tsv`; same tree, large spread)
+
+| Reading | Tree | Gate s | Load (1 min) at start |
+|---------|------|--------|-----------------------|
+| B0 of plan 06-01 (`docs/ci-timings-b0.tsv`) | `4a8c562` | 591 | 21.5 |
+| B0 re-run 1, scratch clone of the pre-phase tree, same session as below | `4a8c562` | 616 | 18.1 |
+| B0 re-run 2 | `4a8c562` | 546 | 11.3 |
+| final run 1 (`sh scripts/check --timing`) | `353b83f` | 638 | 30.0 |
+| final run 2 (same session as the two B0 re-runs) | `353b83f` | 522 | 8.0 |
+
+One tree reads 522 s and 638 s, a spread of 116 s, which is wider than the margin to the limit. The projection below therefore uses the stage-wise median (the mean of the two integers, rounded down) of the two final runs, as the plan's load-swing rule asks (the first run alone gives 572 s, the second alone is lower, and neither is a measurement of CI).
+`docs/ci-timings-b0.tsv` stays the committed B0 of plan 06-01; the same-session B0 median (the two re-runs, `@clang-build` 98 and `@gcc-build` 99) gives a projection of 536 s against the 540 s below, so the choice of baseline moves the figure by 4 s. The rows `@clang-build` and `@gcc-build` are the cold wall seconds of `sh scripts/conformance-run run --preset
+gate-clang` and `gate-gcc` after deleting the build directory, the two CI build steps that now also compile the new executables: 93 and 81 (clang), 95 and 90 (gcc), medians 87 and 92, against 161 and 99 at B0.
+
+### The new stages and the stage deltas
+
+| Stage | Final median s | On its own (`--stage`) s | Note |
+|-------|----------------|---------------------------|------|
+| `public-api-negatives` | 8 | | 29 mini-roots, each with a C and a C++ header compile |
+| `public-api` | 6 | | the archive layer and `ds_api_test` under the gate preset |
+| `headless` | 18 | 30 | makes the one scratch install of the gate run when it runs first; the stage alone includes it |
+| `consumer-proof` | 2 | 7 | reuses the install made by `headless` |
+| `consumer-negatives` | 3 | 7 | reuses the same install |
+| `fuzz-replay` | 7 | | the ASan and UBSan replay of seeds and crash inputs |
+| `bench-check` | 5 | 9 | builds only the `ds_bench` target, incrementally, in the gate preset |
+| the seven | 49 | | |
+
+The measured cost of the shared install and build (D-278): `scripts/pkg-install` run alone takes 4 s, and a package stage run alone pays it (7 s against 2 or 3 s inside the gate), so sharing one scratch install per gate run saves about 4 s for each of the two later package stages. `scripts/check` has one `$here/pkg-install` call site and the three package stages call `pkg_build_once`.
+Stage deltas of 3 s or more against the committed B0 (final median, B0): `conformance` 104 against 150, `inventory` 8 against 15, `audio-check` 10 against 19, `video-check` 9 against 14, `audit-synthetic` 6 against 10, `sanitizers` 221 against 227 (B0 227, and 250 in the 06-01 run at load), `licences` 6 against 3, `determinism` 79 against 75. The negative deltas are
+the load difference of the two baselines, not a speed-up of the code (Phase 6 changed no machine behaviour, D-277); the projection counts only increases, so they never offset a slower stage.
+The stages over 20 s are `conformance`, `sanitizers` and `determinism` as before, and `headless` when run alone (30 s).
+
+### The projection (D-278: derived by script from `docs/ci-timings-b0.tsv` and `docs/ci-timings-final.tsv`, never typed)
+
+`PROJECTION_CI_S = 483 + (ADDED_GATE_S x 84 + 50) / 100 + ADDED_STEP_S`: 483 s is the critical path of the first Phase 5 and 5.1 CI run, ADDED_GATE_S is the sum over every stage of max(0, final minus B0) with a new stage counting in full, 84 percent is the CI-to-local ratio of the sanitizers stage (186 s on CI against 221 s local), ADDED_STEP_S is the same sum over
+the two CI build steps, and every stage is counted in both jobs. The planner's estimate before any measurement was 540 to 580 s. `sh scripts/ci-projection --auto` prints:
+
+```
+ADDED_GATE_S=68
+ADDED_STEP_S=0
+PROJECTION_CI_S=540
+```
+
+The limit is 540 and the rule fails only above it, so the plan is not stopped and no cut was applied: no stage, control, selftest or case was skipped, moved or shortened, and no `docs/ci-timings-cut.tsv` exists. The figure sits exactly at the limit and is advisory: a 50 s load swing of the sanitizers stage alone moves it by about 42 s, and one tree read 116 s apart
+above. The candidate cuts that skip, move or weaken nothing stay unapplied: run the real-run benchmark controls on `bare-spr-limit` only, build each broken-ROM consumer control once per ROM, reuse the sanitize-preset build of the sanitizers stage for `ds_api_test` and `ds_fuzz_replay`, and share the release build between the package stages and the benchmark wrapper.
+The first CI run is the real measurement and is a hand-off: the CI critical path is unverified until the owner authorises a push.
+
+### Efficiency review inputs for the first CI run that carries Phase 6 (AGENTS.md: review after each CI run; no such CI run exists yet)
+
+- Compare the critical path (`gate-mawk` plus the aggregator) with 483 s and with the 540 s projection above; the `sanitizers` stage and the two build steps are the largest levers.
+- The hosted install of `pkgconf` (the workflow installs it by `apt-get`): its seconds in each job, and whether the package is already on the `ubuntu-24.04` image.
+- The libFuzzer runtime package name on the hosted image: `libclang-rt-18-dev` is proved only in the Linux container, and the staged workflow needs it.
+- The first run of `staged.yml` (weekly, or dispatched from the default branch): the fuzz-loader and fuzz-script job seconds and whether each reports its liveness plants, and the bench job's first record.
+- The `@clang-build` and `@gcc-build` seconds on CI, which now compile `duospool`, `ds_headless`, `ds_bench`, `ds_api_test` and the fuzz replay driver as well.
+- Whether the stage seconds of the seven new stages on CI match the local figures above (49 s together), and whether the 84 percent ratio holds for them.
