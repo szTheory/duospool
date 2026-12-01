@@ -20,6 +20,8 @@
 #                       section-based writable rule of scripts/public-api-check and the wrapper tests ds_api_test under gcc and under the sanitize preset; the fixtures build needs cc65, which is installed above)
 #     release-gcc       cmake --preset release and the build of every default target of it under gcc (-O2 with the gate warning set and -Werror: until plan 06-05 the repository had only ever built Debug), then the stage preflight
 #                       (pkgconf or pkg-config named as a required tool) and sh scripts/pkg-install --out into the scratch directory of the container (the install, the allow-list, the relocation test and the leak scan on Linux)
+#     fuzz-liveness     sh scripts/fuzz liveness (plan 06-09; D-269): the fuzz preset (clang, libFuzzer from libclang-rt-18-dev) builds the loader harness, the engine must find each of the three plants (heap, shift, trap) within its window, the
+#                       replay driver must reproduce each crash file, a run without a plant must exit 0 and the fuzz build must be instrumented; the FUZZ_LIVENESS lines are printed. Evidence tier E0 (the pipeline is alive; nothing about the product)
 #   build/ is removed before every part (a cache from another compiler must never be judged). The awk and compiler versions in use are printed
 #   per part. A failing part prints the failing CHECK lines and the tail of its log; the full logs stay in the scratch directory named at the end.
 # stdout: banner, per-part lines, LINUX_REPRO RESULT PASS|FAIL, LINUX_REPRO_DURATION seconds
@@ -41,7 +43,7 @@ if ! docker info > /dev/null 2>&1; then
   exit 2
 fi
 
-parts=${LINUX_REPRO_PARTS:-"default-awk mawk gawk gate-gcc gate-clang core-boundary-gcc release-gcc"}
+parts=${LINUX_REPRO_PARTS:-"default-awk mawk gawk gate-gcc gate-clang core-boundary-gcc release-gcc fuzz-liveness"}
 image=${LINUX_REPRO_IMAGE:-ubuntu:24.04}
 out=$(mktemp -d)
 start=$(date +%s)
@@ -181,6 +183,25 @@ release_part() {
   return 1
 }
 
+# fuzz_part (plan 06-09; D-269, D-270): the liveness proof of the fuzz pipeline on Linux, with clang and its libFuzzer runtime from the apt line above
+fuzz_part() {
+  name=fuzz-liveness
+  rm -rf /work/build
+  select_cc clang
+  echo "LINUX_REPRO part $name begins"
+  versions
+  echo "  libFuzzer runtime: $(find /usr/lib -name "libclang_rt.fuzzer-$(uname -m).a" 2>/dev/null | head -1)"
+  if sh scripts/fuzz liveness > "/out/$name.log" 2>&1 && grep -qx 'FUZZ_LIVENESS clean ok' "/out/$name.log" && grep -qx 'FUZZ_LIVENESS instrumented ok' "/out/$name.log"; then
+    grep -E '^FUZZ_LIVENESS' "/out/$name.log" | sed 's/^/  /'
+    echo "LINUX_REPRO $name PASS"
+    return 0
+  fi
+  grep -E '^FUZZ_LIVENESS' "/out/$name.log" | sed 's/^/  /'
+  tail -40 "/out/$name.log" | sed 's/^/  /'
+  echo "LINUX_REPRO $name FAIL"
+  return 1
+}
+
 for p in $PARTS; do
   case $p in
     default-awk) gate_part default-awk stock gcc || fail=1 ;;
@@ -190,6 +211,7 @@ for p in $PARTS; do
     gate-clang) preset_part gate-clang gate-clang clang || fail=1 ;;
     core-boundary-gcc) core_part || fail=1 ;;
     release-gcc) release_part || fail=1 ;;
+    fuzz-liveness) fuzz_part || fail=1 ;;
     *) echo "LINUX_REPRO HARNESS unknown part $p"; exit 2 ;;
   esac
 done
@@ -198,8 +220,8 @@ INNER
 
 for p in $parts; do
   case $p in
-    default-awk | mawk | gawk | gate-gcc | gate-clang | core-boundary-gcc | release-gcc) ;;
-    *) echo "usage: unknown part $p (parts: default-awk mawk gawk gate-gcc gate-clang core-boundary-gcc release-gcc)" >&2; rm -rf "$out"; exit 2 ;;
+    default-awk | mawk | gawk | gate-gcc | gate-clang | core-boundary-gcc | release-gcc | fuzz-liveness) ;;
+    *) echo "usage: unknown part $p (parts: default-awk mawk gawk gate-gcc gate-clang core-boundary-gcc release-gcc fuzz-liveness)" >&2; rm -rf "$out"; exit 2 ;;
   esac
 done
 
