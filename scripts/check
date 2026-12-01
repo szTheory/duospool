@@ -3497,6 +3497,28 @@ selftest() {
     [ "$cw_bad" -eq 0 ] || failed=1
   fi
 
+  # (w3) the pin rule of the LibFuturo record check of docs-check (plan 06-10, D-263): the control lfm-pin-header, run with --expect LFM_PIN_UNRESOLVED, is met on an unmutated
+  # copy of scripts/; with the one line tagged rule-pin-header deleted from the copy a header symbol that resolves to nothing is no longer reported, so the same run must exit 1.
+  if st_want mutation-docs-lfm-pin; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    lp_root="tests/docs/lfm-pin-header"
+    if sh "$cp_dir/docs-check" --root "$lp_root" --expect LFM_PIN_UNRESOLVED > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    before=$(grep -c 'rule-pin-header' "$cp_dir/docs-check" || true)
+    grep -v 'rule-pin-header' "$cp_dir/docs-check" > "$cp_dir/docs-check.mutated" || true
+    mv "$cp_dir/docs-check.mutated" "$cp_dir/docs-check"
+    after=$(grep -c 'rule-pin-header' "$cp_dir/docs-check" || true)
+    if sh "$cp_dir/docs-check" --root "$lp_root" --expect LFM_PIN_UNRESOLVED > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -eq 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-docs-lfm-pin PASS"
+    else
+      echo "SELFTEST mutation-docs-lfm-pin FAIL (alive $st_alive, tagged lines $before then $after, mutated run exit $r)"; failed=1
+    fi
+  fi
+
   # (y) the orphan rule of fixture-lint is what turns the orphan-check control red (T-03-17, plan 03-37): same shape as (r). The control, run with --expect
   # FXL_ORPHAN_CHECK, is met on an unmutated copy (exit 0, EXPECT_OK); with the lines tagged rule-orphan deleted from the copy of the rules the code is no longer
   # reported, so the same run must exit 1: the control flipped to broken.
