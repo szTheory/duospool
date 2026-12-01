@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The golden record of ds_bench in its canned-clock mode (plan 06-08; D-271, D-274): the byte-exact file that ds_bench --test-clock SPEC --only bare-spr-limit writes for the clock named on the SPEC line below, with the run bound
+# of the workload replaced by 50,000 master clocks, so that the statistics, the rates and the layout of the record are exercised in milliseconds. The stage bench-check reads the SPEC from that one line, runs the tool and compares its
+# record with the rest of this file (every line that starts with a hash dropped) byte for byte; scripts/bench-lint also accepts this file as a well-formed record. The record omits the build and host tables, so it is independent of the machine.
+# The 18 iterations are 3 warm-up iterations of 7 ms and 15 samples near 8 ms (a mild spread, quality ok). machine_time, steps and final_digest are what the machine does in its first 50,000 clocks of spr-limit: they move only if the
+# machine behaviour moves (and then the conformance goldens move too); the sample statistics and rates come from the canned clock alone. Repeatability change detector; no hardware speed or accuracy claim.
+# canned-clock-spec: 7000000x3,8000000,8100000,7900000,8200000,7800000,8300000,7700000,8000000,8050000,7950000,8150000,7850000,8250000,7750000,8000000
+
+[identity]
+format_version = 1
+tool = "ds_bench"
+mode = "test-clock"
+evidence_tier = "E0"
+claim = "repeatability change detector; no hardware speed or accuracy claim"
+judge = "the DSV1 reading of src/runner/dsv1.c, a repeatability check and not an independent judge"
+pins = "not applied"
+verdict = "pass"
+workloads = 1
+
+[protocol]
+warmup_iterations = 3
+sample_iterations = 15
+clock = "canned"
+too_short_ns = 5000000
+noise_rule = "noisy when MAD x 100 exceeds median x 5"
+timer = "one ds_run call per iteration, a fresh boot outside the timer"
+statistics = "min, median, raw MAD, max and the raw samples; no mean, deviation, high percentile or interval"
+metric = "mclk_per_s from the median sample, then guest_steps_per_s; 3 significant figures"
+
+[bare_spr_limit_input]
+id = "bare-spr-limit"
+rom = "spr-limit"
+rom_sha256 = "829f9cfde568560e2dda574b8cd2e544734e71d79095e2dab74e05c7c9b58fc3"
+rom_bytes = 262144
+profile = "pce-hucard-2btn"
+profile_rev = 1
+power_up = "zero"
+input_script = "none"
+until_mclk = 50000
+sinks = "none"
+video_capacity_bytes = 0
+psg_capacity_records = 0
+pcm_capacity_frames = 0
+
+[bare_spr_limit_assert]
+verdict = "pass"
+failed = ""
+iterations_checked = 18
+run_reason = "UNTIL"
+machine_time = 50010
+steps = 1699
+dsv1_outcome = "not applied"
+dsv1_reason = "not applied"
+sink_lost = 0
+sink_sha256 = "none"
+final_digest = "5559599865aff3ef918596444749cabe47c7589b9fb826f83ed83a645e0f5dca"
+
+[bare_spr_limit_result]
+timed = true
+quality = "ok"
+sample_count = 15
+min_ns = 7700000
+median_ns = 8000000
+mad_ns = 150000
+max_ns = 8300000
+samples_ns = ["8000000", "8100000", "7900000", "8200000", "7800000", "8300000", "7700000", "8000000", "8050000", "7950000", "8150000", "7850000", "8250000", "7750000", "8000000"]
+mclk_per_s = 6250000
+guest_steps_per_s = 212000
