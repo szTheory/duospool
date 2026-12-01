@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# An evidence tier other than E0.
+
+[identity]
+format_version = 1
+tool = "ds_bench"
+mode = "check"
+evidence_tier = "E1"
+claim = "repeatability change detector; no hardware speed or accuracy claim"
+judge = "the DSV1 reading of src/runner/dsv1.c, a repeatability check and not an independent judge"
+pins = "applied"
+verdict = "pass"
+workloads = 3
+
+[build]
+commit = "abc1234"
+build_id = "unset"
+preset = "gate"
+compiler = "gcc 13.3.0"
+flags = "-fwrapv"
+optimized = false
+
+[host]
+system = "Linux 6.8.0"
+machine = "x86_64"
+cpu_model = "Generic CPU"
+cpu_count = 4
+
+[protocol]
+warmup_iterations = 0
+sample_iterations = 1
+clock = "none"
+too_short_ns = 5000000
+noise_rule = "noisy when MAD x 100 exceeds median x 5"
+timer = "one ds_run call per iteration, a fresh boot outside the timer"
+statistics = "min, median, raw MAD, max and the raw samples; no mean, deviation, high percentile or interval"
+metric = "mclk_per_s from the median sample, then guest_steps_per_s; 3 significant figures"
+
+[video_spr_limit_input]
+id = "video-spr-limit"
+rom = "spr-limit"
+rom_sha256 = "829f9cfde568560e2dda574b8cd2e544734e71d79095e2dab74e05c7c9b58fc3"
+rom_bytes = 262144
+profile = "pce-hucard-2btn"
+profile_rev = 1
+power_up = "zero"
+input_script = "none"
+until_mclk = 7500000
+sinks = "video"
+video_capacity_bytes = 16777216
+psg_capacity_records = 0
+pcm_capacity_frames = 0
+
+[video_spr_limit_assert]
+verdict = "pass"
+failed = ""
+iterations_checked = 1
+run_reason = "UNTIL"
+machine_time = 7500006
+steps = 770725
+dsv1_outcome = "pass"
+dsv1_reason = "dsv1_done_all_pass"
+sink_lost = 0
+sink_sha256 = "7cd436b1e5f6f3c4c5697ba599265b260263bc6a882509e8e9ee515f4049c43f"
+final_digest = "bf5b36667cf7bb8c456a519a40f1d09f550846d5eeeaf4213fe380685d7da632"
+
+[video_spr_limit_result]
+timed = false
+
+[bare_spr_limit_input]
+id = "bare-spr-limit"
+rom = "spr-limit"
+rom_sha256 = "829f9cfde568560e2dda574b8cd2e544734e71d79095e2dab74e05c7c9b58fc3"
+rom_bytes = 262144
+profile = "pce-hucard-2btn"
+profile_rev = 1
+power_up = "zero"
+input_script = "none"
+until_mclk = 7500000
+sinks = "none"
+video_capacity_bytes = 0
+psg_capacity_records = 0
+pcm_capacity_frames = 0
+
+[bare_spr_limit_assert]
+verdict = "pass"
+failed = ""
+iterations_checked = 1
+run_reason = "UNTIL"
+machine_time = 7500006
+steps = 770725
+dsv1_outcome = "pass"
+dsv1_reason = "dsv1_done_all_pass"
+sink_lost = 0
+sink_sha256 = "none"
+final_digest = "bf5b36667cf7bb8c456a519a40f1d09f550846d5eeeaf4213fe380685d7da632"
+
+[bare_spr_limit_result]
+timed = false
+
+[audio_psg_tone_input]
+id = "audio-psg-tone"
+rom = "psg-tone"
+rom_sha256 = "744fbf6ed89f1771129267a1f33afcb603963d3d52b1f46af6cdb6846009fe8b"
+rom_bytes = 262144
+profile = "pce-hucard-2btn"
+profile_rev = 1
+power_up = "zero"
+input_script = "none"
+until_mclk = 12000000
+sinks = "psg,pcm"
+video_capacity_bytes = 0
+psg_capacity_records = 65536
+pcm_capacity_frames = 131072
+
+[audio_psg_tone_assert]
+verdict = "pass"
+failed = ""
+iterations_checked = 1
+run_reason = "UNTIL"
+machine_time = 12000036
+steps = 313155
+dsv1_outcome = "pass"
+dsv1_reason = "dsv1_done_all_pass"
+sink_lost = 0
+sink_sha256 = "e2e49255beb1f3aa90480cdc32d2c66a8fd88e15a753cc9a06c5e6dafbf75167"
+final_digest = "4bb8eb37a61e3f26269cc39b7b67b4aa2f80cc7d584b1e92788067da8514361f"
+
+[audio_psg_tone_result]
+timed = false
