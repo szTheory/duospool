@@ -362,8 +362,8 @@ static int load_facts(const struct options *o, struct facts *fa)
     if (read_facts(o->build_info, bkeys, 3u, bv) != 0 || read_facts(o->host_info, hkeys, 4u, hv) != 0) {
         return 2;
     }
-    if (parse_u64(hv[3], &n) != 0 || n < 1u || n > 4096u) {
-        return die("BENCH_FACTS", "cpu_count is not a decimal of 1 to 4096", o->host_info);
+    if (parse_u64(hv[3], &n) != 0 || n > 4096u) {
+        return die("BENCH_FACTS", "cpu_count is not a decimal of 0 (unknown) to 4096", o->host_info);
     }
     memcpy(fa->commit, bv[0], sizeof fa->commit);
     memcpy(fa->preset, bv[1], sizeof fa->preset);
