@@ -955,6 +955,243 @@ stage_fuzz_replay() {
   return 0
 }
 
+# bench-check (plan 06-08; D-271 to D-275, T-06-27 to T-06-30): the fast-gate half of PERF-01. NO timing is taken, printed or judged here: the gate runs ds_bench in its check mode (one iteration per workload) and shows that the benchmark FAILS WHEN CORRECTNESS FAILS, each
+# control with its own exit status and code and a record with no rate. In order: (1) the gate-preset ds_bench is built and ds_bench --selftest-stats runs; (2) the three workloads run in check mode into build/gate/bench/check-a.toml and bench-lint passes; the same run twice gives
+# byte-identical _assert tables (the assertions are deterministic; timing is excluded and a check record holds none); (3) the controls, each on scratch copies of the TSVs so that no committed file is edited, printed as BENCH_CTL NAME exit=N code=CODE ok: a wrong sink digest, steps
+# and machine_time pin, the ds_proto_badsum image as a workload whose pins are its observed values (so only the guest verdict is wrong), a wrong ROM sha in the manifest rows, the toy mutant of every toy of tests/bench/TOYS (a fast but wrong core), the Debug build in measure mode
+# (BENCH_UNOPTIMIZED), a canned clock with a wide spread (noisy) and with samples under 5 ms (too_short), both flags and not failures, a backwards and a zero-length canned sample (BENCH_CLOCK), and the byte-equal golden record of the canned clock; (4) bench-lint over the mini-roots of
+# tests/gate/bench-lint (every ok- case passes, every other case gives exactly its EXPECT codes). Fewer than twelve BENCH_CTL lines is a harness error. Output goes to build/gate/bench-check.out.
+bc_n=0
+bc_bad=0
+bc_out=build/gate/bench-check.out
+bc_d=build/gate/bench
+
+# bc_fail NAME TEXT [FILE]: a broken control, reported and counted; the stage ends red after every control has run
+bc_fail() {
+  echo "CONTROL BROKEN bench-$1 ($2)"
+  if [ -n "${3-}" ] && [ -f "$3" ]; then cut -c1-300 "$3" | tail -n 8 | sed 's/^/  /'; fi
+  bc_bad=1
+}
+
+# bc_ok NAME EXIT CODE: a met control
+bc_ok() {
+  echo "BENCH_CTL $1 exit=$2 code=$3 ok" >> "$bc_out"
+  bc_n=$((bc_n + 1))
+}
+
+# bc_ctl NAME EXIT CODE RECORD CMD...: run CMD; it must exit EXIT and print CODE at the start of a line; a RECORD (not -) must exist, hold no rate or sample, and pass bench-lint
+bc_ctl() {
+  bcc_name=$1
+  bcc_exit=$2
+  bcc_code=$3
+  bcc_rec=$4
+  shift 4
+  bcc_o="$bc_d/ctl-$bcc_name.out"
+  if [ "$bcc_rec" != "-" ]; then rm -f "$bcc_rec"; fi
+  if "$@" > "$bcc_o" 2>&1; then bcc_r=0; else bcc_r=$?; fi
+  if [ "$bcc_r" -ne "$bcc_exit" ]; then bc_fail "$bcc_name" "exit $bcc_r, wanted $bcc_exit" "$bcc_o"; return 0; fi
+  if ! grep -Eq "^$bcc_code( |\$)" "$bcc_o"; then bc_fail "$bcc_name" "the code $bcc_code was not printed" "$bcc_o"; return 0; fi
+  if [ "$bcc_rec" != "-" ]; then
+    if [ ! -f "$bcc_rec" ]; then bc_fail "$bcc_name" "no record was written"; return 0; fi
+    if grep -Eq '^(mclk_per_s|guest_steps_per_s|samples_ns|median_ns) = ' "$bcc_rec"; then bc_fail "$bcc_name" "the record of a failed workload carries a rate or samples"; return 0; fi
+    if ! sh "$here/bench-lint" "$bcc_rec" > "$bcc_o.lint" 2>&1 || ! grep -q '^STATUS bench-lint ok' "$bcc_o.lint"; then bc_fail "$bcc_name" "bench-lint refuses the record" "$bcc_o.lint"; return 0; fi
+  fi
+  bc_ok "$bcc_name" "$bcc_r" "$bcc_code"
+  return 0
+}
+
+# bc_tsv_edit IN OUT TABLE KEY MODE: a copy of a workload TSV with one value changed (inc: a decimal plus one, flip: the last hex digit changed), never the committed file
+bc_tsv_edit() {
+  awk -F'\t' -v OFS='\t' -v t="$3" -v k="$4" -v m="$5" '
+    $1 == "K" && $3 == t && $4 == k { n++; if (m == "inc") $6 = $6 + 1; else $6 = substr($6, 1, length($6) - 1) (substr($6, length($6)) == "0" ? "1" : "0") }
+    { print }
+    END { if (n != 1) exit 3 }' "$1" > "$2"
+}
+
+# bc_quality NAME SPEC WANT: a canned clock that must give the quality WANT with exit 0 (a flag, never a failure)
+bc_quality() {
+  bcq_name=$1
+  bcq_o="$bc_d/ctl-$bcq_name.out"
+  bcq_rec="$bc_d/ctl-$bcq_name.toml"
+  rm -f "$bcq_rec"
+  if build/gate/ds_bench --test-clock "$2" --only bare-spr-limit --workloads "$bc_w" --manifests "$bc_m" --rom-dir build/gate/fixtures --out "$bcq_rec" > "$bcq_o" 2>&1; then bcq_r=0; else bcq_r=$?; fi
+  if [ "$bcq_r" -ne 0 ] || ! grep -q "^quality = \"$3\"\$" "$bcq_rec" 2> /dev/null || ! grep -q "^BENCH_MEASURE bare-spr-limit quality=$3 " "$bcq_o"; then
+    bc_fail "$bcq_name" "exit $bcq_r, wanted 0 with quality $3" "$bcq_o"
+    return 0
+  fi
+  if ! sh "$here/bench-lint" "$bcq_rec" > "$bcq_o.lint" 2>&1 || ! grep -q '^STATUS bench-lint ok' "$bcq_o.lint"; then bc_fail "$bcq_name" "bench-lint refuses the record" "$bcq_o.lint"; return 0; fi
+  bc_ok "$bcq_name" "$bcq_r" "quality-$3"
+  return 0
+}
+
+stage_bench_check() {
+  fixture_build_run || return $?
+  bc_n=0
+  bc_bad=0
+  rm -rf "$bc_d"
+  mkdir -p "$bc_d"
+  : > "$bc_out"
+  # the workloads and the manifests of the images they name, through the one TOML parser
+  bc_w="$bc_d/workloads.tsv"
+  bc_m="$bc_d/manifests.tsv"
+  if ! sh "$here/conformance-flatten" tests/bench/workloads.toml > "$bc_w" 2> "$bc_d/flatten.err"; then cat "$bc_d/flatten.err"; echo "HARNESS_ERROR tests/bench/workloads.toml did not flatten"; return 2; fi
+  bc_roms=$(awk -F'\t' '$1 == "K" && $4 == "rom" { print $6 }' "$bc_w" | sort -u)
+  set --
+  for bc_r in $bc_roms ds-proto-badsum; do
+    bc_stem=$(printf '%s' "$bc_r" | tr '-' '_')
+    case $bc_stem in
+      '' | *[!a-z0-9_]*) echo "HARNESS_ERROR a rom name of the workloads is outside a-z 0-9 - and _"; return 2 ;;
+    esac
+    set -- "$@" "fixtures/manifest/$bc_stem.toml"
+  done
+  if ! sh "$here/conformance-flatten" "$@" > "$bc_m" 2> "$bc_d/flatten.err"; then cat "$bc_d/flatten.err"; echo "HARNESS_ERROR the fixture manifests did not flatten"; return 2; fi
+  # the build facts of the gate build (a Debug-like build: only the check and the canned-clock modes run on it)
+  if ! sh "$here/bench" --facts "$bc_d" gate > "$bc_d/facts.out" 2>&1; then cat "$bc_d/facts.out"; echo "HARNESS_ERROR the facts of the bench could not be written"; return 2; fi
+  # the gate-preset ds_bench, built incrementally here so that a stale binary is never judged
+  if cmake --preset gate > "$bc_d/build.out" 2>&1 && cmake --build --preset gate --target ds_bench >> "$bc_d/build.out" 2>&1; then :; else
+    cat "$bc_d/build.out"
+    return 1
+  fi
+  if [ ! -x build/gate/ds_bench ]; then echo "HARNESS_ERROR build/gate/ds_bench is missing after the build"; return 2; fi
+  bc_bin=build/gate/ds_bench
+  bc_common="--workloads $bc_w --manifests $bc_m --rom-dir build/gate/fixtures --build-info $bc_d/build.txt --host-info $bc_d/host.txt"
+
+  # the statistics at their edges
+  if ! "$bc_bin" --selftest-stats > "$bc_d/stats.out" 2>&1 || ! awk '$1 == "BENCH_STATS" { n++; if ($3 != "ok") bad = 1 } END { exit !(n >= 6 && !bad) }' "$bc_d/stats.out"; then
+    echo "BENCH_STATS_FAIL the statistics selftest of ds_bench"
+    cat "$bc_d/stats.out"
+    return 1
+  fi
+
+  # the three workloads in check mode, twice
+  for bc_x in a b; do
+    # shellcheck disable=SC2086 (the options are words by construction)
+    if "$bc_bin" --mode check $bc_common --out "$bc_d/check-$bc_x.toml" > "$bc_d/check-$bc_x.out" 2>&1; then :; else
+      echo "BENCH_CHECK_FAIL the check run $bc_x exited $?"
+      cat "$bc_d/check-$bc_x.out"
+      return 1
+    fi
+    if ! checker sh "$here/bench-lint" "$bc_d/check-$bc_x.toml" > "$bc_d/check-$bc_x.lint"; then cat "$bc_d/check-$bc_x.lint"; return 1; fi
+    if [ "$(grep -c '^BENCH_RUN .* verdict=pass ' "$bc_d/check-$bc_x.out")" -ne 3 ]; then echo "BENCH_CHECK_FAIL the check run did not pass its three workloads"; cat "$bc_d/check-$bc_x.out"; return 1; fi
+    awk '/^\[/ { p = ($0 ~ /_assert\]$/) } p { print }' "$bc_d/check-$bc_x.toml" > "$bc_d/check-$bc_x.assert"
+  done
+  if [ ! -s "$bc_d/check-a.assert" ] || ! cmp -s "$bc_d/check-a.assert" "$bc_d/check-b.assert"; then
+    echo "BENCH_DETERMINISM the assert tables of two check runs differ or are empty"
+    return 1
+  fi
+  bc_ok check-twice 0 BENCH_RUN
+
+  # the controls: wrong pins on scratch TSVs, one workload each
+  bc_pin() {
+    bp_name=$1
+    bp_table=$2
+    bp_key=$3
+    bp_mode=$4
+    bp_id=$5
+    bp_code=$6
+    if ! bc_tsv_edit "$bc_w" "$bc_d/w-$bp_name.tsv" "$bp_table" "$bp_key" "$bp_mode"; then
+      echo "HARNESS_ERROR the control $bp_name could not edit $bp_table.$bp_key (a key that is not there exactly once)"
+      bc_bad=1
+      return 0
+    fi
+    bc_ctl "$bp_name" 1 "$bp_code" "$bc_d/ctl-$bp_name.toml" "$bc_bin" --mode check --workloads "$bc_d/w-$bp_name.tsv" --manifests "$bc_m" --rom-dir build/gate/fixtures --build-info "$bc_d/build.txt" --host-info "$bc_d/host.txt" --out "$bc_d/ctl-$bp_name.toml" --only "$bp_id"
+  }
+  bc_pin pin-sink-digest video_spr_limit sink_digest flip video-spr-limit BENCH_OUTPUT_MISMATCH
+  bc_pin pin-steps bare_spr_limit steps inc bare-spr-limit BENCH_PIN_MISMATCH
+  bc_pin pin-machine-time audio_psg_tone machine_time inc audio-psg-tone BENCH_PIN_MISMATCH
+
+  # the wrong ROM sha: a manifest row that does not describe the image
+  if ! awk -F'\t' -v OFS='\t' '$1 == "K" && $2 == "spr_limit" && $3 == "" && $4 == "sha256" { n++; $6 = substr($6, 1, length($6) - 1) (substr($6, length($6)) == "0" ? "1" : "0") } { print } END { if (n != 1) exit 3 }' "$bc_m" > "$bc_d/m-wrong-sha.tsv"; then
+    echo "HARNESS_ERROR the manifest row of spr_limit is not there exactly once"
+    bc_bad=1
+  else
+    bc_ctl wrong-rom-sha 1 BENCH_INPUT_MISMATCH "$bc_d/ctl-wrong-rom-sha.toml" "$bc_bin" --mode check --workloads "$bc_w" --manifests "$bc_d/m-wrong-sha.tsv" --rom-dir build/gate/fixtures --build-info "$bc_d/build.txt" --host-info "$bc_d/host.txt" --out "$bc_d/ctl-wrong-rom-sha.toml" --only bare-spr-limit
+  fi
+
+  # the image with a wrong checksum as a workload whose pins are what it does, so that only the guest verdict is wrong
+  mkdir -p "$bc_d/bs0" "$bc_d/bs1"
+  {
+    echo '[ds_proto_badsum]'
+    echo 'id = "ds-proto-badsum"'
+    echo 'rom = "ds-proto-badsum"'
+    echo 'until_mclk = 4000000'
+    echo 'sinks = "none"'
+    echo 'dsv1_id = 1'
+    echo 'dsv1_checks = 8'
+    echo 'machine_time = 0'
+    echo 'steps = 0'
+    echo 'digest = "0000000000000000000000000000000000000000000000000000000000000000"'
+  } > "$bc_d/bs0/workloads.toml"
+  if ! sh "$here/conformance-flatten" "$bc_d/bs0/workloads.toml" > "$bc_d/badsum0.tsv" 2> "$bc_d/flatten.err"; then cat "$bc_d/flatten.err"; echo "HARNESS_ERROR the badsum workload did not flatten"; return 2; fi
+  if ! "$bc_bin" --print-pins ds-proto-badsum --workloads "$bc_d/badsum0.tsv" --manifests "$bc_m" --rom-dir build/gate/fixtures > "$bc_d/badsum-pins.out" 2>&1; then cat "$bc_d/badsum-pins.out"; echo "HARNESS_ERROR --print-pins failed for the badsum workload"; return 2; fi
+  {
+    grep -v '^\(machine_time\|steps\|digest\) = ' "$bc_d/bs0/workloads.toml"
+    grep '^\(machine_time\|steps\|digest\) = ' "$bc_d/badsum-pins.out"
+  } > "$bc_d/bs1/workloads.toml"
+  if [ "$(grep -c '^\(machine_time\|steps\|digest\) = ' "$bc_d/bs1/workloads.toml")" -ne 3 ] || ! sh "$here/conformance-flatten" "$bc_d/bs1/workloads.toml" > "$bc_d/badsum.tsv" 2> "$bc_d/flatten.err"; then cat "$bc_d/flatten.err"; echo "HARNESS_ERROR the observed pins of the badsum workload did not parse"; return 2; fi
+  bc_ctl badsum-rom 1 BENCH_VERDICT "$bc_d/ctl-badsum-rom.toml" "$bc_bin" --mode check --workloads "$bc_d/badsum.tsv" --manifests "$bc_m" --rom-dir build/gate/fixtures --build-info "$bc_d/build.txt" --host-info "$bc_d/host.txt" --out "$bc_d/ctl-badsum-rom.toml"
+
+  # the toy mutants of the core (tests/bench/TOYS): a fast but wrong core turns the benchmark red. The toy source is made from the live file by control-mutate and built in the gate build directory; it is never installed
+  bc_toys=$(awk '/^[ \t]*(#.*)?$/ { next } { print $1 }' tests/bench/TOYS)
+  if [ -z "$bc_toys" ]; then echo "HARNESS_ERROR tests/bench/TOYS names no toy"; return 2; fi
+  bc_targets=""
+  for bc_t in $bc_toys; do
+    case $bc_t in
+      '' | *[!A-Za-z0-9_-]*) echo "HARNESS_ERROR the toy name '$bc_t' is outside A-Z a-z 0-9 _ -"; return 2 ;;
+    esac
+    bc_tf=$(sed -n 's/^file=//p' "tests/controls/$bc_t/RULE")
+    if ! sh "$here/control-mutate" "tests/controls/$bc_t/RULE" "build/gate/controls/$bc_t/$(basename "$bc_tf")" > "$bc_d/mutate-$bc_t.out" 2>&1; then cat "$bc_d/mutate-$bc_t.out"; return 2; fi
+    bc_targets="$bc_targets ds_toy_bench_$bc_t"
+  done
+  # shellcheck disable=SC2086 (the target list is a set of words by construction: the names are checked above)
+  if cmake --build --preset gate --target $bc_targets > "$bc_d/toy-build.out" 2>&1; then :; else
+    cat "$bc_d/toy-build.out"
+    echo "HARNESS_ERROR a toy bench does not compile, which is a broken control and not a red one"
+    return 2
+  fi
+  for bc_t in $bc_toys; do
+    if [ ! -x "build/gate/ds_toy_bench_$bc_t" ]; then echo "HARNESS_ERROR build/gate/ds_toy_bench_$bc_t is missing after the build"; return 2; fi
+    bc_ctl "toy-$bc_t" 1 BENCH_OUTPUT_MISMATCH "$bc_d/ctl-toy-$bc_t.toml" "build/gate/ds_toy_bench_$bc_t" --mode check --workloads "$bc_w" --manifests "$bc_m" --rom-dir build/gate/fixtures --build-info "$bc_d/build.txt" --host-info "$bc_d/host.txt" --out "$bc_d/ctl-toy-$bc_t.toml" --only audio-psg-tone
+  done
+
+  # a timed run on the unoptimised gate build is refused before anything runs
+  bc_ctl debug-measure 2 BENCH_UNOPTIMIZED - "$bc_bin" --mode measure --workloads "$bc_w" --manifests "$bc_m" --rom-dir build/gate/fixtures --build-info "$bc_d/build.txt" --host-info "$bc_d/host.txt" --out "$bc_d/ctl-debug-measure.toml"
+  if [ -e "$bc_d/ctl-debug-measure.toml" ]; then bc_fail debug-measure "a refused measure run wrote a record"; fi
+
+  # the canned clock: noise and too-short samples are flags, a backwards or a zero-length sample is refused
+  bc_quality clock-noisy '7000000x3,10000000,38000000,12000000,36000000,14000000,34000000,16000000,32000000,18000000,30000000,20000000,28000000,22000000,26000000,24000000' noisy
+  bc_quality clock-too-short '1000000x18' too_short
+  bc_ctl clock-backwards 2 BENCH_CLOCK - "$bc_bin" --test-clock '7000000x2,-5000000,7000000x15' --only bare-spr-limit --workloads "$bc_w" --manifests "$bc_m" --rom-dir build/gate/fixtures --out "$bc_d/ctl-clock-backwards.toml"
+  bc_ctl clock-zero 2 BENCH_CLOCK - "$bc_bin" --test-clock '7000000x2,0,7000000x15' --only bare-spr-limit --workloads "$bc_w" --manifests "$bc_m" --rom-dir build/gate/fixtures --out "$bc_d/ctl-clock-zero.toml"
+
+  # the golden: the record of the canned clock named on the SPEC line equals the committed golden byte for byte (its comment lines dropped)
+  bc_spec=$(sed -n 's/^# canned-clock-spec: //p' tests/bench/golden/fake-clock.toml)
+  if [ -z "$bc_spec" ] || [ "$(printf '%s\n' "$bc_spec" | wc -l | tr -d ' ')" -ne 1 ]; then
+    bc_fail golden "the golden holds no single canned-clock-spec line"
+  else
+    grep -v '^#' tests/bench/golden/fake-clock.toml > "$bc_d/golden.body"
+    if "$bc_bin" --test-clock "$bc_spec" --only bare-spr-limit --workloads "$bc_w" --manifests "$bc_m" --rom-dir build/gate/fixtures --out "$bc_d/golden.toml" > "$bc_d/golden.out" 2>&1 && cmp -s "$bc_d/golden.toml" "$bc_d/golden.body"; then
+      bc_ok golden 0 BENCH_SUMMARY
+    else
+      bc_fail golden "the canned-clock record differs from tests/bench/golden/fake-clock.toml" "$bc_d/golden.out"
+      diff "$bc_d/golden.body" "$bc_d/golden.toml" 2> /dev/null | head -n 10 | sed 's/^/  /' || true
+    fi
+  fi
+  if ! checker sh "$here/bench-lint" tests/bench/golden/fake-clock.toml > "$bc_d/golden.lint"; then cat "$bc_d/golden.lint"; bc_bad=1; fi
+
+  # bench-lint over its mini-roots: every ok- case passes, every other case gives exactly its EXPECT
+  run_controls --ok-prefix --require-negative tests/gate/bench-lint tests/gate/bench-lint sh "$here/bench-lint" --root @DIR@ @EXPECT@ || bc_bad=1
+
+  cp "$bc_out" "$bc_d/ctl-lines.out"
+  if [ "$bc_n" -lt 12 ]; then
+    echo "BENCH_CTL_SHORT $bc_n control lines, twelve are needed: a control that did not run is a harness error and never a pass"
+    return 2
+  fi
+  if [ "$bc_bad" -ne 0 ]; then return 1; fi
+  cat "$bc_out"
+  return 0
+}
+
 # outcome-sync (D-57, D-60, D-85): the outcome names compiled into the runner are the rows of outcomes.def, which in turn are the
 # seven names of the success criterion. Registered after the build stage and never reading a binary it did not just make: the
 # stage builds the gate preset itself (incremental, a no-op when the build stage just ran), asks the fresh build/gate/ds_runner for
@@ -4467,6 +4704,30 @@ TEOF
     fi
   fi
 
+  # (bn1) the rates-on-fail rule of bench-lint is what turns the rates-on-fail control red (T-06-27, D-274): a failed workload whose record still shows a rate would let a fast but wrong run pass as a good number, and the rule that says so is the only thing between
+  # that record and the lint. The control, run with --expect BENCH_LINT_RATES_ON_FAIL, is met on an unmutated copy of scripts/ (exit 0, EXPECT_OK) while ok-measure-record passes (the checker is alive); with the lines tagged rule-rates-on-fail deleted from the copy of
+  # the rules the code is no longer reported, so the same run must exit 1: the control flipped to broken.
+  if st_want mutation-bench-lint-rates; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    bnr="tests/gate/bench-lint/rates-on-fail"
+    if sh "$cp_dir/bench-lint" --root "$bnr" --expect BENCH_LINT_RATES_ON_FAIL > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    if sh "$cp_dir/bench-lint" --root tests/gate/bench-lint/ok-measure-record > "$tmp/st.out" 2>&1 && grep -q '^STATUS bench-lint ok' "$tmp/st.out"; then :; else st_alive=0; fi
+    before=$(grep -c 'rule-rates-on-fail$' "$cp_dir/lib/bench-rules.awk" || true)
+    grep -v 'rule-rates-on-fail$' "$cp_dir/lib/bench-rules.awk" > "$cp_dir/lib/bench-rules.mutated" || true
+    mv "$cp_dir/lib/bench-rules.mutated" "$cp_dir/lib/bench-rules.awk"
+    after=$(grep -c 'rule-rates-on-fail$' "$cp_dir/lib/bench-rules.awk" || true)
+    if sh "$cp_dir/bench-lint" --root "$bnr" --expect BENCH_LINT_RATES_ON_FAIL > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-bench-lint-rates PASS"
+    else
+      echo "SELFTEST mutation-bench-lint-rates FAIL (alive $st_alive, tagged lines $before then $after, mutated run exit $r)"; failed=1
+    fi
+  fi
+
   # a selected NAME that matched no mutation is a usage error, never a vacuous pass
   if [ -n "$st_sel" ] && [ "$st_ran" -eq 0 ]; then usage; fi
   if [ "$failed" -eq 0 ]; then echo "SELFTEST RESULT PASS"; return 0; fi
@@ -4592,6 +4853,7 @@ run_stage outcome-sync stage_outcome_sync
 run_stage conformance stage_conformance
 run_stage sanitizers stage_sanitizers
 run_stage fuzz-replay stage_fuzz_replay
+run_stage bench-check stage_bench_check
 run_stage excluded-mode-controls stage_excluded_mode_controls
 run_stage record-lint stage_record_lint
 run_stage record-lint-negatives stage_record_lint_negatives
