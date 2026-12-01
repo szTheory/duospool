@@ -2,18 +2,18 @@
 gsd_state_version: "1.0"
 current_phase: 6
 current_phase_name: Headless Runner, Installed-Consumer Proof and Staged Verification
-current_plan: 8
+current_plan: 9
 status: executing
-stopped_at: Session resumed, proceeding to resume
-last_updated: "2026-12-01T20:07:34.179Z"
+stopped_at: Completed 06-08-PLAN.md
+last_updated: "2026-12-01T20:22:38.091Z"
 last_activity: 2026-11-14
 last_activity_desc: Phase 5.1 complete, transitioned to Phase 6
-state_head: e7291c53b1fe832c50e99afa117e6ea1bd55c17e
+state_head: 557258ae7e0bcb5fa57fb5169dc39c6f367b6e3c
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 114
-  completed_plans: 111
+  completed_plans: 112
   percent: 88
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-11-09)
 ## Current Position
 
 Phase: 6 — Headless Runner, Installed-Consumer Proof and Staged Verification
-Current Plan: 8
+Current Plan: 9
 Total Plans in Phase: 10
 Status: Ready to execute
 Last activity: 2026-11-14 — Phase 5.1 complete, transitioned to Phase 6
@@ -173,6 +173,7 @@ Progress: [█████████░] 88%
 | Phase 06 P05 | 1.5h | 2 tasks | 64 files |
 | Phase 06 P06 | 2h | 2 tasks | 9 files |
 | Phase 06 P07 | 2h | 3 tasks | 252 files |
+| Phase 06 P08 | resumed | 3 tasks | 30 files |
 
 ## Accumulated Context
 
@@ -426,6 +427,7 @@ Recent decisions affecting current work:
 - [Phase 06]: 06-07: the script prediction of D-279 is checked as corrected by D-281: port 1 only, no opposite directions and strictly increasing times must be accepted by duospool_input_push; equal times, another port and a decreasing time must still answer success or a typed refusal
 - [Phase 06]: 06-07: a loader refusal is judged by its LOAD-domain name, a field index of none or below 64 (the public header names no field count), no machine and a host block byte-identical against 0xA5
 - [Phase 06]: 06-07: fuzz-check takes an --opts file for the mini-root caps and the replay log, so a control needs no half-megabyte file; the real stage never passes it
+- [Phase 06]: 06-08: test-clock mode is selected by --test-clock alone and applies no pin; bench-check runs 13 correctness controls and takes no timing
 
 ### Pending Todos
 
@@ -449,6 +451,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-01T20:07:33.020Z
-Stopped at: Session resumed, proceeding to resume
+Last session: 2026-12-01T20:22:37.214Z
+Stopped at: Completed 06-08-PLAN.md
 Resume file: None
