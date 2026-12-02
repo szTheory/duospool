@@ -11,6 +11,8 @@
 #                combinable with --stage, off by default. Time is a record and a warning, never a failure.
 #   every run (not --selftest) truncates and writes build/gate/results.tsv: stage, verdict, seconds, one TAB-separated line each
 # stdout: one line per stage  CHECK <stage> PASS|FAIL|ERROR , then  CHECK RESULT PASS|FAIL
+#   a full run also prints CHECK_STAGE_NOT_RUN <function> for every stage_* function defined in this file that no run_stage line ran,
+#   and fails (v1 audit WARNING 1: a deleted run_stage line must not leave the verdict at PASS)
 # exit  : 0 all stages pass | 1 a stage failed (violation or broken control) | 2 harness error in a stage
 set -eu
 LC_ALL=C; export LC_ALL
@@ -402,8 +404,39 @@ stage_licence_files() {
 
 # every tests/licence/<case>/ with an EXPECT is a must-fail control run under its own --root; every
 # tests/licence/ok-<case>/ must pass. Exit 1 from the checker means the control is broken.
+# lc_nosha_control SCRIPT (WR-04): with every tool of /usr/bin and /bin on PATH except the two sha256 tools, SCRIPT must exit 2 with HARNESS_NO_SHA256 and never print the STATUS line or LICENSE_HASH_MISMATCH: a missing tool is a harness error, not a tampered licence file.
+# The scratch PATH directory is made of symlinks, so the checker still finds its other tools; the scratch root holds an empty LICENSE-APACHE, the file that makes the checker look for a sha tool. Returns 0 when the control holds; the selftest mutation-licence-sha-tool runs it against a copy of the script with the guard removed.
+lc_nosha_control() {
+  ln_dir="$tmp/lc-nosha-path"
+  rm -rf "$ln_dir"
+  mkdir -p "$ln_dir"
+  for ln_f in /usr/bin/* /bin/*; do
+    ln_b=${ln_f##*/}
+    case $ln_b in
+      shasum | sha256sum | sha*sum) continue ;;
+    esac
+    [ -e "$ln_dir/$ln_b" ] || ln -s "$ln_f" "$ln_dir/$ln_b" 2> /dev/null || true
+  done
+  ln_root="$tmp/lc-nosha-root"
+  rm -rf "$ln_root"
+  mkdir -p "$ln_root"
+  : > "$ln_root/LICENSE-APACHE"
+  if env PATH="$ln_dir" /bin/sh "$1" --root "$ln_root" > "$tmp/lc.out" 2>&1; then ln_r=0; else ln_r=$?; fi
+  if [ "$ln_r" -ne 2 ] || ! grep -qx 'HARNESS_NO_SHA256 neither sha256sum nor shasum is on PATH' "$tmp/lc.out" || grep -q 'LICENSE_HASH_MISMATCH\|^STATUS ' "$tmp/lc.out"; then
+    return 1
+  fi
+  return 0
+}
+
 stage_licence_negatives() {
   run_controls --ok-prefix tests/licence tests/licence sh "$here/licence-check" --root @DIR@ @EXPECT@
+  ln_rc=$?
+  if lc_nosha_control "$here/licence-check"; then :; else
+    echo "CONTROL BROKEN licence-no-sha-tool (wanted exit 2 with HARNESS_NO_SHA256 and no hash mismatch)"
+    sed 's/^/  /' "$tmp/lc.out"
+    [ "$ln_rc" -ne 0 ] || ln_rc=1
+  fi
+  return "$ln_rc"
 }
 
 stage_protocol_order() {
@@ -578,11 +611,11 @@ stage_flatten_controls() {
   return "$fc_rc"
 }
 
-# every tests/gate/outcome-sync/<case>/ is a mini-root holding tests/conformance/outcomes.def: a case with an EXPECT file must
+# every tests/gate/outcome-sync/<case>/ is a mini-root holding src/runner/outcomes.def: a case with an EXPECT file must
 # fail on exactly that code set and ok-<case> must pass. Mini-roots only (D-85): the real-repository assertion with the runner's
 # compiled names needs the build and is a later stage that runs after it.
 stage_outcome_controls() {
-  run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@tests/conformance/outcomes.def tests/gate/outcome-sync tests/gate/outcome-sync sh "$here/outcome-sync" --root @DIR@ @EXPECT@
+  run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@src/runner/outcomes.def tests/gate/outcome-sync tests/gate/outcome-sync sh "$here/outcome-sync" --root @DIR@ @EXPECT@
 }
 
 # cancel_reap PIDFILE: the stub records its pid; kill it when it is still the sleeping stub (the process the supervisor was
@@ -730,6 +763,23 @@ stage_fixture_build() {
   return "$fb_rc"
 }
 
+# pkg_build_once (plan 06-06; D-260, D-275, D-278): the one scratch install of the gate run. The release preset is configured and built in a scratch copy of the tracked and new files, installed into a scratch prefix, the copy is deleted and the install is checked
+# (scripts/pkg-install, with the leaky control archive); the headless stage (the installed -O2 runner), consumer-proof, consumer-negatives and the four package selftests all use this one prefix, so it is made once per gate run and a stage run alone makes it itself.
+# pkg_dir is the scratch directory (prefix, leaky/libduospool.a, src.path); a prefix that is not intact (a failed relocation left it moved) is built again. Returns the exit code of pkg-install when it fails.
+pkg_dir=""
+pkg_build_once() {
+  if [ -n "$pkg_dir" ] && [ -f "$pkg_dir/prefix/include/duospool/duospool.h" ] && [ -f "$pkg_dir/leaky/libduospool.a" ] && [ -f "$pkg_dir/src.path" ]; then return 0; fi
+  pkg_try="$tmp/pkg"
+  rm -rf "$pkg_try"
+  if sh "$here/pkg-install" --out "$pkg_try" --leaky-archive > "$tmp/pkg-install.out" 2>&1; then pkg_r=0; else pkg_r=$?; fi
+  if [ "$pkg_r" -ne 0 ]; then
+    cat "$tmp/pkg-install.out"
+    return "$pkg_r"
+  fi
+  pkg_dir=$pkg_try
+  return 0
+}
+
 # build (D-60, D-41): configure and build the gate preset, warnings as errors. The compiler output is shown only when something
 # fails, and a build that finishes without producing the runner is a harness error (the later conformance stage would judge a
 # stale binary otherwise).
@@ -771,6 +821,410 @@ stage_sanitizers() {
   checker sh "$here/conformance-run" sanitize
 }
 
+# fz_run OUTFILE CMD...: run CMD with stdout and stderr in OUTFILE inside an inner sh, so that the shell's own notice of a child killed by a signal stays out of the output, and set fz_r to the exit status of CMD (128 and above:
+# death by a signal). A failure to run the inner sh at all is status 2.
+fz_run() {
+  fz_o=$1
+  shift
+  fz_r=$(sh -c 'o=$1; shift; "$@" > "$o" 2>&1; echo $?' sh "$fz_o" "$@" 2> /dev/null) || fz_r=2
+  case $fz_r in
+    ''|*[!0-9]*) fz_r=2 ;;
+  esac
+}
+
+# fuzz-replay (plan 06-07; D-265 to D-269, D-279, D-281, T-06-23 to T-06-26): the fast path of CI-02. A saved crash input replays in the fast gate, under ASan and UBSan, from a hand-written text corpus, with no fuzz engine.
+# In order: (1) the static layers of scripts/fuzz-check over tests/fuzz; (2) build/sanitize/ds_fuzz_replay (the sanitize preset, built incrementally here, so a stale binary is never judged) replays every seed and every regression file
+# of both targets, exit 0 required, and its REPLAY lines go to build/sanitize/fuzz-replay.log, which fuzz-check reads (an empty replay, or a target that only ever refused or only ever accepted, is red); (3) the three FUZZ_PREDICT rows
+# pin what the core answers to the three script seeds of D-281 (a valid port-1 script: ok; a port-2 script: input.port; two events at one time on one port: input.order); (4) the planted regression case: each plant, selected by the explicit
+# --plant flag (never an environment variable), must end the replay of its trigger file in the sanitizer's own text (heap: the AddressSanitizer heap-buffer-overflow text, shift: the UndefinedBehaviorSanitizer left shift text) or in a
+# signal death (trap: a status above 128), and the same file without the flag must replay clean; the plant runs use their own option set (no handle_sigtrap), so the trap stays a signal death; (5) the hex reader of the driver refuses
+# malformed text with exit 2 and no REPLAY line; (6) promote writes a hex file and a MANIFEST row for a crash it confirmed, into a scratch root that fuzz-check then passes, and writes nothing for an input that does not crash; (7) the
+# mini-root controls of tests/gate/fuzz-check. The lines FUZZ_REPLAY, FUZZ_PREDICT, FUZZ_PLANT, FUZZ_HEX and FUZZ_PROMOTE go to build/sanitize/fuzz-replay.out; a matrix with fewer lines than its controls is a harness error, never a pass.
+# E0: this shows that the saved inputs no longer crash the build and that the pipeline reports a crash; it says nothing about accuracy, and no fuzzing runs here.
+stage_fuzz_replay() {
+  pa_sanitize_build ds_fuzz_replay || return $?
+  fz_bin=build/sanitize/ds_fuzz_replay
+  if [ ! -x "$fz_bin" ]; then
+    echo "HARNESS_ERROR $fz_bin is missing after the build"
+    return 2
+  fi
+  fz_out=build/sanitize/fuzz-replay.out
+  fz_log=build/sanitize/fuzz-replay.log
+  : > "$fz_out"
+  : > "$fz_log"
+  checker sh "$here/fuzz-check" || return $?
+  # the sanitizer options: leak detection on Linux (Apple ASan has none); handle_sigtrap on arm64 for the seed replay only, so that a trap in a seed is reported by the sanitizer
+  fz_leak=""
+  if [ "$(uname -s)" = Linux ]; then fz_leak=detect_leaks=1; fi
+  fz_seed_asan=$fz_leak
+  case $(uname -m) in
+    arm64|aarch64) fz_seed_asan="${fz_seed_asan:+$fz_seed_asan:}handle_sigtrap=1" ;;
+  esac
+  fz_ubsan=print_stacktrace=1
+  for fz_t in loader script; do
+    set -- "tests/fuzz/seeds/$fz_t"
+    if [ -d "tests/fuzz/regress/$fz_t" ]; then set -- "$@" "tests/fuzz/regress/$fz_t"; fi
+    fz_run "$tmp/fz-$fz_t.out" env ASAN_OPTIONS="$fz_seed_asan" UBSAN_OPTIONS="$fz_ubsan" "$fz_bin" "$fz_t" "$@"
+    if [ "$fz_r" -ne 0 ]; then
+      echo "FUZZ_REPLAY_FAIL the replay of the $fz_t target exited $fz_r (0 required: a seed or a regression file crashed or broke an invariant)"
+      grep -v '^REPLAY ' "$tmp/fz-$fz_t.out" | tail -n 25 | cut -c1-300 | sed 's/^/  /'
+      return 1
+    fi
+    grep '^REPLAY ' "$tmp/fz-$fz_t.out" >> "$fz_log" || true
+    fz_n=$(grep -c "^REPLAY $fz_t " "$tmp/fz-$fz_t.out" || true)
+    fz_want=$(find "tests/fuzz/seeds/$fz_t" "tests/fuzz/regress/$fz_t" -type f -name '*.hex' 2> /dev/null | sed -n '$=')
+    if [ "${fz_n:-0}" -eq 0 ] || [ "$fz_n" != "${fz_want:-0}" ]; then
+      echo "FUZZ_REPLAY_COUNT the $fz_t replay printed $fz_n REPLAY lines for ${fz_want:-0} corpus files"
+      return 2
+    fi
+    echo "FUZZ_REPLAY $fz_t files=$fz_n" >> "$fz_out"
+  done
+  checker sh "$here/fuzz-check" --replay-log "$fz_log" || return $?
+  # the three predictions of D-281 (the script seeds that stand for the three decidable rules of the core)
+  fz_pred=0
+  for fz_row in valid:02-pad-2btn-correct:ok port-2:04-port-2:input.port equal-time:03-equal-time:input.order; do
+    fz_name=${fz_row%%:*}
+    fz_rest=${fz_row#*:}
+    fz_file="tests/fuzz/seeds/script/${fz_rest%%:*}.hex"
+    fz_push=${fz_rest#*:}
+    fz_got=$(awk -v f="$fz_file" '$1 == "REPLAY" && $2 == "script" && $3 == f { o = ""; p = ""; for (i = 5; i <= NF; i++) { if (index($i, "outcome=") == 1) o = substr($i, 9); if (index($i, "push=") == 1) p = substr($i, 6) } print o " " p }' "$fz_log")
+    if [ "$fz_got" != "script-ok $fz_push" ]; then
+      echo "FUZZ_PREDICT_FAIL $fz_name: $fz_file replayed as '${fz_got:-no REPLAY line}', wanted 'script-ok $fz_push'"
+      return 1
+    fi
+    echo "FUZZ_PREDICT $fz_name ok push=$fz_push" >> "$fz_out"
+    fz_pred=$((fz_pred + 1))
+  done
+  # the planted regression case: each plant fails the replay in its own way with the flag and replays clean without it
+  fz_plants=0
+  for fz_p in trap heap shift; do
+    fz_file="tests/fuzz/plant/$fz_p.hex"
+    fz_run "$tmp/fz-plant.out" env ASAN_OPTIONS="$fz_leak" UBSAN_OPTIONS="$fz_ubsan" "$fz_bin" --plant "$fz_p" loader "$fz_file"
+    fz_ok=0
+    case $fz_p in
+      heap) if [ "$fz_r" -ne 0 ] && grep -Fq 'AddressSanitizer: heap-buffer-overflow' "$tmp/fz-plant.out"; then fz_ok=1; fi ;;
+      shift) if [ "$fz_r" -ne 0 ] && grep -Fq 'runtime error: left shift' "$tmp/fz-plant.out"; then fz_ok=1; fi ;;
+      trap) if [ "$fz_r" -gt 128 ]; then fz_ok=1; fi ;;
+    esac
+    if [ "$fz_ok" -ne 1 ]; then
+      echo "FUZZ_PLANT_FAIL $fz_p: with --plant $fz_p the replay of $fz_file exited $fz_r without the expected failure (heap: AddressSanitizer heap-buffer-overflow text, shift: UndefinedBehaviorSanitizer left shift text, trap: a signal death above 128)"
+      cut -c1-300 "$tmp/fz-plant.out" | tail -n 12 | sed 's/^/  /'
+      return 1
+    fi
+    fz_run "$tmp/fz-plant.out" env ASAN_OPTIONS="$fz_leak" UBSAN_OPTIONS="$fz_ubsan" "$fz_bin" loader "$fz_file"
+    if [ "$fz_r" -ne 0 ] || ! grep -q '^REPLAY loader .* outcome=accepted' "$tmp/fz-plant.out"; then
+      echo "FUZZ_PLANT_FAIL $fz_p: without the flag the replay of $fz_file exited $fz_r or did not accept the image"
+      cut -c1-300 "$tmp/fz-plant.out" | tail -n 12 | sed 's/^/  /'
+      return 1
+    fi
+    echo "FUZZ_PLANT $fz_p ok" >> "$fz_out"
+    fz_plants=$((fz_plants + 1))
+  done
+  # the hex reader of the driver: each malformed file is a harness error (exit 2) with no REPLAY line
+  fz_hexd="$tmp/fz-hex"
+  rm -rf "$fz_hexd"
+  mkdir -p "$fz_hexd"
+  printf 'abc\n' > "$fz_hexd/odd.hex"
+  printf 'zz00\n' > "$fz_hexd/nonhex.hex"
+  printf 'AB12\n' > "$fz_hexd/upper.hex"
+  printf '12\n\n34\n' > "$fz_hexd/blank.hex"
+  printf '12\r\n' > "$fz_hexd/cr.hex"
+  awk 'BEGIN { s = ""; for (i = 0; i < 65; i++) s = s "a"; print s }' > "$fz_hexd/line65.hex"
+  awk 'BEGIN { s = ""; for (i = 0; i < 66; i++) s = s "a"; print s }' > "$fz_hexd/line66.hex"
+  awk 'BEGIN { s = ""; for (i = 0; i < 64; i++) s = s "a"; for (i = 0; i < 129; i++) print s }' > "$fz_hexd/decoded-over-cap.hex"
+  awk 'BEGIN { x = "# "; for (i = 0; i < 60; i++) x = x "0123456789"; for (i = 0; i < 160; i++) print x; print "00" }' > "$fz_hexd/text-over-budget.hex"
+  fz_hex=0
+  for fz_h in odd nonhex upper blank cr line65 line66 decoded-over-cap text-over-budget; do
+    fz_run "$tmp/fz-hex.out" env ASAN_OPTIONS="$fz_leak" UBSAN_OPTIONS="$fz_ubsan" "$fz_bin" loader "$fz_hexd/$fz_h.hex"
+    if [ "$fz_r" -ne 2 ] || grep -q '^REPLAY ' "$tmp/fz-hex.out" || ! grep -q '^HEX_REFUSED ' "$tmp/fz-hex.out"; then
+      echo "FUZZ_HEX_FAIL $fz_h: the driver exited $fz_r (2 and a HEX_REFUSED line, no REPLAY line, required)"
+      cut -c1-300 "$tmp/fz-hex.out" | tail -n 6 | sed 's/^/  /'
+      return 1
+    fi
+    echo "FUZZ_HEX $fz_h ok" >> "$fz_out"
+    fz_hex=$((fz_hex + 1))
+  done
+  # promote: a confirmed crash becomes a hex file and a row that fuzz-check passes in a scratch root; an input that does not crash writes nothing
+  fz_pr="$tmp/fz-promote"
+  rm -rf "$fz_pr"
+  mkdir -p "$fz_pr/a" "$fz_pr/b"
+  "$fz_bin" --unhex tests/fuzz/plant/heap.hex > "$fz_pr/crash.raw" 2> "$tmp/fz-pr.err" || { echo "HARNESS_ERROR the driver could not decode tests/fuzz/plant/heap.hex"; cat "$tmp/fz-pr.err"; return 2; }
+  fz_promote=0
+  if sh "$here/fuzz" promote loader "$fz_pr/crash.raw" --plant heap --origin gate --bin "$fz_bin" --out-root "$fz_pr/a" > "$tmp/fz-pr.out" 2>&1; then fz_pa=0; else fz_pa=$?; fi
+  fz_pf=$(find "$fz_pr/a/tests/fuzz/regress/loader" -type f -name '*.hex' 2> /dev/null | head -n 1)
+  if [ "$fz_pa" -ne 0 ] || [ -z "$fz_pf" ] || ! grep -q "^PROMOTED " "$tmp/fz-pr.out"; then
+    echo "FUZZ_PROMOTE_FAIL crash-roundtrip: promote of a confirmed crash exited $fz_pa and wrote no hex file"
+    sed 's/^/  /' "$tmp/fz-pr.out"
+    return 1
+  fi
+  "$fz_bin" --unhex "$fz_pf" > "$fz_pr/back.raw" 2> /dev/null || true
+  if ! cmp -s "$fz_pr/crash.raw" "$fz_pr/back.raw"; then
+    echo "FUZZ_PROMOTE_FAIL crash-roundtrip: the written hex file does not decode to the crash file"
+    return 1
+  fi
+  mkdir -p "$fz_pr/a/tests/fuzz"
+  cp -R tests/fuzz/seeds "$fz_pr/a/tests/fuzz/seeds"
+  if ! checker sh "$here/fuzz-check" --root "$fz_pr/a" > "$tmp/fz-pr.out"; then
+    echo "FUZZ_PROMOTE_FAIL crash-roundtrip: fuzz-check refuses the root that promote wrote"
+    sed 's/^/  /' "$tmp/fz-pr.out"
+    return 1
+  fi
+  echo "FUZZ_PROMOTE crash-roundtrip ok" >> "$fz_out"
+  fz_promote=$((fz_promote + 1))
+  if sh "$here/fuzz" promote loader "$fz_pr/crash.raw" --origin gate --bin "$fz_bin" --out-root "$fz_pr/b" > "$tmp/fz-pr.out" 2>&1; then fz_pb=0; else fz_pb=$?; fi
+  if [ "$fz_pb" -eq 0 ] || [ -n "$(find "$fz_pr/b" -type f 2> /dev/null | head -n 1)" ]; then
+    echo "FUZZ_PROMOTE_FAIL no-crash-refused: promote of an input that does not crash exited $fz_pb or wrote a file"
+    sed 's/^/  /' "$tmp/fz-pr.out"
+    return 1
+  fi
+  echo "FUZZ_PROMOTE no-crash-refused ok" >> "$fz_out"
+  fz_promote=$((fz_promote + 1))
+  if [ "$fz_plants" -lt 3 ] || [ "$fz_hex" -lt 9 ] || [ "$fz_pred" -lt 3 ] || [ "$fz_promote" -lt 2 ]; then
+    echo "FUZZ_MATRIX_SHORT plants=$fz_plants hex=$fz_hex predict=$fz_pred promote=$fz_promote: the matrix needs 3, 9, 3 and 2 lines"
+    return 2
+  fi
+  run_controls --ok-prefix --require-negative --opt-file @DIR@opts --opts tests/gate/fuzz-check tests/gate/fuzz-check sh "$here/fuzz-check" --root @DIR@ @OPT@ @EXPECT@ || return $?
+  cat "$fz_out"
+  return 0
+}
+
+# bench-check (plan 06-08; D-271 to D-275, T-06-27 to T-06-30): the fast-gate half of PERF-01. NO timing is taken, printed or judged here: the gate runs ds_bench in its check mode (one iteration per workload) and shows that the benchmark FAILS WHEN CORRECTNESS FAILS, each
+# control with its own exit status and code and a record with no rate. In order: (1) the gate-preset ds_bench is built and ds_bench --selftest-stats runs; (2) the three workloads run in check mode into build/gate/bench/check-a.toml and bench-lint passes; the same run twice gives
+# byte-identical _assert tables (the assertions are deterministic; timing is excluded and a check record holds none); (3) the controls, each on scratch copies of the TSVs so that no committed file is edited, printed as BENCH_CTL NAME exit=N code=CODE ok: a wrong sink digest, steps
+# and machine_time pin, the ds_proto_badsum image as a workload whose pins are its observed values (so only the guest verdict is wrong), a wrong ROM sha in the manifest rows, the toy mutant of every toy of tests/bench/TOYS (a fast but wrong core), the Debug build in measure mode
+# (BENCH_UNOPTIMIZED), a canned clock with a wide spread (noisy) and with samples under 5 ms (too_short), both flags and not failures, a backwards and a zero-length canned sample (BENCH_CLOCK), and the byte-equal golden record of the canned clock; (4) bench-lint over the mini-roots of
+# tests/gate/bench-lint (every ok- case passes, every other case gives exactly its EXPECT codes). Fewer than twelve BENCH_CTL lines is a harness error. Output goes to build/gate/bench-check.out.
+bc_n=0
+bc_bad=0
+bc_out=build/gate/bench-check.out
+bc_d=build/gate/bench
+
+# bc_fail NAME TEXT [FILE]: a broken control, reported and counted; the stage ends red after every control has run
+bc_fail() {
+  echo "CONTROL BROKEN bench-$1 ($2)"
+  if [ -n "${3-}" ] && [ -f "$3" ]; then cut -c1-300 "$3" | tail -n 8 | sed 's/^/  /'; fi
+  bc_bad=1
+}
+
+# bc_ok NAME EXIT CODE: a met control
+bc_ok() {
+  echo "BENCH_CTL $1 exit=$2 code=$3 ok" >> "$bc_out"
+  bc_n=$((bc_n + 1))
+}
+
+# bc_ctl NAME EXIT CODE RECORD CMD...: run CMD; it must exit EXIT and print CODE at the start of a line; a RECORD (not -) must exist, hold no rate or sample, and pass bench-lint
+bc_ctl() {
+  bcc_name=$1
+  bcc_exit=$2
+  bcc_code=$3
+  bcc_rec=$4
+  shift 4
+  bcc_o="$bc_d/ctl-$bcc_name.out"
+  if [ "$bcc_rec" != "-" ]; then rm -f "$bcc_rec"; fi
+  if "$@" > "$bcc_o" 2>&1; then bcc_r=0; else bcc_r=$?; fi
+  if [ "$bcc_r" -ne "$bcc_exit" ]; then bc_fail "$bcc_name" "exit $bcc_r, wanted $bcc_exit" "$bcc_o"; return 0; fi
+  if ! grep -Eq "^$bcc_code( |\$)" "$bcc_o"; then bc_fail "$bcc_name" "the code $bcc_code was not printed" "$bcc_o"; return 0; fi
+  if [ "$bcc_rec" != "-" ]; then
+    if [ ! -f "$bcc_rec" ]; then bc_fail "$bcc_name" "no record was written"; return 0; fi
+    if grep -Eq '^(mclk_per_s|guest_steps_per_s|samples_ns|median_ns) = ' "$bcc_rec"; then bc_fail "$bcc_name" "the record of a failed workload carries a rate or samples"; return 0; fi
+    if ! sh "$here/bench-lint" "$bcc_rec" > "$bcc_o.lint" 2>&1 || ! grep -q '^STATUS bench-lint ok' "$bcc_o.lint"; then bc_fail "$bcc_name" "bench-lint refuses the record" "$bcc_o.lint"; return 0; fi
+  fi
+  bc_ok "$bcc_name" "$bcc_r" "$bcc_code"
+  return 0
+}
+
+# bc_tsv_edit IN OUT TABLE KEY MODE: a copy of a workload TSV with one value changed (inc: a decimal plus one, flip: the last hex digit changed), never the committed file
+bc_tsv_edit() {
+  awk -F'\t' -v OFS='\t' -v t="$3" -v k="$4" -v m="$5" '
+    $1 == "K" && $3 == t && $4 == k { n++; if (m == "inc") $6 = $6 + 1; else $6 = substr($6, 1, length($6) - 1) (substr($6, length($6)) == "0" ? "1" : "0") }
+    { print }
+    END { if (n != 1) exit 3 }' "$1" > "$2"
+}
+
+# bc_quality NAME SPEC WANT: a canned clock that must give the quality WANT with exit 0 (a flag, never a failure)
+bc_quality() {
+  bcq_name=$1
+  bcq_o="$bc_d/ctl-$bcq_name.out"
+  bcq_rec="$bc_d/ctl-$bcq_name.toml"
+  rm -f "$bcq_rec"
+  if build/gate/ds_bench --test-clock "$2" --only bare-spr-limit --workloads "$bc_w" --manifests "$bc_m" --rom-dir build/gate/fixtures --out "$bcq_rec" > "$bcq_o" 2>&1; then bcq_r=0; else bcq_r=$?; fi
+  if [ "$bcq_r" -ne 0 ] || ! grep -q "^quality = \"$3\"\$" "$bcq_rec" 2> /dev/null || ! grep -q "^BENCH_MEASURE bare-spr-limit quality=$3 " "$bcq_o"; then
+    bc_fail "$bcq_name" "exit $bcq_r, wanted 0 with quality $3" "$bcq_o"
+    return 0
+  fi
+  if ! sh "$here/bench-lint" "$bcq_rec" > "$bcq_o.lint" 2>&1 || ! grep -q '^STATUS bench-lint ok' "$bcq_o.lint"; then bc_fail "$bcq_name" "bench-lint refuses the record" "$bcq_o.lint"; return 0; fi
+  bc_ok "$bcq_name" "$bcq_r" "quality-$3"
+  return 0
+}
+
+stage_bench_check() {
+  fixture_build_run || return $?
+  bc_n=0
+  bc_bad=0
+  rm -rf "$bc_d"
+  mkdir -p "$bc_d"
+  : > "$bc_out"
+  # the workloads and the manifests of the images they name, through the one TOML parser
+  bc_w="$bc_d/workloads.tsv"
+  bc_m="$bc_d/manifests.tsv"
+  if ! sh "$here/conformance-flatten" tests/bench/workloads.toml > "$bc_w" 2> "$bc_d/flatten.err"; then cat "$bc_d/flatten.err"; echo "HARNESS_ERROR tests/bench/workloads.toml did not flatten"; return 2; fi
+  bc_roms=$(awk -F'\t' '$1 == "K" && $4 == "rom" { print $6 }' "$bc_w" | sort -u)
+  set --
+  for bc_r in $bc_roms ds-proto-badsum; do
+    bc_stem=$(printf '%s' "$bc_r" | tr '-' '_')
+    case $bc_stem in
+      '' | *[!a-z0-9_]*) echo "HARNESS_ERROR a rom name of the workloads is outside a-z 0-9 - and _"; return 2 ;;
+    esac
+    set -- "$@" "fixtures/manifest/$bc_stem.toml"
+  done
+  if ! sh "$here/conformance-flatten" "$@" > "$bc_m" 2> "$bc_d/flatten.err"; then cat "$bc_d/flatten.err"; echo "HARNESS_ERROR the fixture manifests did not flatten"; return 2; fi
+  # the build facts of the gate build (a Debug-like build: only the check and the canned-clock modes run on it)
+  if ! sh "$here/bench" --facts "$bc_d" gate > "$bc_d/facts.out" 2>&1; then cat "$bc_d/facts.out"; echo "HARNESS_ERROR the facts of the bench could not be written"; return 2; fi
+  # the gate-preset ds_bench, built incrementally here so that a stale binary is never judged
+  if cmake --preset gate > "$bc_d/build.out" 2>&1 && cmake --build --preset gate --target ds_bench >> "$bc_d/build.out" 2>&1; then :; else
+    cat "$bc_d/build.out"
+    return 1
+  fi
+  if [ ! -x build/gate/ds_bench ]; then echo "HARNESS_ERROR build/gate/ds_bench is missing after the build"; return 2; fi
+  bc_bin=build/gate/ds_bench
+  bc_common="--workloads $bc_w --manifests $bc_m --rom-dir build/gate/fixtures --build-info $bc_d/build.txt --host-info $bc_d/host.txt"
+
+  # the statistics at their edges
+  if ! "$bc_bin" --selftest-stats > "$bc_d/stats.out" 2>&1 || ! awk '$1 == "BENCH_STATS" { n++; if ($3 != "ok") bad = 1 } END { exit !(n >= 6 && !bad) }' "$bc_d/stats.out"; then
+    echo "BENCH_STATS_FAIL the statistics selftest of ds_bench"
+    cat "$bc_d/stats.out"
+    return 1
+  fi
+
+  # the three workloads in check mode, twice
+  for bc_x in a b; do
+    # shellcheck disable=SC2086 (the options are words by construction)
+    if "$bc_bin" --mode check $bc_common --out "$bc_d/check-$bc_x.toml" > "$bc_d/check-$bc_x.out" 2>&1; then :; else
+      echo "BENCH_CHECK_FAIL the check run $bc_x exited $?"
+      cat "$bc_d/check-$bc_x.out"
+      return 1
+    fi
+    if ! checker sh "$here/bench-lint" "$bc_d/check-$bc_x.toml" > "$bc_d/check-$bc_x.lint"; then cat "$bc_d/check-$bc_x.lint"; return 1; fi
+    if [ "$(grep -c '^BENCH_RUN .* verdict=pass ' "$bc_d/check-$bc_x.out")" -ne 3 ]; then echo "BENCH_CHECK_FAIL the check run did not pass its three workloads"; cat "$bc_d/check-$bc_x.out"; return 1; fi
+    awk '/^\[/ { p = ($0 ~ /_assert\]$/) } p { print }' "$bc_d/check-$bc_x.toml" > "$bc_d/check-$bc_x.assert"
+  done
+  if [ ! -s "$bc_d/check-a.assert" ] || ! cmp -s "$bc_d/check-a.assert" "$bc_d/check-b.assert"; then
+    echo "BENCH_DETERMINISM the assert tables of two check runs differ or are empty"
+    return 1
+  fi
+  bc_ok check-twice 0 BENCH_RUN
+
+  # the controls: wrong pins on scratch TSVs, one workload each
+  bc_pin() {
+    bp_name=$1
+    bp_table=$2
+    bp_key=$3
+    bp_mode=$4
+    bp_id=$5
+    bp_code=$6
+    if ! bc_tsv_edit "$bc_w" "$bc_d/w-$bp_name.tsv" "$bp_table" "$bp_key" "$bp_mode"; then
+      echo "HARNESS_ERROR the control $bp_name could not edit $bp_table.$bp_key (a key that is not there exactly once)"
+      bc_bad=1
+      return 0
+    fi
+    bc_ctl "$bp_name" 1 "$bp_code" "$bc_d/ctl-$bp_name.toml" "$bc_bin" --mode check --workloads "$bc_d/w-$bp_name.tsv" --manifests "$bc_m" --rom-dir build/gate/fixtures --build-info "$bc_d/build.txt" --host-info "$bc_d/host.txt" --out "$bc_d/ctl-$bp_name.toml" --only "$bp_id"
+  }
+  bc_pin pin-sink-digest video_spr_limit sink_digest flip video-spr-limit BENCH_OUTPUT_MISMATCH
+  bc_pin pin-steps bare_spr_limit steps inc bare-spr-limit BENCH_PIN_MISMATCH
+  bc_pin pin-machine-time audio_psg_tone machine_time inc audio-psg-tone BENCH_PIN_MISMATCH
+
+  # the wrong ROM sha: a manifest row that does not describe the image
+  if ! awk -F'\t' -v OFS='\t' '$1 == "K" && $2 == "spr_limit" && $3 == "" && $4 == "sha256" { n++; $6 = substr($6, 1, length($6) - 1) (substr($6, length($6)) == "0" ? "1" : "0") } { print } END { if (n != 1) exit 3 }' "$bc_m" > "$bc_d/m-wrong-sha.tsv"; then
+    echo "HARNESS_ERROR the manifest row of spr_limit is not there exactly once"
+    bc_bad=1
+  else
+    bc_ctl wrong-rom-sha 1 BENCH_INPUT_MISMATCH "$bc_d/ctl-wrong-rom-sha.toml" "$bc_bin" --mode check --workloads "$bc_w" --manifests "$bc_d/m-wrong-sha.tsv" --rom-dir build/gate/fixtures --build-info "$bc_d/build.txt" --host-info "$bc_d/host.txt" --out "$bc_d/ctl-wrong-rom-sha.toml" --only bare-spr-limit
+  fi
+
+  # the image with a wrong checksum as a workload whose pins are what it does, so that only the guest verdict is wrong
+  mkdir -p "$bc_d/bs0" "$bc_d/bs1"
+  {
+    echo '[ds_proto_badsum]'
+    echo 'id = "ds-proto-badsum"'
+    echo 'rom = "ds-proto-badsum"'
+    echo 'until_mclk = 4000000'
+    echo 'sinks = "none"'
+    echo 'dsv1_id = 1'
+    echo 'dsv1_checks = 8'
+    echo 'machine_time = 0'
+    echo 'steps = 0'
+    echo 'digest = "0000000000000000000000000000000000000000000000000000000000000000"'
+  } > "$bc_d/bs0/workloads.toml"
+  if ! sh "$here/conformance-flatten" "$bc_d/bs0/workloads.toml" > "$bc_d/badsum0.tsv" 2> "$bc_d/flatten.err"; then cat "$bc_d/flatten.err"; echo "HARNESS_ERROR the badsum workload did not flatten"; return 2; fi
+  if ! "$bc_bin" --print-pins ds-proto-badsum --workloads "$bc_d/badsum0.tsv" --manifests "$bc_m" --rom-dir build/gate/fixtures > "$bc_d/badsum-pins.out" 2>&1; then cat "$bc_d/badsum-pins.out"; echo "HARNESS_ERROR --print-pins failed for the badsum workload"; return 2; fi
+  {
+    grep -v '^\(machine_time\|steps\|digest\) = ' "$bc_d/bs0/workloads.toml"
+    grep '^\(machine_time\|steps\|digest\) = ' "$bc_d/badsum-pins.out"
+  } > "$bc_d/bs1/workloads.toml"
+  if [ "$(grep -c '^\(machine_time\|steps\|digest\) = ' "$bc_d/bs1/workloads.toml")" -ne 3 ] || ! sh "$here/conformance-flatten" "$bc_d/bs1/workloads.toml" > "$bc_d/badsum.tsv" 2> "$bc_d/flatten.err"; then cat "$bc_d/flatten.err"; echo "HARNESS_ERROR the observed pins of the badsum workload did not parse"; return 2; fi
+  bc_ctl badsum-rom 1 BENCH_VERDICT "$bc_d/ctl-badsum-rom.toml" "$bc_bin" --mode check --workloads "$bc_d/badsum.tsv" --manifests "$bc_m" --rom-dir build/gate/fixtures --build-info "$bc_d/build.txt" --host-info "$bc_d/host.txt" --out "$bc_d/ctl-badsum-rom.toml"
+
+  # the toy mutants of the core (tests/bench/TOYS): a fast but wrong core turns the benchmark red. The toy source is made from the live file by control-mutate and built in the gate build directory; it is never installed
+  bc_toys=$(awk '/^[ \t]*(#.*)?$/ { next } { print $1 }' tests/bench/TOYS)
+  if [ -z "$bc_toys" ]; then echo "HARNESS_ERROR tests/bench/TOYS names no toy"; return 2; fi
+  bc_targets=""
+  for bc_t in $bc_toys; do
+    case $bc_t in
+      '' | *[!A-Za-z0-9_-]*) echo "HARNESS_ERROR the toy name '$bc_t' is outside A-Z a-z 0-9 _ -"; return 2 ;;
+    esac
+    bc_tf=$(sed -n 's/^file=//p' "tests/controls/$bc_t/RULE")
+    if ! sh "$here/control-mutate" "tests/controls/$bc_t/RULE" "build/gate/controls/$bc_t/$(basename "$bc_tf")" > "$bc_d/mutate-$bc_t.out" 2>&1; then cat "$bc_d/mutate-$bc_t.out"; return 2; fi
+    bc_targets="$bc_targets ds_toy_bench_$bc_t"
+  done
+  # shellcheck disable=SC2086 (the target list is a set of words by construction: the names are checked above)
+  if cmake --build --preset gate --target $bc_targets > "$bc_d/toy-build.out" 2>&1; then :; else
+    cat "$bc_d/toy-build.out"
+    echo "HARNESS_ERROR a toy bench does not compile, which is a broken control and not a red one"
+    return 2
+  fi
+  for bc_t in $bc_toys; do
+    if [ ! -x "build/gate/ds_toy_bench_$bc_t" ]; then echo "HARNESS_ERROR build/gate/ds_toy_bench_$bc_t is missing after the build"; return 2; fi
+    bc_ctl "toy-$bc_t" 1 BENCH_OUTPUT_MISMATCH "$bc_d/ctl-toy-$bc_t.toml" "build/gate/ds_toy_bench_$bc_t" --mode check --workloads "$bc_w" --manifests "$bc_m" --rom-dir build/gate/fixtures --build-info "$bc_d/build.txt" --host-info "$bc_d/host.txt" --out "$bc_d/ctl-toy-$bc_t.toml" --only audio-psg-tone
+  done
+
+  # a timed run on the unoptimised gate build is refused before anything runs
+  bc_ctl debug-measure 2 BENCH_UNOPTIMIZED - "$bc_bin" --mode measure --workloads "$bc_w" --manifests "$bc_m" --rom-dir build/gate/fixtures --build-info "$bc_d/build.txt" --host-info "$bc_d/host.txt" --out "$bc_d/ctl-debug-measure.toml"
+  if [ -e "$bc_d/ctl-debug-measure.toml" ]; then bc_fail debug-measure "a refused measure run wrote a record"; fi
+
+  # the canned clock: noise and too-short samples are flags, a backwards or a zero-length sample is refused
+  bc_quality clock-noisy '7000000x3,10000000,38000000,12000000,36000000,14000000,34000000,16000000,32000000,18000000,30000000,20000000,28000000,22000000,26000000,24000000' noisy
+  bc_quality clock-too-short '1000000x18' too_short
+  bc_ctl clock-backwards 2 BENCH_CLOCK - "$bc_bin" --test-clock '7000000x2,-5000000,7000000x15' --only bare-spr-limit --workloads "$bc_w" --manifests "$bc_m" --rom-dir build/gate/fixtures --out "$bc_d/ctl-clock-backwards.toml"
+  bc_ctl clock-zero 2 BENCH_CLOCK - "$bc_bin" --test-clock '7000000x2,0,7000000x15' --only bare-spr-limit --workloads "$bc_w" --manifests "$bc_m" --rom-dir build/gate/fixtures --out "$bc_d/ctl-clock-zero.toml"
+
+  # the golden: the record of the canned clock named on the SPEC line equals the committed golden byte for byte (its comment lines dropped)
+  bc_spec=$(sed -n 's/^# canned-clock-spec: //p' tests/bench/golden/fake-clock.toml)
+  if [ -z "$bc_spec" ] || [ "$(printf '%s\n' "$bc_spec" | wc -l | tr -d ' ')" -ne 1 ]; then
+    bc_fail golden "the golden holds no single canned-clock-spec line"
+  else
+    grep -v '^#' tests/bench/golden/fake-clock.toml > "$bc_d/golden.body"
+    if "$bc_bin" --test-clock "$bc_spec" --only bare-spr-limit --workloads "$bc_w" --manifests "$bc_m" --rom-dir build/gate/fixtures --out "$bc_d/golden.toml" > "$bc_d/golden.out" 2>&1 && cmp -s "$bc_d/golden.toml" "$bc_d/golden.body"; then
+      bc_ok golden 0 BENCH_SUMMARY
+    else
+      bc_fail golden "the canned-clock record differs from tests/bench/golden/fake-clock.toml" "$bc_d/golden.out"
+      diff "$bc_d/golden.body" "$bc_d/golden.toml" 2> /dev/null | head -n 10 | sed 's/^/  /' || true
+    fi
+  fi
+  if ! checker sh "$here/bench-lint" tests/bench/golden/fake-clock.toml > "$bc_d/golden.lint"; then cat "$bc_d/golden.lint"; bc_bad=1; fi
+
+  # bench-lint over its mini-roots: every ok- case passes, every other case gives exactly its EXPECT
+  run_controls --ok-prefix --require-negative tests/gate/bench-lint tests/gate/bench-lint sh "$here/bench-lint" --root @DIR@ @EXPECT@ || bc_bad=1
+
+  cp "$bc_out" "$bc_d/ctl-lines.out"
+  if [ "$bc_n" -lt 12 ]; then
+    echo "BENCH_CTL_SHORT $bc_n control lines, twelve are needed: a control that did not run is a harness error and never a pass"
+    return 2
+  fi
+  if [ "$bc_bad" -ne 0 ]; then return 1; fi
+  cat "$bc_out"
+  return 0
+}
+
 # outcome-sync (D-57, D-60, D-85): the outcome names compiled into the runner are the rows of outcomes.def, which in turn are the
 # seven names of the success criterion. Registered after the build stage and never reading a binary it did not just make: the
 # stage builds the gate preset itself (incremental, a no-op when the build stage just ran), asks the fresh build/gate/ds_runner for
@@ -786,7 +1240,7 @@ stage_outcome_sync() {
     return 2
   fi
   checker sh "$here/outcome-sync" --names build/gate/outcome-names.txt || return $?
-  run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@tests/conformance/outcomes.def --need HARNESS_NO_FILE @DIR@names.txt tests/gate/outcome-names tests/gate/outcome-names sh "$here/outcome-sync" --root @DIR@ --names @DIR@names.txt @EXPECT@
+  run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@src/runner/outcomes.def --need HARNESS_NO_FILE @DIR@names.txt tests/gate/outcome-names tests/gate/outcome-names sh "$here/outcome-sync" --root @DIR@ --names @DIR@names.txt @EXPECT@
 }
 
 # record-lint (D-53, D-55, D-84b, D-86): the records of the run are the files the conformance step wrote into build/gate/records (conformance-run
@@ -845,6 +1299,152 @@ stage_core_boundary() {
 # with exactly that code set, ok-<case> must pass; the controls are never part of the CMake build, so only this checker reads them.
 stage_core_boundary_negatives() {
   run_controls --ok-prefix --require-negative tests/gate/core-boundary tests/gate/core-boundary sh "$here/core-boundary-check" --root @DIR@ @EXPECT@
+}
+
+# public-api-negatives (D-241 to D-249, T-06-02): every tests/gate/public-api/<case>/ is a mini-root holding include/duospool/duospool.h and api/duospool.api (a pinned toy header
+# and its manifest). A case with an EXPECT must fail with exactly that code set (a header edited without a re-pin, a version macro that differs from the pin, a forbidden token,
+# an include, a missing guard, a callback, a missing provisional or thread statement, a function count above nine, a malformed or pin-less manifest, a header that is not valid
+# C); ok-minimal must pass, which shows the pin machinery alive. The archive cases (archive-*, ok-sections-linux, ok-stack-protector-*) hold a word file format (darwin or linux) that
+# overrides uname and the canned text of nm -P -g, nm -P -u and nm -m or objdump -h beside it, so each format is parsed on every host: the extra, missing, foreign-prefix, writable
+# and undefined-symbol codes, a gcc-style Linux member that must stay clean, and the stack-protector pair plus memcpy that must pass (D-282), with malloc still failing per format.
+# The controls are never part of the CMake build, so only public-api-check reads them. E0: a check of a text.
+stage_public_api_negatives() {
+  run_controls --ok-prefix --require-negative --opt-file @DIR@format --canned tests/gate/public-api tests/gate/public-api sh "$here/public-api-check" --root @DIR@ @OPT@ @EXPECT@
+}
+
+# pa_tiny_controls (D-247): the nm layer against the REAL tools of this host. Three tiny archives are built from scratch C files with the host cc and ar, and judged against the toy header and
+# manifest of ok-minimal (two functions): one defining an extra duospool_ global (API_ARCHIVE_EXTRA), one with a writable initialised global (API_WRITABLE), and one clean archive that holds
+# a const pointer table compiled with -fPIC, which must pass on every host, Linux's .data.rel.ro.local sections included. Output of a broken control goes to stdout; returns 0 or 1.
+pa_tiny_controls() {
+  pt_d="$tmp/pa-tiny"
+  pt_root=tests/gate/public-api/ok-minimal
+  pt_rc=0
+  rm -rf "$pt_d"
+  mkdir -p "$pt_d"
+  command -v ar > /dev/null 2>&1 || { echo "HARNESS_NO_TOOL ar"; return 2; }
+  cat > "$pt_d/clean.c" <<'PTEOF'
+#include <stdint.h>
+static const char *const names[2] = { "a", "b" };
+uint32_t duospool_toy_one(void) { return (uint32_t)names[0][0]; }
+uint32_t duospool_toy_two(void) { return (uint32_t)names[1][0]; }
+PTEOF
+  { cat "$pt_d/clean.c"; echo 'uint32_t duospool_toy_extra(void) { return 3u; }'; } > "$pt_d/extra.c"
+  { cat "$pt_d/clean.c"; echo 'uint32_t ds_counter = 5u;'; } > "$pt_d/writable.c"
+  for pt_n in clean extra writable; do
+    if cc -std=c11 -fPIC -c "$pt_d/$pt_n.c" -o "$pt_d/$pt_n.o" > "$tmp/pt.out" 2>&1 && ar rcs "$pt_d/$pt_n.a" "$pt_d/$pt_n.o" >> "$tmp/pt.out" 2>&1; then :; else
+      echo "HARNESS_ERROR the tiny archive $pt_n could not be built"
+      sed 's/^/  /' "$tmp/pt.out"
+      return 2
+    fi
+  done
+  if sh "$here/public-api-check" --root "$pt_root" --archive "$pt_d/clean.a" > "$tmp/pt.out" 2>&1 && grep -qx 'STATUS public-api ok' "$tmp/pt.out" && grep -qx 'ARCHIVE duospool_globals=2' "$tmp/pt.out"; then :; else
+    echo "CONTROL BROKEN public-api-tiny-clean (the clean archive with a PIC const pointer table was rejected, or the status line is missing)"
+    sed 's/^/  /' "$tmp/pt.out"
+    pt_rc=1
+  fi
+  for pt_c in extra:API_ARCHIVE_EXTRA writable:API_WRITABLE; do
+    pt_n=${pt_c%%:*}
+    pt_e=${pt_c#*:}
+    if sh "$here/public-api-check" --root "$pt_root" --archive "$pt_d/$pt_n.a" --expect "$pt_e" > "$tmp/pt.out" 2>&1 && grep -qx 'EXPECT_OK' "$tmp/pt.out"; then :; else
+      echo "CONTROL BROKEN public-api-tiny-$pt_n (the real tools did not report $pt_e)"
+      sed 's/^/  /' "$tmp/pt.out"
+      pt_rc=1
+    fi
+  done
+  return "$pt_rc"
+}
+
+# pa_judge OUT (D-241 to D-245): the output of one ds_api_test run must name exactly the cases of tests/api/CASES (comment lines skipped), every line PASS, and APITEST_TOTAL must equal their
+# number. An empty output is a dead binary, a harness error and never a pass; a missing, an extra or a FAIL line is red. Prints the first reasons; returns 0, 1 or 2.
+pa_judge() {
+  pj_out=$1
+  if [ ! -s "$pj_out" ]; then
+    echo "HARNESS_ERROR $pj_out is empty or missing: ds_api_test printed nothing"
+    return 2
+  fi
+  awk '/^#/ { next } NF { print $1 }' tests/api/CASES > "$tmp/pj.want.raw" || return 2
+  sort "$tmp/pj.want.raw" > "$tmp/pj.want"
+  awk '$1 == "APITEST" && ($3 == "PASS" || $3 == "FAIL") { print $2 }' "$pj_out" > "$tmp/pj.got.raw" || return 2
+  sort "$tmp/pj.got.raw" > "$tmp/pj.got"
+  pj_rc=0
+  if ! cmp -s "$tmp/pj.want" "$tmp/pj.got"; then
+    echo "API_TEST_CASES the cases that ran differ from tests/api/CASES (< only in CASES, > only in the output):"
+    diff "$tmp/pj.want" "$tmp/pj.got" | sed 's/^/  /' || true
+    pj_rc=1
+  fi
+  if grep -q '^APITEST [A-Za-z0-9_]* FAIL' "$pj_out"; then
+    echo "API_TEST_FAIL a case failed in $pj_out:"
+    grep '^APITEST [A-Za-z0-9_]* FAIL' "$pj_out" | sed 's/^/  /' || true
+    pj_rc=1
+  fi
+  pj_n=$(sed -n '$=' "$tmp/pj.want")
+  if ! grep -qx "APITEST_TOTAL ${pj_n:-0}" "$pj_out"; then
+    echo "API_TEST_TOTAL the line APITEST_TOTAL ${pj_n:-0} is missing from $pj_out"
+    pj_rc=1
+  fi
+  return "$pj_rc"
+}
+
+# pa_sanitize_build [TARGET]: the sanitize preset's TARGET (default ds_api_test; the stage fuzz-replay asks for ds_fuzz_replay), built the way conformance-run builds the preset (D-55): /usr/bin/clang on Darwin, cc elsewhere,
+# and a build directory that was configured with another compiler is removed first. Incremental, a no-op after the sanitizers stage.
+pa_sanitize_build() {
+  pa_target=${1:-ds_api_test}
+  case $(uname -s) in
+    Darwin) pa_cc=/usr/bin/clang ;;
+    *) pa_cc=cc ;;
+  esac
+  command -v "$pa_cc" > /dev/null 2>&1 || { echo "HARNESS_ERROR the sanitizer compiler $pa_cc is not available"; return 2; }
+  if [ -f build/sanitize/CMakeCache.txt ] && [ "$pa_cc" = /usr/bin/clang ] && ! grep -Fxq 'CMAKE_C_COMPILER:FILEPATH=/usr/bin/clang' build/sanitize/CMakeCache.txt; then
+    rm -rf build/sanitize
+  fi
+  if CC=$pa_cc cmake --preset sanitize > "$tmp/pa-san.out" 2>&1 && CC=$pa_cc cmake --build --preset sanitize --target "$pa_target" >> "$tmp/pa-san.out" 2>&1; then return 0; fi
+  cat "$tmp/pa-san.out"
+  return 1
+}
+
+# public-api (D-241 to D-248, T-06-01, T-06-03, T-06-04): the pin and shape rules over the real header, then the symbol rules over the real archive, then the wrapper tests. The stage builds the
+# duospool and ds_api_test targets of the gate preset itself (incremental, a no-op when the build stage just ran), so it never judges a stale archive or binary; a missing archive or binary is a
+# harness error, never a pass. The real tools are shown alive by pa_tiny_controls. ds_api_test runs in the gate preset and in the sanitize preset (ASan and UBSan) over the fixtures that the
+# fixture build made in this run; the set of its APITEST lines must equal tests/api/CASES (pa_judge). Outputs: build/gate/public-api.out, build/gate/api-test.txt, build/sanitize/api-test.txt.
+# E0: repeatability of a text, an archive and a wrapper, no accuracy claim and not the independent consumer.
+stage_public_api() {
+  fixture_build_run || return $?
+  if cmake --preset gate > "$tmp/pa.out" 2>&1 && cmake --build --preset gate --target duospool ds_api_test >> "$tmp/pa.out" 2>&1; then r=0; else r=$?; fi
+  if [ "$r" -ne 0 ]; then
+    cat "$tmp/pa.out"
+    return 1
+  fi
+  if [ ! -f build/gate/libduospool.a ]; then
+    echo "HARNESS_ERROR build/gate/libduospool.a is missing after the build"
+    return 2
+  fi
+  if checker sh "$here/public-api-check" --archive build/gate/libduospool.a > build/gate/public-api.out; then r=0; else r=$?; fi
+  cat build/gate/public-api.out
+  [ "$r" -eq 0 ] || return "$r"
+  pa_tiny_controls || return $?
+  if [ ! -x build/gate/ds_api_test ]; then
+    echo "HARNESS_ERROR build/gate/ds_api_test is missing after the build"
+    return 2
+  fi
+  if build/gate/ds_api_test build/gate/fixtures > build/gate/api-test.txt 2> "$tmp/pa-gate.err"; then pa_g=0; else pa_g=$?; fi
+  pa_judge build/gate/api-test.txt || return $?
+  if [ "$pa_g" -ne 0 ]; then
+    echo "API_TEST_EXIT ds_api_test exited $pa_g in the gate preset"
+    sed 's/^/  /' "$tmp/pa-gate.err"
+    return 1
+  fi
+  pa_sanitize_build || return $?
+  mkdir -p build/sanitize
+  if [ "$(uname -s)" = Linux ]; then ASAN_OPTIONS=detect_leaks=1; export ASAN_OPTIONS; fi
+  if build/sanitize/ds_api_test build/gate/fixtures > build/sanitize/api-test.txt 2> "$tmp/pa-san.err"; then pa_s=0; else pa_s=$?; fi
+  pa_judge build/sanitize/api-test.txt || return $?
+  if [ "$pa_s" -ne 0 ]; then
+    echo "API_TEST_EXIT ds_api_test exited $pa_s in the sanitize preset"
+    sed 's/^/  /' "$tmp/pa-san.err"
+    return 1
+  fi
+  echo "API_TEST gate $(grep -c '^APITEST .* PASS$' build/gate/api-test.txt) PASS, sanitize $(grep -c '^APITEST .* PASS$' build/sanitize/api-test.txt) PASS (E0 repeatability of the wrapper, not the independent consumer)"
+  return 0
 }
 
 # determinism (D-55, D-86): the fresh-process half of CORE-01. scripts/determinism-run run reads the runner, cases.tsv, r1.tsv and oracle.tsv that the
@@ -1008,6 +1608,78 @@ stage_video_check() {
   return 0
 }
 
+# audio-check (AUD-03; D-206..D-210, D-224, D-230, D-232, D-233, ER-15..ER-20, F-51, F-52, F-72, F-73, PR-15, PR-18; plan 05-05): the audio literal files fixtures/src/*.aexp against the grammar (closed keys, limits), the class ceilings of tests/audio/KINDCLASS, the disputed points of tests/audio/DISPUTED, the arithmetic lint,
+# the rule map tests/audio/RULES, the kill, vacuity and hash rules, the silence pairing, the toy registry and the inventory link. Static, so it is registered right after video-check, before the build: ONE stage (F-51; 58 stages through Phase 5.1, PR-18). Phase 6 added seven stages (public-api, public-api-negatives, headless, consumer-proof, consumer-negatives, fuzz-replay and bench-check), so the gate now has 65 stages; the CONTEXT estimate of about 63 (D-275) counted each stage and its negatives as one group. The stage runs the checker on this repository, then the negative
+# mini-roots of tests/audio (every tests/audio/<case>/ is a mini-root with fixtures/src/t.aexp; ok-<case> must pass and every other case must fail with exactly the codes in its EXPECT; the data files KINDCLASS, DISPUTED and RULES beside them are plain files, which run_controls skips), then the generated lex controls, then the exit-2 size control.
+# ac_gen_limits DIR: one mini-root per stage 1 limit of scripts/lib/aexp-lex.awk under DIR, built on the body of tests/audio/ok-audio (lex-line-too-long, lex-non-ascii, lex-no-spdx, lex-too-many-rows with 513 rows under the byte cap), and ok-size-cap, a valid file of exactly 49,152 bytes (the cap of D-233) that must pass
+# (D-230: the cap is inclusive). Generated, not committed: no committed file may hold a line over 400 characters, a byte outside ASCII or 513 rows.
+ac_pad_to() {
+  ap_f=$1
+  ap_need=$(($2 - $(wc -c < "$ap_f" | tr -d ' ')))
+  ap_line=$(printf '#%098d' 0)
+  while [ "$ap_need" -gt 201 ]; do
+    printf '%s\n' "$ap_line" >> "$ap_f" || return 2
+    ap_need=$((ap_need - 100))
+  done
+  [ "$ap_need" -ge 2 ] || return 2
+  awk -v n="$ap_need" 'BEGIN { s = "#"; while (length(s) < n - 1) s = s "z"; print s }' >> "$ap_f" || return 2
+  return 0
+}
+ac_gen_limits() {
+  ag_d=$1
+  ag_base=tests/audio/ok-audio/fixtures/src/t.aexp
+  rm -rf "$ag_d"
+  for ag_n in lex-line-too-long lex-non-ascii lex-no-spdx lex-too-many-rows ok-size-cap; do
+    mkdir -p "$ag_d/$ag_n/fixtures/src" || return 2
+  done
+  { cat "$ag_base"; awk 'BEGIN { s = "#"; while (length(s) < 401) s = s "x"; print s }'; } > "$ag_d/lex-line-too-long/fixtures/src/t.aexp" || return 2
+  echo AEXP_LINE_TOO_LONG > "$ag_d/lex-line-too-long/EXPECT"
+  { cat "$ag_base"; printf '# a byte outside ASCII: \351\n'; } > "$ag_d/lex-non-ascii/fixtures/src/t.aexp" || return 2
+  echo AEXP_NON_ASCII > "$ag_d/lex-non-ascii/EXPECT"
+  grep -v 'SPDX-' "$ag_base" > "$ag_d/lex-no-spdx/fixtures/src/t.aexp" || return 2
+  echo AEXP_NO_SPDX > "$ag_d/lex-no-spdx/EXPECT"
+  { cat "$ag_base"; awk 'BEGIN { for (i = 0; i < 507; i++) printf "row\tt\tsilent_L\tfrom=0;to=1;side=L\tchon=0\n" }'; } > "$ag_d/lex-too-many-rows/fixtures/src/t.aexp" || return 2
+  echo AEXP_TOO_MANY_ROWS > "$ag_d/lex-too-many-rows/EXPECT"
+  cp "$ag_base" "$ag_d/ok-size-cap/fixtures/src/t.aexp" || return 2
+  ac_pad_to "$ag_d/ok-size-cap/fixtures/src/t.aexp" 49152 || return 2
+  return 0
+}
+# ac_oversize_control SCRIPT (D-230, D-232, D-233; the pf_empty_path_control pattern): a root whose only .aexp is the valid body of ok-audio padded to 49,153 bytes (one over the cap) must make SCRIPT exit 2 with a line FILE TAB AEXP_FILE_TOO_LARGE and never print the STATUS line; exit 1 (a violation) is not enough, because
+# run_controls turns any exit 2 into a harness error, so this control lives outside it. Output goes to $tmp/ac-big.out. Returns 0 when the control holds. The selftest mutation-audio-file-too-large runs it against a copy of the script with the tagged size check removed.
+ac_oversize_control() {
+  ao_d="$tmp/ac-big"
+  rm -rf "$ao_d"
+  mkdir -p "$ao_d/fixtures/src" || return 1
+  cp tests/audio/ok-audio/fixtures/src/t.aexp "$ao_d/fixtures/src/t.aexp" || return 1
+  ac_pad_to "$ao_d/fixtures/src/t.aexp" 49153 || return 1
+  [ "$(wc -c < "$ao_d/fixtures/src/t.aexp" | tr -d ' ')" -eq 49153 ] || return 1
+  if sh "$1" --root "$ao_d" --cites fixtures/lib/cites.txt --ledger ledger/entries --data tests/audio > "$tmp/ac-big.out" 2>&1; then ao_r=0; else ao_r=$?; fi
+  if [ "$ao_r" -ne 2 ] || ! grep -q "$(printf '\tAEXP_FILE_TOO_LARGE\t')" "$tmp/ac-big.out" || grep -q '^STATUS audio-check ok' "$tmp/ac-big.out"; then
+    return 1
+  fi
+  return 0
+}
+
+stage_audio_check() {
+  ac_a=0
+  ac_b=0
+  ac_c=0
+  ac_d=0
+  checker sh "$here/audio-check" || ac_a=$?
+  run_controls --ok-prefix --require-negative tests/audio tests/audio sh "$here/audio-check" --root @DIR@ @EXPECT@ || ac_b=$?
+  ac_gen_limits "$tmp/ac-gen" || return 2
+  [ "$(wc -c < "$tmp/ac-gen/ok-size-cap/fixtures/src/t.aexp" | tr -d ' ')" -eq 49152 ] || { echo "HARNESS_ERROR ok-size-cap is not 49152 bytes"; return 2; }
+  run_controls --ok-prefix --require-negative "$tmp/ac-gen" "$tmp/ac-gen" sh "$here/audio-check" --root @DIR@ @EXPECT@ || ac_c=$?
+  if ac_oversize_control "$here/audio-check"; then :; else
+    echo "CONTROL BROKEN audio-file-too-large (wanted exit 2 with an AEXP_FILE_TOO_LARGE line and no STATUS line for a 49,153-byte .aexp, D-230, D-232, D-233)"
+    sed 's/^/  /' "$tmp/ac-big.out"
+    ac_d=1
+  fi
+  if [ "$ac_a" -eq 2 ] || [ "$ac_b" -eq 2 ] || [ "$ac_c" -eq 2 ]; then return 2; fi
+  if [ "$ac_a" -ne 0 ] || [ "$ac_b" -ne 0 ] || [ "$ac_c" -ne 0 ] || [ "$ac_d" -ne 0 ]; then return 1; fi
+  return 0
+}
+
 # xasm (FIX-01, CPU-01, CPU-06; D-129, D-130; plan 03-08): the assembler encoding oracle. scripts/xasm-check assembles one line per defined row of tests/oracle/huc6280-opcodes.tsv (the
 # manual transcription) with ca65 and ld65 and requires the bytes to equal the TSV encodings; WLA-DX, when it happens to be on PATH, is compared in the same way, else the status line says
 # wla=optional-absent and no cross-assembler claim is made. The table must hold exactly 234 defined rows and 22 UNDEF rows (H8-1: 234 instructions). Static, so it is registered before the build; it reads only
@@ -1153,6 +1825,10 @@ stage_workflow_negatives() {
     echo "CONTROL_DRIFT tests/workflow/ok-gate/.github/workflows/gate.yml differs from .github/workflows/gate.yml"
     [ "$wn_rc" -eq 2 ] || wn_rc=1
   fi
+  if cmp -s .github/workflows/staged.yml tests/workflow/ok-staged/.github/workflows/staged.yml; then :; else
+    echo "CONTROL_DRIFT tests/workflow/ok-staged/.github/workflows/staged.yml differs from .github/workflows/staged.yml"
+    [ "$wn_rc" -eq 2 ] || wn_rc=1
+  fi
   # the unparsable shape fails closed (T-02-41): flow-map syntax is outside the accepted YAML subset, so the checker must exit 2, with no --expect and
   # with an --expect that names the code (an unreadable file is never a pass and never an expected outcome). The scratch workflow is the ok-gate one
   # with its permissions block turned into a flow map.
@@ -1249,6 +1925,37 @@ stage_ci_timings_controls() {
   else
     echo "CI_TIMINGS_CONTROL_BROKEN bad-run-id (exit $ct_r)"
     ct_rc=1
+  fi
+
+  # (4b) scripts/ci-projection (plan 06-10, D-278): every tests/gate/ci-projection/<case>/ is a mini root of invented numbers (b0.tsv, final.tsv, optionally cut.tsv and cutnote.txt,
+  # MIN_STAGES): ok-<case> must pass and every other case holds an EXPECT of one code that the script must report (CIP_OVER included). The cases that hold an EXPECT_OUT also pin the
+  # arithmetic by numbers: the output of the script, less its STATUS line, must equal that file byte for byte (at least four such cases).
+  ct_r=0
+  run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@b0.tsv tests/gate/ci-projection tests/gate/ci-projection sh "$here/ci-projection" --dir @DIR@ @EXPECT@ > "$tmp/ct5" 2>&1 || ct_r=$?
+  if [ "$ct_r" -eq 0 ]; then
+    echo "CI_TIMINGS_CONTROL ci-projection-cases OK"
+  else
+    cat "$tmp/ct5"
+    echo "CI_TIMINGS_CONTROL_BROKEN ci-projection-cases (exit $ct_r)"
+    [ "$ct_r" -eq 2 ] && ct_rc=2
+    [ "$ct_rc" -ne 0 ] || ct_rc=1
+  fi
+  ct_nout=0
+  for ct_d in tests/gate/ci-projection/*/; do
+    [ -f "${ct_d}EXPECT_OUT" ] || continue
+    ct_nout=$((ct_nout + 1))
+    if sh "$here/ci-projection" --dir "$ct_d" > "$tmp/ct6" 2>&1; then ct_r=0; else ct_r=$?; fi
+    grep -v '^STATUS ' "$tmp/ct6" > "$tmp/ct6b" || true
+    if [ "$ct_r" -eq 0 ] && cmp -s "$tmp/ct6b" "${ct_d}EXPECT_OUT"; then
+      echo "CI_TIMINGS_CONTROL projection-out $(basename "$ct_d") OK"
+    else
+      echo "CI_TIMINGS_CONTROL_BROKEN projection-out $(basename "$ct_d") (exit $ct_r, the output differs from EXPECT_OUT)"
+      [ "$ct_rc" -ne 0 ] || ct_rc=1
+    fi
+  done
+  if [ "$ct_nout" -lt 4 ]; then
+    echo "CI_TIMINGS_CONTROL_BROKEN projection-out ($ct_nout cases hold an EXPECT_OUT, wanted at least 4)"
+    [ "$ct_rc" -ne 0 ] || ct_rc=1
   fi
 
   # (5) the repository tree is unchanged by all of it
@@ -1355,6 +2062,23 @@ nc_romlike() {
   nc_report romlike-binary "$ncm_ok" "$tmp/nc.d"
 }
 
+# inv_control: must-fail control for inventory_missing. Returns 0 when the control holds: a complete list reports nothing, a list
+# missing one function reports exactly it, an empty list reports all, and a file with no column-0 stage function reports
+# NO_STAGE_FUNCTIONS. The live wiring of the verdict is proven by the selftest mutation-stage-inventory.
+inv_control() {
+  printf 'stage_aa() {\n}\nstage_bb() {\n}\nstage_cc() {\n}\n  stage_dd() {\n# stage_ee() {\n' > "$tmp/inv-ctl.sh"
+  printf '  stage_dd() {\n# stage_ee() {\n' > "$tmp/inv-ctl-none.sh"
+  ic_a=$(inventory_missing "$tmp/inv-ctl.sh" " stage_aa stage_bb stage_cc")
+  [ -z "$ic_a" ] || return 1
+  ic_b=$(inventory_missing "$tmp/inv-ctl.sh" " stage_aa stage_cc")
+  [ "$ic_b" = "stage_bb" ] || return 1
+  ic_c=$(inventory_missing "$tmp/inv-ctl.sh" "")
+  [ "$ic_c" = "$(printf 'stage_aa\nstage_bb\nstage_cc')" ] || return 1
+  ic_d=$(inventory_missing "$tmp/inv-ctl-none.sh" " stage_aa")
+  [ "$ic_d" = "NO_STAGE_FUNCTIONS" ] || return 1
+  return 0
+}
+
 stage_named_controls() {
   nc_rc=0
   mkdir -p build/gate && : > build/gate/named-controls.txt || { echo "HARNESS_ERROR cannot write build/gate/named-controls.txt"; return 2; }
@@ -1379,7 +2103,126 @@ stage_named_controls() {
     for nc_p in $(cat "$tmp/nc.pids"); do kill "$nc_p" 2> /dev/null || true; done
     nc_rc=2
   fi
+  if ! inv_control; then
+    echo "CONTROL BROKEN stage-inventory (the comparison of defined and run stages did not report a missing stage, or reported one for a complete list)"
+    [ "$nc_rc" -ne 0 ] || nc_rc=1
+  fi
   return "$nc_rc"
+}
+
+# headless (plan 06-04; RUN-01, D-253 to D-255, D-275, D-276, T-06-10, T-06-11): the headless runner duospool-run against its two verifiers, the independent writers and values of the conformance runner, and its own negative controls. The stage builds the gate preset (ds_headless
+# and ds_runner), flattens the cases and the input scripts into build/gate with the same calls conformance-run makes, and works in scratch directories of its own: no artifact directory that an earlier run left is ever read. Its lines go to build/gate/headless.out (a passing stage
+# prints only its CHECK line). First the static mini-roots of tests/gate/run-check (text artifacts and a manifest only, no binary committed) through run_controls: ok-* must pass, every other case must give exactly the code of its EXPECT. Then scripts/run-check agree runs the live
+# matrix: HEADLESS_AGREE (eleven runs whose outcome is the verdict the conformance case declares), HEADLESS_REPEAT (two runs and the chunk sizes 2^20 and 2^18 byte identical), HEADLESS_XCHECK (the runner streams equal ds_runner --audio-out, --video-out and --trace-out by host sha256),
+# HEADLESS_TIMEPROG (time.txt and the last progress row against the RESULT line of ds_runner --only), HEADLESS_FLAG (compared flag effects), HEADLESS_NEG (the negative controls) and HEADLESS_VERIFIERS (the C verifier duospool-run --verify and the awk verifier print the same outcome
+# name for every directory), and HEADLESS_XOPT (plan 06-06: the installed -O2 runner of the shared scratch install and the gate build give identical artifacts and manifest for ds_proto and psg_tone, identity.record and the identity table left out).
+# A matrix with fewer rows than the plan names (agree 11, neg 20, xcheck 5, timeprog 4, flag 6, xopt 2, no repeat line) is a dead matrix and a harness error, never a pass. build/gate/audio, video and traces are made and removed by the matrix and removed again here
+# (the conformance stage requires build/gate/traces absent when it starts). Evidence tier E0: repeatability and agreement with independent writers, no accuracy, compatibility or hardware claim.
+stage_headless() {
+  fixture_build_run || return $?
+  if cmake --preset gate > "$tmp/hl-build.out" 2>&1 && cmake --build --preset gate >> "$tmp/hl-build.out" 2>&1; then :; else
+    cat "$tmp/hl-build.out"
+    return 1
+  fi
+  if [ ! -x build/gate/duospool-run ] || [ ! -x build/gate/ds_runner ]; then
+    echo "HARNESS_ERROR build/gate/duospool-run or build/gate/ds_runner is missing after a clean build"
+    return 2
+  fi
+  # the installed -O2 runner of the release preset (plan 06-06): the one scratch install of this gate run, shared with consumer-proof and consumer-negatives
+  pkg_build_once || return $?
+  # the flattened cases and input scripts, by the calls of conformance-run (the old file is removed first; a failed or END-less flatten leaves none)
+  rm -f build/gate/cases.tsv build/gate/flatten.err build/gate/inputs.tsv build/gate/inputs.err build/gate/headless.out
+  if sh "$here/conformance-flatten" tests/conformance/cases > build/gate/cases.tsv 2> build/gate/flatten.err; then hl_r=0; else hl_r=$?; fi
+  if [ "$hl_r" -ne 0 ]; then
+    cat build/gate/flatten.err
+    rm -f build/gate/cases.tsv
+    [ "$hl_r" -eq 1 ] || hl_r=2
+    return "$hl_r"
+  fi
+  if sh "$here/conformance-flatten" --inputs tests/conformance/inputs > build/gate/inputs.tsv 2> build/gate/inputs.err; then hl_r=0; else hl_r=$?; fi
+  if [ "$hl_r" -ne 0 ] || [ "$(tail -n 1 build/gate/inputs.tsv | cut -c1-3)" != "END" ]; then
+    cat build/gate/inputs.err
+    rm -f build/gate/inputs.tsv
+    [ "$hl_r" -eq 1 ] || hl_r=2
+    return "$hl_r"
+  fi
+  hl_work="$tmp/hl"
+  rm -rf "$hl_work"
+  mkdir -p "$hl_work" || { echo "HARNESS_ERROR cannot create $hl_work"; return 2; }
+  : > build/gate/headless.out || { echo "HARNESS_ERROR cannot write build/gate/headless.out"; return 2; }
+  # the static mini-roots first, then the live matrix; the worse of the two verdicts is the verdict of the stage
+  run_controls --ok-prefix --require-negative tests/gate/run-check tests/gate/run-check sh "$here/run-check" verify @DIR@ @EXPECT@
+  hl_ctl=$?
+  if sh "$here/run-check" agree --bin build/gate/duospool-run --runner build/gate/ds_runner --work "$hl_work" --gate build/gate --installed-bin "$pkg_dir/prefix/bin/duospool-run" > "$tmp/hl-agree.out" 2>&1; then hl_r=0; else hl_r=$?; fi
+  cat "$tmp/hl-agree.out" >> build/gate/headless.out
+  cat "$tmp/hl-agree.out"
+  rm -rf build/gate/audio build/gate/video build/gate/traces
+  if [ "$hl_r" -eq 0 ]; then
+    # a dead matrix is never a pass: every family of rows must be as large as the plan names it
+    hl_bad=""
+    for hl_row in HEADLESS_AGREE:11 HEADLESS_NEG:20 HEADLESS_XCHECK:5 HEADLESS_TIMEPROG:4 HEADLESS_FLAG:6 HEADLESS_REPEAT:1 HEADLESS_XOPT:2; do
+      hl_n=$(awk -v tag="${hl_row%%:*}" '$1 == tag { n++ } END { print n + 0 }' build/gate/headless.out)
+      if [ "$hl_n" -lt "${hl_row#*:}" ]; then hl_bad="$hl_bad ${hl_row%%:*}=$hl_n(wanted ${hl_row#*:})"; fi
+    done
+    if ! grep -q '^HEADLESS_XCHECK ds_proto trace.insn ok$' build/gate/headless.out || ! grep -q '^HEADLESS_VERIFIERS ds_proto ok$' build/gate/headless.out; then hl_bad="$hl_bad missing-ds_proto-lines"; fi
+    if [ -n "$hl_bad" ]; then
+      echo "HARNESS_ERROR the headless matrix is dead:$hl_bad"
+      return 2
+    fi
+  fi
+  if [ "$hl_r" -eq 2 ]; then return 2; fi
+  if [ "$hl_r" -ne 0 ]; then return 1; fi
+  return "$hl_ctl"
+}
+
+# consumer-proof (plan 06-06; PKG-01, D-259, D-260, D-278, T-06-19 to T-06-22): the independent consumer (consumer/main.c) built and run against the INSTALLED package alone, with the scratch source and build trees deleted, under env -i with PATH, a scratch HOME and
+# PKG_CONFIG_LIBDIR for the prefix only. The stage builds the fixtures and the gate preset runner (the in-tree duospool-run whose machine time and digest the consumer's must equal, computed in this run), makes or reuses the one scratch install of the run (pkg_build_once) and runs
+# scripts/consumer-proof run: sources-absent, deps-under-prefix, pass-line, repeat, evidence-equal, pcm-structure, relocation, cli and leak. Its lines go to build/gate/consumer-proof.out. A run that does not print all nine step lines is a dead proof and a harness error, never a pass.
+# Evidence tier E0: repeatability and packaging hygiene; no accuracy, hardware or game-support claim.
+stage_consumer_proof() {
+  fixture_build_run || return $?
+  if cmake --preset gate > "$tmp/cp-build.out" 2>&1 && cmake --build --preset gate --target ds_headless >> "$tmp/cp-build.out" 2>&1; then :; else
+    cat "$tmp/cp-build.out"
+    return 1
+  fi
+  if [ ! -x build/gate/duospool-run ]; then
+    echo "HARNESS_ERROR build/gate/duospool-run is missing after the build"
+    return 2
+  fi
+  pkg_build_once || return $?
+  rm -f build/gate/consumer-proof.out
+  if sh "$here/consumer-proof" run "$pkg_dir/prefix" build/gate/fixtures consumer/expect --gate-bin build/gate/duospool-run > build/gate/consumer-proof.out 2>&1; then cp_r=0; else cp_r=$?; fi
+  cat build/gate/consumer-proof.out
+  if [ "$cp_r" -eq 0 ]; then
+    cp_bad=""
+    for cp_name in sources-absent deps-under-prefix pass-line repeat evidence-equal pcm-structure relocation cli leak; do
+      if ! grep -qx "CONSUMER_PROOF $cp_name ok" build/gate/consumer-proof.out; then cp_bad="$cp_bad $cp_name"; fi
+    done
+    if [ -n "$cp_bad" ]; then
+      echo "HARNESS_ERROR the consumer proof is dead: no ok line for$cp_bad"
+      return 2
+    fi
+  fi
+  return "$cp_r"
+}
+
+# consumer-negatives (plan 06-06; D-261, D-278): the controls of the proof, each on a scratch copy of the shared prefix: the header removed, a wrong exact version, a header whose ABI macro is edited (exit 3, reason=abi_mismatch), the four broken ROMs (never outcome=pass),
+# a suppressed artifact (missing_artifact, exit 6), a planted source path, a debug archive without the prefix map, an extra file in the prefix, a pc file with a baked prefix and a dependency path outside the prefix. The tenth item of D-261 (a header edit without a re-pin) is the control
+# header-edit-no-repin of public-api-negatives. A matrix of fewer than twelve CONSUMER_NEG lines, or without the abi-mismatch line, is dead and a harness error, never a pass. Output: build/gate/consumer-neg.out.
+stage_consumer_negatives() {
+  fixture_build_run || return $?
+  pkg_build_once || return $?
+  rm -f build/gate/consumer-neg.out
+  if sh "$here/consumer-proof" negatives "$pkg_dir/prefix" build/gate/fixtures --leaky "$pkg_dir/leaky/libduospool.a" > build/gate/consumer-neg.out 2>&1; then cn_r=0; else cn_r=$?; fi
+  cat build/gate/consumer-neg.out
+  if [ "$cn_r" -eq 0 ]; then
+    cn_n=$(awk '$1 == "CONSUMER_NEG" { n++ } END { print n + 0 }' build/gate/consumer-neg.out)
+    if [ "$cn_n" -lt 12 ] || ! grep -qx 'CONSUMER_NEG abi-mismatch ok exit=3 reason=abi_mismatch' build/gate/consumer-neg.out; then
+      echo "HARNESS_ERROR the consumer-negatives matrix is dead: $cn_n CONSUMER_NEG lines (wanted 12 or more, with the abi-mismatch line)"
+      return 2
+    fi
+  fi
+  return "$cn_r"
 }
 
 # ---- self-test: prove the gate is alive (not vacuous). Mutates a COPY of scripts/ only ----
@@ -1416,6 +2259,52 @@ wf_mutation_flip() {
     [ "$wm_r" -eq 1 ] || wm_good=0
   done
   [ "$wm_good" -eq 1 ]
+}
+
+# The package mutations (plan 06-06; D-261, D-276). Each takes the unmutated scratch install of the run from pkg_build_once, makes a fresh copy of scripts/ in $cp_dir, deletes the lines of one file of the copy whose trailing  # rule-NAME  tag matches a pattern, and
+# requires that the control which that rule feeds turns from met to broken when the copy's own consumer-proof stage entry runs. DUOSPOOL_PKG_ROOT points the copy back at the real repository (it is a copy of scripts/ only); nothing the helper owns is removed.
+# pkg_fresh: a fresh unmutated copy of scripts/ in $cp_dir
+pkg_fresh() {
+  rm -rf "$cp_dir"
+  cp -R "$here" "$cp_dir"
+}
+
+# pkg_cut FILE DELRE KEEPRE: delete from $cp_dir/FILE every line whose trailing  # rule-NAME  tag matches DELRE and not KEEPRE; pm_deleted is the number of lines removed
+pm_deleted=0
+pkg_cut() {
+  awk -v del="$2" -v keep="$3" '{ if (match($0, /# rule-[a-z-]+$/)) { t = substr($0, RSTART + 2); if (t ~ del && t !~ keep) next } print }' "$cp_dir/$1" > "$cp_dir/$1.mutated"
+  pm_deleted=$(( $(wc -l < "$cp_dir/$1") - $(wc -l < "$cp_dir/$1.mutated") ))
+  mv "$cp_dir/$1.mutated" "$cp_dir/$1"
+}
+
+# pkg_flip NAME FILE DELRE KEEPRE CONTROL...: every CONTROL (a control of consumer-proof negatives) is met on the unmutated copy (CONSUMER_NEG CONTROL ok) and broken (CONTROL BROKEN, exit 1) once the tagged lines of FILE are deleted. Prints the SELFTEST line; returns 1 on a failure
+pkg_flip() {
+  pf_name=$1
+  pf_file=$2
+  pf_del=$3
+  pf_keep=$4
+  shift 4
+  if ! pkg_build_once > "$tmp/st.out" 2>&1; then
+    echo "SELFTEST $pf_name FAIL (the unmutated scratch install did not build)"
+    return 1
+  fi
+  pkg_fresh
+  pf_alive=0
+  for pf_c in "$@"; do
+    if DUOSPOOL_PKG_ROOT="$root" sh "$cp_dir/consumer-proof" negatives "$pkg_dir/prefix" "$root/build/gate/fixtures" --only "$pf_c" > "$tmp/st.out" 2>&1 && grep -q "^CONSUMER_NEG $pf_c ok " "$tmp/st.out"; then pf_alive=$((pf_alive + 1)); fi
+  done
+  pkg_cut "$pf_file" "$pf_del" "$pf_keep"
+  pf_flip=0
+  for pf_c in "$@"; do
+    if DUOSPOOL_PKG_ROOT="$root" sh "$cp_dir/consumer-proof" negatives "$pkg_dir/prefix" "$root/build/gate/fixtures" --only "$pf_c" > "$tmp/st.out" 2>&1; then pf_r=0; else pf_r=$?; fi
+    if [ "$pf_r" -eq 1 ] && grep -q "^CONTROL BROKEN $pf_c " "$tmp/st.out"; then pf_flip=$((pf_flip + 1)); fi
+  done
+  if [ "$pf_alive" -eq "$#" ] && [ "$pm_deleted" -ge 1 ] && [ "$pf_flip" -eq "$#" ]; then
+    echo "SELFTEST $pf_name PASS"
+    return 0
+  fi
+  echo "SELFTEST $pf_name FAIL (alive $pf_alive of $#, tagged lines removed $pm_deleted, flipped $pf_flip of $#)"
+  return 1
 }
 
 selftest() {
@@ -1522,14 +2411,14 @@ selftest() {
     tok=rule-non-
     tok="${tok}pass"
     sk="tests/gate/ingest/outcome-skip"
-    if sh "$cp_dir/conformance-ingest" --outcomes tests/conformance/outcomes.def --root "$sk" --results "$sk/results.txt" --expect OUTCOME_SKIP > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    if sh "$cp_dir/conformance-ingest" --outcomes src/runner/outcomes.def --root "$sk" --results "$sk/results.txt" --expect OUTCOME_SKIP > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
     st_alive=0
     if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
     before=$(grep -c "$tok" "$cp_dir/conformance-ingest" || true)
     grep -v "$tok" "$cp_dir/conformance-ingest" > "$cp_dir/conformance-ingest.mutated" || true
     mv "$cp_dir/conformance-ingest.mutated" "$cp_dir/conformance-ingest"
     after=$(grep -c "$tok" "$cp_dir/conformance-ingest" || true)
-    if sh "$cp_dir/conformance-ingest" --outcomes tests/conformance/outcomes.def --root "$sk" --results "$sk/results.txt" --expect OUTCOME_SKIP > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if sh "$cp_dir/conformance-ingest" --outcomes src/runner/outcomes.def --root "$sk" --results "$sk/results.txt" --expect OUTCOME_SKIP > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
     if [ "$st_alive" -eq 1 ] && [ "$before" -eq 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
       echo "SELFTEST mutation-ingest-skip-red PASS"
     else
@@ -1793,14 +2682,14 @@ selftest() {
     tok=rule-excl-
     tok="${tok}gate-pass"
     xc="tests/gate/excluded/excl-not-pass-in-gate"
-    if sh "$cp_dir/conformance-ingest" --outcomes tests/conformance/outcomes.def --root "$xc" --results "$xc/results.txt" --mode sanitize --excluded "$xc/EXCLUDED_IN_MODE" --gate-results "$xc/gate-results.txt" --expect EXCL_NOT_PASS_IN_GATE > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    if sh "$cp_dir/conformance-ingest" --outcomes src/runner/outcomes.def --root "$xc" --results "$xc/results.txt" --mode sanitize --excluded "$xc/EXCLUDED_IN_MODE" --gate-results "$xc/gate-results.txt" --expect EXCL_NOT_PASS_IN_GATE > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
     st_alive=0
     if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
     before=$(grep -c "$tok" "$cp_dir/conformance-ingest" || true)
     grep -v "$tok" "$cp_dir/conformance-ingest" > "$cp_dir/conformance-ingest.mutated" || true
     mv "$cp_dir/conformance-ingest.mutated" "$cp_dir/conformance-ingest"
     after=$(grep -c "$tok" "$cp_dir/conformance-ingest" || true)
-    if sh "$cp_dir/conformance-ingest" --outcomes tests/conformance/outcomes.def --root "$xc" --results "$xc/results.txt" --mode sanitize --excluded "$xc/EXCLUDED_IN_MODE" --gate-results "$xc/gate-results.txt" --expect EXCL_NOT_PASS_IN_GATE > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if sh "$cp_dir/conformance-ingest" --outcomes src/runner/outcomes.def --root "$xc" --results "$xc/results.txt" --mode sanitize --excluded "$xc/EXCLUDED_IN_MODE" --gate-results "$xc/gate-results.txt" --expect EXCL_NOT_PASS_IN_GATE > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
     if [ "$st_alive" -eq 1 ] && [ "$before" -eq 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
       echo "SELFTEST mutation-excluded-gate-pass PASS"
     else
@@ -1824,6 +2713,14 @@ selftest() {
     mkdir -p "$dp_root/tests/conformance" "$dp_root/ev"
     cp CMakeLists.txt CMakePresets.json "$dp_root/"
     cp -R src "$dp_root/src"
+    cp -R include "$dp_root/include"
+    cp -R packaging "$dp_root/packaging"
+    mkdir -p "$dp_root/tests/api"
+    cp tests/api/api_test.c "$dp_root/tests/api/"
+    mkdir -p "$dp_root/tests/fuzz"
+    cp tests/fuzz/*.c tests/fuzz/*.h "$dp_root/tests/fuzz/"
+    mkdir -p "$dp_root/tests/bench"
+    cp tests/bench/*.c tests/bench/*.h "$dp_root/tests/bench/"
     cp tests/conformance/*.c tests/conformance/*.h tests/conformance/*.def "$dp_root/tests/conformance/"
     if sh "$here/conformance-flatten" tests/conformance/cases > "$dp_root/cases.tsv" 2> "$tmp/st.err"; then :; else dp_ok=0; dp_why="cannot flatten the cases"; fi
     if [ "$dp_ok" -eq 1 ]; then
@@ -1960,6 +2857,204 @@ selftest() {
       echo "SELFTEST mutation-core-boundary-writable PASS"
     else
       echo "SELFTEST mutation-core-boundary-writable FAIL"; failed=1
+    fi
+  fi
+
+  # (q2) the pin rule of public-api-check is what turns the header-edit-no-repin control red (T-06-02, D-246): the control, run with --expect API_HEADER_CHANGED, is met on an
+  # unmutated copy of scripts/ (exit 0, EXPECT_OK) while ok-minimal passes (the pin machinery is alive); with the lines tagged rule-pin deleted from the copy of the checker the
+  # code is no longer reported, so the same run must exit 1: the control flipped to broken.
+  if st_want mutation-public-api-pin; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    par="tests/gate/public-api/header-edit-no-repin"
+    if sh "$cp_dir/public-api-check" --root "$par" --expect API_HEADER_CHANGED > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    if sh "$cp_dir/public-api-check" --root tests/gate/public-api/ok-minimal > "$tmp/st.out" 2>&1 && grep -qx 'STATUS public-api ok' "$tmp/st.out"; then :; else st_alive=0; fi
+    before=$(grep -c 'rule-pin$' "$cp_dir/public-api-check" || true)
+    grep -v 'rule-pin$' "$cp_dir/public-api-check" > "$cp_dir/public-api-check.mutated" || true
+    mv "$cp_dir/public-api-check.mutated" "$cp_dir/public-api-check"
+    after=$(grep -c 'rule-pin$' "$cp_dir/public-api-check" || true)
+    if sh "$cp_dir/public-api-check" --root "$par" --expect API_HEADER_CHANGED > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-public-api-pin PASS"
+    else
+      echo "SELFTEST mutation-public-api-pin FAIL"; failed=1
+    fi
+  fi
+
+  # (q3) the writable rule of public-api-check is what turns the archive-writable controls red (T-06-01, D-247): each control (canned Linux section text with a non-empty .data, canned Darwin
+  # nm -m text with a __DATA data section), run with --expect API_WRITABLE, is met on an unmutated copy of scripts/ (exit 0, EXPECT_OK) and ok-sections-linux (the gcc-style member with empty
+  # .data and .bss and a non-empty .data.rel.ro.local) still passes; with the lines tagged rule-writable deleted from the copy of the checker the code is no longer reported, so the same runs must exit 1.
+  if st_want mutation-public-api-nm; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    st_alive=0
+    for pnr in tests/gate/public-api/archive-writable-linux tests/gate/public-api/archive-writable-darwin; do
+      if sh "$cp_dir/public-api-check" --root "$pnr" --canned "$pnr/format" --expect API_WRITABLE > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+      if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=$((st_alive + 1)); fi
+    done
+    pnr=tests/gate/public-api/ok-sections-linux
+    if sh "$cp_dir/public-api-check" --root "$pnr" --canned "$pnr/format" > "$tmp/st.out" 2>&1 && grep -qx 'STATUS public-api ok' "$tmp/st.out"; then st_alive=$((st_alive + 1)); fi
+    before=$(grep -c 'rule-writable$' "$cp_dir/public-api-check" || true)
+    grep -v 'rule-writable$' "$cp_dir/public-api-check" > "$cp_dir/public-api-check.mutated" || true
+    mv "$cp_dir/public-api-check.mutated" "$cp_dir/public-api-check"
+    after=$(grep -c 'rule-writable$' "$cp_dir/public-api-check" || true)
+    st_flip=0
+    for pnr in tests/gate/public-api/archive-writable-linux tests/gate/public-api/archive-writable-darwin; do
+      if sh "$cp_dir/public-api-check" --root "$pnr" --canned "$pnr/format" --expect API_WRITABLE > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+      if [ "$r" -eq 1 ]; then st_flip=$((st_flip + 1)); fi
+    done
+    if [ "$st_alive" -eq 3 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$st_flip" -eq 2 ]; then
+      echo "SELFTEST mutation-public-api-nm PASS"
+    else
+      echo "SELFTEST mutation-public-api-nm FAIL (alive $st_alive, tagged lines $before then $after, flipped $st_flip)"; failed=1
+    fi
+  fi
+
+  # (q4) the digest rule of run-check is what turns the digest-mismatch control red (T-06-11, D-255): the control, run with --expect RUN_DIGEST, is met on an unmutated copy of scripts/ (exit 0, EXPECT_OK) while ok-minimal passes (the verifier is alive);
+  # with the lines tagged rule-digest deleted from the copy of the checker the code is no longer reported, so the same run must exit 1: the control flipped to broken. A verifier that cannot see an altered artifact would read a damaged directory as its recorded pass.
+  if st_want mutation-run-check-digest; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    rcr="tests/gate/run-check/digest-mismatch"
+    if sh "$cp_dir/run-check" verify "$rcr" --expect RUN_DIGEST > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    if sh "$cp_dir/run-check" verify tests/gate/run-check/ok-minimal > "$tmp/st.out" 2>&1 && grep -qx 'STATUS run-check ok' "$tmp/st.out"; then :; else st_alive=0; fi
+    before=$(grep -c 'rule-digest$' "$cp_dir/run-check" || true)
+    grep -v 'rule-digest$' "$cp_dir/run-check" > "$cp_dir/run-check.mutated" || true
+    mv "$cp_dir/run-check.mutated" "$cp_dir/run-check"
+    after=$(grep -c 'rule-digest$' "$cp_dir/run-check" || true)
+    if sh "$cp_dir/run-check" verify "$rcr" --expect RUN_DIGEST > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-run-check-digest PASS"
+    else
+      echo "SELFTEST mutation-run-check-digest FAIL (alive $st_alive, tagged lines $before then $after, exit $r)"; failed=1
+    fi
+  fi
+
+  # (q5) the missing-file rule of run-check is what turns the missing-file control red (T-06-11, D-255, the Phase 2 missing-artifact class): the control, run with --expect RUN_MISSING_FILE, is met on an unmutated copy of scripts/ (exit 0, EXPECT_OK)
+  # while ok-minimal passes; with the lines tagged rule-missing deleted from the copy of the checker the code is no longer reported, so the same run must exit 1: a verifier that cannot see an absent artifact would read it as present.
+  if st_want mutation-run-check-missing; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    rcr="tests/gate/run-check/missing-file"
+    if sh "$cp_dir/run-check" verify "$rcr" --expect RUN_MISSING_FILE > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    if sh "$cp_dir/run-check" verify tests/gate/run-check/ok-minimal > "$tmp/st.out" 2>&1 && grep -qx 'STATUS run-check ok' "$tmp/st.out"; then :; else st_alive=0; fi
+    before=$(grep -c 'rule-missing$' "$cp_dir/run-check" || true)
+    grep -v 'rule-missing$' "$cp_dir/run-check" > "$cp_dir/run-check.mutated" || true
+    mv "$cp_dir/run-check.mutated" "$cp_dir/run-check"
+    after=$(grep -c 'rule-missing$' "$cp_dir/run-check" || true)
+    if sh "$cp_dir/run-check" verify "$rcr" --expect RUN_MISSING_FILE > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-run-check-missing PASS"
+    else
+      echo "SELFTEST mutation-run-check-missing FAIL (alive $st_alive, tagged lines $before then $after, exit $r)"; failed=1
+    fi
+  fi
+
+  # (q5b) the expect rule of run-check is what turns the expect-mismatch control red (WR-02, D-255): the control, run with --expect RUN_MANIFEST_SHAPE, is met on an unmutated copy of scripts/ (exit 0, EXPECT_OK) while ok-minimal passes; with the line tagged
+  # rule-expect deleted from the copy of the checker the shape violation is no longer reported, so the same run must exit 1. A verifier that trusts the expected rows of a manifest whose request lists more would pass a stripped directory with nothing checked.
+  if st_want mutation-run-check-expect; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    rcr="tests/gate/run-check/expect-mismatch"
+    if sh "$cp_dir/run-check" verify "$rcr" --expect RUN_MANIFEST_SHAPE > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    if sh "$cp_dir/run-check" verify tests/gate/run-check/ok-minimal > "$tmp/st.out" 2>&1 && grep -qx 'STATUS run-check ok' "$tmp/st.out"; then :; else st_alive=0; fi
+    before=$(grep -c 'rule-expect$' "$cp_dir/run-check" || true)
+    grep -v 'rule-expect$' "$cp_dir/run-check" > "$cp_dir/run-check.mutated" || true
+    mv "$cp_dir/run-check.mutated" "$cp_dir/run-check"
+    after=$(grep -c 'rule-expect$' "$cp_dir/run-check" || true)
+    if sh "$cp_dir/run-check" verify "$rcr" --expect RUN_MANIFEST_SHAPE > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-run-check-expect PASS"
+    else
+      echo "SELFTEST mutation-run-check-expect FAIL (alive $st_alive, tagged lines $before then $after, exit $r)"; failed=1
+    fi
+  fi
+
+  # (q5c) the sha tool guard of licence-check is what turns the licence-no-sha-tool control red (WR-04): the control is met on an unmutated copy of scripts/; with the line tagged rule-no-sha (the message) deleted from the copy, the exit 2 stays but the token the control
+  # wants is gone, so the control must flip to broken.
+  if st_want mutation-licence-sha-tool; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    st_alive=0
+    if lc_nosha_control "$cp_dir/licence-check"; then st_alive=1; fi
+    before=$(grep -c 'rule-no-sha$' "$cp_dir/licence-check" || true)
+    grep -v 'rule-no-sha$' "$cp_dir/licence-check" > "$cp_dir/licence-check.mutated" || true
+    mv "$cp_dir/licence-check.mutated" "$cp_dir/licence-check"
+    after=$(grep -c 'rule-no-sha$' "$cp_dir/licence-check" || true)
+    if lc_nosha_control "$cp_dir/licence-check"; then r=0; else r=1; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-licence-sha-tool PASS"
+    else
+      echo "SELFTEST mutation-licence-sha-tool FAIL (alive $st_alive, tagged lines $before then $after, control $r)"; failed=1
+    fi
+  fi
+
+  # (q6) the leak scan of pkg-install is what turns the leak-planted and leak-no-prefix-map controls red (T-06-16, D-260, D-261): with the line tagged rule-leak-count deleted from the copy, a runner that holds the repository root and an archive built without
+  # the prefix map are no longer reported, so both controls of the copy's consumer-proof negatives flip from met to broken. A leak scan that cannot see a build path would let the installed files carry one.
+  if st_want mutation-pkg-leak; then
+    st_ran=1
+    if pkg_flip mutation-pkg-leak pkg-install '^rule-leak-count$' '^$' leak-planted leak-no-prefix-map; then :; else failed=1; fi
+  fi
+
+  # (q7) the relocation check of pkg-install is what turns the reloc-baked-prefix control red (T-06-18, D-258, D-261): with every rule-reloc line except the library-directory reader deleted from the copy, a pc file with a baked prefix passes check-reloc,
+  # so the control flips from met to broken. A relocation check that cannot fail would let a prefix that only works where it was installed read as relocatable.
+  if st_want mutation-pkg-reloc; then
+    st_ran=1
+    if pkg_flip mutation-pkg-reloc pkg-install '^rule-reloc-' '^rule-reloc-libdir$' reloc-baked-prefix; then :; else failed=1; fi
+  fi
+
+  # (q8) the allow-list of pkg-install is what turns the allowlist-extra-file control red (T-06-18, D-258, D-261): with the extra, missing and not-a-file rules deleted from the copy, a prefix with a stray file passes check-files, so the control flips from met to broken.
+  if st_want mutation-pkg-allowlist; then
+    st_ran=1
+    if pkg_flip mutation-pkg-allowlist pkg-install '^rule-allowlist-(extra|missing|nonfile)$' '^$' allowlist-extra-file; then :; else failed=1; fi
+  fi
+
+  # (q9) the dependency-path check of consumer-proof is what turns the deps-outside-prefix control red (T-06-20, D-260): with its three rule-deps lines deleted from the copy, a dependency under the repository and a dot-dot path that leaves the prefix are accepted,
+  # so the control flips from met to broken. A check that accepts every path would let a build that read the source tree pass as an installed-only build.
+  if st_want mutation-pkg-deps; then
+    st_ran=1
+    if pkg_flip mutation-pkg-deps consumer-proof '^rule-deps-' '^$' deps-outside-prefix; then :; else failed=1; fi
+  fi
+
+  # (q10) the deletion of the scratch source in pkg-install is what makes the proof an installed-only build (T-06-20, D-260, D-261): the unmutated install has deleted its scratch source (PKG_STEP sources-deleted, the path of src.path absent); with the deletion lines (rule-rmsrc and the
+  # exit-time cleanup rule-rmsrc-exit) deleted from the copy, a default flow of the copy into a scratch directory of its own exits 1 with PKG_SRC_PRESENT and leaves the source tree behind, and the copy's consumer-proof run on that prefix fails its sources-absent step. The
+  # copy runs the whole install once more (the scratch directory is this selftest's, never the one pkg_build_once owns).
+  if st_want mutation-pkg-rmsrc; then
+    st_ran=1
+    pr_why=""
+    if ! pkg_build_once > "$tmp/st.out" 2>&1; then
+      pr_why="the unmutated scratch install did not build"
+    else
+      pr_src=$(sed -n '1p' "$pkg_dir/src.path")
+      if [ -e "$pr_src" ] || ! grep -qx 'PKG_STEP sources-deleted' "$tmp/pkg-install.out"; then pr_why="the unmutated install did not delete its scratch source"; fi
+      pkg_fresh
+      pkg_cut pkg-install '^rule-rmsrc' '^$'
+      if [ "$pm_deleted" -lt 2 ]; then pr_why="the copy still holds the deletion rules ($pm_deleted lines removed)"; fi
+      rm -rf "$tmp/st-rmsrc"
+      if DUOSPOOL_PKG_ROOT="$root" sh "$cp_dir/pkg-install" --out "$tmp/st-rmsrc" > "$tmp/st.out" 2>&1; then pr_r1=0; else pr_r1=$?; fi
+      if [ "$pr_r1" -ne 1 ] || ! grep -q '^PKG_SRC_PRESENT ' "$tmp/st.out"; then pr_why="the copy without the deletion exited $pr_r1 without PKG_SRC_PRESENT"; fi
+      if DUOSPOOL_PKG_ROOT="$root" sh "$cp_dir/consumer-proof" run "$tmp/st-rmsrc/prefix" "$root/build/gate/fixtures" "$root/consumer/expect" --gate-bin "$root/build/gate/duospool-run" > "$tmp/st.out" 2>&1; then pr_r2=0; else pr_r2=$?; fi
+      if [ "$pr_r2" -ne 1 ] || ! grep -q '^CONSUMER_PROOF sources-absent FAIL ' "$tmp/st.out"; then pr_why="the proof on the prefix without the deletion exited $pr_r2 without a sources-absent failure"; fi
+      rm -rf "$tmp/st-rmsrc"
+    fi
+    if [ -z "$pr_why" ]; then
+      echo "SELFTEST mutation-pkg-rmsrc PASS"
+    else
+      echo "SELFTEST mutation-pkg-rmsrc FAIL ($pr_why)"; failed=1
     fi
   fi
 
@@ -2459,7 +3554,8 @@ selftest() {
     "mutation-workflow-agg-line|rule-agg-line|agg-early-exit" \
     "mutation-workflow-agg-oneline|rule-agg-oneline|agg-run-oneline" \
     "mutation-workflow-agg-step-if|rule-agg-step-if|agg-step-if" \
-    "mutation-workflow-agg-skipped|rule-agg-result rule-agg-line|agg-skipped-ok"; do
+    "mutation-workflow-agg-skipped|rule-agg-result rule-agg-line|agg-skipped-ok" \
+    "mutation-workflow-staged|rule-staged-trigger rule-staged-inputs rule-staged-matrix|staged-pull-request staged-push staged-inputs staged-matrix"; do
     wm_name=${wm_row%%|*}
     wm_rest=${wm_row#*|}
     wm_tags=${wm_rest%%|*}
@@ -2527,6 +3623,50 @@ selftest() {
       fi
     done
     [ "$cw_bad" -eq 0 ] || failed=1
+  fi
+
+  # (w3) the pin rule of the LibFuturo record check of docs-check (plan 06-10, D-263): the control lfm-pin-header, run with --expect LFM_PIN_UNRESOLVED, is met on an unmutated
+  # copy of scripts/; with the one line tagged rule-pin-header deleted from the copy a header symbol that resolves to nothing is no longer reported, so the same run must exit 1.
+  if st_want mutation-docs-lfm-pin; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    lp_root="tests/docs/lfm-pin-header"
+    if sh "$cp_dir/docs-check" --root "$lp_root" --expect LFM_PIN_UNRESOLVED > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    before=$(grep -c 'rule-pin-header' "$cp_dir/docs-check" || true)
+    grep -v 'rule-pin-header' "$cp_dir/docs-check" > "$cp_dir/docs-check.mutated" || true
+    mv "$cp_dir/docs-check.mutated" "$cp_dir/docs-check"
+    after=$(grep -c 'rule-pin-header' "$cp_dir/docs-check" || true)
+    if sh "$cp_dir/docs-check" --root "$lp_root" --expect LFM_PIN_UNRESOLVED > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -eq 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-docs-lfm-pin PASS"
+    else
+      echo "SELFTEST mutation-docs-lfm-pin FAIL (alive $st_alive, tagged lines $before then $after, mutated run exit $r)"; failed=1
+    fi
+  fi
+
+  # (w4) the cap rule of ci-projection (plan 06-10, D-278) is what turns the over-541 control red: the control, run with --expect CIP_OVER, is met on an unmutated copy of scripts/;
+  # with the one line tagged rule-cap deleted from the copy a projection of 541 is no longer reported, so the same run must exit 1.
+  if st_want mutation-ci-projection-cap; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    cp_case="tests/gate/ci-projection/over-541"
+    if sh "$cp_dir/ci-projection" --dir "$cp_case" --expect CIP_OVER > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    before=$(grep -c 'rule-cap' "$cp_dir/ci-projection" || true)
+    grep -v 'rule-cap' "$cp_dir/ci-projection" > "$cp_dir/ci-projection.mutated" || true
+    mv "$cp_dir/ci-projection.mutated" "$cp_dir/ci-projection"
+    after=$(grep -c 'rule-cap' "$cp_dir/ci-projection" || true)
+    if sh "$cp_dir/ci-projection" --dir "$cp_case" --expect CIP_OVER > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -eq 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-ci-projection-cap PASS"
+    else
+      echo "SELFTEST mutation-ci-projection-cap FAIL (alive $st_alive, tagged lines $before then $after, mutated run exit $r)"; failed=1
+    fi
   fi
 
   # (y) the orphan rule of fixture-lint is what turns the orphan-check control red (T-03-17, plan 03-37): same shape as (r). The control, run with --expect
@@ -2819,6 +3959,115 @@ selftest() {
     done
   fi
 
+  # (z7e) the three D-207 mutations of the audio checker (plan 05-05; D-207, D-216 R4, F-52): each control (a mini-root of tests/audio, run with its EXPECT and the data of tests/audio) is met on an unmutated copy of scripts/; with the lines tagged rule-audio-hash-only, rule-audio-group-vacuous or
+  # rule-aexp-class-lint deleted from the copy of lib/aexp-rules.awk the code is no longer reported, so the same run must exit 1. One line per rule: SELFTEST mutation-audio-hash-only, mutation-audio-group-vacuous and mutation-aexp-class-lint CASE PASS|FAIL, selectable by name.
+  for am_e in mutation-audio-hash-only:hash-only:rule-audio-hash-only mutation-audio-group-vacuous:group-vacuous:rule-audio-group-vacuous mutation-aexp-class-lint:class-inflated:rule-aexp-class-lint; do
+    am_name=${am_e%%:*}
+    am_rest=${am_e#*:}
+    am_case=${am_rest%%:*}
+    am_tag=${am_rest#*:}
+    if st_want "$am_name"; then
+      st_ran=1
+      rm -rf "$cp_dir"
+      cp -R "$here" "$cp_dir"
+      fxr="tests/audio/$am_case"
+      am_want=$(cat "$fxr/EXPECT")
+      if sh "$cp_dir/audio-check" --root "$fxr" --cites fixtures/lib/cites.txt --ledger ledger/entries --data tests/audio --expect "$am_want" > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+      st_alive=0
+      if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+      before=$(grep -c "$am_tag" "$cp_dir/lib/aexp-rules.awk" || true)
+      grep -v "$am_tag" "$cp_dir/lib/aexp-rules.awk" > "$cp_dir/lib/aexp-rules.awk.mutated" || true
+      mv "$cp_dir/lib/aexp-rules.awk.mutated" "$cp_dir/lib/aexp-rules.awk"
+      after=$(grep -c "$am_tag" "$cp_dir/lib/aexp-rules.awk" || true)
+      if sh "$cp_dir/audio-check" --root "$fxr" --cites fixtures/lib/cites.txt --ledger ledger/entries --data tests/audio --expect "$am_want" > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+      if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+        echo "SELFTEST $am_name $am_case PASS"
+      else
+        echo "SELFTEST $am_name $am_case FAIL (alive $st_alive, tagged lines $before then $after, mutated run exit $r)"; failed=1
+      fi
+    fi
+  done
+
+  # (z7f) every other tagged rule of the audio checker is removable and detected (D-216 R4): one line per control, SELFTEST mutation-audio-rules CASE PASS|FAIL. Each entry is CASE:TAG, the mini-root under tests/audio and the tag of the statements that report its code in lib/aexp-rules.awk.
+  if st_want mutation-audio-rules; then
+    st_ran=1
+    for ar_e in format:rule-format unknown-key:rule-unknown-key arith:rule-aexp-arith class-label:rule-aexp-class-label live-class:rule-aexp-live-class silent-class:rule-aexp-silent-class disputed-mark:rule-audio-disputed-mark disputed-sum:rule-audio-disputed-sum \
+      rule-no-row:rule-audio-rule-no-row silence-unpaired:rule-audio-silence-unpaired group-unkilled:rule-audio-group-unkilled group-af0:rule-audio-group-af0 scene-no-case:rule-audio-scene-case scene-no-sweep:rule-audio-scene-sweep toy-no-literal:rule-audio-toy-no-literal \
+      exempt-format:rule-audio-exempt-format data-format:rule-data-format \
+      disputed-wrap-zero:rule-audio-disputed-wrap-static disputed-wrap-dynamic:rule-audio-disputed-wrap-dynamic rule-case-scene:rule-audio-rule-case-scene; do
+      ar_case=${ar_e%%:*}
+      ar_tag=${ar_e#*:}
+      rm -rf "$cp_dir"
+      cp -R "$here" "$cp_dir"
+      fxr="tests/audio/$ar_case"
+      ar_want=$(cat "$fxr/EXPECT")
+      if sh "$cp_dir/audio-check" --root "$fxr" --cites fixtures/lib/cites.txt --ledger ledger/entries --data tests/audio --expect "$ar_want" > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+      st_alive=0
+      if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+      before=$(grep -c "$ar_tag" "$cp_dir/lib/aexp-rules.awk" || true)
+      grep -v "$ar_tag" "$cp_dir/lib/aexp-rules.awk" > "$cp_dir/lib/aexp-rules.awk.mutated" || true
+      mv "$cp_dir/lib/aexp-rules.awk.mutated" "$cp_dir/lib/aexp-rules.awk"
+      after=$(grep -c "$ar_tag" "$cp_dir/lib/aexp-rules.awk" || true)
+      if sh "$cp_dir/audio-check" --root "$fxr" --cites fixtures/lib/cites.txt --ledger ledger/entries --data tests/audio --expect "$ar_want" > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+      if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+        echo "SELFTEST mutation-audio-rules $ar_case PASS"
+      else
+        echo "SELFTEST mutation-audio-rules $ar_case FAIL (alive $st_alive, tagged lines $before then $after, mutated run exit $r)"; failed=1
+      fi
+    done
+  fi
+
+  # (z7g) each stage 1 limit of the audio checker is removable and detected (the z7d pattern): the controls are generated by ac_gen_limits; each must be met on an unmutated copy of scripts/, and with the tagged line of its limit deleted from the copy of lib/aexp-lex.awk (rule-lex-NAME), or with the
+  # line of lib/aexp-rules.awk that turns stage 1 rows into violations deleted (rule-stage1-limits, judged on lex-line-too-long), the same run must exit 1. One line per control: SELFTEST mutation-audio-lex CASE TAG PASS|FAIL. These controls keep their exit 0 / exit 1 expectations (D-232).
+  if st_want mutation-audio-lex; then
+    st_ran=1
+    ac_gen_limits "$tmp/ac-gen-st" || failed=1
+    for al_e in lex-line-too-long:lex:rule-lex-line-too-long lex-non-ascii:lex:rule-lex-non-ascii lex-no-spdx:lex:rule-lex-no-spdx lex-too-many-rows:lex:rule-lex-too-many-rows lex-line-too-long:rules:rule-stage1-limits; do
+      al_case=${al_e%%:*}
+      al_rest=${al_e#*:}
+      al_file=${al_rest%%:*}
+      al_tag=${al_rest#*:}
+      if [ "$al_file" = lex ]; then al_awk=aexp-lex.awk; else al_awk=aexp-rules.awk; fi
+      rm -rf "$cp_dir"
+      cp -R "$here" "$cp_dir"
+      fxr="$tmp/ac-gen-st/$al_case"
+      al_want=$(cat "$fxr/EXPECT")
+      if sh "$cp_dir/audio-check" --root "$fxr" --cites fixtures/lib/cites.txt --ledger ledger/entries --data tests/audio --expect "$al_want" > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+      st_alive=0
+      if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+      before=$(grep -c "$al_tag" "$cp_dir/lib/$al_awk" || true)
+      grep -v "$al_tag" "$cp_dir/lib/$al_awk" > "$cp_dir/lib/$al_awk.mutated" || true
+      mv "$cp_dir/lib/$al_awk.mutated" "$cp_dir/lib/$al_awk"
+      after=$(grep -c "$al_tag" "$cp_dir/lib/$al_awk" || true)
+      if sh "$cp_dir/audio-check" --root "$fxr" --cites fixtures/lib/cites.txt --ledger ledger/entries --data tests/audio --expect "$al_want" > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+      if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+        echo "SELFTEST mutation-audio-lex $al_case $al_tag PASS"
+      else
+        echo "SELFTEST mutation-audio-lex $al_case $al_tag FAIL (alive $st_alive, tagged lines $before then $after, mutated run exit $r)"; failed=1
+      fi
+    done
+  fi
+
+  # (z7h) the size cap of D-230 (49,152 bytes since D-233) is removable and detected (D-232): the exit-2 control ac_oversize_control must hold on an unmutated copy of scripts/ (exit 2 and an AEXP_FILE_TOO_LARGE line for a 49,153-byte file); with the line tagged rule-lex-file-too-large deleted from the copy of audio-check the
+  # file reaches the parser and the control must no longer see exit 2 (the alive condition is exit 2 for this case only). One line: SELFTEST mutation-audio-file-too-large PASS|FAIL.
+  if st_want mutation-audio-file-too-large; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    st_alive=0
+    if ac_oversize_control "$cp_dir/audio-check"; then st_alive=1; fi
+    before=$(grep -c 'rule-lex-file-too-large' "$cp_dir/audio-check" || true)
+    grep -v 'rule-lex-file-too-large' "$cp_dir/audio-check" > "$cp_dir/audio-check.mutated" || true
+    mv "$cp_dir/audio-check.mutated" "$cp_dir/audio-check"
+    after=$(grep -c 'rule-lex-file-too-large' "$cp_dir/audio-check" || true)
+    if ac_oversize_control "$cp_dir/audio-check"; then r=0; else r=1; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ] && ! grep -q "$(printf '\tAEXP_FILE_TOO_LARGE\t')" "$tmp/ac-big.out"; then
+      echo "SELFTEST mutation-audio-file-too-large PASS"
+    else
+      echo "SELFTEST mutation-audio-file-too-large FAIL (alive $st_alive, tagged lines $before then $after, mutated control $r)"; failed=1
+    fi
+  fi
+
   # (z8) CR-01 for input-check: a stage 1 that prints nothing (an emptied scratch copy of toml-subset.awk) and a stage 2 that prints nothing (an emptied copy of input-rules.awk) must each give INP_STAGE_DEAD and exit 2, never a pass and never the exit 1 of a violation. The
   # unmutated copy must pass on the clean control first, which shows the run is alive. Third, input-rules.awk itself must refuse a stage 1 file without its END row (no RULES row, exit 3): the sentinel is required by stage 2, not only by the shell around it.
   if st_want mutation-input-check-dead-stage; then
@@ -2886,6 +4135,14 @@ selftest() {
     mkdir -p "$po/tests/conformance" "$po/scripts" "$po/fixtures/src" "$po/fixtures/lib" "$po/cases" "$po/inputs" "$po/ev"
     cp CMakeLists.txt CMakePresets.json "$po/"
     cp -R src "$po/src"
+    cp -R include "$po/include"
+    cp -R packaging "$po/packaging"
+    mkdir -p "$po/tests/api"
+    cp tests/api/api_test.c "$po/tests/api/"
+    mkdir -p "$po/tests/fuzz"
+    cp tests/fuzz/*.c tests/fuzz/*.h "$po/tests/fuzz/"
+    mkdir -p "$po/tests/bench"
+    cp tests/bench/*.c tests/bench/*.h "$po/tests/bench/"
     cp tests/conformance/*.c tests/conformance/*.h tests/conformance/*.def "$po/tests/conformance/"
     cp "$here/fixture-build" "$po/scripts/"
     cp fixtures/src/pad_2btn.s fixtures/src/pad_2btn.checks "$po/fixtures/src/"
@@ -3006,6 +4263,14 @@ selftest() {
     fi
     cp CMakeLists.txt CMakePresets.json "$sf_root/"
     cp -R src "$sf_root/src"
+    cp -R include "$sf_root/include"
+    cp -R packaging "$sf_root/packaging"
+    mkdir -p "$sf_root/tests/api"
+    cp tests/api/api_test.c "$sf_root/tests/api/"
+    mkdir -p "$sf_root/tests/fuzz"
+    cp tests/fuzz/*.c tests/fuzz/*.h "$sf_root/tests/fuzz/"
+    mkdir -p "$sf_root/tests/bench"
+    cp tests/bench/*.c tests/bench/*.h "$sf_root/tests/bench/"
     cp tests/conformance/*.c tests/conformance/*.h tests/conformance/*.def "$sf_root/tests/conformance/"
     if sh "$here/conformance-flatten" tests/conformance/cases > "$sf_root/cases.tsv" 2> "$tmp/st.err"; then :; else sf_ok=0; sf_why="cannot flatten the cases"; fi
     if [ "$sf_ok" -eq 1 ]; then
@@ -3568,6 +4833,113 @@ TEOF
     fi
   fi
 
+  # (fz1) the outcome rule of fuzz-check is what turns the outcome-all-refused control red (T-06-26, D-268): a replay in which one target only ever refused its seeds proves nothing, and the rule that says so is the only thing between that
+  # replay and a pass. The control, run with --expect FUZZ_OUTCOME_VACUOUS, is met on an unmutated copy of scripts/ (exit 0, EXPECT_OK) while ok-minimal passes (the checker is alive); with the lines tagged rule-outcome-vacuous deleted from the
+  # copy of the checker the code is no longer reported, so the same run must exit 1: the control flipped to broken.
+  if st_want mutation-fuzz-check-vacuous; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    fzr="tests/gate/fuzz-check/outcome-all-refused"
+    if sh "$cp_dir/fuzz-check" --root "$fzr" --opts "$fzr/opts" --expect FUZZ_OUTCOME_VACUOUS > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    if sh "$cp_dir/fuzz-check" --root tests/gate/fuzz-check/ok-minimal --opts tests/gate/fuzz-check/ok-minimal/opts > "$tmp/st.out" 2>&1 && grep -q '^STATUS fuzz-check ok' "$tmp/st.out"; then :; else st_alive=0; fi
+    before=$(grep -c 'rule-outcome-vacuous$' "$cp_dir/fuzz-check" || true)
+    grep -v 'rule-outcome-vacuous$' "$cp_dir/fuzz-check" > "$cp_dir/fuzz-check.mutated" || true
+    mv "$cp_dir/fuzz-check.mutated" "$cp_dir/fuzz-check"
+    after=$(grep -c 'rule-outcome-vacuous$' "$cp_dir/fuzz-check" || true)
+    if sh "$cp_dir/fuzz-check" --root "$fzr" --opts "$fzr/opts" --expect FUZZ_OUTCOME_VACUOUS > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-fuzz-check-vacuous PASS"
+    else
+      echo "SELFTEST mutation-fuzz-check-vacuous FAIL (alive $st_alive, tagged lines $before then $after, mutated run exit $r)"; failed=1
+    fi
+  fi
+
+  # (fz2) the sha256 rule of fuzz-check is what turns the manifest-wrong-sha control red (T-06-23, D-268): a MANIFEST row whose digest no longer matches its regression file means the file was edited, or promoted wrongly, after its row was written. The
+  # control, run with --expect FUZZ_MANIFEST_DRIFT, is met on an unmutated copy (exit 0, EXPECT_OK) while ok-with-regress passes (the digest comparison is alive on a true row); with the lines tagged rule-manifest-sha deleted from the copy the
+  # code is no longer reported, so the same run must exit 1: the control flipped to broken.
+  if st_want mutation-fuzz-check-manifest; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    fzr="tests/gate/fuzz-check/manifest-wrong-sha"
+    if sh "$cp_dir/fuzz-check" --root "$fzr" --opts "$fzr/opts" --expect FUZZ_MANIFEST_DRIFT > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    if sh "$cp_dir/fuzz-check" --root tests/gate/fuzz-check/ok-with-regress --opts tests/gate/fuzz-check/ok-with-regress/opts > "$tmp/st.out" 2>&1 && grep -q '^STATUS fuzz-check ok' "$tmp/st.out"; then :; else st_alive=0; fi
+    before=$(grep -c 'rule-manifest-sha$' "$cp_dir/fuzz-check" || true)
+    grep -v 'rule-manifest-sha$' "$cp_dir/fuzz-check" > "$cp_dir/fuzz-check.mutated" || true
+    mv "$cp_dir/fuzz-check.mutated" "$cp_dir/fuzz-check"
+    after=$(grep -c 'rule-manifest-sha$' "$cp_dir/fuzz-check" || true)
+    if sh "$cp_dir/fuzz-check" --root "$fzr" --opts "$fzr/opts" --expect FUZZ_MANIFEST_DRIFT > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-fuzz-check-manifest PASS"
+    else
+      echo "SELFTEST mutation-fuzz-check-manifest FAIL (alive $st_alive, tagged lines $before then $after, mutated run exit $r)"; failed=1
+    fi
+  fi
+
+  # (bn1) the rates-on-fail rule of bench-lint is what turns the rates-on-fail control red (T-06-27, D-274): a failed workload whose record still shows a rate would let a fast but wrong run pass as a good number, and the rule that says so is the only thing between
+  # that record and the lint. The control, run with --expect BENCH_LINT_RATES_ON_FAIL, is met on an unmutated copy of scripts/ (exit 0, EXPECT_OK) while ok-measure-record passes (the checker is alive); with the lines tagged rule-rates-on-fail deleted from the copy of
+  # the rules the code is no longer reported, so the same run must exit 1: the control flipped to broken.
+  if st_want mutation-bench-lint-rates; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    bnr="tests/gate/bench-lint/rates-on-fail"
+    if sh "$cp_dir/bench-lint" --root "$bnr" --expect BENCH_LINT_RATES_ON_FAIL > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    if sh "$cp_dir/bench-lint" --root tests/gate/bench-lint/ok-measure-record > "$tmp/st.out" 2>&1 && grep -q '^STATUS bench-lint ok' "$tmp/st.out"; then :; else st_alive=0; fi
+    before=$(grep -c 'rule-rates-on-fail$' "$cp_dir/lib/bench-rules.awk" || true)
+    grep -v 'rule-rates-on-fail$' "$cp_dir/lib/bench-rules.awk" > "$cp_dir/lib/bench-rules.mutated" || true
+    mv "$cp_dir/lib/bench-rules.mutated" "$cp_dir/lib/bench-rules.awk"
+    after=$(grep -c 'rule-rates-on-fail$' "$cp_dir/lib/bench-rules.awk" || true)
+    if sh "$cp_dir/bench-lint" --root "$bnr" --expect BENCH_LINT_RATES_ON_FAIL > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-bench-lint-rates PASS"
+    else
+      echo "SELFTEST mutation-bench-lint-rates FAIL (alive $st_alive, tagged lines $before then $after, mutated run exit $r)"; failed=1
+    fi
+  fi
+
+  # (si) a deleted run_stage line must turn the full verdict red, and only the tagged verdict line does that (v1 audit WARNING 1). Stage
+  # execution is stubbed in a scratch copy (line count asserted) so the full run is instant; the runner, ran_fns and verdict stay real.
+  if st_want mutation-stage-inventory; then
+    st_ran=1
+    mini="$tmp/selftest/mini-inv"
+    rm -rf "$mini"
+    mkdir -p "$mini"
+    cp -R "$here" "$mini/scripts"
+    sb=$(grep -c '^  if "\$fn" > ' "$mini/scripts/check" || true)
+    sed 's/^  if "\$fn" > .*$/  rc=0/' "$mini/scripts/check" > "$mini/scripts/check.mutated"
+    mv "$mini/scripts/check.mutated" "$mini/scripts/check"
+    sa=$(grep -c '^  if "\$fn" > ' "$mini/scripts/check" || true)
+    st_alive=0
+    if sh "$mini/scripts/check" > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    if [ "$r0" -eq 0 ] && grep -qx 'CHECK RESULT PASS' "$tmp/st.out" && ! grep -q '^CHECK_STAGE_NOT_RUN' "$tmp/st.out"; then st_alive=1; fi
+    b1=$(grep -cxF 'run_stage consumer-negatives stage_consumer_negatives' "$mini/scripts/check" || true)
+    grep -vxF 'run_stage consumer-negatives stage_consumer_negatives' "$mini/scripts/check" > "$mini/scripts/check.mutated" || true
+    mv "$mini/scripts/check.mutated" "$mini/scripts/check"
+    a1=$(grep -cxF 'run_stage consumer-negatives stage_consumer_negatives' "$mini/scripts/check" || true)
+    if sh "$mini/scripts/check" > "$tmp/st.out" 2>&1; then r1=0; else r1=$?; fi
+    st_red=0
+    if [ "$r1" -eq 1 ] && grep -qx 'CHECK RESULT FAIL' "$tmp/st.out" && grep -qx 'CHECK_STAGE_NOT_RUN stage_consumer_negatives' "$tmp/st.out"; then st_red=1; fi
+    b2=$(grep -c '# rule-stage-inventory$' "$mini/scripts/check" || true)
+    grep -v '# rule-stage-inventory$' "$mini/scripts/check" > "$mini/scripts/check.mutated" || true
+    mv "$mini/scripts/check.mutated" "$mini/scripts/check"
+    a2=$(grep -c '# rule-stage-inventory$' "$mini/scripts/check" || true)
+    if sh "$mini/scripts/check" > "$tmp/st.out" 2>&1; then r2=0; else r2=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$st_red" -eq 1 ] && [ "$sb" -eq 1 ] && [ "$sa" -eq 0 ] && [ "$b1" -eq 1 ] && [ "$a1" -eq 0 ] \
+      && [ "$b2" -eq 1 ] && [ "$a2" -eq 0 ] && [ "$r2" -eq 0 ] && grep -qx 'CHECK RESULT PASS' "$tmp/st.out"; then
+      echo "SELFTEST mutation-stage-inventory PASS"
+    else
+      echo "SELFTEST mutation-stage-inventory FAIL (alive $st_alive, red $st_red, stub $sb then $sa, run line $b1 then $a1, tag $b2 then $a2, exits $r0 $r1 $r2)"; failed=1
+    fi
+  fi
+
   # a selected NAME that matched no mutation is a usage error, never a vacuous pass
   if [ -n "$st_sel" ] && [ "$st_ran" -eq 0 ]; then usage; fi
   if [ "$failed" -eq 0 ]; then echo "SELFTEST RESULT PASS"; return 0; fi
@@ -3576,6 +4948,22 @@ TEOF
 }
 
 # ---- runner ----
+
+# inventory_missing SCRIPT RANLIST : prints each stage_* function defined at column 0 in SCRIPT that is not in RANLIST (a space-separated
+# word list), one per line, and NO_STAGE_FUNCTIONS when SCRIPT defines none. The expected set comes from the function definitions,
+# never from the run_stage lines, so a deleted run_stage line is visible (v1 audit WARNING 1).
+inventory_missing() {
+  awk -v ran="$2" '
+    BEGIN { n = split(ran, a, " "); for (i = 1; i <= n; i++) seen[a[i]] = 1; defd = 0 }
+    /^stage_[a-z0-9_]+ *[(][)]/ {
+      match($0, /^stage_[a-z0-9_]+/)
+      f = substr($0, 1, RLENGTH)
+      defd++
+      if (!(f in seen)) print f
+    }
+    END { if (defd == 0) print "NO_STAGE_FUNCTIONS" }
+  ' "$1"
+}
 
 # run_stage NAME FUNCTION : prints the verdict line, then any detail output indented. With --stage NAME every other stage is
 # skipped and the one match is remembered, so an unknown NAME can be refused after the list instead of passing vacuously.
@@ -3586,6 +4974,7 @@ run_stage() {
     return 0
   fi
   stage_ran=1
+  ran_fns="$ran_fns $fn"
   t0=$(date +%s)
   if "$fn" > "$tmp/out" 2>&1; then rc=0; else rc=$?; fi
   secs=$(( $(date +%s) - t0 ))
@@ -3612,6 +5001,7 @@ usage() {
 
 only_stage=""
 stage_ran=0
+ran_fns=""
 st_sel=""
 # --timing may stand anywhere: take it out of the argument list, keeping the order of the rest
 timing=0
@@ -3675,6 +5065,7 @@ run_stage inventory-negatives stage_inventory_negatives
 run_stage fixture-lint stage_fixture_lint
 run_stage fixture-lint-negatives stage_fixture_lint_negatives
 run_stage video-check stage_video_check
+run_stage audio-check stage_audio_check
 run_stage input-check stage_input_check
 run_stage input-check-negatives stage_input_check_negatives
 run_stage xasm stage_xasm
@@ -3691,16 +5082,23 @@ run_stage build stage_build
 run_stage outcome-sync stage_outcome_sync
 run_stage conformance stage_conformance
 run_stage sanitizers stage_sanitizers
+run_stage fuzz-replay stage_fuzz_replay
+run_stage bench-check stage_bench_check
 run_stage excluded-mode-controls stage_excluded_mode_controls
 run_stage record-lint stage_record_lint
 run_stage record-lint-negatives stage_record_lint_negatives
 run_stage core-boundary stage_core_boundary
 run_stage core-boundary-negatives stage_core_boundary_negatives
+run_stage public-api-negatives stage_public_api_negatives
+run_stage public-api stage_public_api
 run_stage determinism stage_determinism
 run_stage determinism-negatives stage_determinism_negatives
 run_stage fixtures stage_fixtures
 run_stage fixture-negatives stage_fixture_negatives
 run_stage named-controls stage_named_controls
+run_stage headless stage_headless
+run_stage consumer-proof stage_consumer_proof
+run_stage consumer-negatives stage_consumer_negatives
 
 if [ -n "$only_stage" ]; then
   # one stage: its own CHECK line is the whole output; the exit status is that stage's verdict
@@ -3709,6 +5107,8 @@ if [ -n "$only_stage" ]; then
   if [ "$fails" -gt 0 ]; then exit 1; fi
   exit 0
 fi
+inv_miss=$(inventory_missing "$here/check" "$ran_fns") || { echo "HARNESS_ERROR cannot read the stage inventory" >&2; exit 2; }
+[ -z "$inv_miss" ] || { for im in $inv_miss; do echo "CHECK_STAGE_NOT_RUN $im"; done; fails=$((fails + 1)); }   # rule-stage-inventory
 if [ "$errs" -gt 0 ]; then
   echo "CHECK RESULT FAIL"
   exit 2

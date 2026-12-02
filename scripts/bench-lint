@@ -1,0 +1,108 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# bench-lint - structure and hygiene checker for the benchmark record of ds_bench (plan 06-08; D-273, D-274, T-06-27 to T-06-29). A record is the one file build/bench/bench.toml of an invocation: identity, build, host (not in a
+# canned-clock record), protocol, and per workload an input, an assert and a result table. This check enforces shape and hygiene, not truth: a clean record says nothing about speed or accuracy, and every number in it is a repeatability
+# measurement on one host (evidence tier E0).
+# usage: bench-lint [--root DIR] [--expect CODE[,CODE...]] [RECORD]
+#   --root DIR stands for the record DIR/bench.toml (the mini-roots of tests/gate/bench-lint). Stage 1 is scripts/lib/toml-subset.awk unchanged, the repository's one TOML parser; stage 2 is scripts/lib/bench-rules.awk.
+#   Codes: BENCH_LINT_SCHEMA BENCH_LINT_ASCII BENCH_LINT_RATES_ON_FAIL BENCH_LINT_CLAIM_WORD BENCH_LINT_SAMPLES BENCH_LINT_QUALITY BENCH_LINT_MODE BENCH_LINT_TIER BENCH_LINT_PATH (see the head of the rules file), and EMPTY_FILE,
+#   FILE_TOO_BIG, BAD_FILENAME and STAGE2_DEAD (stage 2 printed nothing: a dead checker is never a pass). A line of 400 characters or more is BENCH_LINT_ASCII (stage 1 alone refuses only a longer one).
+# stdout: sorted violations  FILE<TAB>CODE<TAB>LINE<TAB>DETAIL , then on a clean run the marker line  STATUS bench-lint ok
+# stdout on a met --expect: the single line EXPECT_OK (scripts/check treats a silent exit 0 as a dead checker)
+# exit  : 0 pass (or --expect met) | 1 violations (or --expect not met) | 2 usage or harness error
+set -eu
+LC_ALL=C; export LC_ALL
+here=$(cd "$(dirname "$0")" && pwd)
+
+usage() {
+  echo "usage: bench-lint [--root DIR] [--expect CODE[,CODE...]] [RECORD]" >&2
+  exit 2
+}
+
+expect=""
+have_expect=0
+record=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --expect) [ $# -ge 2 ] || usage; expect=$2; have_expect=1; shift 2 ;;
+    --root) [ $# -ge 2 ] || usage; [ -z "$record" ] || usage; record=$2/bench.toml; shift 2 ;;
+    --) shift; break ;;
+    -*) usage ;;
+    *) [ -z "$record" ] || usage; record=$1; shift ;;
+  esac
+done
+[ $# -eq 0 ] || usage
+[ -n "$record" ] || usage
+# an --expect that names no code would make a control assert nothing: with no violations got and want are both empty and the control would pass vacuously. Exit 2, never 0.
+if [ "$have_expect" -eq 1 ] && [ -z "$(printf '%s' "$expect" | tr -d ', \t\r\n')" ]; then
+  echo "HARNESS_EMPTY_EXPECT --expect names no code" >&2
+  exit 2
+fi
+if [ ! -f "$record" ]; then
+  echo "HARNESS_NO_FILE $record" >&2
+  exit 2
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+raw="$tmp/raw"
+t1="$tmp/stage1"
+t2="$tmp/stage2"
+viol="$tmp/viol"
+: > "$raw"
+tab=$(printf '\t')
+nl=$(printf '\n.'); nl=${nl%.}
+
+case $record in
+  *"$tab"* | *"$nl"*)
+    printf '%s\tBAD_FILENAME\t0\tpath contains TAB or newline\n' "<bad-filename>" >> "$raw"
+    ;;
+  *)
+    size=$(wc -c < "$record" | tr -d ' ')
+    if [ "$size" -eq 0 ]; then
+      printf '%s\tEMPTY_FILE\t0\t\n' "$record" >> "$raw"
+    elif [ "$size" -gt 32768 ]; then
+      printf '%s\tFILE_TOO_BIG\t0\t%s bytes\n' "$record" "$size" >> "$raw"
+    else
+      # a line of 400 characters or more (stage 1 refuses only a longer one); awk writes a file whose status is tested, never a pipeline
+      awk -v f="$record" '{ if (length($0) >= 400) printf "%s\tBENCH_LINT_ASCII\t%d\ta line of %d characters\n", f, NR, length($0) }' "$record" >> "$raw" || { echo "HARNESS_AWK failed (line length)" >&2; exit 2; } # rule-line-length
+      awk -f "$here/lib/toml-subset.awk" "$record" > "$t1" 2> /dev/null || : > "$t1"
+      # stage 2 always prints at least one record; an empty or failed stage 2 is a dead checker, not a pass
+      if awk -f "$here/lib/bench-rules.awk" "$t1" > "$t2" 2> /dev/null && [ -s "$t2" ]; then
+        while IFS="$tab" read -r tag a b c; do
+          case $tag in
+            V) printf '%s\t%s\t%s\t%s\n' "$record" "$a" "$b" "$c" >> "$raw" ;;
+            P) : ;;
+            *) printf '%s\tSTAGE2_DEAD\t0\tunknown record %s\n' "$record" "$tag" >> "$raw" ;;
+          esac
+        done < "$t2"
+      else
+        printf '%s\tSTAGE2_DEAD\t0\t\n' "$record" >> "$raw"
+      fi
+    fi
+    ;;
+esac
+
+sort -u "$raw" > "$viol"
+
+if [ "$have_expect" -eq 1 ]; then
+  awk -F'\t' '{ print $2 }' "$viol" > "$tmp/codes.raw" || { echo "HARNESS_AWK failed (code list)" >&2; exit 2; }
+  got=$(sort -u "$tmp/codes.raw" | tr '\n' ',' | sed 's/,$//')
+  want=$(printf '%s\n' "$expect" | tr ',' '\n' | sort -u | tr '\n' ',' | sed 's/,$//')
+  if [ "$got" = "$want" ]; then
+    echo "EXPECT_OK"
+    exit 0
+  fi
+  echo "EXPECT_MISMATCH wanted '$want' got '${got:-<none>}'" >&2
+  cat "$viol" >&2
+  exit 1
+fi
+
+cat "$viol"
+if [ -s "$viol" ]; then
+  exit 1
+fi
+echo "STATUS bench-lint ok"
+exit 0

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# duospool.pc - the hand-written pkg-config file of the installed package (D-236, D-246, D-258). CMake fills the three @ words when it configures the build (CMakeLists.txt, install rules).
+# It is relocatable: prefix is the directory of this file (pcfiledir) plus the relative path up to the install prefix, so no absolute install prefix is baked in and a moved prefix still works.
+# The version is 0.N.0 where N is DUOSPOOL_ABI_VERSION of the installed header (one source of the number). The archive is static and needs nothing beyond the C library,
+# so there is no Libs.private line; the consumer link of the next plan proves that. Provisional 0.x: nothing is frozen (record 0003).
+prefix=${pcfiledir}/@DS_PC_PREFIX_REL@
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: duospool
+Description: DuoSpool, an emulator core for the NEC PC Engine and TurboGrafx-16 (provisional 0.x, no stability promise)
+Version: @DS_PACKAGE_VERSION@
+Cflags: -I${includedir}
+Libs: -L${libdir} -lduospool

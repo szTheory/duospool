@@ -8,7 +8,9 @@ tests/provenance/missing-field/src/copied.c
 tests/provenance/ok-one-entry/src/copied.c
 tests/provenance/ok-stale-warning/src/copied.c
 tests/provenance/unknown-field/src/copied.c
+tests/provenance/unresolved-marker-consumer/consumer/x.sh
 tests/provenance/unresolved-marker-docs/docs/x.c.txt
+tests/provenance/unresolved-marker-packaging/packaging/duospool.pc.in
 tests/provenance/unresolved-marker-scripts/scripts/x.sh
 tests/provenance/unresolved-marker/src/copied.c
 tests/provenance/with-exception/src/copied.c

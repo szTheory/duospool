@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# accepted: a 1 MiB image, the largest size class; a JMP loop through the reset vector
+140001010000030000000000eaeaea4c00f000f0

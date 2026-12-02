@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: 0BSD
+id	area	ds_side	ds_ref	lf_side	lf_source	verdict	status	contract_ref	reproducer	revisit
+LFM-01	input-mask-width	mask is u32	header:duospool_input_push;const:DS_PORT_COUNT=5;calc:5*12=60	one mask	secondhand:README.md#Status	candidate-mismatch	assumed		case:input_refusal_rows	decision 7; fit is not accuracy, compatibility or qualification
+LFM-02	audio-cadence	a 192 clock grid	case:pad_2btn_late;const:line_mclk=1365;calc:357630/192=1862 r126	S16 audio	secondhand:README.md#Status	candidate-mismatch	assumed		script:scripts/check	decision 7; fit is not accuracy, compatibility or qualification
+LFM-03	content-spans	one span	header:duospool_boot	one span	secondhand:README.md#Status	unknown	assumed		none:no second span exists	decision 7; fit is not accuracy, compatibility or qualification

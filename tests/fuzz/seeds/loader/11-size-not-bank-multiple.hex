@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# refused: 8193 bytes, the size class one past a bank
+110001010000030000000000eaea80fc00f0
