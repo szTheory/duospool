@@ -74,7 +74,17 @@ for f in LICENSE-MIT LICENSE-APACHE LICENSE-0BSD; do
 done
 
 if [ -f "$root/LICENSE-APACHE" ]; then
-  got=$(shasum -a 256 "$root/LICENSE-APACHE" | awk '{ print $1 }')
+  # one tool, picked once as scripts/fuzz does (preflight accepts either); neither is a harness error, never a hash mismatch (WR-04)
+  if command -v sha256sum > /dev/null 2>&1; then
+    sha_tool="sha256sum"
+  elif command -v shasum > /dev/null 2>&1; then
+    sha_tool="shasum -a 256"
+  else
+    echo "HARNESS_NO_SHA256 neither sha256sum nor shasum is on PATH" >&2 # rule-no-sha
+    exit 2
+  fi
+  # shellcheck disable=SC2086
+  got=$($sha_tool "$root/LICENSE-APACHE" | awk '{ print $1 }')
   if [ "$got" != "$apache_sha256" ]; then
     printf 'LICENSE-APACHE\tLICENSE_HASH_MISMATCH\t0\t%s\n' "$got" >> "$viol0"
   fi

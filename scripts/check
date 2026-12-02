@@ -402,8 +402,35 @@ stage_licence_files() {
 
 # every tests/licence/<case>/ with an EXPECT is a must-fail control run under its own --root; every
 # tests/licence/ok-<case>/ must pass. Exit 1 from the checker means the control is broken.
+# lc_nosha_control SCRIPT (WR-04): with every tool of /usr/bin and /bin on PATH except the two sha256 tools, SCRIPT must exit 2 with HARNESS_NO_SHA256 and never print the STATUS line or LICENSE_HASH_MISMATCH: a missing tool is a harness error, not a tampered licence file.
+# The scratch directory is made of symlinks, so the checker still finds its other tools. Returns 0 when the control holds; the selftest mutation-licence-sha-tool runs it against a copy of the script with the guard removed.
+lc_nosha_control() {
+  ln_dir="$tmp/lc-nosha-path"
+  rm -rf "$ln_dir"
+  mkdir -p "$ln_dir"
+  for ln_f in /usr/bin/* /bin/*; do
+    ln_b=${ln_f##*/}
+    case $ln_b in
+      shasum | sha256sum | sha*sum) continue ;;
+    esac
+    [ -e "$ln_dir/$ln_b" ] || ln -s "$ln_f" "$ln_dir/$ln_b" 2> /dev/null || true
+  done
+  if env PATH="$ln_dir" /bin/sh "$1" --root "$root" > "$tmp/lc.out" 2>&1; then ln_r=0; else ln_r=$?; fi
+  if [ "$ln_r" -ne 2 ] || ! grep -qx 'HARNESS_NO_SHA256 neither sha256sum nor shasum is on PATH' "$tmp/lc.out" || grep -q 'LICENSE_HASH_MISMATCH\|^STATUS ' "$tmp/lc.out"; then
+    return 1
+  fi
+  return 0
+}
+
 stage_licence_negatives() {
   run_controls --ok-prefix tests/licence tests/licence sh "$here/licence-check" --root @DIR@ @EXPECT@
+  ln_rc=$?
+  if lc_nosha_control "$here/licence-check"; then :; else
+    echo "CONTROL BROKEN licence-no-sha-tool (wanted exit 2 with HARNESS_NO_SHA256 and no hash mismatch)"
+    sed 's/^/  /' "$tmp/lc.out"
+    [ "$ln_rc" -ne 0 ] || ln_rc=1
+  fi
+  return "$ln_rc"
 }
 
 stage_protocol_order() {
@@ -2926,6 +2953,26 @@ selftest() {
       echo "SELFTEST mutation-run-check-expect PASS"
     else
       echo "SELFTEST mutation-run-check-expect FAIL (alive $st_alive, tagged lines $before then $after, exit $r)"; failed=1
+    fi
+  fi
+
+  # (q5c) the sha tool guard of licence-check is what turns the licence-no-sha-tool control red (WR-04): the control is met on an unmutated copy of scripts/; with the line tagged rule-no-sha (the message) deleted from the copy, the exit 2 stays but the token the control
+  # wants is gone, so the control must flip to broken.
+  if st_want mutation-licence-sha-tool; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    st_alive=0
+    if lc_nosha_control "$cp_dir/licence-check"; then st_alive=1; fi
+    before=$(grep -c 'rule-no-sha$' "$cp_dir/licence-check" || true)
+    grep -v 'rule-no-sha$' "$cp_dir/licence-check" > "$cp_dir/licence-check.mutated" || true
+    mv "$cp_dir/licence-check.mutated" "$cp_dir/licence-check"
+    after=$(grep -c 'rule-no-sha$' "$cp_dir/licence-check" || true)
+    if lc_nosha_control "$cp_dir/licence-check"; then r=0; else r=1; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-licence-sha-tool PASS"
+    else
+      echo "SELFTEST mutation-licence-sha-tool FAIL (alive $st_alive, tagged lines $before then $after, control $r)"; failed=1
     fi
   fi
 
