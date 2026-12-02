@@ -1,6 +1,6 @@
 ---
 phase: 05-psg-raw-audio
-verified: 2026-11-14T06:36:55Z
+verified: 2026-12-02T02:38:31Z
 status: passed
 score: 79/79 must-haves verified
 covered_files:
@@ -25,7 +25,6 @@ covered_files:
   - ".planning/phases/05-psg-raw-audio/05-10-SUMMARY.md"
   - ".planning/phases/05-psg-raw-audio/05-12-PLAN.md"
   - ".planning/phases/05-psg-raw-audio/05-12-SUMMARY.md"
-  - ".planning/phases/05-psg-raw-audio/05-VALIDATION.md"
   - "CMakeLists.txt"
   - "README.md"
   - "docs/ci-timings.md"
@@ -34,6 +33,7 @@ covered_files:
   - "fixtures/lib/psg.inc"
   - "fixtures/manifest/psg_mod.toml"
   - "fixtures/manifest/psg_tone.toml"
+  - "fixtures/src/psg_lfo.s"
   - "fixtures/src/psg_mod.aexp"
   - "fixtures/src/psg_mod.checks"
   - "fixtures/src/psg_mod.s"
@@ -278,31 +278,54 @@ covered_files:
   - "tests/gate/fixture-lint/p8-label-no-img/fixtures/src/t.checks"
   - "tests/gate/fixture-lint/p8-label-no-img/fixtures/src/t.s"
   - "tests/workflow/ok-gate/.github/workflows/gate.yml"
-covered_digest: "v4:sha256:734765a59d4939e76f71d30e94a8edc8b2515e85fac1cb6997b31da8b2079551"
+covered_digest: "v4:sha256:e7999e9a141c437b6c1eb365c5aec6c3738f1216d8d994278b563d49988ae790"
 behavior_unverified: 0
 overrides_applied: 0
-deferred:
-  - truth: "AUD-01: the PSG implements the LFO to the documented level, verified by fixtures that assert register-to-event behaviour (E1); ROADMAP criterion 1's LFO modulation half"
-    addressed_in: "Phase 05.1"
-    evidence: "Phase 05.1 goal: 'Authored audio fixtures show select 1 modulating select 0 through the LFO exactly as the PSG pages state (held, absent and running modulation in the select-0 period), judged by hand literals'; REQUIREMENTS.md traceability AUD-01 -> Phase 5.1; ROADMAP criterion 1 text 'LFO modulation in 5.1 (D-234)'"
+re_verification:
+  previous_status: passed
+  previous_score: 79/79
+  gaps_closed: []
+  gaps_remaining: []
+  regressions: []
+  superseded_by_later_phase:
+    - "Phase 05.1 (LFO) closed the deferred AUD-01 item and replaced the Phase 5 cut-state statements B3, truth 4, 17, 55, 56, 59, 62 and the counts 32 toys, 58 stages; see Later-phase changes"
+deferred: []
 human_verification: []
 ---
 
 # Phase 5: PSG Raw Audio Verification Report
 
 **Phase Goal:** Authored audio fixtures produce a timestamped PSG event log and PCM at a recorded format. Semantic properties are checked, and no pitch or timing claim goes beyond the available evidence. (Cut at checkpoint 05-08: LFO modulation is Phase 05.1, D-234.)
-**Scope verified:** plans 05-01 to 05-08, 05-10 and 05-12, and the review-fix commits, range `f6afede..7106a7f` (65 commits; the last code commit is `4c89b15`, and the two commits after it change only .planning). ROADMAP Phase 5 criteria 1 to 4; requirements AUD-02 and AUD-03 (completed here) and AUD-01 (advanced); the 71 plan must_haves; D-182 to D-235 with the errata winning (D-219 to D-235).
-**Verified:** 2026-11-14 (local macOS machine, Apple clang 21; load average 13 to 29 during the gate run)
+**Scope verified:** plans 05-01 to 05-08, 05-10 and 05-12 and the review-fix commits (original range `f6afede..7106a7f`), re-checked at current HEAD `908e7a2`. ROADMAP Phase 5 criteria 1 to 4; requirements AUD-02 and AUD-03 (completed here) and AUD-01 (advanced here, completed by 05.1); the 71 plan must_haves; D-182 to D-235.
+**Verified:** 2026-12-02 (re-verification at HEAD 908e7a2, after Phases 05.1 and 06 and the Phase 1 to 4.1 re-verifications)
 **Status:** passed
-**Re-verification:** No, initial verification
-**Evidence tier of everything below:** E0 repeatability, plus E1 documentary for the two supported entries LED-AUD-0005 and LED-AUD-0008. MAN rows equal a cited, image-read page (P8-n, H8-n); GUEST rows are the guest's own program and schedule; ASSUMED rows name a ledger entry. Nothing here claims hardware accuracy, a pitch, a PSG clock, or that any software sounds right.
+**Re-verification:** Yes. The previous report (2026-11-14, status passed, 79/79) went stale because later phases changed covered files; none of its gaps list was non-empty, so every truth was re-checked against the tree and the gate output at HEAD.
+**Evidence tier of everything below:** E0 repeatability, plus E1 documentary for the two supported entries LED-AUD-0005 and LED-AUD-0008. MAN rows equal a cited, image-read page (P8-n, H8-n); GUEST rows are the guest's own program and schedule; ASSUMED rows name a ledger entry. A hash match is repeatability only. Nothing here claims hardware accuracy, a pitch, a PSG clock, or that any software sounds right.
 
 ## Verdict in one paragraph
 
-All four ROADMAP criteria hold against the tree, with the LFO modulation half of criterion 1 deferred to Phase 05.1 as the roadmap now states. I ran `sh scripts/check --timing` once, alone: CHECK RESULT PASS, 58 stages (59 PASS lines), exit 0, 575 s of stage time (sanitizers 266, conformance 107, determinism 84). No HARNESS_WALL fired, so no re-run was needed.
-build/gate/results.txt has 388 RESULT lines, all `pass`, equal one for one to the 388 ids in `tests/conformance/REQUIRED`. build/sanitize/results.txt has 386, all `pass` (the 2 missing ids are the EXCLUDED_IN_MODE alloc-shim cases). build/gate/controls.txt has 32 `RED_OK` lines, the six PSG toys among them. `sh scripts/check --stage audio-check` alone is PASS (12 s).
-I read the PSG code paths directly (psg.c, ds_psg.h, bus.c window 2, cpu.c step end, obs.c sinks, snapshot.c PSGT decoder) and re-derived the load-bearing literals outside the repository. These are the volume table, the LFSR period, the frame cadence, the period distances at d = 6 and d = 3, the noise grids, levels_exact and the DDA schedule sum. All match the committed values.
-The host `shasum -a 256` of the gate's own `--audio-out` files equals the pinned golden digests. The README supported list equals the ledger supported set (15 ids). The two PSG entries in it are E1 documentary. Every other LED-AUD entry is assumed.
+All four ROADMAP criteria still hold at HEAD, judged against Phase 5's own cut scope (LFO modulation belongs to Phase 05.1). I relied on the orchestrator's full runs at HEAD (`sh scripts/check` PASS exit 0; `--selftest` exit 0, 228 PASS) and read `build/gate/results.txt` myself: 413 RESULT lines, all `pass`, equal in count to the 413 ids of `tests/conformance/REQUIRED`. `build/gate/controls.txt` holds 33 `RED_OK` lines, seven of them `psg-*` toys (the six Phase 5 toys plus `psg-lfo-shift` from 05.1). I ran `sh scripts/check --stage audio-check` alone: CHECK audio-check PASS (8.5 s wall), and `sh scripts/audio-check` prints `AUDIO_CHECK files=3 scenes=16 groups=111 rows=251 exempt=1 clauses=113`, `STATUS audio-check ok n=3`.
+Every Phase 5 audio case (audio_tone_sel0, _d3, _pan01, _pan01_twin, _pan23, _pan45, _atten, _golden, audio_mod_noise4/5/r7/dda, audio_noise_repeat, audio_hash_not_verdict, audio_judge_forms, audio_out_rights, pcm_cadence, pcm_chan_append, psg_dev_join, aud_noninterference, aud_poweron_policy_diff, observer_psg_tone/mod, chunk_equiv_*, snapshot_restore_audio) is `pass` at HEAD, and `audio_tone_golden` (the E0 change detector for psg_tone, frames=50771 events=626) is unchanged from the previous report. The psg_tone and psg_mod fixtures, their .aexp literals, and LED-AUD-0005 and LED-AUD-0008 have no commits since 7106a7f.
+**Later phases did change things Phase 5 had stated as of the cut.** They are listed below under "Later-phase changes" and reported as superseded, not hidden. None weakens a Phase 5 claim: each is the deferred scope landing as the cut recorded it would.
+
+## Later-phase changes affecting claims of this report (honest delta)
+
+`git diff 7106a7f..HEAD` touches 108 files under src, scripts, tests, ledger, fixtures, docs and CI. Those relevant to Phase 5:
+
+| Previous claim | State at HEAD | Disposition |
+|----------------|---------------|-------------|
+| B3 / detail 7: R9 CTL != 0 sets UNMODELLED; select 0 never modulated (psg.c:331-333) | Plan 05.1-01 added `lfo_applies`, `lfo_f0`, `chan_period` coupling and `fold_lfo` in psg.c. `psg_effects.def` keeps bit 6 UNMODELLED defined but "none since plan 05.1-01"; no write sets it. Select 0 is modulated while CTL is 1..3 and selects 0 and 1 have chON 1 | SUPERSEDED by 05.1 (the cut's own plan). The Phase 5 claim was scoped to the cut; 05.1 has its own passing verification (05.1-VERIFICATION.md, 33/33). Phase 5's LFO half of criterion 1 ("registers logged and decoded") still holds: psg_decode, ev_probe and psg_lfo_trg pass |
+| Truth 4: LED-AUD-0011 states what runs now, D-219 clauses marked planned | LED-AUD-0011 changed by 05.1-01: planned clauses returned with the coupled fold; status still `assumed` (ER-14 hold) | SUPERSEDED, still not supported |
+| Truth 17 / D-235: select 1 restore bound d x 4096 | snapshot.c `dec_psgt` now bounds a running select 1 by the coupled `d x 4096 x 256` (C-09), with a static assert that the d = 6 coupled bound divides by 6. snapshot_refusal_psg, snapshot_refusal_psgt, psg_restore_divisor and snapshot_restore_audio(_lfo) pass | SUPERSEDED as 05.1-CONTEXT C-09 had said; still refuses every D-203 violation |
+| Truth 55, 56, 59: no psg_lfo files; RULES has 17 `limit lfo-in-5.1` lines | `fixtures/src/psg_lfo.{s,aexp,checks}`, `psg_lfo.toml` and the five audio_lfo_* cases now exist; `tests/audio/RULES` has 0 `limit` lines and 0 `lfo-in-5.1`, the LFO clauses are rows | SUPERSEDED (cut scope delivered). The Phase 5 cut itself is unchanged: no psg_lfo file existed at the cut commits |
+| Truth 28, 55: 32 toys RED_OK | 33 RED_OK (adds psg-lfo-shift) | Count grew; the six Phase 5 PSG toys are all still RED_OK |
+| Truth 30: 58 stages; audio-check `files=2 scenes=11 groups=97 rows=225 clauses=104`; 22 mini-roots | `scripts/check` now has 65 run_stage lines (Phase 5.1 and 6 stages); audio-check `files=3 scenes=16 groups=111 rows=251 exempt=1 clauses=113`; tests/audio holds 32 entries | Counts grew (05.1 added psg_lfo and mini-roots, Phase 6 added stages); the Phase 5 files still parse and pass |
+| Truth 62 / B4: README says LFO is Phase 5.1, select 0 is not modulated | README now reads "Phase 5.1, which adds it" and describes the MAN LFO rows, with LFO rate, depth and timing withheld | SUPERSEDED. Withheld list is longer, not shorter ("an LFO rate or depth" added). docs-claims passes |
+| Truth 3 / B4 ledger: LED-AUD-0002, 0003, 0006, 0007 text | All four edited by 05.1 (LFO clauses); statuses unchanged: 2 supported (0005, 0008), 12 assumed | Statuses unchanged, no promotion |
+| Deferred item AUD-01 LFO to Phase 05.1 | Delivered: AUD-01 ticked `[x]` and mapped to Phase 5.1 in REQUIREMENTS.md; 05.1-VERIFICATION.md status passed | Deferred list is now empty |
+| covered files of Phase 6: gate.yml, CMakeLists.txt, scripts/check, scripts/docs-check, scripts/conformance-run | Phase 6 wrapped and extended these; the gate run at HEAD is green with all 413 required ids passing | No Phase 5 behaviour changed; `scripts/docs-check` and `scripts/check` regressions would show as red RESULT lines and there are none |
+
+No Phase 5 truth is FAILED, and none is invalidated in the sense of becoming false. The truths that quote the cut-time absence of LFO modelling are historically true of the Phase 5 commits and are now superseded by the tree.
 
 ## Observable Truths
 
@@ -321,7 +344,7 @@ The host `shasum -a 256` of the gate's own `--audio-out` files equals the pinned
 |---|-------|--------|----------|
 | B1 | Raw PSG audio exists as specified: six channels, noise, DDA, wave RAM, volume curve, 192-clock sampling cadence, the DSPE psg sink and the DSPA pcm sink, `--audio-out` | VERIFIED | detail 5 |
 | B2 | The audio-check stage exists with its controls (mini-roots, size cap, selftest mutations) | VERIFIED | detail 6 |
-| B3 | LFO correctly out of scope: R8/R9 decoded and logged, R9 CTL != 0 flagged UNMODELLED, select 0 unmodulated, tracked in Phase 5.1 | VERIFIED | detail 7 |
+| B3 | LFO correctly out of scope: R8/R9 decoded and logged, R9 CTL != 0 flagged UNMODELLED, select 0 unmodulated, tracked in Phase 5.1 | VERIFIED at the cut; SUPERSEDED by 05.1 (LFO now modelled, UNMODELLED no longer set; see Later-phase changes) | detail 7 |
 | B4 | Evidence discipline: every audio check is E0 or a hand literal classed MAN, GUEST or ASSUMED; a hash is never a verdict; no withheld claim word; LED-AUD-0005 and -0008 supported at E1 documentary with the README equal to the ledger; the other AUD entries assumed | VERIFIED | detail 8 |
 
 ### Plan must_haves (abridged; each checked against code and this run's gate output)
@@ -331,7 +354,7 @@ The host `shasum -a 256` of the gate's own `--audio-out` files equals the pinned
 | 1 | 01 | cites.txt img rows P8-2..P8-10, P8-12, H8-23 (and H8-18, H8-24); P8 legend; no manual text or image committed | VERIFIED | 10 P8 img rows plus H8-18/23/24 read; `git ls-files` holds no PDF, image or ROM |
 | 2 | 01 | fixture-lint accepts P8 labels only with an img row; negative mini-roots | VERIFIED | tests/gate/fixture-lint/p8-*; CHECK fixture-lint-negatives PASS |
 | 3 | 01 | 12 new and 6 amended ledger entries, DX disagreements, REQUIRED lines | VERIFIED | 14 LED-AUD entries; ledger-entries and inventory PASS. Pins are now final (truth 61) |
-| 4 | 01 | LED-AUD-0011 worded per D-219/D-231; LED-AUD-0004 names the D-220 restart edges | VERIFIED (as corrected by WR-06 at the cut) | 0011 now states what runs (decode, TRG freeze, UNMODELLED), and the D-219 clauses are marked planned for 05.1-01; 0004 statement names key-on, DDA 1 -> 0, TRG 1 -> 0 |
+| 4 | 01 | LED-AUD-0011 worded per D-219/D-231; LED-AUD-0004 names the D-220 restart edges | VERIFIED at the cut; entry re-edited by 05.1-01, still assumed | 0011 now states what runs (decode, TRG freeze, UNMODELLED), and the D-219 clauses are marked planned for 05.1-01; 0004 statement names key-on, DDA 1 -> 0, TRG 1 -> 0 |
 | 5 | 01 | docs-check rejects the four new D-218 words; claim-word-audio control red | VERIFIED | docs-claims-negatives PASS; five audio mini-roots (WR-07 added one per word) |
 | 6 | 01 | 05-HANDBOOK.md 15,000..25,600 bytes, lines under 400, names D-182..D-232 | VERIFIED | 25,567 bytes, 0 lines over 399, no id missing |
 | 7 | 01 | Every gate job prints nproc and the CPU model (lever (a)); local baseline recorded | VERIFIED | gate.yml 2 nproc steps; docs/ci-timings.md "Phase 5 baseline" |
@@ -344,7 +367,7 @@ The host `shasum -a 256` of the gate's own `--audio-out` files equals the pinned
 | 14 | 02 | OX_ROMS_MAX 48 | VERIFIED | obskinds.c:305 |
 | 15 | 03 | PSG0 42 bytes + pad, PSGW 192, PSGT 40; no implicit padding | VERIFIED | snapkinds.c SK_EXPECTED_SIZE 92553 (274 PSG bytes, derived by hand); snapshot_equals_digest pass |
 | 16 | 03 | Serial 9, epoch 6, text 8, regions 24, bumped once with 15 PSG constants rows | VERIFIED | ds_serial.h:22,41; ds_core.h:22; ds_text.h:36; digest_stream_* pass |
-| 17 | 03 | Restore pass 1 refuses every D-203 violation (field), including distances out of range and off the tick grid | VERIFIED (D-235 tightening) | dec_psg0/psgw/psgt refuse every listed violation; select 1 now bounded by d x 4096 (D-235 amends D-203); snapshot_refusal_psg 18, _psgt 17, psg_restore_divisor 9 rows pass |
+| 17 | 03 | Restore pass 1 refuses every D-203 violation (field), including distances out of range and off the tick grid | VERIFIED (D-235; select-1 bound is now the coupled d x 4096 x 256 per 05.1 C-09) | dec_psg0/psgw/psgt refuse every listed violation; select 1 now bounded by d x 4096 (D-235 amends D-203); snapshot_refusal_psg 18, _psgt 17, psg_restore_divisor 9 rows pass |
 | 18 | 03 | Boot: registers, latches, distances 0, noise distances 1, LFSRs 1 under every policy; noise clocks from time 0 | VERIFIED | psg.c:39-60; psg_poweron pass (25 assertions) |
 | 19 | 03 | Window-2 decode reg = offset & $0F through one mask table; select 6/7 drop; R7 only at select 4/5; effects per psg_effects.def | VERIFIED | psg.c:32-37, 244-342; psg_decode pass (93 assertions) |
 | 20 | 03 | Counter bookkeeping: key-on next = (w - w mod d) + d x Fe, freeze rules, DDA and TRG restarts, closed-form widx advance | VERIFIED | psg.c:104-133, 226-240, 278-293, 319-334; psg_wave_ptr, psg_lfo_trg, psg_fold pass |
@@ -382,14 +405,14 @@ The host `shasum -a 256` of the gate's own `--audio-out` files equals the pinned
 | 52 | 08 | Scratch mutant sweep of psg.c with every survivor disposed | VERIFIED (record) | 05-08-SUMMARY: 108 mutants, 102 killed, 3 equivalent survivors (K12, P02, F01), 3 stillborn replaced |
 | 53 | 08 | E1 promotion only under ER-2 and ER-22 clause by clause; README equals ledger | VERIFIED | detail 8 |
 | 54 | 08 | Cut decision recorded against the six triggers; handbook updated | VERIFIED | docs/ci-timings.md "Cut-line record (D-217)"; D-234 in 05-CONTEXT |
-| 55 | 10 | Cut taken: nothing of psg_lfo, psg-lfo-shift or modulation lands; 32 toys | VERIFIED | no psg_lfo files; 32 RED_OK; no tests/controls/psg-lfo-shift |
-| 56 | 10 | RULES has no later entry; 17 LFO clauses are limit lfo-in-5.1 | VERIFIED | RULES: 80 row, 24 limit, 0 later |
+| 55 | 10 | Cut taken: nothing of psg_lfo, psg-lfo-shift or modulation lands; 32 toys | VERIFIED at the cut commits; SUPERSEDED by 05.1 (psg_lfo files and psg-lfo-shift now exist, 33 toys) | no psg_lfo files; 32 RED_OK; no tests/controls/psg-lfo-shift |
+| 56 | 10 | RULES has no later entry; 17 LFO clauses are limit lfo-in-5.1 | VERIFIED at the cut commits; SUPERSEDED by 05.1 (RULES has 0 limit lines now) | RULES: 80 row, 24 limit, 0 later |
 | 57 | 10 | LED-AUD-0005 clause (c) narrowed; d_hold1 ASSUMED with mark=latch_off | VERIFIED | entry statement and assumption; psg_mod.aexp d_hold1 |
 | 58 | 10 | ev_decode_sel0's R2 row is ASSUMED:LED-PROF-0003 | VERIFIED | ev_decode_sel0_pw pass |
 | 59 | 10 | cycle_linear and dda_equals_wave dropped; LFO markers name 05.1-01 | VERIFIED | KINDCLASS has neither |
 | 60 | 10 | Phase-gate set (sh, dash, selftest, audit, six Linux parts) with trigger (3) by instruction count | VERIFIED (reported) | 05-10-SUMMARY gate table; REVIEW-FIX end runs at 4c89b15 (gate, selftest, audit, gate-gcc); my sh gate PASS here |
 | 61 | 10 | No PENDING:5 pin; every LED-AUD entry pinned both ways; supported only under ER-2/ER-22 | VERIFIED | 14 TEST: pins (listed in detail 8); INV_PIN_BACKLINK in ledger-entries PASS |
-| 62 | 10 | README audio paragraph in D-218 wording, LFO named as 5.1, will-not-claim items withheld | VERIFIED | README lines 33-41; docs-claims PASS |
+| 62 | 10 | README audio paragraph in D-218 wording, LFO named as 5.1, will-not-claim items withheld | VERIFIED at the cut; README reworded by 05.1 (LFO now described, withheld list longer); docs-claims passes | README lines 33-41; docs-claims PASS |
 | 63 | 10 | 05-VALIDATION.md signed, nyquist_compliant true | VERIFIED | frontmatter status final, nyquist_compliant true |
 | 64 | 10 | SUMMARY carries verification inputs, hand-offs, honesty table, counts | VERIFIED | 05-10-SUMMARY sections; counts re-checked (97 groups: MAN 59, ASSUMED 34, GUEST 3, DEF 1) |
 | 65 | 12 | .aexp cap 49,152 (AEXP_MAX_BYTES); 49,153 refused exit 2; exactly 49,152 passes | VERIFIED | audio-check:25; the stage's oversize control and ok-size-cap; both .aexp files under the cap (41,065 and 13,934) |
@@ -454,11 +477,11 @@ LED-AUD-0008 after WR-05: silence at chON 0, at R1 or R5 $00 and at a sum of 16 
 Both entries cite img rows P8-3, P8-4, P8-5 and P8-10, say "equal to the manual's stated rules", withhold hardware accuracy, timing and compatibility, and pin a case that names them back.
 The README scope sentences for both match the narrowed statements. Pins of the assumed entries: 0001 audio_tone_sel0_d3, 0002 audio_mod_noise5, 0003 psg_decode, 0004 and 0007 psg_wave_ptr, 0006 audio_tone_sel0, 0009 psg_vol_table, 0010 audio_mod_noise4, 0011 psg_lfo_trg, 0012 psg_fold, 0013 psg_dev_join, 0014 pcm_cadence.
 
-### Deferred Items
+### Deferred Items (resolved)
 
 | # | Item | Addressed In | Evidence |
 |---|------|-------------|----------|
-| 1 | AUD-01's LFO to the documented level (criterion 1's modulation half): psg_lfo, lfo_static, lfo_needs_sel1, lfo_dynamic, toy psg-lfo-shift, the coupled fold and restore bound | Phase 05.1 | ROADMAP Phase 05.1 goal (select 1 modulating select 0 judged by hand literals); REQUIREMENTS traceability AUD-01 -> Phase 5.1; D-234 |
+| 1 | AUD-01 LFO to the documented level (criterion 1 modulation half) | Phase 05.1 (DELIVERED, verified there) | At the Phase 5 verification this was deferred; at HEAD psg_lfo, audio_lfo_*, psg-lfo-shift and the coupled fold and restore bound exist and pass; AUD-01 is ticked |
 
 ## Required Artifacts
 
@@ -527,92 +550,72 @@ Step 7c: not applicable. No `scripts/*/tests/probe-*.sh` exists, and no plan or 
 |-------------|-------------|-------------|--------|----------|
 | AUD-02 | 05-02, 05-03, 05-04, 05-05, 05-10 | Timestamped PSG register-event log and PCM at a defined, recorded rate and format before host resampling | SATISFIED (E0; the formats are definitions, ER-19) | DSPE v1 and DSPA v1 sinks, psg_dev_join, pcm_cadence, the header and count groups, observer, non-interference, chunk and restore cases, audio_out_rights, --audio-out |
 | AUD-03 | 05-04, 05-05, 05-06, 05-07, 05-10 | Semantic audio checks, never "buffer is nonzero"; deterministic noise | SATISFIED (E0; MAN rows E1 documentary where the entry is supported) | audio kind over 11 scenes, nine fault sweeps, d = 3 and twin controls, audio_judge_forms null-synth rows, audio_hash_not_verdict, audio_noise_repeat, audio-check |
-| AUD-01 | 05-03, 05-04, 05-06, 05-07, 05-08, 05-10 | Six channels with wave RAM, frequency, volume/balance, noise, DDA and LFO to the documented level (E1) | ADVANCED; LFO part deferred to Phase 05.1 | everything but the LFO is implemented and judged; LFO registers decoded and logged (UNMODELLED); REQUIREMENTS.md keeps AUD-01 open, mapped to Phase 5.1 |
+| AUD-01 | 05-03, 05-04, 05-06, 05-07, 05-08, 05-10 | Six channels with wave RAM, frequency, volume/balance, noise, DDA and LFO to the documented level (E1) | ADVANCED here; completed by Phase 05.1 (REQUIREMENTS.md AUD-01 now [x], mapped to 5.1) | Phase 5 supplied everything but the LFO modulation: decode and log of R8 and R9, and the cut itself; modulation judged in 05.1 |
 
 REQUIREMENTS.md maps AUD-02 and AUD-03 to Phase 5 and AUD-01 to Phase 5.1, so no requirement is orphaned. AUD-02 and AUD-03 are ticked `[x]` in REQUIREMENTS.md (by ffe30bd, the 05-10 completion commit).
+
 
 ## Gate run (this verification)
 
 | Command | Result | Time |
 |---------|--------|------|
-| `sh scripts/check --timing` (once, alone, main checkout at 7106a7f) | CHECK RESULT PASS, exit 0, 58 stages; 388/388 REQUIRED `pass`; 32/32 toys RED_OK (6 PSG); sanitize 386 pass; no HARNESS_WALL | 575 s of stage time (sanitizers 266, conformance 107, determinism 84); load 13 to 29 |
-| `sh scripts/check --stage audio-check` (after the full gate, alone) | CHECK audio-check PASS | 12 s |
-| `sh scripts/audio-check` on the repository and on six mini-roots | STATUS ok; six controls red with their codes | seconds |
-| `verify.artifacts` over 10 plans | 27/27 | - |
+| `sh scripts/check` (orchestrator, full, at HEAD 908e7a2) | CHECK RESULT PASS, exit 0; build/gate/results.txt 413 RESULT lines all `pass`, 413 ids in REQUIRED; build/gate/controls.txt 33 RED_OK, 7 `psg-*` | relied on, not re-run |
+| `sh scripts/check --selftest` (orchestrator) | exit 0, 228 PASS | relied on, not re-run |
+| `sh scripts/check --stage audio-check` (me, alone) | CHECK audio-check PASS | 8.5 s wall |
+| `sh scripts/audio-check` (me) | `AUDIO_CHECK files=3 scenes=16 groups=111 rows=251 exempt=1 clauses=113`, STATUS ok n=3 | seconds |
+| `grep` of results.txt for the Phase 5 audio case ids | each of the 33 audio, psg, pcm, aud and 5.1-LFO ids is `pass` | - |
 
-Not re-run by me (orchestrator instruction): `--selftest`, `dash scripts/check` and the Linux parts. These are reported as follows:
-- At a3a2238: all six Linux parts PASS.
-- At 910fa09: dash, selftest, gate-gcc and gate-clang PASS.
-- At 4c89b15: the gate, selftest (207 PASS lines), audit-history `59d8eed..HEAD` and gate-gcc PASS.
-
-Only .planning changed between 4c89b15 and 7106a7f (05-CONTEXT D-235 and 05-REVIEW-FIX.md). My full sh gate at 7106a7f passes. `.planning/state.json` is untracked and was not touched (sha256 `418f05b2...` before and after).
+Not re-run by me: `dash scripts/check`, the Linux parts, `scripts/audit-history .` (known: full history exits 1 on 3 home-path-mac hits, an invented path quoted in Phase 6 docs; an owner-review item, not a Phase 5 gap). `.planning/state.json` is untracked and untouched (sha256 `418f05b2...` before and after).
 
 ## Test Quality Audit
 
 | Test file | Linked req | Skipped | Circular | Assertion level | Verdict |
 |-----------|-----------|---------|----------|-----------------|---------|
-| tests/conformance/audiokinds.c (audio, sweeps, judge forms, golden, noise repeat, cadence, rights) | AUD-02, AUD-03 | 0 | no: literals are hand-written in .aexp with derivations; the golden is generated by the system and is labelled an E0 change detector that never decides a verdict | value and behavioural (period distances, rank order, exact red sets) | sound |
-| tests/conformance/psgkinds.c (decode, wave pointer, TRG, power-on, pure function, vol table, fold, random regs, flood, restore divisor) | AUD-01, AUD-02 | 0 | no: closed forms and splitmix64 bytes from independent computations (per case comments) | value | sound |
+| tests/conformance/audiokinds.c (4,998 lines at HEAD; audio, sweeps, judge forms, golden, noise repeat, cadence, rights, and 05.1's LFO judge) | AUD-02, AUD-03 | 0 | no: literals are hand-written in .aexp with derivations; the golden is generated by the system and labelled an E0 change detector that never decides a verdict | value and behavioural | sound |
+| tests/conformance/psgkinds.c (1,414 lines at HEAD) | AUD-01, AUD-02 | 0 | no: closed forms and splitmix64 bytes from independent computations | value | sound |
 | tests/audio mini-roots, tests/controls/psg-* | AUD-03 | 0 | n/a | must-fail controls | sound |
 
-Disabled tests on requirements: 0. Circular patterns: 0 used as a verdict. Insufficient assertions: 0. Provenance: I re-derived the period, cadence, noise-grid, level, DDA-sum, VOL and LFSR literals outside the repository, and each one matches.
+Disabled tests on requirements: 0. The previous run's independent re-derivations (VOL table, LFSR period 131,071, cadence 59,605 and 119,665, noise grids 14 and 28, DDA sum 115) were not repeated: psg.c's Phase 5 paths (tone, noise, DDA, sampling, volume) are unchanged except for the 05.1 LFO additions, `audio_tone_golden`, `audio_mod_*`, `pcm_cadence` and `psg_vol_table` pass at HEAD, and no Phase 5 literal in fixtures or ledger changed.
 
 ## Decision Coverage
 
-The `check.decision-coverage-verify` gate could not parse 05-CONTEXT's decision format (`- **D-182 C1 at the documentary level.**`), so it was not evaluated and gives no counts. By a manual search:
-- D-182 to D-234 each appear in the shipped code, tests, ledger, docs or the SUMMARYs.
-- D-214, D-215, D-226 and D-229 (budgets, CI levers, stop rule) appear only in planning documents; they are process decisions.
-- D-235 is implemented in snapshot.c `dec_psgt` (per-d bounds) and is cited there as "review WR-02", not by its id.
-This is a warning only.
+The `check.decision-coverage-verify` gate cannot parse 05-CONTEXT's decision format, so it gives no counts (unchanged from the first report; a warning only). D-235 is implemented in snapshot.c `dec_psgt` and was refined by 05.1-CONTEXT C-09 (coupled bound), as D-235 itself said it would be.
 
 ## Anti-Patterns Found
 
 | File | Line | Pattern | Severity | Impact |
 |------|------|---------|----------|--------|
-| 253 files changed outside .planning | - | TBD, FIXME, XXX (debt markers) | none found | - |
-| same | - | TODO, HACK, PLACEHOLDER | none found | - |
-| src/text/ds_text.h | 34 | comment line of 475 characters (grown from 344 by 2575af4, 05-03) against the 400-character convention of the handbook | Info | cosmetic; no gate rule covers headers |
-| tests/conformance/psgkinds.c:339, cases/psg_lfo_trg.toml:5, cases/snapshot_restore_audio.toml:7 | - | stale "until plan 05-09" / "05-09 adds" comments (WR-06 fixed src/core only) | Info | D-234 says every 05-09 reference reads as 05.1-01 |
-| home or temp paths added outside .planning | - | none | - | - |
-| stubs | - | none: sampling, decode, emission, judge and sweeps are live (toys, faults, mutants) | - | - |
+| psg.c, obs.c, audiokinds.c, psgkinds.c, scripts/audio-check, fixtures/src/psg_*.s | - | TBD, FIXME, XXX | none found | - |
+| tests/conformance/cases/snapshot_restore_audio.toml | 7 | stale "05-07 and 05-09 add the DDA, noise and LFO TRG stops" comment (05.1 supplies the LFO stop in snapshot_restore_audio_lfo) | Info | comment only; the earlier psgkinds.c and psg_lfo_trg.toml "05-09" comments are gone |
+| src/text/ds_text.h | 34 | comment line of 475 characters against the 400-character handbook convention | Info | cosmetic, unchanged |
+| stubs | - | none: sampling, decode, emission, judge and sweeps are live | - | - |
 
 ## Warnings (non-blocking)
 
-1. **Skipped review info items stay open** (05-REVIEW-FIX, with reasons):
-   - IN-01 (the ER-16 audible-row lint covers three kinds; every current row is at S = 0);
-   - IN-02 (three constants rows could break the core with no build error; a WR-03-style static assert is a cheap follow-up);
-   - IN-04 (impossible-state fallbacks compute rather than fail closed);
-   - IN-06 (RULES coverage is per kind, not per clause, so ER-17 is coarser than its wording);
-   - IN-07 (--audio-out truncates and follows existing files; direct runner use only).
-2. **IN-09 needs a ruling.** Every run record lists LED-AUD-0008 under `[withheld]` (through the constants row psg_silence_att), while README lists it as supported. The same pattern predates Phase 5 (LED-VID-0014). The README matches the ledger. The record's `[withheld]` meaning (D-53) is an owner or orchestrator decision.
-3. **WR-02 and WR-05 were flagged "requires human verification" by the fixer. I checked both and no human is needed.**
-   - WR-02: after the step-end rebase a running distance lies in 1..d x Fe <= d x 4096 and a noise distance in 1..d x 64 x 31, because fold_to runs before the rebase. So the tightened `dec_psgt` refuses no reachable state. snapshot_restore_audio passes under it. D-235 records the ruling, and 05.1-CONTEXT C-09 restores the coupled bound with the coupled fold.
-   - WR-05 narrows LED-AUD-0008 and widens nothing (detail 8).
-4. **05-SECURITY.md T-05-09** still cites the old select-1 bound (6,291,456) and old snapshot.c line numbers. The code is now stricter (D-235). It is an audited record and was left as it is.
-5. **05-VALIDATION.md** quotes mod_dda 34/34 and LED-AUD-0008's pre-WR-05 wording. Both are records at 632cd58; the current figures are above.
-6. **LED-AUD-0002** still states "select 1 modulates select 0 through the LFO" although modulation is not modelled. The entry is assumed, its clause is the limit aud02-c lfo-in-5.1, and 05.1-02 reviews it. WR-06 corrected 0006, 0007 and 0011 only.
-7. **MVP-mode guard.** ROADMAP marks the phase `mode: mvp`, but the goal is not a user story (`user-story.validate` returns false). As in Phases 1 to 4.1, this report verifies against the ROADMAP criteria, with no User Flow Coverage table.
-8. **Process notes.** 05-12-PLAN.md was written by the executor and not plan-checked (05-12-SUMMARY). The plan key_links are prose. snapshot_restore_audio covers 7 restore stops (the D-200 list without the LFO TRG stop, which is 05.1's).
+1. **Skipped review info items stay open** (05-REVIEW-FIX): IN-01, IN-02, IN-04, IN-06, IN-07 (records, no behaviour change).
+2. **IN-09 needs a ruling.** Every run record lists LED-AUD-0008 under `[withheld]` while README lists it as supported; the same pattern predates Phase 5 (LED-VID-0014). Owner or orchestrator decision.
+3. **05-SECURITY.md T-05-09 and 05-VALIDATION.md** quote pre-WR-02 and pre-WR-05 figures (select-1 bound 6,291,456, mod_dda 34/34). They are audited records at their commits; the code has since moved on (D-235 then C-09).
+4. **MVP-mode guard.** ROADMAP marks the phase `mode: mvp` but the goal is not a user story; verified against the ROADMAP criteria with no User Flow Coverage table, as for Phases 1 to 4.1.
+5. **Process note.** The plan key_links are prose, so `verify.key-links` cannot parse them; each link was re-checked in code (table above).
 
 ## Recorded hand-offs (owner authority, not verifications)
 
-- Push and pull-request authorisation, and the first Phase 5 CI run (D-64). The CI critical path is unverified; the checkpoint A estimate is 525 to 670 s against the 600 s job trigger.
+- Push and pull-request authorisation, and the first hosted CI run (D-64); the CI critical-path estimate is unverified.
 - Yes or no on keeping the lever (a) workflow commit 9619efe, asked once at publish time (D-215, D-226).
-- The R11 push hazard (05.1-CONTEXT C-08): epoch 6 is unreleased. A push of Phase 5 before 05.1-01 runs makes it public, and 05.1-01's LFO behaviour change would then need an epoch bump that no 5.1 plan contains.
-- Settling C1, or a profile r2 that narrows psg_tick_divisor, at a milestone review (decision 10). It is needed only for pitch, period or noise-sequence promotions.
-- The IN-09 `[withheld]` ruling, and optionally the IN-01, IN-02, IN-04, IN-06 and IN-07 follow-ups.
+- The R11 push hazard (05.1-CONTEXT C-08) is now moot for ordering: 05.1-01 has run, so the LFO behaviour change landed before any push; whether epoch 6 stays unreleased is the owner's publish decision.
+- Settling C1, or a profile r2 narrowing psg_tick_divisor, at a milestone review (decision 10); needed only for pitch, period or noise-sequence promotions.
+- The IN-09 `[withheld]` ruling.
+- Full-history `scripts/audit-history .` home-path-mac hits (3, invented path in Phase 6 docs): owner review.
 
 ## Human Verification Required
 
-None. Every behaviour of the phase is checked by the gate, and the project wants zero human UAT. No listening test is needed because no claim about how audio sounds is made: "sounds correct", "plays music" and "authentic sound" are withheld words that the gate rejects.
+None. Every behaviour of the phase is checked by the gate, and the project wants zero human UAT. No listening test is needed because no claim about how audio sounds is made.
 
 ## Gaps Summary
 
-No blocking gaps. Authored fixtures write every register of all six channels through the bus. The core emits one decoded, timestamped DSPE v1 record per window-2 write and point-sampled DSPA v1 PCM at one sample per 192 master clocks, with the per-frame count visible.
-Period, waveform order, silence, attenuation order, noise grid and DDA checks are hand literals classed MAN, GUEST or ASSUMED. Both mis-programmed controls and the fault sweeps show those literals can fail, and the one golden is an E0 change detector beside them.
-Noise repeats byte for byte under three power-on policies. The PSG clock stays an open profile field, and no pitch or timing claim is made. LFO modulation is deferred to Phase 05.1 by the recorded cut (D-234). Warnings 1 to 8 are recorded limits, stale records or rulings for the owner.
+No gaps. Authored fixtures write every register of all six channels through the bus. The core emits one decoded, timestamped DSPE v1 record per window-2 write and point-sampled DSPA v1 PCM at one sample per 192 master clocks, with the per-frame count visible. Period, order, silence, attenuation, noise-grid and DDA checks are hand literals classed MAN, GUEST or ASSUMED, and the d = 3, twin, fault-sweep, toy and null-synth controls show they can fail; the one golden is an E0 change detector. Noise repeats byte for byte under three power-on policies. The PSG clock stays an open profile field and no pitch or timing claim is made. REQUIREMENTS.md ticks (AUD-01 by 05.1, AUD-02 and AUD-03 by Phase 5) agree with the verified facts, so no tick was changed. The LFO half of criterion 1 was deferred by the recorded cut and is now delivered by Phase 05.1 (separately verified).
 
 ---
 
-_Verified: 2026-11-14T06:36:55Z_
+_Verified: 2026-12-02T02:38:31Z
 _Verifier: Claude (gsd-verifier)_
