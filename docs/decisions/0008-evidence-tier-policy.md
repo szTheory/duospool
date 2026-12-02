@@ -1,7 +1,8 @@
 ---
-status: proposed-default
+status: owner-recorded
+owner-statement: Owner answered "both follow ur recs be efficient" in the v1 close-out session, 2026-12-01, after the recommendation to accept option A as written was explained to them
+owner-date: 2026-12-01
 blocks: no phase while the default is in force; an owner decision is needed to change the evidence policy
-default-in-force: E4 never backs a correctness claim; an E1 item needs a cited FACT source; E0 proves repeatability only
 research-ref: SUMMARY #17
 ---
 
@@ -24,7 +25,7 @@ Option A is the stricter reading and is the only one consistent with AGENTS.md. 
 
 ## Decision
 
-Proposed default (not owner-recorded): option A.
+Owner-recorded 2026-12-01: option A.
 
 - E0 proves repeatability only and never counts toward `supported`.
 - E4 never backs a correctness claim and never counts toward `supported`, alone or combined with E0.
@@ -36,6 +37,6 @@ Proposed default (not owner-recorded): option A.
 
 ## Consequences and what is not decided here
 
-- The owner has not confirmed this policy. Changing it needs an owner decision and a new record that supersedes this one.
+- The owner confirmed this policy on 2026-12-01. Changing it needs an owner decision and a new record that supersedes this one.
 - This record does not decide whether a documented vector may back a claim without a second source, or how E3 hardware measurements are set up and bounded.
 - Later phases that add a ledger entry must follow these rules. A claim backed only by E0 or E4 stays `open` or `assumed`.
