@@ -23,7 +23,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 04.1: VDC Sprites** - Sprites from the SAT with the per-line limit and the overflow and collision flags written into guest RAM, checked against literal expectations (split from Phase 4 at the D-180 cut) (completed 2026-11-12)
 - [x] **Phase 5: PSG Raw Audio** - Timestamped PSG event log and PCM at a recorded format, checked by semantic properties. Can run in parallel with Phase 4 (LFO modulation moved to Phase 05.1 at the D-217 cut) (completed 2026-11-14)
 - [x] **Phase 05.1: PSG LFO (frequency modulation)** - Select 1 modulates select 0 through the LFO, judged by hand literals in a third audio fixture with the shift toy red where the shift matters (split from Phase 5 at the D-217 cut) (completed 2026-11-14)
-- [ ] **Phase 6: Headless Runner, Installed-Consumer Proof and Staged Verification** - Separate observation artifacts, an independent consumer against the installed artifact, staged fuzzing, a benchmark, and a LibFuturo fit evaluation
+- [x] **Phase 6: Headless Runner, Installed-Consumer Proof and Staged Verification** - Separate observation artifacts, an independent consumer against the installed artifact, staged fuzzing, a benchmark, and a LibFuturo fit evaluation (completed 2026-12-01)
 
 ## Phase Details
 
@@ -280,7 +280,7 @@ Plans:
   3. Fuzzing of the content loader and the input-script parser runs as a staged job outside the fast PR path. An input saved from a crash replays in the fast gate as a regression case.
   4. A named-workload benchmark records workload identity, build, input, warm-up, measurements, and uncertainty. The same run asserts output correctness, and the benchmark fails when that assertion fails.
   5. A LibFuturo fit evaluation exists as one of two forms: a prototype adapter over the real core, or reproducible cases for each concrete mismatch (input mask width, sample point, palette/geometry, audio cadence, content spans). No LibFuturo dependency is added. If the owner has not authorized access to the contract, this criterion is reported as blocked.
-**Plans**: 10/10 plans executed in 10 sequential waves (every plan registers a stage in the shared scripts/check, so the file-overlap rule gives one plan per wave; plan 06-03 was split into 06-03 and 06-04 before execution by erratum D-280; stop-rule splits take 06-11 and 06-12)
+**Plans**: 10/10 plans complete in 10 sequential waves (every plan registers a stage in the shared scripts/check, so the file-overlap rule gives one plan per wave; plan 06-03 was split into 06-03 and 06-04 before execution by erratum D-280; stop-rule splits take 06-11 and 06-12)
 
 Plans:
 - [x] 06-01-PLAN.md - the provisional public header (nine functions, pin manifest, guard and comment checks), the wrapper over the private core, the public-api stage and negatives, core-boundary-check over src/api, ds_api_test, baseline timing B0
@@ -326,4 +326,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6. Phases 4 and 5
 | 04.1. VDC Sprites | 3/3 | Complete    | 2026-11-12 |
 | 5. PSG Raw Audio | 10/10 | Complete    | 2026-11-14 |
 | 05.1. PSG LFO (frequency modulation) | 3/3 | Complete    | 2026-11-14 |
-| 6. Headless Runner, Installed-Consumer Proof and Staged Verification | 10/10 | In Progress | - |
+| 6. Headless Runner, Installed-Consumer Proof and Staged Verification | 10/10 | Complete    | 2026-12-01 |
