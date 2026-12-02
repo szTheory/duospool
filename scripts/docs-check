@@ -1,0 +1,316 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# docs-check - static assertions about the documented gate command (TOOL-02, D-60). A documented command that CI mirrors is only true
+# while the documentation cannot drift from it; this checker reads three files and never runs the gate.
+# usage: docs-check [--expect CODE[,CODE...]] [--root DIR]      (--root defaults to the repository root)
+#   Codes (one rule each):
+#     DOC_NO_GATE_README       ROOT/README.md lacks the whole line  sh scripts/check  (the code block of the Local gate section)
+#     DOC_NO_GATE_AGENTS       ROOT/AGENTS.md does not contain the string  sh scripts/check
+#     DOC_STALE_STATUS         ROOT/README.md still says there is no emulator code yet (the retired Phase 1 status sentence)
+#     DOC_FLAG_UNDOCUMENTED    a --flag named in the usage line of ROOT/scripts/check does not appear in ROOT/README.md
+#     DOCS_TOOL_MISSING        a tool on the default list of ROOT/scripts/preflight (the line  tools="..." ) is not named as a word in
+#                              ROOT/README.md; for an entry a|b one alternative named is enough. Skipped when ROOT has no scripts/preflight
+#                              (the older mini roots); the real repository always has it and its preflight stage fails without it.
+#     DOCS_CLAIM_WORD          ROOT/README.md contains a withheld claim word (ER-6: accurate, cycle-accurate, interrupt-accurate, pad-accurate,
+#                              hardware-verified, compatible, supports TG-16, supports PC Engine, boots, passes the CPU tests; case-insensitive,
+#                              whole words). The only place allowed is the README's own policy line, the one line that starts with
+#                              Withheld claim words: , and there only inside double quotes. A quoted word on any other line is a violation.
+#     DOCS_SUPPORTED_LIST      the entry ids in the README paragraph that starts with Supported entries (until the next blank line) are not exactly
+#                              the entries of ROOT/ledger/entries whose status is supported. Skipped when ROOT has no ledger/entries.
+#     DOCS_SUPPORTED_MEANING   at least one entry is supported and the README does not say what that means in the fixed plain words
+#                              documentary comparison and not a hardware measurement. Skipped when ROOT has no ledger/entries.
+#     LFM_SHAPE LFM_DUP_ID LFM_STATUS LFM_VERDICT LFM_VERIFIED_NO_REF LFM_SOURCE LFM_PIN_UNRESOLVED LFM_ARITH LFM_CLAIM_WORD LFM_NO_DISCLAIMER
+#                              the mismatch record docs/integration/libfuturo/MISMATCHES.tsv (plan 06-10, D-262, D-263): one TAB row of eleven fields per area, pins resolved
+#                              against api/duospool.api, tests/conformance/REQUIRED and the private constant sources, stated integer arithmetic recomputed. Skipped when ROOT
+#                              has no MISMATCHES.tsv. A clean run adds the line  INTG rows=N five_with_reproducer=M  (M counts the five INTG-01 areas whose reproducer is not none).
+# stdout: sorted violations  FILE<TAB>CODE<TAB>LINE<TAB>DETAIL , then (clean) the line  STATUS docs ok
+# stdout on a met --expect: the single line EXPECT_OK (scripts/check treats a silent exit 0 as a dead checker)
+# exit  : 0 pass (or --expect met) | 1 violations (or --expect not met) | 2 usage or harness error
+set -eu
+LC_ALL=C; export LC_ALL
+here=$(cd "$(dirname "$0")" && pwd)
+
+usage() {
+  echo "usage: docs-check [--expect CODE[,CODE...]] [--root DIR]" >&2
+  exit 2
+}
+
+expect=""
+have_expect=0
+root=$(cd "$here/.." && pwd)
+while [ $# -gt 0 ]; do
+  case $1 in
+    --expect) [ $# -ge 2 ] || usage; expect=$2; have_expect=1; shift 2 ;;
+    --root) [ $# -ge 2 ] || usage; root=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+# an --expect that names no code would make a control assert nothing (WR-05): exit 2, never 0
+if [ "$have_expect" -eq 1 ] && [ -z "$(printf '%s' "$expect" | tr -d ', \t\r\n')" ]; then
+  echo "HARNESS_EMPTY_EXPECT --expect names no code" >&2
+  exit 2
+fi
+if [ ! -d "$root" ]; then
+  echo "HARNESS_NO_FILE $root" >&2
+  exit 2
+fi
+root=$(cd "$root" && pwd)
+for f in README.md AGENTS.md scripts/check; do
+  [ -f "$root/$f" ] || { echo "HARNESS_NO_FILE $f" >&2; exit 2; }
+done
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+viol0="$tmp/viol0"
+viol="$tmp/viol"
+: > "$viol0"
+
+addv() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$viol0"; }
+
+readme="$root/README.md"
+agents="$root/AGENTS.md"
+gatesh="$root/scripts/check"
+
+# the gate command, as a whole line, in the README code block
+grep -qxF 'sh scripts/check' "$readme" || addv README.md DOC_NO_GATE_README 0 "the line 'sh scripts/check' is missing"
+grep -qF 'sh scripts/check' "$agents" || addv AGENTS.md DOC_NO_GATE_AGENTS 0 "the string 'sh scripts/check' is missing"
+# the retired Phase 1 status sentence
+grep -qF 'no emulator code yet' "$readme" && addv README.md DOC_STALE_STATUS 0 "the retired status sentence 'no emulator code yet' is still present" # rule-stale
+
+# every flag of the usage line: the first line of scripts/check that starts with  # usage:  (a continuation line is not read)
+ul=$(grep -m 1 '^# usage:' "$gatesh" || true)
+if [ -z "$ul" ]; then
+  echo "HARNESS_NO_USAGE scripts/check has no '# usage:' line" >&2
+  exit 2
+fi
+flags=$(printf '%s\n' "$ul" | tr -c 'A-Za-z0-9\n-' ' ' | tr ' ' '\n' | grep -E '^--[A-Za-z][A-Za-z0-9-]*$' | sort -u || true)
+if [ -z "$flags" ]; then
+  echo "HARNESS_NO_FLAGS the usage line of scripts/check names no --flag" >&2
+  exit 2
+fi
+for fl in $flags; do
+  grep -qF -e "$fl" "$readme" || addv README.md DOC_FLAG_UNDOCUMENTED 0 "usage flag $fl is not in README.md"
+done
+
+# every tool of the default preflight list is named in the README (ER-6: a documented prerequisite list must be the true one)
+pre="$root/scripts/preflight"
+if [ -f "$pre" ]; then
+  tl=$(grep -m 1 '^tools="' "$pre" || true)
+  tl=${tl#tools=\"}
+  tl=${tl%%\"*}
+  if [ -z "$tl" ]; then
+    echo "HARNESS_NO_TOOLS scripts/preflight has no tools=\"...\" default line" >&2
+    exit 2
+  fi
+  set -f
+  for entry in $tl; do
+    named=0
+    rest=$entry
+    while [ -n "$rest" ]; do
+      case $rest in
+        *'|'*) alt=${rest%%'|'*}; rest=${rest#*'|'} ;;
+        *) alt=$rest; rest="" ;;
+      esac
+      [ -n "$alt" ] || continue
+      # a name is a word: not glued to a letter, digit, underscore or hyphen (so cc is not found inside cc65)
+      if grep -qE "(^|[^A-Za-z0-9_-])$alt([^A-Za-z0-9_-]|\$)" "$readme"; then named=1; fi
+    done
+    [ "$named" -eq 1 ] || addv README.md DOCS_TOOL_MISSING 0 "preflight tool $entry is not named in README.md" # rule-tool-named
+  done
+  set +f
+fi
+
+# withheld claim words (ER-6): lower-case, whole words (the characters on either side are not letters, digits or underscore, so a hyphen
+# is a boundary and cycle-accurate is found by accurate; the hyphenated Phase 4 compounds such as pixel-accurate and video-compatible are found the same way, and the three multi-word items of D-181 are listed in full, plan 04-01).
+# Plan 05-01 adds the D-218 words band-limited, sounds correct, plays music and authentic sound; the other D-218 words are found by accurate and compatible (F-75). Allowed only inside double quotes on a policy line. POSIX awk only (no \b, no IGNORECASE).
+# Each of the four has its own control tests/docs/claim-word-audio-<word> whose README holds that word and no other, so deleting one alternative from re turns its control red (Phase 5 review WR-07; claim-word-audio holds two of them).
+claim_re='(^|[^a-z0-9_])(accurate|cycle-accurate|interrupt-accurate|pad-accurate|hardware-verified|compatible|supports tg-16|supports pc engine|boots|passes the cpu tests|renders correctly|displays correctly|plays games|band-limited|sounds correct|plays music|authentic sound)([^a-z0-9_]|$)'
+cw_hits=$(awk -v re="$claim_re" '
+  {
+    line = $0
+    if (line ~ /^Withheld claim words:/) {
+      gsub(/"[^"]*"/, "", line)
+    }
+    if (tolower(line) ~ re) { print NR }
+  }
+' "$readme")
+cw_count=0
+for cw_n in $cw_hits; do
+  addv README.md DOCS_CLAIM_WORD "$cw_n" "a withheld claim word outside the quoted policy line" # rule-claim-word
+  cw_count=$((cw_count + 1))
+done
+
+# supported entries (ER-2, ER-6): the README names exactly the ledger entries whose status is supported, and says in fixed plain words what that means
+led="$root/ledger/entries"
+if [ -d "$led" ]; then
+  sup=$(for f in "$led"/*.toml; do
+    [ -f "$f" ] || continue
+    if grep -qx 'status = "supported"' "$f"; then
+      grep -m 1 '^id = "' "$f" | sed 's/^id = "//; s/".*$//'
+    fi
+  done | sort -u | tr '\n' ' ')
+  # CR-01 shape: awk writes a file and its status is tested, only then is the file sorted
+  awk '
+    /^Supported entries/ { inpar = 1 }
+    /^[ \t]*$/ { inpar = 0 }
+    inpar {
+      s = $0
+      while (match(s, /LED-[A-Z]+-[0-9]+/)) {
+        print substr(s, RSTART, RLENGTH)
+        s = substr(s, RSTART + RLENGTH)
+      }
+    }
+  ' "$readme" > "$tmp/listed.raw" || { echo "HARNESS_AWK_FAILED docs-check (README supported list)" >&2; exit 2; }
+  listed=$(sort -u "$tmp/listed.raw" | tr '\n' ' ')
+  [ "$sup" = "$listed" ] || addv README.md DOCS_SUPPORTED_LIST 0 "README lists [$listed] but the ledger has supported [$sup]" # rule-supported-list
+  if [ -n "$sup" ]; then
+    # the text is joined first: the README wraps its lines, and the phrases may break across one
+    tr '\n' ' ' < "$readme" | tr -s ' ' > "$tmp/readme.flat"
+    sm_ok=0
+    if grep -qF 'documentary comparison' "$tmp/readme.flat" && grep -qF 'not a hardware measurement' "$tmp/readme.flat"; then sm_ok=1; fi
+    [ "$sm_ok" -eq 1 ] || addv README.md DOCS_SUPPORTED_MEANING 0 "supported entries exist but the README lacks the plain meaning" # rule-supported-meaning
+  fi
+fi
+
+# the LibFuturo mismatch record (plan 06-10; D-237, D-262, D-263, D-276): skipped exactly when ROOT has no docs/integration/libfuturo/MISMATCHES.tsv. Each row is one TAB separated record of
+# eleven fields. The DuoSpool side pins (a header function of api/duospool.api, a case id of tests/conformance/REQUIRED, a constant of the private sources, a stated integer calculation) are
+# resolved and recomputed here; the LibFuturo side is never judged (it is assumed). Portable awk: no interval expressions, no gensub, no strtonum, integers only below 2^53.
+lfm_rel=docs/integration/libfuturo/MISMATCHES.tsv
+lfm="$root/$lfm_rel"
+lfm_intg=""
+if [ -f "$lfm" ]; then
+  for lfm_f in api/duospool.api tests/conformance/REQUIRED src/core/constants.def src/core/ds_core.h src/core/ds_obs.h; do
+    [ -f "$root/$lfm_f" ] || { echo "HARNESS_NO_FILE $lfm_f" >&2; exit 2; }
+  done
+  lfm_pins="$tmp/lfm.pins"
+  lfm_sum="$tmp/lfm.sum"
+  : > "$lfm_pins"
+  awk -F'\t' -v rel="$lfm_rel" -v re="$claim_re" -v pins="$lfm_pins" -v sumf="$lfm_sum" '
+    function viol(code, detail) { printf "%s\t%s\t%d\t%s\n", rel, code, NR, detail }
+    function digits(s) { return (s ~ /^[0-9]+$/ && length(s) <= 12) }
+    function pin(kind, arg, val) { printf "%d %s %s %s\n", NR, kind, arg, val >> pins }
+    function calc(expr,    eq, lhs, rhs, op, a, b, q, r, rest, k) {
+      eq = index(expr, "=")
+      if (eq == 0) { viol("LFM_ARITH", "calc has no ="); return }
+      lhs = substr(expr, 1, eq - 1); rhs = substr(expr, eq + 1)
+      op = ""
+      if (index(lhs, "*") > 0) op = "*"
+      else if (index(lhs, "/") > 0) op = "/"
+      if (op == "") { viol("LFM_ARITH", "calc " expr " names no operator"); return }
+      k = index(lhs, op); a = substr(lhs, 1, k - 1); b = substr(lhs, k + 1)
+      if (!digits(a) || !digits(b)) { viol("LFM_ARITH", "calc " expr " has an operand that is not a plain integer"); return }
+      if (op == "*") {
+        if (!digits(rhs) || (a + 0) * (b + 0) != rhs + 0) viol("LFM_ARITH", "calc " expr " is false") # rule-lfm-arith
+        return
+      }
+      k = index(rhs, " r")
+      if (k == 0) { viol("LFM_ARITH", "calc " expr " has no remainder part"); return }
+      q = substr(rhs, 1, k - 1); r = substr(rhs, k + 2)
+      if (!digits(q) || !digits(r) || (b + 0) == 0) { viol("LFM_ARITH", "calc " expr " is malformed"); return }
+      rest = (a + 0) - int((a + 0) / (b + 0)) * (b + 0)
+      if (int((a + 0) / (b + 0)) != q + 0 || rest != r + 0) viol("LFM_ARITH", "calc " expr " is false") # rule-lfm-arith
+    }
+    BEGIN {
+      hdr = "id\tarea\tds_side\tds_ref\tlf_side\tlf_source\tverdict\tstatus\tcontract_ref\treproducer\trevisit"
+      nonascii = "[^" "\t" " -~]"
+      want = "input-mask-width sample-point video-geometry-palette audio-cadence content-spans"
+      nfive = split(want, five, " ")
+      for (i = 1; i <= nfive; i++) isfive[five[i]] = 1
+      seen_hdr = 0; rows = 0; ok5 = 0
+    }
+    /^#/ || /^[ \t]*$/ { next }
+    {
+      if (length($0) > 399 || $0 ~ nonascii) viol("LFM_SHAPE", "a line over 399 characters or with a character that is not ASCII") # rule-lfm-shape
+      if (!seen_hdr) {
+        seen_hdr = 1
+        if ($0 != hdr) viol("LFM_SHAPE", "the header row is not the eleven column names") # rule-lfm-shape
+        next
+      }
+      if (NF != 11) { viol("LFM_SHAPE", "a row has " NF " fields, wanted 11"); next } # rule-lfm-shape
+      if ($1 !~ /^LFM-[0-9][0-9]$/) { viol("LFM_SHAPE", "bad id " $1); next } # rule-lfm-shape
+      rows++
+      if (idseen[$1]++) viol("LFM_DUP_ID", "id " $1 " appears twice") # rule-lfm-dup
+      for (i = 1; i <= 11; i++) if (i != 9 && $i == "") viol("LFM_SHAPE", $1 " has an empty field " i) # rule-lfm-shape
+      if ($8 !~ /^(assumed|verified|refuted|deferred)$/) viol("LFM_STATUS", $1 " status " $8 " is not assumed, verified, refuted or deferred") # rule-lfm-status
+      if ($7 !~ /^(fits-r1|candidate-mismatch|unknown)$/) viol("LFM_VERDICT", $1 " verdict " $7 " is not fits-r1, candidate-mismatch or unknown") # rule-lfm-verdict
+      if ($8 == "verified") {
+        np = split($9, cr, "|")
+        good = (np == 4 && cr[1] ~ /^[^@ ]+@[^ ]+$/ && cr[2] != "" && length(cr[3]) == 64 && cr[3] ~ /^[0-9a-f]+$/ && cr[4] ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/)
+        if (!good) viol("LFM_VERIFIED_NO_REF", $1 " is verified without a contract_ref of the form REPO-OR-DOC@COMMIT-OR-VERSION|FILE|SHA256|DATE-READ") # rule-lfm-verified
+      }
+      if (tolower($0) ~ re) viol("LFM_CLAIM_WORD", $1 " holds a withheld claim word") # rule-lfm-claim
+      if (index(tolower($11), "fit is not accuracy, compatibility or qualification") == 0) viol("LFM_NO_DISCLAIMER", $1 " revisit lacks the sentence that fit is not accuracy, compatibility or qualification") # rule-lfm-disclaimer
+      if ($6 ~ /^secondhand:[^#]+#.+$/) { src = substr($6, 12); sub(/#.*$/, "", src); pin("source", src, "-") }
+      else viol("LFM_SOURCE", $1 " lf_source is not secondhand:FILE#SECTION") # rule-lfm-source
+      nr = split($4, refs, ";")
+      for (j = 1; j <= nr; j++) {
+        ref = refs[j]; k = index(ref, ":"); kind = substr(ref, 1, k - 1); arg = substr(ref, k + 1)
+        if (kind == "header" && arg ~ /^[a-z_0-9]+$/) pin("header", arg, "-")
+        else if (kind == "case" && arg ~ /^[a-z_0-9]+$/) pin("caseid", arg, "-")
+        else if (kind == "const" && arg ~ /^[A-Za-z_][A-Za-z0-9_]*=[0-9]+$/) { e = index(arg, "="); pin("const", substr(arg, 1, e - 1), substr(arg, e + 1)) }
+        else if (kind == "calc") calc(arg)
+        else viol("LFM_SHAPE", $1 " ds_ref item " ref " is not header:NAME, case:ID, const:NAME=VALUE or calc:EXPR=RESULT")
+      }
+      rep = $10; k = index(rep, ":"); kind = substr(rep, 1, k - 1); arg = substr(rep, k + 1)
+      if (kind == "case" && arg ~ /^[a-z_0-9]+$/) pin("caseid", arg, "-")
+      else if (kind == "script" && arg ~ "^[-A-Za-z0-9_./]+$") pin("script", arg, "-")
+      else if (kind == "none" && arg != "") { }
+      else viol("LFM_SHAPE", $1 " reproducer " rep " is not case:ID, script:PATH or none:REASON") # rule-lfm-shape
+      if (($2 in isfive) && (kind == "case" || kind == "script") && !(($2) in got5)) { got5[$2] = 1; ok5++ }
+    }
+    END {
+      if (!seen_hdr) { NR = 0; viol("LFM_SHAPE", "the record has no header row") }
+      printf "INTG rows=%d five_with_reproducer=%d\n", rows, ok5 > sumf
+    }
+  ' "$lfm" >> "$viol0" || { echo "HARNESS_AWK_FAILED docs-check (LibFuturo record)" >&2; exit 2; }
+  lfm_intg=$(cat "$lfm_sum")
+  # the pins: one line  LINE KIND ARG VALUE  per pin. A pin that resolves to nothing is LFM_PIN_UNRESOLVED; the cases are one line each, so the rule tag can be removed alone
+  lfm_const() {
+    awk -v n="$1" '
+      FILENAME ~ /constants[.]def$/ { s = $0; if (index(s, "DS_CONST(" n ",") == 1) { sub(/^[^,]*,[ \t]*/, "", s); sub(/[ \t]*,.*$/, "", s); print s; exit } next }
+      { s = $0; if (s ~ ("^#define[ \t]+" n "[ \t]")) { sub(("^#define[ \t]+" n "[ \t]+"), "", s); sub(/[ \t].*$/, "", s); sub(/[uU]$/, "", s); print s; exit } }
+    ' "$root/src/core/constants.def" "$root/src/core/ds_core.h" "$root/src/core/ds_obs.h"
+  }
+  while IFS=' ' read -r lfm_l lfm_k lfm_a lfm_v; do
+    case $lfm_k in
+      header) grep -qxF "function $lfm_a" "$root/api/duospool.api" || addv "$lfm_rel" LFM_PIN_UNRESOLVED "$lfm_l" "header $lfm_a is not a function line of api/duospool.api" ;; # rule-pin-header
+      caseid) grep -qxF "$lfm_a" "$root/tests/conformance/REQUIRED" || addv "$lfm_rel" LFM_PIN_UNRESOLVED "$lfm_l" "case $lfm_a is not a line of tests/conformance/REQUIRED" ;; # rule-pin-case
+      const) [ "$(lfm_const "$lfm_a")" = "$lfm_v" ] || addv "$lfm_rel" LFM_PIN_UNRESOLVED "$lfm_l" "constant $lfm_a is not $lfm_v in the source" ;; # rule-pin-const
+      script) [ -f "$root/$lfm_a" ] || addv "$lfm_rel" LFM_PIN_UNRESOLVED "$lfm_l" "script $lfm_a does not exist" ;; # rule-pin-script
+      source) [ -f "$root/$lfm_a" ] || addv "$lfm_rel" LFM_SOURCE "$lfm_l" "lf_source file $lfm_a does not exist" ;; # rule-lfm-source-file
+      *) : ;;
+    esac
+  done < "$lfm_pins"
+  # the README of the record states no claim word either (the policy line of the root README is the only place that may quote one)
+  lfm_readme="$root/docs/integration/libfuturo/README.md"
+  if [ -f "$lfm_readme" ]; then
+    lfm_rh=$(awk -v re="$claim_re" 'tolower($0) ~ re { print NR }' "$lfm_readme")
+    for lfm_n in $lfm_rh; do
+      addv docs/integration/libfuturo/README.md LFM_CLAIM_WORD "$lfm_n" "a withheld claim word" # rule-lfm-claim-readme
+    done
+  fi
+fi
+
+sort -u "$viol0" > "$viol"
+
+if [ "$have_expect" -eq 1 ]; then
+  got=$(awk -F'\t' '{ print $2 }' "$viol" | sort -u | tr '\n' ',' | sed 's/,$//')
+  want=$(printf '%s\n' "$expect" | tr ',' '\n' | sort -u | tr '\n' ',' | sed 's/,$//')
+  if [ "$got" = "$want" ]; then
+    echo "EXPECT_OK"
+    exit 0
+  fi
+  echo "EXPECT_MISMATCH wanted '$want' got '${got:-<none>}'" >&2
+  cat "$viol" >&2
+  exit 1
+fi
+
+cat "$viol"
+if [ -s "$viol" ]; then
+  exit 1
+fi
+[ -z "$lfm_intg" ] || echo "$lfm_intg"
+echo "STATUS docs ok"
+exit 0

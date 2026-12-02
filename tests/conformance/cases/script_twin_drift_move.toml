@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Drift control of the twin comparator, the moved-time form (plan 06-02; D-256, T-06-06): the parsed events of the pad_2btn_correct twin are compared with the flattener rows once as they are (they must be equal) and once after the time of the second event is moved by one master clock in memory, and the case passes only if the comparison then
+# reports exactly one differing field. A comparator that compared the parse with itself would pass the five real twins and fail this control, so a green twin is a comparison that was shown able to see one clock of drift. Evidence tier E0.
+id = "script_twin_drift_move"
+kind = "script_twin"
+fixture = "none"
+request = "pad_2btn_correct"
+expect = "drift=move"
+meaning = "The twin comparator reports a difference when one event time of the parsed correct pad script is moved by one master clock, so an equal result of a real twin is a comparison able to fail"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+input = "pad_2btn_correct"

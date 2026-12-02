@@ -22,43 +22,92 @@ claim.
 If everything else fails, this must hold. A feature that cannot be reproduced
 and evidenced is not supported, regardless of how it looks in a frontend.
 
+## Current State
+
+v1 (First Vertical Slice) is complete and archived in `.planning/milestones/`. Nothing has been pushed since the Phase 1 commit; the branch `gsd/phase-05-psg-raw-audio` carries all later work. No next milestone is defined; start one with `/gsd-new-milestone`. Open tech debt is listed in `.planning/milestones/v1-MILESTONE-AUDIT.md`.
+
 ## Requirements
 
 ### Validated
 
-(None yet — ship to validate)
+- ✓ HuCard content loading with explicit validation and refusal of malformed,
+  oversized, or unsupported content — Phase 2 (typed refusals, 22-member enum;
+  evidence tier E0, repeatability only; no accuracy claim)
+- ✓ A test harness that keeps outcomes distinct (pass, guest failure, timeout,
+  harness failure, skip, cancellation, missing artifact) and fails closed on
+  missing required checks, calibrated with negative controls — Phase 2
+- ✓ One documented local command (`sh scripts/check`) that matches the fast PR
+  gate, plus CI that runs the same gate — Phase 2 (first green CI run on
+  PR 1; gcc/clang/mawk/gawk evidence is CI plus a one-off local container run)
+- ✓ A portable emulation core with explicit per-instance state, no host UI,
+  wall-clock, filesystem or device dependence — Phase 2 and 3 (fixed-size
+  instance in caller memory, no malloc; machine time in master clocks)
+- ✓ Deterministic execution: scripted per-port logical input stamped in machine
+  time, fresh isolated instances, bounded runs with absolute deadlines, and
+  repeatable outputs, including chunked runs and snapshot/restore that match
+  an uninterrupted run — Phase 3 (evidence tier E0, repeatability only)
+- ✓ Raw emulated video before host scaling or colour conversion: per-scanline
+  records with VCE values and indices, dot-clock divisor, active window, line
+  start in master clocks and frame line count, for the background, VRAM
+  register interface, both DMAs, palette and dot-clock scope; guest-recorded
+  interrupt positions agree with the model — Phase 4 (evidence tier E0
+  repeatability; positions are E2 self-consistency and a labelled modelling
+  assumption)
+- ✓ Sprites drawn from the sprite attribute table into the same raw video
+  record (widths, heights, flips, palette bank, priorities, clipping, a
+  per-line limit of 16 with the overflow and collision flags reaching guest
+  RAM through the status register) — Phase 4.1 (evidence tier E0
+  repeatability; no sprite ledger entry is supported, the sprite statements
+  are labelled assumptions with their page disagreements recorded)
+- ✓ Raw PSG audio: six channels, wave RAM, noise and DDA, a 30-step volume curve, a
+  timestamped PSG event log and PCM at one point sample per 192 master clocks,
+  judged by hand-written literals in the audio-check stage with a fault sweep and
+  toy controls — Phase 5 (evidence tier E0 repeatability; LED-AUD-0005 and
+  LED-AUD-0008 are supported at E1 documentary, the other audio entries are
+  labelled assumptions; the PSG clock divisor stays an open profile field)
+- ✓ PSG LFO: select 1 modulates select 0 by the page-level shifts, with the
+  12-bit wrap, the TRG hold and the coupled select-1 step, judged by hand
+  literals in a third audio fixture with a shift toy that turns red — Phase 5.1
+  (evidence tier E0; only the manual-literal rows are claimed, under divisor 6;
+  the restart, the wrap and LED-AUD-0011 are labelled assumptions and no LFO
+  rate, depth or timing claim is made)
+
+- ✓ A headless runner and an installed package any outside consumer can use: a
+  `.dsin` script format, per-observation artifact files with a manifest that
+  `--verify` re-checks, an installed prefix with a C header and `.pc` file, an
+  independent C consumer built outside the tree, and a staged fuzz and benchmark
+  workflow that stays out of the fast gate; plus the LibFuturo fit record
+  (11 assumed-side mismatches, five with a reproducer) — Phase 6 (evidence tier
+  E0 repeatability and negative controls; the 540 s CI projection sits at its
+  limit and is an estimate until the first real CI run; the LibFuturo side is
+  assumed, contract access deferred, decision 7)
 
 ### Active
 
 These are hypotheses until shipped and validated. Detailed, ID'd requirements
 live in `.planning/REQUIREMENTS.md`.
 
-- [ ] A portable emulation core with explicit per-instance machine state. The
-      core does not depend on host UI, wall-clock scheduling, filesystems,
-      physical controller discovery, or audio/video devices.
 - [ ] A first named base PC Engine/TG-16 profile (region, console revision, CPU
       revision, video timing, controller signaling, content format) with
-      documented evidence for each behavior claimed.
-- [ ] HuCard content loading with explicit validation and refusal of malformed,
-      oversized, or unsupported content (proposed first content path — see Key
-      Decisions).
-- [ ] Deterministic execution: scripted logical input with explicit timing, fresh
-      isolated machine state, bounded execution, and repeatable outputs.
+      documented evidence for each behavior claimed. (Thirteen CPU, interrupt,
+      timer and video ledger entries are supported at E1 documentary level; the
+      rest are labelled modelling assumptions.)
 - [ ] Separate observations of CPU/device effects, logical input, machine time,
       raw emulated video (before host scaling/colour conversion), raw audio
       (PSG events and PCM, before device playback), and guest progress.
+      (Instruction and device-write sinks, the pad read log, machine time and
+      guest-RAM verdicts exist from Phase 3, the raw video sink from Phase 4,
+      sprites from Phase 4.1, the PSG event and PCM sinks from Phase 5.)
 - [ ] A headless runner (or equivalent consumer) that can load content, apply a
       scripted input, run for a bounded machine time, and emit observations.
 - [ ] Original, rights-cleared diagnostic fixtures with a manifest (source,
       build recipe, hashes, license, notices, redistribution terms, test
-      meaning) as the dependable fast test suite.
-- [ ] A test harness that keeps outcomes distinct (pass, guest failure,
-      timeout, harness failure, skip, cancellation, missing artifact) and fails
-      closed on missing required checks, calibrated with negative controls.
+      meaning) as the dependable fast test suite. (CPU, MMU, timer, interrupt,
+      speed-switch and pad fixtures exist from Phase 3, VDC and VCE display
+      fixtures from Phase 4, sprite fixtures from Phase 4.1; audio fixtures are still
+      to come.)
 - [ ] An installed-consumer/package proof: an independent consumer built
       against the installed artifact with source/build paths unavailable.
-- [ ] One documented local command that matches the fast PR gate, plus CI that
-      runs only distinct, recurring failure classes.
 - [ ] Measured, workload-identified performance tracking, with correct output
       held constant while optimizing.
 
@@ -124,7 +173,7 @@ system card + CD tracks, PC Engine palette/geometry/variable timing, audio
 cadence.
 
 **Project state.** Greenfield. At initialization the repository contained only
-planning configuration, the bootstrap pack, and `AGENTS.md`.
+planning configuration, the bootstrap pack, and `AGENTS.md`. After Phase 1 it holds the claim ledger (`ledger/`), the first-profile record (`profiles/`), decision records (`docs/decisions/`), licence files, and a fail-closed shell gate (`scripts/check`). The core language is C11 with CMake and Ninja (record 0001). After Phase 3 it also holds a HuC6280 CPU with an MMU and I/O bus, a closed-form timer, an interrupt controller, a 2-button pad on the SEL/CLR protocol, bounded runs in master clocks, trace and device-write sinks, snapshot/restore, 13 authored guest fixtures built with ca65, and a 56-stage gate with 236 conformance cases and 16 toy controls. After Phase 2 it also holds a C11 core shell (`src/core`: profile resolve, HuCard boot/refusal, mapper boundary, power-on policy, state digest), a run-record printer, a conformance runner with 104 required cases, and a 47-stage fail-closed gate. No video or audio exists yet. The repository is public at github.com/szTheory/duospool; PR 1 (the Phase 2 branch) is open and unmerged; Phase 3 and the Phase 2 review fixes are local only, pending owner push authorisation.
 
 ## Constraints
 
@@ -197,4 +246,4 @@ This document evolves at phase transitions and milestone boundaries.
 5. Refresh only the sibling/LibFuturo evidence that could change the live decision
 
 ---
-*Last updated: 2026-11-09 after initialization*
+*Last updated: 2026-12-01 after v1 milestone (First Vertical Slice shipped locally: 48/48 requirements, 8/8 phases verified, audit tech_debt with no blockers; evidence tier E0 repeatability plus E1 documentary; push, first hosted CI run, first staged.yml run, decision 0008 and the audit-history.allow review are owner hand-offs)*

@@ -15,4 +15,5 @@ Every record has exactly one row in this index, and the row's status matches the
 | [0005](0005-fixture-rights.md) | Fixture rights | owner-recorded |
 | [0006](0006-ci-provider.md) | CI provider | owner-recorded |
 | [0007](0007-copied-code-provenance.md) | Copied-code provenance | owner-recorded |
-| [0008](0008-evidence-tier-policy.md) | Evidence-tier policy | proposed-default |
+| [0008](0008-evidence-tier-policy.md) | Evidence-tier policy | owner-recorded |
+| [0009](0009-host-package-format.md) | Host and platform targets and package format | owner-recorded |

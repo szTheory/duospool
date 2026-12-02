@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# ds_proto.txt - the one line the independent consumer prints for the authored fixture ds_proto (plan 06-06; D-260). Verdict fields only: no digest and no machine time are pinned here,
+# because they change whenever the machine changes; the proof instead compares two separate processes and the in-tree runner's values computed in the same run. Lines that start with # are not compared.
+outcome=pass fixture=ds_proto id=1 checks=8 pass=8 fail=0 stop=until evidence=E0-repeatability-only

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# accepted: no code at all, only the 12-byte header: an all-NOP 256 KiB image whose reset vector is the NOP fill
+120001010000030000000000

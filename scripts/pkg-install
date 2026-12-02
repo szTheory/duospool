@@ -1,0 +1,356 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# pkg-install - the scratch install of the release build and the three checks of the installed prefix (plan 06-05; D-236, D-246, D-258, D-260, T-06-15 to T-06-18).
+# Everything is E0 repeatability and packaging hygiene: a clean install shows that the files, the relocation and the absence of build paths hold, never that the emulator is right.
+# usage: pkg-install [--out DIR] [--leaky-archive]
+#        pkg-install check-files PREFIX
+#        pkg-install check-reloc PREFIX
+#        pkg-install check-leak PREFIX [--src DIR] [--file PATH]...
+#   default flow  Scratch directory DIR (--out: it must not exist, it is created and kept; without --out a mktemp directory that is removed on exit). Inside it: a copy of  git ls-files -co --exclude-standard  (untracked files are
+#                 included so a new file is not a false red, a tracked file deleted in the work tree is skipped) in DIR/src, cmake --preset release and cmake --build --preset release for the targets duospool and ds_headless in that copy,
+#                 cmake --install with --prefix DIR/prefix, then the copy of the sources and its build trees are DELETED with rm -rf (never chmod: the Linux container runs as root) and asserted absent, then the three checks below.
+#                 --leaky-archive builds the duospool target once more inside the copy before it is deleted, with debug info and without the prefix map, and keeps that archive as DIR/leaky/libduospool.a: the control archive of the leak scan.
+#                 DIR/src.path receives the scratch source path (a path inside the scratch, never committed), so that the leak scan and the consumer proof (plan 06-06) can use it after the deletion.
+#   check-files   find PREFIX -type f (sorted, relative) against consumer/INSTALLED_FILES after the word LIBDIR is replaced by the library directory read from where libduospool.a was installed. PKG_ALLOWLIST: an extra file, a missing file or an entry that is not a file.
+#   check-reloc   moves PREFIX to a sibling name, points PKG_CONFIG_LIBDIR at its pkgconfig directory only (system .pc files are ignored) and requires: the cflags and libs follow the move and name no old path, the flags reach the header and the archive,
+#                 pkgconf --exact-version passes for the version of the installed header (0.N.0, N the DUOSPOOL_ABI_VERSION macro) and fails for another, and the .pc text holds no absolute path; the prefix is moved back. PKG_RELOC otherwise.
+#   check-leak    counts with grep -c -a -F the repository root, its pwd -P spelling, the scratch source path (--src), the install prefix and HOME (skipped when HOME is shorter than six characters or a single slash) in libduospool.a, the .pc and
+#                 bin/duospool-run, and in every further file named with --file PATH (the consumer binary of plan 06-06; shown as extra:NAME): every count must be 0. PKG_LEAK names the file and the pattern.
+#   The scripts probe pkgconf first and pkg-config second, so the same text runs on macOS (brew install pkgconf), Ubuntu (apt-get install pkgconf) and the container. Each rule is a single line with a rule-NAME tag so that a selftest can delete it.
+# stdout: PKG_STEP lines, the violation lines (PKG_ALLOWLIST, PKG_RELOC, PKG_LEAK, PKG_SRC_PRESENT, PKG_BUILD), PKG_CHECK files|reloc|leak ok per check and, at the end of the default flow, PKG_INSTALL ok libdir=NAME
+# exit  : 0 clean | 1 a violation (a red build, an extra or missing file, a baked path, a leaked path) | 2 a harness error (a tool is missing, a usage error, an output directory that exists)
+# Writes only into its scratch directory; the install prefix is always that directory's prefix, never a default prefix (T-06-15). Nothing is published and nothing is installed system-wide.
+# DUOSPOOL_PKG_ROOT names the repository root when this script runs as a mutated copy of scripts/ (the selftests of plan 06-06); it is never set otherwise.
+set -eu
+LC_ALL=C; export LC_ALL
+
+case $0 in
+  */*) here=${0%/*} ;;
+  *) here=. ;;
+esac
+here=$(cd "$here" && pwd)
+root=${DUOSPOOL_PKG_ROOT:-$(cd "$here/.." && pwd)}
+
+usage() {
+  echo "usage: pkg-install [--out DIR] [--leaky-archive]" >&2
+  echo "       pkg-install check-files PREFIX | check-reloc PREFIX | check-leak PREFIX [--src DIR] [--file PATH]..." >&2
+  exit 2
+}
+
+harness() {
+  echo "HARNESS_ERROR $*" >&2
+  exit 2
+}
+
+viol=0
+bad() {
+  printf '%s\n' "$*"
+  viol=1
+}
+
+tmpbase=${TMPDIR:-/tmp}
+tmpbase=${tmpbase%/}
+tab=$(printf '\t')
+tmp=$(mktemp -d "$tmpbase/pkg-install.XXXXXX") || harness "cannot create a temporary directory"
+scratch=""
+scratch_owned=0
+reloc_moved=""
+reloc_home=""
+
+# remove_under BASE PATH: remove PATH, a directory this script made, only when it lies strictly inside BASE (T-06-15: never a variable that can be empty, never a path with a dot-dot, never a link)
+remove_under() {
+  case $1 in '' | /) harness "refusing to remove under '$1'" ;; esac
+  case $2 in "$1"/?*) ;; *) harness "refusing to remove '$2': it is not inside '$1'" ;; esac
+  case $2 in *..*) harness "refusing to remove '$2': it has a dot-dot" ;; esac
+  if [ -d "$2" ] && [ ! -L "$2" ]; then
+    rm -rf "$2"
+  fi
+}
+
+cleanup() {
+  cl_rc=$?
+  trap - EXIT
+  if [ -n "$reloc_moved" ] && [ -d "$reloc_moved" ] && [ ! -e "$reloc_home" ]; then
+    mv "$reloc_moved" "$reloc_home" || echo "HARNESS_ERROR the moved prefix could not be moved back: $reloc_moved" >&2
+  fi
+  if [ -n "$scratch" ] && [ -d "$scratch/src" ]; then remove_under "$scratch" "$scratch/src"; fi # rule-rmsrc-exit
+  if [ "$scratch_owned" -eq 1 ] && [ -n "$scratch" ] && [ -f "$scratch/.pkg-install-scratch" ]; then
+    remove_under "${scratch%/*}" "$scratch"
+  fi
+  if [ -n "$tmp" ]; then
+    remove_under "${tmp%/*}" "$tmp"
+  fi
+  exit "$cl_rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+# the tool that reads .pc files: pkgconf first, pkg-config second
+PKGCONF=""
+find_pkgconf() {
+  if command -v pkgconf > /dev/null 2>&1; then
+    PKGCONF=pkgconf
+  elif command -v pkg-config > /dev/null 2>&1; then
+    PKGCONF=pkg-config
+  else
+    echo "PREFLIGHT_MISSING pkgconf|pkg-config" >&2
+    exit 2
+  fi
+}
+
+abs_dir() {
+  (cd "$1" 2> /dev/null && pwd)
+}
+
+# libdir_of PREFIX: set libdir to the install library directory, read from where libduospool.a sits in the layout (never assumed to be lib). Returns 1 when the prefix holds no libduospool.a, more than one, or one in its root.
+libdir=""
+libdir_of() {
+  libdir=""
+  lo_found=$(cd "$1" && find . -type f -name libduospool.a | sed 's|^\./||')
+  lo_n=$(printf '%s\n' "$lo_found" | grep -c . || true)
+  [ "$lo_n" -eq 1 ] || return 1
+  case $lo_found in
+    */libduospool.a) libdir=${lo_found%/libduospool.a} ;;
+    *) return 1 ;;
+  esac
+  return 0
+}
+
+# check_files PREFIX: the allow-list
+check_files() {
+  cf_prefix=$1
+  cf_v0=$viol
+  cf_list=$root/consumer/INSTALLED_FILES
+  [ -f "$cf_list" ] || harness "no allow-list at consumer/INSTALLED_FILES"
+  if ! libdir_of "$cf_prefix"; then bad "PKG_ALLOWLIST missing libduospool.a: the prefix holds no single archive below a library directory, so the allow-list cannot be filled in"; return 0; fi # rule-allowlist-libdir
+  (cd "$cf_prefix" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$tmp/found"
+  awk -v ld="$libdir" '/^#/ { next } /^[ \t]*$/ { next } { if (index($0, "LIBDIR/") == 1) print ld "/" substr($0, 8); else print }' "$cf_list" | LC_ALL=C sort > "$tmp/want"
+  [ -s "$tmp/want" ] || harness "the allow-list has no entry"
+  comm -13 "$tmp/want" "$tmp/found" > "$tmp/extra"
+  comm -23 "$tmp/want" "$tmp/found" > "$tmp/lacking"
+  (cd "$cf_prefix" && find . ! -type f ! -type d | sed 's|^\./||' | LC_ALL=C sort) > "$tmp/nonfile"
+  if [ -s "$tmp/extra" ]; then sed 's/^/PKG_ALLOWLIST extra /' "$tmp/extra"; viol=1; fi # rule-allowlist-extra
+  if [ -s "$tmp/lacking" ]; then sed 's/^/PKG_ALLOWLIST missing /' "$tmp/lacking"; viol=1; fi # rule-allowlist-missing
+  if [ -s "$tmp/nonfile" ]; then sed 's/^/PKG_ALLOWLIST not-a-file /' "$tmp/nonfile"; viol=1; fi # rule-allowlist-nonfile
+  if [ "$viol" -eq "$cf_v0" ]; then echo "PKG_CHECK files ok libdir=$libdir files=$(grep -c . "$tmp/found" || true)"; fi
+  return 0
+}
+
+# pc_run ARGS: the pkg-config tool with only the moved prefix's pkgconfig directory on its search path (system .pc files are ignored)
+cr_pcdir=""
+pc_run() {
+  env -u PKG_CONFIG_PATH -u PKG_CONFIG_SYSROOT_DIR "PKG_CONFIG_LIBDIR=$cr_pcdir" "$PKGCONF" "$@"
+}
+
+# check_reloc PREFIX: the relocation test
+check_reloc() {
+  cr_v0=$viol
+  cr_prefix=$(abs_dir "$1") || harness "no such prefix: $1"
+  find_pkgconf
+  if ! libdir_of "$cr_prefix"; then bad "PKG_RELOC cannot read the library directory from the layout of the prefix"; return 0; fi # rule-reloc-libdir
+  cr_header=$cr_prefix/include/duospool/duospool.h
+  [ -f "$cr_header" ] || { bad "PKG_RELOC the prefix holds no include/duospool/duospool.h"; return 0; } # rule-reloc-header
+  cr_abi=$(sed -n 's/^#define DUOSPOOL_ABI_VERSION \([0-9][0-9]*\)u.*$/\1/p' "$cr_header")
+  case $cr_abi in '' | *[!0-9]*) harness "the installed header holds no single DUOSPOOL_ABI_VERSION number" ;; esac
+  cr_want=0.$cr_abi.0
+  cr_wrong=0.$((cr_abi + 1000)).0
+  cr_moved=${cr_prefix%/*}/relocated.$$
+  [ ! -e "$cr_moved" ] || harness "the sibling name $cr_moved exists"
+  mv "$cr_prefix" "$cr_moved" || harness "cannot move the prefix"
+  reloc_moved=$cr_moved
+  reloc_home=$cr_prefix
+  cr_moved_p=$(cd "$cr_moved" && pwd -P)
+  cr_pcdir=$cr_moved/$libdir/pkgconfig
+  cr_pc=$cr_pcdir/duospool.pc
+  if [ ! -f "$cr_pc" ]; then bad "PKG_RELOC the moved prefix holds no $libdir/pkgconfig/duospool.pc"; fi # rule-reloc-pcfile
+  # the .pc text holds no absolute path: a baked prefix would be an = or a flag value or a word that starts with a slash
+  if [ -f "$cr_pc" ] && { grep -Eq '^[A-Za-z_][A-Za-z0-9_]*=[[:space:]]*/' "$cr_pc" || grep -Eq '^(Cflags|Libs)(\.private)?:.*-[IL][[:space:]]*/' "$cr_pc"; }; then bad "PKG_RELOC the .pc text holds an absolute path (a baked prefix)"; fi # rule-reloc-absolute
+  cr_cflags=""
+  cr_libs=""
+  cr_cflags=$(pc_run --cflags duospool 2> /dev/null) || bad "PKG_RELOC $PKGCONF --cflags duospool failed on the moved prefix" # rule-reloc-cflags
+  cr_libs=$(pc_run --libs duospool 2> /dev/null) || bad "PKG_RELOC $PKGCONF --libs duospool failed on the moved prefix" # rule-reloc-libs
+  case $cr_cflags in *"-I$cr_moved/"* | *"-I$cr_moved_p/"*) ;; *) bad "PKG_RELOC the cflags do not follow the move: $cr_cflags" ;; esac # rule-reloc-follow-cflags
+  case $cr_libs in *"-L$cr_moved/"* | *"-L$cr_moved_p/"*) ;; *) bad "PKG_RELOC the libs do not follow the move: $cr_libs" ;; esac # rule-reloc-follow-libs
+  cr_both="$cr_cflags $cr_libs"
+  case $cr_both in *"$cr_prefix/"*) bad "PKG_RELOC a flag still names the old prefix $cr_prefix" ;; esac # rule-reloc-old
+  case $cr_libs in *"-lduospool"*) ;; *) bad "PKG_RELOC the libs do not name -lduospool: $cr_libs" ;; esac # rule-reloc-lname
+  cr_idir=""
+  cr_ldir=""
+  for cr_w in $cr_cflags; do case $cr_w in -I*) cr_idir=${cr_w#-I} ;; esac; done
+  for cr_w in $cr_libs; do case $cr_w in -L*) cr_ldir=${cr_w#-L} ;; esac; done
+  [ -f "$cr_idir/duospool/duospool.h" ] || bad "PKG_RELOC the include flag does not reach duospool/duospool.h" # rule-reloc-reach-header
+  [ -f "$cr_ldir/libduospool.a" ] || bad "PKG_RELOC the library flag does not reach libduospool.a" # rule-reloc-reach-archive
+  cr_ver=$(pc_run --modversion duospool 2> /dev/null) || cr_ver=""
+  [ "$cr_ver" = "$cr_want" ] || bad "PKG_RELOC the .pc version is '$cr_ver', the header macro says $cr_want" # rule-reloc-version
+  if ! pc_run --exact-version="$cr_want" duospool > /dev/null 2>&1; then bad "PKG_RELOC --exact-version=$cr_want fails for the version of the installed header"; fi # rule-reloc-exact-pass
+  if pc_run --exact-version="$cr_wrong" duospool > /dev/null 2>&1; then bad "PKG_RELOC --exact-version=$cr_wrong passes: the version check cannot fail"; fi # rule-reloc-exact-fail
+  mv "$cr_moved" "$cr_prefix" || harness "cannot move the prefix back"
+  reloc_moved=""
+  if [ "$viol" -eq "$cr_v0" ]; then echo "PKG_CHECK reloc ok version=$cr_want"; fi
+  return 0
+}
+
+# check_leak_one FILE LABEL PATTERN: the count of the pattern in the file must be 0
+leak_files=0
+leak_patterns=0
+cl_shown=""
+check_leak_one() {
+  cl_n=$(grep -c -a -F -e "$3" "$1" || true)
+  case $cl_n in '' | *[!0-9]*) harness "grep gave no count for $1" ;; esac
+  leak_patterns=$((leak_patterns + 1))
+  if [ "$cl_n" -ne 0 ]; then bad "PKG_LEAK $cl_shown holds $cl_n line(s) with the $2: $3"; fi # rule-leak-count
+}
+
+# check_leak PREFIX SRCPATH EXTRAFILE: the leak scan over the archive, the .pc, the runner and every file named in EXTRAFILE (one path per line, may be empty)
+check_leak() {
+  cl_v0=$viol
+  cl_prefix=$(abs_dir "$1") || harness "no such prefix: $1"
+  cl_src=$2
+  cl_extra=$3
+  if ! libdir_of "$cl_prefix"; then bad "PKG_LEAK cannot read the library directory from the layout of the prefix, so the archive is not scanned"; return 0; fi # rule-leak-libdir
+  cl_root_p=$(cd "$root" && pwd -P)
+  : > "$tmp/leak.patterns"
+  printf 'repository-root\t%s\n' "$root" >> "$tmp/leak.patterns"
+  printf 'repository-root-physical\t%s\n' "$cl_root_p" >> "$tmp/leak.patterns"
+  printf 'install-prefix\t%s\n' "$cl_prefix" >> "$tmp/leak.patterns"
+  if [ -n "$cl_src" ]; then printf 'scratch-source-path\t%s\n' "$cl_src" >> "$tmp/leak.patterns"; fi
+  cl_home=${HOME:-}
+  if [ "${#cl_home}" -ge 6 ] && [ "$cl_home" != "/" ]; then printf 'home\t%s\n' "$cl_home" >> "$tmp/leak.patterns"; fi
+  { printf '%s\n' "$cl_prefix/$libdir/libduospool.a" "$cl_prefix/$libdir/pkgconfig/duospool.pc" "$cl_prefix/bin/duospool-run"; [ -z "$cl_extra" ] || cat "$cl_extra"; } > "$tmp/leak.files"
+  while IFS= read -r cl_f; do
+    case $cl_f in
+      "$cl_prefix"/*) cl_shown=${cl_f#"$cl_prefix"/} ;;
+      *) cl_shown=extra:${cl_f##*/} ;;
+    esac
+    if [ ! -f "$cl_f" ]; then bad "PKG_LEAK $cl_shown is absent, so it cannot be scanned"; continue; fi # rule-leak-present
+    leak_files=$((leak_files + 1))
+    while IFS=$tab read -r cl_label cl_pat; do
+      [ -n "$cl_pat" ] || continue
+      check_leak_one "$cl_f" "$cl_label" "$cl_pat"
+    done < "$tmp/leak.patterns"
+  done < "$tmp/leak.files"
+  if [ "$viol" -eq "$cl_v0" ]; then echo "PKG_CHECK leak ok files=$leak_files patterns=$leak_patterns"; fi
+  return 0
+}
+
+mode=install
+case ${1:-} in
+  check-files | check-reloc | check-leak) mode=$1; shift ;;
+esac
+
+if [ "$mode" = check-files ]; then
+  [ $# -eq 1 ] || usage
+  [ -d "$1" ] || harness "no such prefix: $1"
+  check_files "$(abs_dir "$1")"
+  [ "$viol" -eq 0 ] || exit 1
+  exit 0
+fi
+if [ "$mode" = check-reloc ]; then
+  [ $# -eq 1 ] || usage
+  check_reloc "$1"
+  [ "$viol" -eq 0 ] || exit 1
+  exit 0
+fi
+if [ "$mode" = check-leak ]; then
+  [ $# -ge 1 ] || usage
+  cl_arg_prefix=$1
+  shift
+  cl_arg_src=""
+  : > "$tmp/leak.extra"
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --src) [ $# -ge 2 ] || usage; cl_arg_src=$2; shift 2 ;;
+      --file) [ $# -ge 2 ] || usage; printf '%s\n' "$2" >> "$tmp/leak.extra"; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  check_leak "$cl_arg_prefix" "$cl_arg_src" "$tmp/leak.extra"
+  [ "$viol" -eq 0 ] || exit 1
+  exit 0
+fi
+
+# ---- the default flow ----
+out=""
+leaky=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --out) [ $# -ge 2 ] || usage; out=$2; shift 2 ;;
+    --leaky-archive) leaky=1; shift ;;
+    *) usage ;;
+  esac
+done
+
+for tool in cmake ninja git tar awk find comm; do
+  command -v "$tool" > /dev/null 2>&1 || { echo "PREFLIGHT_MISSING $tool" >&2; exit 2; }
+done
+find_pkgconf
+# a stray flag variable could carry a path into the build
+unset CFLAGS CPPFLAGS LDFLAGS CXXFLAGS CPATH C_INCLUDE_PATH LIBRARY_PATH 2> /dev/null || true
+
+if [ -n "$out" ]; then
+  case $out in
+    '' | / | . | .. | ../* | */.. | */../*) harness "--out '$out' is empty or root-like" ;;
+  esac
+  case $out in /*) ;; *) out=$PWD/$out ;; esac
+  [ ! -e "$out" ] || harness "--out $out exists: it must not exist"
+  mkdir -p "$out" || harness "cannot create $out"
+  scratch=$(abs_dir "$out")
+  scratch_owned=0
+else
+  scratch=$(mktemp -d "$tmpbase/pkg-install-scratch.XXXXXX") || harness "cannot create a scratch directory"
+  scratch=$(abs_dir "$scratch")
+  scratch_owned=1
+fi
+[ -n "$scratch" ] && [ -d "$scratch" ] || harness "no scratch directory"
+: > "$scratch/.pkg-install-scratch"
+src=$scratch/src
+prefix=$scratch/prefix
+mkdir "$src" || harness "cannot create $src"
+mkdir "$prefix" || harness "cannot create $prefix"
+printf '%s\n' "$src" > "$scratch/src.path" || harness "cannot write $scratch/src.path"
+
+git -C "$root" -c core.quotepath=off ls-files -co --exclude-standard > "$tmp/ls.raw" || harness "git ls-files failed"
+if grep -q '^"' "$tmp/ls.raw"; then harness "a path that git quotes is not supported here"; fi
+: > "$tmp/ls.list"
+while IFS= read -r f; do
+  if [ -f "$root/$f" ] || [ -L "$root/$f" ]; then printf '%s\n' "$f" >> "$tmp/ls.list"; fi
+done < "$tmp/ls.raw"
+[ -s "$tmp/ls.list" ] || harness "the source list is empty"
+tar -C "$root" -cf "$tmp/src.tar" -T "$tmp/ls.list" || harness "the source archive failed"
+tar -C "$src" -xf "$tmp/src.tar" || harness "the source copy failed"
+rm -f "$tmp/src.tar"
+echo "PKG_STEP source-copy files=$(grep -c . "$tmp/ls.list" || true)"
+
+cd "$src"
+if ! cmake --preset release > "$scratch/configure.log" 2>&1; then tail -20 "$scratch/configure.log"; echo "PKG_BUILD cmake --preset release failed"; cd "$root"; exit 1; fi
+if ! cmake --build --preset release --target duospool ds_headless > "$scratch/build.log" 2>&1; then tail -30 "$scratch/build.log"; echo "PKG_BUILD the release build of duospool and ds_headless failed"; cd "$root"; exit 1; fi
+echo "PKG_STEP build ok preset=release"
+if ! cmake --install build/release --prefix "$prefix" > "$scratch/install.log" 2>&1; then tail -20 "$scratch/install.log"; echo "PKG_BUILD cmake --install failed"; cd "$root"; exit 1; fi
+echo "PKG_STEP install ok"
+
+if [ "$leaky" -eq 1 ]; then
+  # the control archive: debug info and no prefix map, so that it carries the scratch source path
+  if ! cmake -S "$src" -B "$src/build/leaky" -G Ninja -DCMAKE_BUILD_TYPE=Debug > "$scratch/leaky.log" 2>&1 || ! cmake --build "$src/build/leaky" --target duospool >> "$scratch/leaky.log" 2>&1; then tail -20 "$scratch/leaky.log"; echo "PKG_BUILD the leaky control archive failed to build"; cd "$root"; exit 1; fi
+  mkdir "$scratch/leaky"
+  cp "$src/build/leaky/libduospool.a" "$scratch/leaky/libduospool.a" || harness "the leaky archive is missing"
+  echo "PKG_STEP leaky-archive kept"
+fi
+
+cd "$root"
+remove_under "$scratch" "$src" # rule-rmsrc
+if [ -e "$src" ] || [ -e "$src/build/release" ]; then bad "PKG_SRC_PRESENT the scratch source or build tree still exists after the deletion: $src"; fi # rule-absent
+if [ ! -e "$src" ]; then echo "PKG_STEP sources-deleted"; fi
+
+check_files "$prefix"
+check_reloc "$prefix"
+: > "$tmp/leak.extra"
+check_leak "$prefix" "$src" "$tmp/leak.extra"
+if [ "$viol" -ne 0 ]; then
+  echo "PKG_INSTALL failed"
+  exit 1
+fi
+echo "PKG_INSTALL ok libdir=$libdir"
+exit 0

@@ -1,0 +1,189 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
+/*
+ * duospool.h - the public C header of DuoSpool, an emulator core for the NEC PC Engine / TurboGrafx-16.
+ *
+ * STATUS: provisional, 0.x. Any commit may break this header, the library behind it and the layout of every struct here; nothing in it is frozen
+ * (record 0003, no freeze). It is hand-written. The independent consumer under consumer/ is the first proof of its shape, and a shape change after that
+ * proof is allowed. The compatibility check is exact: the macro DUOSPOOL_ABI_VERSION and the function duospool_abi_version must be equal, never ordered.
+ * Pin: api/duospool.api holds the sha256 of this file and the same version number. A header edit needs a new pin and a version bump in the same commit;
+ * a new pin without a bump is a human review item that no tool checks.
+ *
+ * EVIDENCE: everything this library shows is tier E0, repeatability. Two runs of the same content, profile, input and bound give the same bytes. That is
+ * not a statement about accuracy, compatibility or any hardware.
+ *
+ * THREADS: one thread at a time per machine. Distinct machines on distinct threads are safe, because the library has no writable global. Calls are not
+ * reentrant on one machine. The library never calls back into the host, never reads the clock, a file or the environment, and never allocates: the host
+ * owns every byte, including the machine memory (duospool_machine_size and duospool_machine_align give the requirement) and every sink buffer.
+ *
+ * PLATFORM: a 64-bit host with 8-byte pointers and a 64-bit size_t is assumed. The library build asserts the size and the offsets of every struct below.
+ *
+ * STATUS WORDS: every function that can refuse returns a uint32_t. 0 is DUOSPOOL_OK. Anything else is (domain << 16) | code. The domains LOAD, RUN and
+ * INPUT are named by duospool_refusal_name; MODEL, STIM and SNAPSHOT are reserved numbers that no function here returns. Compare names, not numbers.
+ * A refused call writes nothing into the machine, the sinks, the result or the event arrays. The one documented exception is the result of
+ * duospool_boot, which carries the status and the field index of the refusal and a NULL machine.
+ *
+ * STRINGS: every const char pointer is a NUL-terminated string that the host keeps valid for the call. The library copies none of them.
+ */
+#ifndef DUOSPOOL_H
+#define DUOSPOOL_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define DUOSPOOL_ABI_VERSION 1u
+
+#if defined(__GNUC__) || defined(__clang__)
+#define DUOSPOOL_API extern __attribute__((visibility("default")))
+#else
+#define DUOSPOOL_API extern
+#endif
+
+/* ---- status words ---- */
+#define DUOSPOOL_OK 0u
+#define DUOSPOOL_DOMAIN_LOAD 1u     /* duospool_boot */
+#define DUOSPOOL_DOMAIN_RUN 2u      /* duospool_run, duospool_peek_ram and duospool_digest */
+#define DUOSPOOL_DOMAIN_INPUT 3u    /* duospool_input_push */
+#define DUOSPOOL_DOMAIN_MODEL 4u    /* reserved, never returned */
+#define DUOSPOOL_DOMAIN_STIM 5u     /* reserved, never returned */
+#define DUOSPOOL_DOMAIN_SNAPSHOT 6u /* reserved, never returned */
+#define DUOSPOOL_STATUS_DOMAIN(status) (((uint32_t)(status)) >> 16)
+#define DUOSPOOL_STATUS_CODE(status) (((uint32_t)(status)) & 0xffffu)
+#define DUOSPOOL_STATUS_MAKE(domain, code) ((((uint32_t)(domain)) << 16) | (((uint32_t)(code)) & 0xffffu))
+
+/* ---- constants of the requests ---- */
+#define DUOSPOOL_NO_FIELD 0xffffffffu /* the field_index of a boot result that names no profile field */
+#define DUOSPOOL_BYTE_ORDER_UNDECLARED 0u
+#define DUOSPOOL_BYTE_ORDER_PCE 1u
+#define DUOSPOOL_BYTE_ORDER_TG16 2u
+#define DUOSPOOL_HEADER_UNDECLARED 0u
+#define DUOSPOOL_HEADER_NONE 1u
+#define DUOSPOOL_HEADER_COPIER_512 2u
+#define DUOSPOOL_RAM_BYTES 8192u /* the work RAM that duospool_peek_ram reads */
+#define DUOSPOOL_DIGEST_BYTES 32u
+#define DUOSPOOL_RUN_UNTIL 1u /* the only reason a successful run reports: the machine time reached the bound */
+
+/*
+ * Sinks. A sink is host memory that one run fills with whole records. Two kinds exist.
+ * PSG: one 24-byte record per write to a PSG register, in the DSPE layout. PCM: one 8-byte frame (left, then right, each a little-endian u32) for every 192
+ * master clocks of machine time, sample s at the instant s * 192. The data pointer is 8-byte aligned (DUOSPOOL_SINK_ALIGN) and holds capacity records.
+ * After a successful run the counters hold: count (records stored), lost (records dropped because the buffer was full, never a gap), seq (records
+ * offered, count + lost), bytes (count times the record size) and first (the index of the first PCM sample of this run, the ceiling of the start time
+ * over 192, and 0 for the PSG kind). The same kind may appear at most once in one run.
+ */
+#define DUOSPOOL_SINK_PSG 1u
+#define DUOSPOOL_SINK_PCM 2u
+#define DUOSPOOL_SINK_ALIGN 8u
+#define DUOSPOOL_PSG_RECORD_BYTES 24u
+#define DUOSPOOL_PCM_FRAME_BYTES 8u
+#define DUOSPOOL_PCM_MCLK_PER_FRAME 192u
+
+/* ---- types ---- */
+
+/* the machine: opaque. Its memory is the host's: boot it into duospool_machine_size bytes aligned to duospool_machine_align */
+typedef struct duospool_machine duospool_machine;
+
+/* a profile field bound by name, for example name "lines_per_frame" and value "262": the names are those of the profile record, not constants here */
+typedef struct duospool_binding {
+    const char *name;
+    const char *value;
+} duospool_binding;
+
+/*
+ * The boot request. struct_size is sizeof of this struct and both reserved words are 0, or the boot is refused as a bad request. bindings holds
+ * binding_count pairs. mapper is a name such as "plain" or NULL for undeclared. byte_order and header are the DUOSPOOL_ constants above: the content is
+ * never guessed. powerup_seed counts only when has_seed is nonzero.
+ */
+typedef struct duospool_boot_request {
+    uint32_t struct_size;
+    uint32_t reserved;
+    const char *profile_id;
+    uint32_t profile_rev;
+    uint32_t binding_count;
+    const duospool_binding *bindings;
+    const char *mapper;
+    uint32_t byte_order;
+    uint32_t header;
+    const uint8_t *content;
+    size_t length;
+    uint64_t powerup_seed;
+    uint32_t has_seed;
+    uint32_t reserved2;
+} duospool_boot_request;
+
+/* the boot result: the status again, the profile field that a refusal names (or DUOSPOOL_NO_FIELD) and the machine, NULL after a refusal */
+typedef struct duospool_boot_result {
+    uint32_t status;
+    uint32_t field_index;
+    duospool_machine *machine;
+} duospool_boot_result;
+
+/* one change of the pad on a port (1-based; the profile populates port 1) from machine time at, in master clocks, on: mask is an absolute level, bit 0 I, 1 II, 2 SELECT, 3 RUN, 4 UP, 5 RIGHT, 6 DOWN, 7 LEFT, 1 = pressed */
+typedef struct duospool_input_event {
+    uint64_t at;
+    uint32_t port;
+    uint32_t mask;
+} duospool_input_event;
+
+/* one sink of a run: struct_size and reserved as in the requests, then the kind, the capacity in records, the data and, written by a successful run, the counters */
+typedef struct duospool_sink {
+    uint32_t struct_size;
+    uint32_t reserved;
+    uint32_t kind;
+    uint32_t capacity;
+    void *data;
+    uint32_t count;
+    uint32_t lost;
+    uint64_t seq;
+    uint64_t bytes;
+    uint64_t first;
+} duospool_sink;
+
+/* the run request: until_mclk is an absolute machine time in master clocks (the OSC1 clock of the machine), never a budget; at most two sinks, at most one of each kind */
+typedef struct duospool_run_request {
+    uint32_t struct_size;
+    uint32_t reserved;
+    uint64_t until_mclk;
+    uint32_t sink_count;
+    uint32_t reserved2;
+    duospool_sink *sinks;
+} duospool_run_request;
+
+/* the run result: reason is DUOSPOOL_RUN_UNTIL, reserved is 0, machine_time the end time (an instruction in flight is finished, so it may pass the bound), overshoot the part past the bound, steps the instructions taken by this call */
+typedef struct duospool_run_result {
+    uint32_t reason;
+    uint32_t reserved;
+    uint64_t machine_time;
+    uint64_t overshoot;
+    uint64_t steps;
+} duospool_run_result;
+
+/* ---- functions: exactly nine (api/duospool.api lists them) ---- */
+
+/* the version of this header, equal to DUOSPOOL_ABI_VERSION when header and library match */
+DUOSPOOL_API uint32_t duospool_abi_version(void);
+/* the size and the alignment of the memory one machine needs */
+DUOSPOOL_API size_t duospool_machine_size(void);
+DUOSPOOL_API size_t duospool_machine_align(void);
+/* boot a machine in the host memory (memory, memory_size), or refuse: a short, misaligned, NULL or overlapping block, or a request that does not declare everything. A refusal never writes the block */
+DUOSPOOL_API uint32_t duospool_boot(void *memory, size_t memory_size, const duospool_boot_request *request, duospool_boot_result *result);
+/* declare the whole input schedule before the first run: at most 1024 events, once, never after the machine has taken a step */
+DUOSPOOL_API uint32_t duospool_input_push(duospool_machine *machine, const duospool_input_event *events, uint32_t count);
+/* run in whole instructions to the absolute bound until_mclk, filling the sinks of the request; run(N) and then run(M) equals run(M) from the start */
+DUOSPOOL_API uint32_t duospool_run(duospool_machine *machine, const duospool_run_request *request, duospool_run_result *result);
+/* read length bytes of the 8 KiB work RAM from offset into out, with no bus side effect: how a host reads a guest-progress block */
+DUOSPOOL_API uint32_t duospool_peek_ram(const duospool_machine *machine, uint32_t offset, uint8_t *out, uint32_t length);
+/* the SHA-256 of the canonical machine state into out, E0 repeatability evidence only */
+DUOSPOOL_API uint32_t duospool_digest(const duospool_machine *machine, uint8_t out[32]);
+/* the stable text of a status such as "load.too_short", or NULL for 0, an unknown code or a reserved domain */
+DUOSPOOL_API const char *duospool_refusal_name(uint32_t status);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# script-ok, push input.order: a time that goes backwards parses and is refused by the core
+64756f73706f6f6c2d696e70757420310a323030203120690a31303020312069
+690a656e640a

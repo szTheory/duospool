@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The .dsin twin of the correct-input script of the two-button pad fixture (plan 06-02; D-256, T-06-06): tests/conformance/inputs/pad_2btn_correct.dsin is the hand transcription of pad_2btn_correct.toml for the C parser of the headless runner (src/runner/script.c). The kind script_twin parses it with that parser and compares the event count and
+# every time, port and mask with the INPUT rows that scripts/conformance-flatten --inputs printed for the TOML sibling (the rows the runner already loaded for the key input): the awk flattener is the oracle, so the two parsers of the same data cannot drift unseen. The same case runs in the sanitize mode, so the parser also runs under ASan and UBSan.
+# The twin is data under the licence of its TOML sibling (0BSD); a .dsin has no comment syntax. A test input declared by a case, never a claim about any pad. Evidence tier E0.
+id = "script_twin_pad_2btn_correct"
+kind = "script_twin"
+fixture = "none"
+request = "pad_2btn_correct"
+expect = "equal"
+meaning = "The .dsin twin of the correct pad script parses to exactly the events the awk flattener prints for its TOML sibling: the same count and the same time, port and mask of every event"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+input = "pad_2btn_correct"

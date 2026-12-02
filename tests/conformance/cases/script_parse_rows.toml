@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The refusal and decode table of the .dsin input script parser (plan 06-02; D-256, D-257, T-06-05, T-06-07): the one C parser of the user script of the headless runner, src/runner/script.c, is pure and total, and the first error it finds, in a fixed order of passes, is one of the 13 codes of src/runner/script_refusals.def with a 1-based line.
+# The kind script_parse runs a literal table of rows (tests/conformance/scriptkinds.c): every code at least twice (the boundary and one past it), the exact boundaries of 160 and 161 characters in a line, 1,024 and 1,025 events, 65,536 and 65,537 bytes built in memory, the 20-digit maximum 18446744073709551615 accepted and one more refused,
+# a precedence row for each adjacent pair of passes (a file with CRLF line ends is cr at line 1, a buffer with a CR and a high byte is non_ascii because the byte pass comes first), and every accepted row decoded to events written by hand from the grammar. Every row is parsed twice with different poison in the event arrays and must give the same result.
+# The semantic rules of a schedule (a populated port, UP with DOWN, the order and the lateness of the times) stay with ds_input_push, so a script that parses may still be refused there and there is no second rule set. A test of a mechanism, never a claim about any pad. Evidence tier E0.
+id = "script_parse_rows"
+kind = "script_parse"
+fixture = "none"
+request = ""
+expect = "every-row-as-tabled"
+meaning = "The .dsin parser accepts the grammar, decodes each accepted row to the events written by hand, refuses every malformed class with the code and the line of the first pass that finds it, at the exact boundaries of its limits, and gives the same result on a second call"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []

@@ -1,0 +1,995 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# run-check - the independent verifier of a headless-runner artifact directory (plan 06-04; D-253 to D-255, D-275, D-276, T-06-10, T-06-11).
+# Every green here is E0 repeatability: a matching digest proves the same bytes were read back, never that they are right, and the C verifier (duospool-run --verify) and this awk verifier are two readings of one canonical layout, not an accuracy oracle.
+# usage: run-check verify DIR [--root DIR] [--expect CODE[,CODE...]]
+#        run-check agree --bin PATH --runner PATH --work DIR [--gate DIR] [--installed-bin PATH]
+#   verify  re-reads DIR/run.manifest (the canonical [table] and key = value layout of src/runner/artifact.c) with awk and recomputes the size and sha256 of every expected artifact with the host sha tool. The file names come from a fixed table in this script,
+#           never from the manifest text. DIR may also be given as --root (the mini-root form of the controls). Codes, each with a rule-NAME tag on its lines so that a selftest can delete a rule:
+#             RUN_NO_MANIFEST (outcome missing_artifact)
+#             RUN_MISSING_FILE, RUN_SHORT_FILE (a size that differs, short or long), RUN_DIGEST (all missing_artifact: an artifact the manifest lists as expected and present is absent, has another size or another sha256)
+#             RUN_MANIFEST_SHAPE (harness_failure): larger than 64 KiB, a byte outside printable ASCII and LF, no final LF, or not the canonical layout (tables, keys, quoted strings, canonical decimals, an outcome name of the table)
+#             RUN_PATH (harness_failure): a file name in the manifest with a path separator, so not the fixed name     RUN_CLAIMS (harness_failure): the claims table or its E0 tier text is absent or altered
+#             RUN_OUTCOME_PRECEDENCE: the recorded outcome has a lower precedence than the manifest's own tables imply (a lost count above zero implies harness_failure; an expected artifact that is not present implies missing_artifact)
+#           The printed outcome is the highest precedence (harness_failure, cancelled, missing_artifact, guest_failure, timeout, pass) of the recorded outcome, the check of the artifacts and what the tables imply: the rule of the C verifier.
+#   agree   the live matrix of the headless stage (D-253 to D-255), run from the repository root with the gate build directory (default build/gate: cases.tsv, inputs.tsv and fixtures/ from the stage, ds_runner, duospool-run) and a scratch --work directory.
+#           Every expected value is read from the flattened conformance cases, from src/runner/outcomes.def, from src/core (the model rows, the refusal set, the ROM cap) or from scripts/conformance-run, never typed here. Lines, each counted by the stage:
+#             HEADLESS_AGREE NAME outcome=X ok        eleven runs whose outcome is the verdict the conformance case declares (ds_proto and its trace row, the four broken variants, pad_2btn with its correct, wrong and no script, psg_tone, spr_limit)
+#             HEADLESS_REPEAT NAME ok                 two runs and the chunk sizes 2^20 and 2^18 give byte-identical artifacts and manifests (E0 repeatability, not correctness)
+#             HEADLESS_XOPT NAME ok                   only with --installed-bin (plan 06-06): the installed -O2 runner and the gate build give byte-identical artifacts and manifests for ds_proto and psg_tone, with identity.record and the identity table of the manifest
+#                                                     left out (they hold the build id), and equal machine time and digest in the [machine] table of identity.record (E0 repeatability across optimisation levels, not correctness)
+#             HEADLESS_XCHECK CASE ARTIFACT ok        the runner artifact equals, by host sha256, the file of the independent writer ds_runner --audio-out, --video-out or --trace-out for the same case
+#             HEADLESS_TIMEPROG NAME ok               time.txt equals the machine time and stop of the RESULT line of ds_runner --only, and the last progress row is the done state with pass equal to the check count
+#             HEADLESS_FLAG NAME ok                   the effect of a flag compared: seed, --model, --byte-order, --header, --stop-on-verdict, --expect
+#             HEADLESS_NEG NAME exit=N ok             a control that gives its named outcome and exit code (delete, truncate, flip, no manifest, no trace, garbled manifest, refusals, budgets, the cancel hook, the tiny sink)
+#             HEADLESS_VERIFIERS NAME ok              the C verifier and the awk verifier print the same outcome name for the directory
+#           A run that does not give its named outcome, or a verifier pair that disagrees, prints CONTROL BROKEN and the exit code is 1.
+# stdout: sorted violations  FILE<TAB>CODE<TAB>LINE<TAB>DETAIL , then the line  OUTCOME NAME , then on a clean run the marker line  STATUS run-check ok
+# stdout on a met --expect: the line OUTCOME NAME and the single line EXPECT_OK (scripts/check treats a silent exit 0 as a dead checker)
+# exit  : 0 pass (or --expect met) | 1 violations (or --expect not met) | 2 usage or harness error
+# portability: sh and awk (gawk, mawk and the BSD awk): no interval expressions, no gensub, asort or strtonum, no printf %d on a 64-bit value; digests, sizes and counts stay strings (D-276).
+set -eu
+LC_ALL=C; export LC_ALL
+
+here=$(cd "$(dirname "$0")" && pwd)
+
+usage() {
+  echo "usage: run-check verify DIR [--root DIR] [--expect CODE[,CODE...]]" >&2
+  echo "       run-check agree --bin PATH --runner PATH --work DIR [--gate DIR] [--installed-bin PATH]" >&2
+  exit 2
+}
+
+harness() {
+  echo "$1" >&2
+  exit 2
+}
+
+[ $# -ge 1 ] || usage
+mode=$1
+shift
+
+# the fixed artifact names, in the order of the manifest tables (src/runner/artifact.c): the only names that are ever opened
+art_names="progress.tsv time.txt video.dsvr psg.dspe pcm.dspa trace.insn trace.dev identity.record"
+
+if command -v sha256sum > /dev/null 2>&1; then
+  sha_cmd="sha256sum"
+elif command -v shasum > /dev/null 2>&1; then
+  sha_cmd="shasum -a 256"
+else
+  harness "HARNESS_NO_TOOL sha256sum or shasum"
+fi
+
+# ---- agree: the live matrix of the headless stage (E0 repeatability and independent values; no accuracy or hardware claim) ----
+
+# the profile and the bindings of the runs: the frozen r1 values of the profile and the zero power-up policy. The cross-checks against the conformance runner, which boots its authored images with the same defaults, would show a drift of this set
+prof_args="--profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none"
+# bind_args [NAME=VALUE ...]: the --bind list of the runs, a given NAME=VALUE replacing the default of that name
+bind_args() {
+  ba_out=""
+  for ba_p in io_1000_d6_value=1 io_1000_d7_value=1 lines_per_frame=262 psg_tick_divisor=6 content_byte_order=pce content_copier_header=refuse powerup_policy=zero; do
+    ba_n=${ba_p%%=*}
+    for ba_o in "$@"; do
+      case $ba_o in
+        "$ba_n"=*) ba_p=$ba_o ;;
+      esac
+    done
+    ba_out="$ba_out --bind $ba_p"
+  done
+  printf '%s' "$ba_out"
+}
+
+cmd_agree() {
+  a_bin=""
+  a_runner=""
+  a_work=""
+  a_gate=build/gate
+  a_installed=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --installed-bin) [ $# -ge 2 ] || usage; a_installed=$2; shift 2 ;;
+      --bin) [ $# -ge 2 ] || usage; a_bin=$2; shift 2 ;;
+      --runner) [ $# -ge 2 ] || usage; a_runner=$2; shift 2 ;;
+      --work) [ $# -ge 2 ] || usage; a_work=$2; shift 2 ;;
+      --gate) [ $# -ge 2 ] || usage; a_gate=$2; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  [ -n "$a_bin" ] && [ -n "$a_runner" ] && [ -n "$a_work" ] || usage
+  root=$(cd "$here/.." && pwd)
+  cd "$root"
+  bin=$a_bin
+  runner=$a_runner
+  work=$a_work
+  cases=$a_gate/cases.tsv
+  inputs=$a_gate/inputs.tsv
+  fx=$a_gate/fixtures
+  dsin=tests/conformance/inputs
+  outdef=src/runner/outcomes.def
+  [ -x "$bin" ] || harness "HARNESS_NO_FILE $bin"
+  [ -x "$runner" ] || harness "HARNESS_NO_FILE $runner"
+  if [ -n "$a_installed" ]; then [ -x "$a_installed" ] || harness "HARNESS_NO_FILE $a_installed"; fi
+  [ -d "$work" ] || harness "HARNESS_NO_FILE $work"
+  for a_f in "$cases" "$inputs" "$outdef" scripts/conformance-run src/core/model_params.def src/core/refusals.def src/core/ds_core.h src/runner/script_refusals.def "$fx/ds-proto.pce"; do
+    [ -f "$a_f" ] || harness "HARNESS_NO_FILE $a_f"
+  done
+  mkdir -p "$work/ev" || harness "HARNESS_ERROR cannot create $work/ev"
+  hl_bad=0
+  n_agree=0
+  n_repeat=0
+  n_xcheck=0
+  n_timeprog=0
+  n_flag=0
+  n_neg=0
+  n_ver=0
+  n_xopt=0
+  hb=$(bind_args)
+
+  # the value of a key of a case in the flattened case file (the one parser of hand-edited data); nothing about a case is typed here
+  case_val() {
+    awk -F'\t' -v id="$1" -v key="$2" '$1 == "K" && $2 == id && $3 == "" && $4 == key { print $6; exit }' "$cases"
+  }
+  # load_case ID: the image of the authored fixture of the case, its deadline, the DSV1 id and check count, its input script name, and the outcome its expect declares: a verdict=NAME:REASON item is NAME, a fail-set item is
+  # guest_failure, an expect with neither is pass
+  load_case() {
+    ca_case=$1
+    ca_fix=$(case_val "$ca_case" fixture)
+    case $ca_fix in
+      authored:*) ca_fix=${ca_fix#authored:} ;;
+      *) harness "HARNESS_ERROR the fixture of $ca_case is not an authored image: '$ca_fix'" ;;
+    esac
+    ca_rom="$fx/$ca_fix.pce"
+    [ -f "$ca_rom" ] || harness "HARNESS_NO_FILE $ca_rom"
+    ca_until=$(case_val "$ca_case" until_mclk)
+    ca_exp=$(case_val "$ca_case" expect)
+    ca_in=$(case_val "$ca_case" input)
+    ca_vid=$(printf '%s\n' "$ca_exp" | awk -F';' '{ for (i = 1; i <= NF; i++) if ($i ~ /^id=[0-9]+$/) { print substr($i, 4); exit } }')
+    ca_checks=$(case_val "$ca_case" checks)
+    if [ -z "$ca_checks" ]; then
+      ca_checks=$(printf '%s\n' "$ca_exp" | awk -F';' '{ for (i = 1; i <= NF; i++) if ($i ~ /^checks=[0-9]+$/) { print substr($i, 8); exit } }')
+    fi
+    ca_want=$(printf '%s\n' "$ca_exp" | awk -F';' 'BEGIN { o = "pass" } { for (i = 1; i <= NF; i++) { if ($i ~ /^verdict=/) { v = substr($i, 9); sub(/:.*$/, "", v); o = v; hv = 1 } else if ($i ~ /^fail-set=/ && !hv) o = "guest_failure" } } END { print o }')
+    if [ -z "$ca_until" ] || [ -z "$ca_vid" ] || [ -z "$ca_checks" ] || [ -z "$ca_want" ]; then
+      harness "HARNESS_ERROR the case $ca_case does not declare a deadline, an id, a check count and an outcome"
+    fi
+  }
+  # ord_of OUTCOME: the exit code of an outcome, its ordinal in src/runner/outcomes.def (the one source)
+  ord_of() {
+    awk -v want="$1" 'BEGIN { i = 0 } /^DS_OUTCOME\(/ { s = $0; sub(/^DS_OUTCOME\(/, "", s); sub(/\).*$/, "", s); if (s == want) { print i; found = 1; exit } i++ } END { if (!found) exit 1 }' "$outdef"
+  }
+  # refusal_in_def load.NAME: the name is a member of the closed set of the core's boot refusals; the expected refusal of a flag row was read from the core's rules when the row was written (boot_order.def, boot.c) and this keeps the name in step
+  refusal_in_def() {
+    awk -v want="${1#load.}" '/^DS_REFUSAL\(/ { s = $0; sub(/^DS_REFUSAL\(/, "", s); sub(/,.*$/, "", s); if (s == want) found = 1 } END { exit !found }' src/core/refusals.def
+  }
+  # script_ref_in_def script.NAME: the name is a member of the closed error set of the .dsin parser (src/runner/script_refusals.def)
+  script_ref_in_def() {
+    awk -v want="${1#script.}" '/^DS_SCRIPTREF\(/ { s = $0; sub(/^DS_SCRIPTREF\(/, "", s); sub(/,.*$/, "", s); if (s == want) found = 1 } END { exit !found }' src/runner/script_refusals.def
+  }
+  file_sha() {
+    fs_out=$($sha_cmd "$1") || harness "HARNESS_SHA256_FAILED $1"
+    printf '%s\n' "${fs_out%% *}"
+  }
+  file_size() {
+    wc -c < "$1" | tr -d ' '
+  }
+  # dir_digest DIR: every file of the directory by name and host sha256, in name order
+  dir_digest() {
+    (cd "$1" && set -- * && $sha_cmd "$@") | awk '{ n = $2; if (substr(n, 1, 1) == "*") n = substr(n, 2); print n, $1 }'
+  }
+  # ident_digest DIR: the digest line of the [machine] table of the identity record
+  ident_digest() {
+    awk '/^\[machine\]$/ { m = 1; next } /^\[/ { m = 0 } m && /^digest = / { print; exit }' "$1/identity.record"
+  }
+  # hl_run NAME ARGS...: one run of the runner into $work/NAME; hl_rc is its exit code, hl_outcome and hl_reason the outcome and the reason of its first output line
+  hl_run() {
+    hr_name=$1
+    shift
+    if "$bin" "$@" --out "$work/$hr_name" > "$work/$hr_name.stdout" 2> "$work/$hr_name.stderr"; then hl_rc=0; else hl_rc=$?; fi
+    hl_outcome=$(sed -n 's/^outcome=\([a-z_]*\) .*$/\1/p' "$work/$hr_name.stdout" | sed -n '1p')
+    hl_reason=$(sed -n 's/^outcome=[a-z_]* reason=\([^ ]*\) .*$/\1/p' "$work/$hr_name.stdout" | sed -n '1p')
+  }
+  # got_run LABEL NAME WANT: the last run gave outcome WANT and its ordinal as the exit code, and its output line carries the E0 label. Prints LABEL NAME and the reason and returns 1 when not
+  got_run() {
+    gr_ord=$(ord_of "$3") || harness "HARNESS_ERROR $3 is not an outcome of $outdef"
+    if [ "$hl_outcome" != "$3" ] || [ "$hl_rc" -ne "$gr_ord" ]; then
+      echo "$1 $2 (wanted outcome $3 with exit $gr_ord, got outcome '$hl_outcome' with exit $hl_rc)"
+      sed 's/^/  /' "$work/$2.stderr"
+      hl_bad=1
+      return 1
+    fi
+    if ! grep -q 'evidence=E0-repeatability-only$' "$work/$2.stdout"; then
+      echo "$1 $2 (the output line of the run lacks the E0 label)"
+      hl_bad=1
+      return 1
+    fi
+    return 0
+  }
+  # verifiers NAME DIR [WANT]: the C verifier (duospool-run --verify) and the awk verifier (this script) print the same outcome name for the directory, the exit code of the C verifier is the ordinal of that name, and the name is WANT when given
+  verifiers() {
+    if "$bin" --verify "$2" > "$work/vc.out" 2> /dev/null; then vc_rc=0; else vc_rc=$?; fi
+    vf_c=$(sed -n 's/^VERIFY outcome=\([a-z_]*\) evidence=E0-repeatability-only$/\1/p' "$work/vc.out" | sed -n '1p')
+    vf_a=$(sh "$here/run-check" verify "$2" 2> /dev/null | sed -n 's/^OUTCOME \([a-z_]*\)$/\1/p' | sed -n '1p')
+    vf_o=none
+    if [ -n "$vf_c" ]; then vf_o=$(ord_of "$vf_c" 2> /dev/null) || vf_o=none; fi
+    if [ -z "$vf_c" ] || [ "$vf_c" != "$vf_a" ] || [ "$vc_rc" != "$vf_o" ] || { [ -n "${3:-}" ] && [ "$vf_c" != "${3:-}" ]; }; then
+      echo "CONTROL BROKEN verifiers $1 (C verifier '$vf_c' exit $vc_rc, awk verifier '$vf_a', wanted '${3:-the same name}')"
+      hl_bad=1
+      return 1
+    fi
+    echo "HEADLESS_VERIFIERS $1 ok"
+    n_ver=$((n_ver + 1))
+    return 0
+  }
+
+  # rrun NAME CASE EXPECT [EXTRA...]: the case's image, deadline and DSV1 request through the runner. The overrides below default to the plain request of the case and are reset by rr_reset
+  rr_reset() {
+    rr_prof=$prof_args
+    rr_binds=$hb
+    rr_rom=""
+    rr_until=""
+    rr_verdict=""
+    rr_input=0
+  }
+  rr_reset
+  rrun() {
+    rr_name=$1
+    rr_case=$2
+    rr_exp=$3
+    shift 3
+    load_case "$rr_case"
+    rr_romv=${rr_rom:-$ca_rom}
+    rr_untilv=${rr_until:-$ca_until}
+    rr_verdictv=${rr_verdict:-"--verdict dsv1:$ca_vid:$ca_checks"}
+    if [ "$rr_verdictv" = omit ]; then rr_verdictv=""; fi
+    rr_inv=""
+    if [ "$rr_input" -eq 1 ]; then rr_inv="--input $dsin/$ca_in.dsin"; fi
+    # shellcheck disable=SC2086
+    hl_run "$rr_name" --rom "$rr_romv" $rr_prof $rr_binds --until-mclk "$rr_untilv" $rr_verdictv --expect "$rr_exp" $rr_inv "$@"
+    rr_reset
+  }
+
+  # ---- the agreement matrix: eleven runs whose outcome is the verdict the conformance case declares; the two verifiers agree on each directory ----
+  row() {
+    if rrun "$@" && got_run "CONTROL BROKEN" "$1" "$ca_want"; then
+      echo "HEADLESS_AGREE $1 outcome=$hl_outcome ok"
+      n_agree=$((n_agree + 1))
+    fi
+    verifiers "$1" "$work/$1" || true
+  }
+  row ds_proto ds_proto progress,time,video,psg,pcm
+  row ds_proto_trace ds_proto progress,time,trace
+  row ds_proto_badsum ds_proto_badsum progress,time,video,psg,pcm
+  row ds_proto_predone ds_proto_predone progress,time,video,psg,pcm
+  row ds_proto_nodone ds_proto_nodone progress,time,video,psg,pcm
+  row ds_proto_wrongid ds_proto_wrongid progress,time,video,psg,pcm
+  rr_input=1
+  row pad_2btn_correct pad_2btn_correct progress,time
+  rr_input=1
+  row pad_2btn_wrong pad_2btn_wrong progress,time
+  row pad_2btn_none pad_2btn_none progress,time
+  row psg_tone psg_tone progress,time,psg,pcm
+  row spr_limit spr_limit progress,time,video
+
+  # ---- repeatability (E0, not correctness): a second run and a run at the chunk size 2^18 give byte-identical artifacts and manifests ----
+  for rp_case in ds_proto psg_tone spr_limit; do
+    case $rp_case in
+      ds_proto) rp_exp=progress,time,video,psg,pcm ;;
+      psg_tone) rp_exp=progress,time,psg,pcm ;;
+      *) rp_exp=progress,time,video ;;
+    esac
+    rrun "rep_${rp_case}_b" "$rp_case" "$rp_exp"
+    rp_ok=0
+    if got_run "CONTROL BROKEN" "rep_${rp_case}_b" "$ca_want"; then rp_ok=1; fi
+    rrun "rep_${rp_case}_c" "$rp_case" "$rp_exp" --chunk-mclk 262144
+    if got_run "CONTROL BROKEN" "rep_${rp_case}_c" "$ca_want" && [ "$rp_ok" -eq 1 ]; then rp_ok=2; fi
+    rp_a=$(dir_digest "$work/$rp_case" || true)
+    if [ "$rp_ok" -eq 2 ] && [ -n "$rp_a" ] && [ "$rp_a" = "$(dir_digest "$work/rep_${rp_case}_b" || true)" ] && [ "$rp_a" = "$(dir_digest "$work/rep_${rp_case}_c" || true)" ]; then
+      echo "HEADLESS_REPEAT $rp_case ok (two runs and chunk sizes 2^20 and 2^18: every artifact and run.manifest byte identical by sha256; E0 repeatability, not correctness)"
+      n_repeat=$((n_repeat + 1))
+    else
+      echo "CONTROL BROKEN repeat $rp_case (the second run or the run at chunk size 2^18 differs from the first)"
+      hl_bad=1
+    fi
+    verifiers "rep_${rp_case}_b" "$work/rep_${rp_case}_b" || true
+    verifiers "rep_${rp_case}_c" "$work/rep_${rp_case}_c" || true
+  done
+
+  # ---- HEADLESS_XOPT (plan 06-06, only with --installed-bin): the installed -O2 runner of the release preset against the Debug gate build, for ds_proto and psg_tone; E0 repeatability across optimisation levels, not correctness ----
+  if [ -n "$a_installed" ]; then
+    # ident_machine DIR: the time and digest lines of the [machine] table of the identity record (the record also holds the build id, which differs between the two builds)
+    ident_machine() {
+      awk '/^\[machine\]$/ { m = 1; next } /^\[/ { m = 0 } m && (/^time = / || /^digest = /) { print }' "$1/identity.record"
+    }
+    # manifest_core DIR: the manifest without the table of the identity artifact (its size and sha256 follow the build id)
+    manifest_core() {
+      awk '/^\[artifact_identity\]$/ { skip = 1; next } /^\[/ { skip = 0 } !skip { print }' "$1/run.manifest"
+    }
+    # files_core DIR: every file by name and host sha256 except identity.record and run.manifest
+    files_core() {
+      dir_digest "$1" | awk '$1 != "identity.record" && $1 != "run.manifest" { print }'
+    }
+    xopt() {
+      xo_name=$1
+      xo_case=$2
+      xo_exp=$3
+      xo_bin=$bin
+      bin=$a_installed
+      rrun "xopt_$xo_name" "$xo_case" "$xo_exp"
+      bin=$xo_bin
+      if ! got_run "CONTROL BROKEN" "xopt_$xo_name" "$ca_want"; then return 0; fi
+      xo_fa=$(files_core "$work/$xo_name" || true)
+      xo_fb=$(files_core "$work/xopt_$xo_name" || true)
+      xo_ma=$(manifest_core "$work/$xo_name" || true)
+      xo_mb=$(manifest_core "$work/xopt_$xo_name" || true)
+      xo_ia=$(ident_machine "$work/$xo_name" || true)
+      xo_ib=$(ident_machine "$work/xopt_$xo_name" || true)
+      if [ -n "$xo_fa" ] && [ "$xo_fa" = "$xo_fb" ] && [ -n "$xo_ma" ] && [ "$xo_ma" = "$xo_mb" ] && [ -n "$xo_ia" ] && [ "$xo_ia" = "$xo_ib" ]; then
+        echo "HEADLESS_XOPT $xo_name ok (E0 repeatability across optimisation levels: the installed -O2 runner against the gate build; identity.record and the identity table of the manifest are left out, they hold the build id; not correctness)"
+        n_xopt=$((n_xopt + 1))
+      else
+        echo "CONTROL BROKEN xopt $xo_name (an artifact, the manifest or the [machine] table of the installed -O2 runner differs from the gate build)"
+        hl_bad=1
+      fi
+      verifiers "xopt_$xo_name" "$work/xopt_$xo_name" "$ca_want" || true
+    }
+    xopt ds_proto ds_proto progress,time,video,psg,pcm
+    xopt psg_tone psg_tone progress,time,psg,pcm
+  fi
+
+  # ---- cross-checks against the independent writers of the conformance runner: ds_runner --audio-out, --video-out and --trace-out for the cases its stage uses (read from scripts/conformance-run) ----
+  x_audio=$(sed -n 's/^  ao_id=\([a-z0-9_]*\)$/\1/p' scripts/conformance-run | sed -n '1p')
+  x_video=$(sed -n 's/^  vo_id=\([a-z0-9_]*\)$/\1/p' scripts/conformance-run | sed -n '1p')
+  x_trace=$(sed -n 's/.*--trace-out \([a-z0-9_]*\) > .*$/\1/p' scripts/conformance-run | sed -n '1p')
+  if [ -z "$x_audio" ] || [ -z "$x_video" ] || [ -z "$x_trace" ]; then
+    harness "HARNESS_ERROR the audio, video and trace cases could not be read from scripts/conformance-run ('$x_audio' '$x_video' '$x_trace')"
+  fi
+  # the three output directories of ds_runner are created and emptied here and removed afterwards (the conformance stage requires build/gate/traces absent when it starts); an earlier run's directory is never read
+  x_clean() {
+    rm -rf build/gate/audio build/gate/video build/gate/traces
+  }
+  trap x_clean EXIT
+  x_clean
+  mkdir -p build/gate/audio build/gate/video build/gate/traces || harness "HARNESS_ERROR cannot create the ds_runner output directories"
+  # the same cases and the same stop as the conformance run: the audio and video kinds stop at the DSV1 done block (--stop-on-verdict), the guest kind runs to its deadline (see the table of the plan summary)
+  rrun xc_audio "$x_audio" progress,time,psg,pcm --stop-on-verdict
+  got_run "CONTROL BROKEN" xc_audio pass || true
+  rrun xc_video "$x_video" progress,time,video --stop-on-verdict
+  got_run "CONTROL BROKEN" xc_video pass || true
+  "$runner" --cases "$cases" --audio-out "$x_audio" > "$work/xc_audio.runner" 2> "$work/xc_audio.runner.err" || { echo "CONTROL BROKEN ds_runner --audio-out $x_audio failed"; hl_bad=1; }
+  "$runner" --cases "$cases" --video-out "$x_video" > "$work/xc_video.runner" 2> "$work/xc_video.runner.err" || { echo "CONTROL BROKEN ds_runner --video-out $x_video failed"; hl_bad=1; }
+  "$runner" --cases "$cases" --trace-out "$x_trace" > "$work/xc_trace.runner" 2> "$work/xc_trace.runner.err" || { echo "CONTROL BROKEN ds_runner --trace-out $x_trace failed"; hl_bad=1; }
+  # xcheck CASE ARTIFACT MINE THEIRS MINBYTES: the host sha256 and size of the runner artifact equal those of the file the conformance runner wrote for the same case, and the file is longer than MINBYTES (a pair of header-only files is no agreement)
+  xcheck() {
+    if [ ! -f "$3" ] || [ ! -f "$4" ]; then
+      echo "CONTROL BROKEN xcheck $1 $2 (a file is missing: $3 or $4)"
+      hl_bad=1
+      return 0
+    fi
+    if [ "$(file_sha "$3")" != "$(file_sha "$4")" ] || [ "$(file_size "$3")" != "$(file_size "$4")" ] || [ "$(file_size "$3")" -le "$5" ]; then
+      echo "CONTROL BROKEN xcheck $1 $2 (the sha256 or the size differs from the ds_runner stream, or the stream holds nothing beyond its header)"
+      hl_bad=1
+      return 0
+    fi
+    echo "HEADLESS_XCHECK $1 $2 ok"
+    n_xcheck=$((n_xcheck + 1))
+  }
+  xcheck "$x_audio" psg.dspe "$work/xc_audio/psg.dspe" "build/gate/audio/$x_audio.dspe" 17
+  xcheck "$x_audio" pcm.dspa "$work/xc_audio/pcm.dspa" "build/gate/audio/$x_audio.dspa" 33
+  xcheck "$x_video" video.dsvr "$work/xc_video/video.dsvr" "build/gate/video/$x_video.dsvr" 19
+  xcheck "$x_trace" trace.insn "$work/ds_proto_trace/trace.insn" "build/gate/traces/$x_trace.insn" 0
+  xcheck "$x_trace" trace.dev "$work/ds_proto_trace/trace.dev" "build/gate/traces/$x_trace.dev" -1
+  verifiers xc_audio "$work/xc_audio" || true
+  verifiers xc_video "$work/xc_video" || true
+  x_clean
+
+  # ---- independent values: time.txt equals the machine time and stop of the same case run by ds_runner --only, and the progress rows end in the done state ----
+  # result_of CASE: the machine time and the stop of the RESULT line of the conformance runner for the case
+  result_of() {
+    "$runner" --cases "$cases" --evidence-dir "$work/ev" --inputs "$inputs" --only "$1" 2> /dev/null | sed -n 's/^RESULT .* machine_time=\([0-9][0-9]*\) stop=\([a-z]*\)$/\1 \2/p'
+  }
+  time_of() {
+    tp_mt=$(sed -n 's/^machine_time = \([0-9][0-9]*\)$/\1/p' "$1/time.txt" || true)
+    tp_stop=$(sed -n 's/^stop = "\([a-z]*\)"$/\1/p' "$1/time.txt" || true)
+    printf '%s %s\n' "$tp_mt" "$tp_stop"
+  }
+  # timeprog NAME CASE DIR: the last progress row is the done state a5 with pass equal to the check count of the case and fail and notrun zero, and time.txt equals the RESULT fields
+  timeprog() {
+    load_case "$2"
+    tp_res=$(result_of "$2" || true)
+    tp_got=$(time_of "$3" || true)
+    tp_last=$(tail -n 1 "$3/progress.tsv" || true)
+    tp_prog=$(printf '%s\n' "$tp_last" | awk -F'\t' -v c="$ca_checks" '$2 == "a5" && $4 == c && $5 == 0 && $6 == 0 { print "done" }')
+    if [ -z "$tp_res" ] || [ "$tp_res" != "$tp_got" ] || [ "$tp_prog" != "done" ]; then
+      echo "CONTROL BROKEN timeprog $1 (the RESULT fields '$tp_res', time.txt '$tp_got', the last progress row '$tp_last' for $ca_checks checks)"
+      hl_bad=1
+      return 0
+    fi
+    echo "HEADLESS_TIMEPROG $1 ok $tp_got"
+    n_timeprog=$((n_timeprog + 1))
+  }
+  timeprog ds_proto ds_proto "$work/ds_proto"
+  timeprog spr_limit spr_limit "$work/spr_limit"
+  timeprog psg_tone psg_tone "$work/psg_tone"
+  timeprog pad_2btn_correct pad_2btn_correct "$work/pad_2btn_correct"
+
+  # ---- flag effects, compared and not only parsed ----
+  flag_ok() {
+    echo "HEADLESS_FLAG $1 ok"
+    n_flag=$((n_flag + 1))
+  }
+  flag_bad() {
+    echo "CONTROL BROKEN flag $1 ($2)"
+    hl_bad=1
+  }
+  # --seed with a seeded power-up policy: the same seed gives identical artifacts and an identical [machine] digest line, another seed another digest line
+  rr_binds=$(bind_args powerup_policy=seeded-prng-v1)
+  rrun flag_seed7a ds_proto progress,time,video,psg,pcm --seed 7
+  got_run "CONTROL BROKEN" flag_seed7a pass || true
+  rr_binds=$(bind_args powerup_policy=seeded-prng-v1)
+  rrun flag_seed7b ds_proto progress,time,video,psg,pcm --seed 7
+  got_run "CONTROL BROKEN" flag_seed7b pass || true
+  rr_binds=$(bind_args powerup_policy=seeded-prng-v1)
+  rrun flag_seed8 ds_proto progress,time,video,psg,pcm --seed 8
+  got_run "CONTROL BROKEN" flag_seed8 pass || true
+  fs7a=$(ident_digest "$work/flag_seed7a" || true)
+  fs7b=$(ident_digest "$work/flag_seed7b" || true)
+  fs8=$(ident_digest "$work/flag_seed8" || true)
+  if [ -n "$fs7a" ] && [ "$fs7a" = "$fs7b" ] && [ "$(dir_digest "$work/flag_seed7a" || true)" = "$(dir_digest "$work/flag_seed7b" || true)" ]; then
+    flag_ok seed_repeat
+  else
+    flag_bad seed_repeat "seed 7 twice gave different artifacts or digest lines '$fs7a' '$fs7b'"
+  fi
+  if [ -n "$fs8" ] && [ "$fs8" != "$fs7a" ]; then
+    flag_ok seed_changes_digest
+  else
+    flag_bad seed_changes_digest "seed 8 gave the digest line of seed 7 ('$fs8')"
+  fi
+  verifiers flag_seed7a "$work/flag_seed7a" pass || true
+  verifiers flag_seed7b "$work/flag_seed7b" pass || true
+  verifiers flag_seed8 "$work/flag_seed8" pass || true
+  # --model: the first row of model_params.def with two allowed values, set to its non-default value, is in identity.record with that value and bound_by run-request, in the manifest, and not in the run without the flag
+  fm_pair=$(awk -F'"' '/^DS_MODEL\(/ { n = split($2, v, "|"); if (n >= 2 && !done) { nm = $1; sub(/^DS_MODEL\(/, "", nm); sub(/, *$/, "", nm); for (i = 1; i <= n; i++) if (v[i] != $4) { print nm "=" v[i]; done = 1; break } } }' src/core/model_params.def)
+  if [ -z "$fm_pair" ]; then harness "HARNESS_ERROR src/core/model_params.def has no row with two allowed values"; fi
+  fm_name=${fm_pair%%=*}
+  fm_val=${fm_pair#*=}
+  rrun flag_model ds_proto progress,time --model "$fm_pair"
+  got_run "CONTROL BROKEN" flag_model pass || true
+  verifiers flag_model "$work/flag_model" pass || true
+  # model_state DIR: yes when the [model_NAME] table has the value and bound_by = run-request
+  model_state() {
+    [ -f "$1/identity.record" ] || { echo no; return 0; }
+    awk -v t="[model_$fm_name]" -v v="$fm_val" '$0 == t { m = 1; next } /^\[/ { m = 0 } m && $0 == "value = \"" v "\"" { a = 1 } m && $0 == "bound_by = \"run-request\"" { b = 1 } END { print (a && b) ? "yes" : "no" }' "$1/identity.record"
+  }
+  if [ "$(model_state "$work/flag_model")" = yes ] && [ "$(model_state "$work/ds_proto")" = no ] && grep -qx "model_$fm_name = \"$fm_val\"" "$work/flag_model/run.manifest"; then
+    flag_ok "model_$fm_name"
+  else
+    flag_bad "model_$fm_name" "the identity record or the manifest does not show --model $fm_pair as a run-request binding, or the run without the flag shows it"
+  fi
+  # a refusal of the core: exit 3 with the core's refusal name as the reason of the output line and no OUT directory. refused FLAGROW REASON NAME
+  refused() {
+    rf_row=$1
+    rf_reason=$2
+    case $rf_reason in
+      load.*) refusal_in_def "$rf_reason" || harness "HARNESS_ERROR $rf_reason is not a refusal of src/core/refusals.def" ;;
+    esac
+    if got_run "CONTROL BROKEN" "$3" harness_failure && [ "$hl_reason" = "$rf_reason" ] && [ ! -e "$work/$3" ]; then
+      return 0
+    fi
+    flag_bad "$rf_row" "wanted exit 3 with reason $rf_reason and no output directory, got reason '$hl_reason'"
+    return 1
+  }
+  # --byte-order tg16 against a pce binding: the declaration differs from what the profile binds (check_byte_order of the core: load.profile_mismatch); with the tg16 binding too the core refuses the byte order itself (load.byte_order_unsupported)
+  rr_prof="--profile pce-hucard-2btn:1 --mapper plain --byte-order tg16 --header none"
+  rrun flag_tg16 ds_proto progress,time
+  if refused byte_order_tg16_vs_pce load.profile_mismatch flag_tg16; then flag_ok byte_order_tg16_vs_pce; fi
+  rr_prof="--profile pce-hucard-2btn:1 --mapper plain --byte-order tg16 --header none"
+  rr_binds=$(bind_args content_byte_order=tg16)
+  rrun flag_tg16b ds_proto progress,time
+  if refused byte_order_tg16_declared load.byte_order_unsupported flag_tg16b; then flag_ok byte_order_tg16_declared; fi
+  # --header copier_512 against a refuse binding (load.profile_mismatch); with the declared-512 binding the core still refuses the header, it is never stripped or detected (load.header_unsupported, LED-LOAD-0002); the same 512-byte prefixed
+  # image under --header none is no bank multiple (load.size_not_bank_multiple). The core has no way to boot a copier-prefixed image, so the plan's row "boots and gives pass" cannot hold (D-277: no machine behaviour change)
+  { head -c 512 /dev/zero; cat "$fx/ds-proto.pce"; } > "$work/ds-proto-copier.pce" || harness "HARNESS_ERROR cannot build the copier-prefixed image"
+  rr_prof="--profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header copier_512"
+  rr_rom="$work/ds-proto-copier.pce"
+  rrun flag_hdr_refuse ds_proto progress,time
+  if refused header_copier_vs_refuse load.profile_mismatch flag_hdr_refuse; then flag_ok header_copier_vs_refuse; fi
+  rr_prof="--profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header copier_512"
+  rr_rom="$work/ds-proto-copier.pce"
+  rr_binds=$(bind_args content_copier_header=declared-512)
+  rrun flag_hdr_declared ds_proto progress,time
+  if refused header_copier_declared load.header_unsupported flag_hdr_declared; then flag_ok header_copier_declared; fi
+  rr_rom="$work/ds-proto-copier.pce"
+  rrun flag_hdr_none ds_proto progress,time
+  if refused header_none_prefixed load.size_not_bank_multiple flag_hdr_none; then flag_ok header_none_prefixed; fi
+  # --stop-on-verdict: time.txt of the audio and video runs equals the machine time and the stop callback of the same cases run by ds_runner --only (the kinds of those cases stop at the DSV1 done block)
+  for sv in "$x_audio" "$x_video"; do
+    sv_res=$(result_of "$sv" || true)
+    case $sv in
+      "$x_audio") sv_got=$(time_of "$work/xc_audio" || true) ;;
+      *) sv_got=$(time_of "$work/xc_video" || true) ;;
+    esac
+    case $sv_got in
+      *" callback") sv_stop=callback ;;
+      *) sv_stop=other ;;
+    esac
+    if [ -n "$sv_res" ] && [ "$sv_res" = "$sv_got" ] && [ "$sv_stop" = callback ]; then
+      flag_ok "stop_on_verdict_$sv"
+    else
+      flag_bad "stop_on_verdict_$sv" "the RESULT fields '$sv_res' differ from time.txt '$sv_got' or the stop is not callback"
+    fi
+  done
+  # --expect: a run that expects progress only lists the other artifacts as not expected and not present, writes no file for them, and verifies as the outcome it recorded
+  rrun flag_expect ds_proto progress
+  got_run "CONTROL BROKEN" flag_expect pass || true
+  fe_files=$(cd "$work/flag_expect" && ls | tr '\n' ' ' || true)
+  if [ "$fe_files" = "identity.record progress.tsv run.manifest " ] && grep -qx 'expected = "no"' "$work/flag_expect/run.manifest"; then
+    flag_ok expect_subset
+  else
+    flag_bad expect_subset "the directory holds '$fe_files'"
+  fi
+  verifiers flag_expect "$work/flag_expect" pass || true
+
+  # ---- the negative controls: each gives its named outcome and exit code (a control whose exit or outcome differs is CONTROL BROKEN) ----
+  # neg_run NAME WANT [REASON]: the last run gave WANT (with its ordinal as the exit code) and, when given, the reason
+  neg_run() {
+    case ${3:-} in
+      load.*) refusal_in_def "${3:-}" || harness "HARNESS_ERROR ${3:-} is not a refusal of src/core/refusals.def" ;;
+      script.*) script_ref_in_def "${3:-}" || harness "HARNESS_ERROR ${3:-} is not an error of src/runner/script_refusals.def" ;;
+    esac
+    if got_run "CONTROL BROKEN" "$1" "$2" && { [ -z "${3:-}" ] || [ "$hl_reason" = "${3:-}" ]; }; then
+      echo "HEADLESS_NEG $1 exit=$hl_rc ok"
+      n_neg=$((n_neg + 1))
+      return 0
+    fi
+    echo "CONTROL BROKEN $1 (the reason was '$hl_reason', wanted '${3:-any}')"
+    hl_bad=1
+    return 1
+  }
+  no_out() {
+    if [ -e "$work/$1" ]; then
+      echo "CONTROL BROKEN $1 (the refused run created an output directory)"
+      hl_bad=1
+    fi
+  }
+  # a good run with every artifact expected, the trace included, and the tampering of copies of its directory
+  rrun neg_good ds_proto progress,time,video,psg,pcm,trace
+  got_run "CONTROL BROKEN" neg_good pass || true
+  good="$work/neg_good"
+  verifiers neg_good "$good" pass || true
+  # tamper NAME WANT FUNCTION: a copy of the good directory, FUNCTION applied to it ($tm_dir), then both verifiers must print WANT (the C verifier with its ordinal as the exit code)
+  tamper() {
+    tm_name=$1
+    tm_want=$2
+    tm_dir="$work/$tm_name"
+    rm -rf "$tm_dir"
+    cp -R "$good" "$tm_dir" || harness "HARNESS_ERROR cannot copy $good"
+    "$3"
+    if verifiers "neg_$tm_name" "$tm_dir" "$tm_want"; then
+      echo "HEADLESS_NEG $tm_name exit=$vc_rc ok"
+      n_neg=$((n_neg + 1))
+    fi
+  }
+  t_del_pcm() { rm -f "$tm_dir/pcm.dspa"; }
+  t_trunc_pcm() { head -c 1000 "$good/pcm.dspa" > "$tm_dir/pcm.dspa"; }
+  t_flip_pcm() {
+    printf '\377' | dd of="$tm_dir/pcm.dspa" bs=1 seek=100 conv=notrunc 2> /dev/null
+    if [ "$(file_sha "$tm_dir/pcm.dspa")" = "$(file_sha "$good/pcm.dspa")" ]; then harness "HARNESS_ERROR the flipped byte did not change pcm.dspa"; fi
+  }
+  t_del_manifest() { rm -f "$tm_dir/run.manifest"; }
+  t_del_trace() { rm -f "$tm_dir/trace.insn"; }
+  t_del_identity() { rm -f "$tm_dir/identity.record"; }
+  t_half_manifest() { head -c $(($(file_size "$good/run.manifest") / 2)) "$good/run.manifest" > "$tm_dir/run.manifest"; }
+  t_lost() { sed 's/^lost = 0$/lost = 1/' "$good/run.manifest" > "$tm_dir/run.manifest"; }
+  t_path() { sed 's/^file = "pcm.dspa"$/file = "..\/pcm.dspa"/' "$good/run.manifest" > "$tm_dir/run.manifest"; }
+  # the pcm file removed and its table rewritten as not expected while the request still lists pcm: a stripped manifest that would verify with nothing checked, so both verifiers must refuse it as harness_failure
+  t_strip_expected() {
+    rm -f "$tm_dir/pcm.dspa"
+    awk '/^\[artifact_pcm\]$/ { m = 1 } /^\[artifact_trace_insn\]$/ { m = 0 } m && /^expected = "yes"$/ { print "expected = \"no\""; next } m && /^present = "yes"$/ { print "present = \"no\""; next } m && /^sha256 = "[0-9a-f]+"$/ { print "sha256 = \"none\""; next } { print }' "$good/run.manifest" > "$tm_dir/run.manifest"
+    if cmp -s "$good/run.manifest" "$tm_dir/run.manifest"; then harness "HARNESS_ERROR the stripped manifest equals the good one"; fi
+  }
+  tamper del_pcm missing_artifact t_del_pcm
+  tamper trunc_pcm missing_artifact t_trunc_pcm
+  tamper flip_pcm missing_artifact t_flip_pcm
+  tamper del_manifest missing_artifact t_del_manifest
+  tamper del_trace missing_artifact t_del_trace
+  tamper half_manifest harness_failure t_half_manifest
+  tamper del_identity missing_artifact t_del_identity
+  tamper lost_recorded harness_failure t_lost
+  tamper path_in_manifest harness_failure t_path
+  tamper strip_expected harness_failure t_strip_expected
+  # an output directory that already holds a file: refused (3) and nothing touched
+  mkdir "$work/neg_nonempty" && printf 'keep\n' > "$work/neg_nonempty/keep.txt" || harness "HARNESS_ERROR cannot create the non-empty output directory"
+  rrun neg_nonempty ds_proto progress,time
+  if neg_run neg_nonempty harness_failure out_not_empty && [ "$(ls "$work/neg_nonempty")" != keep.txt ]; then
+    echo "CONTROL BROKEN neg_nonempty (the refused run touched the directory)"
+    hl_bad=1
+  fi
+  # a bound too small for the guest to finish: timeout (2), a finished directory both verifiers read as timeout
+  rr_until=100000
+  rrun neg_small_bound ds_proto progress,time,video,psg,pcm
+  neg_run neg_small_bound timeout || true
+  verifiers neg_small_bound "$work/neg_small_bound" timeout || true
+  # an unknown profile, a malformed script (a carriage return), ROMs over the cap of the core and over the read cap of the runner, an omitted verdict, an unknown flag: refused (3), no output directory
+  rr_prof="--profile no-such-profile:1 --mapper plain --byte-order pce --header none"
+  rrun neg_bad_profile ds_proto progress,time
+  neg_run neg_bad_profile harness_failure load.profile_unknown && no_out neg_bad_profile
+  printf 'duospool-input 1\r\nend\r\n' > "$work/cr.dsin"
+  rrun neg_bad_script ds_proto progress,time --input "$work/cr.dsin"
+  neg_run neg_bad_script harness_failure script.cr && no_out neg_bad_script
+  rom_cap=$(sed -n 's/^#define DS_ROM_CAP \([0-9][0-9]*\)u$/\1/p' src/core/ds_core.h | sed -n '1p')
+  [ -n "$rom_cap" ] || harness "HARNESS_ERROR DS_ROM_CAP is not readable from src/core/ds_core.h"
+  head -c $((rom_cap + 1)) /dev/zero > "$work/over_core_cap.rom"
+  rr_rom="$work/over_core_cap.rom"
+  rrun neg_rom_over_cap ds_proto progress,time
+  neg_run neg_rom_over_cap harness_failure load.too_large && no_out neg_rom_over_cap
+  head -c $((rom_cap + 513)) /dev/zero > "$work/over_read_cap.rom"
+  rr_rom="$work/over_read_cap.rom"
+  rrun neg_rom_over_read_cap ds_proto progress,time
+  neg_run neg_rom_over_read_cap harness_failure rom_too_large && no_out neg_rom_over_read_cap
+  rr_verdict=omit
+  rrun neg_no_verdict ds_proto progress,time
+  neg_run neg_no_verdict harness_failure usage_missing_verdict && no_out neg_no_verdict
+  rrun neg_unknown_flag ds_proto progress,time --no-such-flag
+  neg_run neg_unknown_flag harness_failure usage_unknown_flag && no_out neg_unknown_flag
+  # --verdict none: an observe-only run (0) that records judged_by none and whose artifacts all verify
+  rr_verdict="--verdict none"
+  rrun neg_verdict_none ds_proto progress,time,video,psg,pcm,trace
+  if neg_run neg_verdict_none pass observe_only; then
+    grep -qx 'judged_by = "none"' "$work/neg_verdict_none/run.manifest" || { echo "CONTROL BROKEN neg_verdict_none (the manifest does not record judged_by none)"; hl_bad=1; }
+  fi
+  verifiers neg_verdict_none "$work/neg_verdict_none" pass || true
+  # the self-raise hook after two chunks: cancelled (5), a finished manifest both verifiers accept as cancelled
+  rrun neg_cancel ds_proto progress,time,pcm --test-raise-after-chunks 2
+  neg_run neg_cancel cancelled signal || true
+  verifiers neg_cancel "$work/neg_cancel" cancelled || true
+  # the tiny sink on psg_tone: records lost, harness_failure naming the artifact, a finished manifest that records the lost count
+  rrun neg_tiny_sink psg_tone progress,time,psg --test-sink-records 1
+  if neg_run neg_tiny_sink harness_failure lost_psg; then
+    awk '/^\[artifact_psg\]$/ { m = 1; next } /^\[/ { m = 0 } m && /^lost = [1-9][0-9]*$/ { f = 1 } END { exit !f }' "$work/neg_tiny_sink/run.manifest" || { echo "CONTROL BROKEN neg_tiny_sink (the manifest does not record a lost count above zero)"; hl_bad=1; }
+  fi
+  verifiers neg_tiny_sink "$work/neg_tiny_sink" harness_failure || true
+  # the byte budget before the run (the estimate of the trace is over 4096: refused, no output directory) and during it (video bytes counted after the first chunk: a finished manifest with outcome harness_failure and the budget reason)
+  rrun neg_budget_before ds_proto progress,time,trace --max-bytes 4096
+  neg_run neg_budget_before harness_failure budget_estimate && no_out neg_budget_before
+  rrun neg_budget_during spr_limit progress,time,video --max-bytes 1000
+  if neg_run neg_budget_during harness_failure budget; then
+    { grep -qx 'outcome = "harness_failure"' "$work/neg_budget_during/run.manifest" && grep -qx 'reason = "budget"' "$work/neg_budget_during/run.manifest"; } || { echo "CONTROL BROKEN neg_budget_during (the manifest does not record harness_failure with the budget reason)"; hl_bad=1; }
+  fi
+  verifiers neg_budget_during "$work/neg_budget_during" harness_failure || true
+  # a seed under the zero policy, an unknown mapper, an unknown model, a bad chunk size: refused (3), no output directory
+  rrun neg_seed_zero ds_proto progress,time --seed 7
+  neg_run neg_seed_zero harness_failure load.powerup_seed_unexpected && no_out neg_seed_zero
+  rr_prof="--profile pce-hucard-2btn:1 --mapper nosuchmapper --byte-order pce --header none"
+  rrun neg_unknown_mapper ds_proto progress,time
+  neg_run neg_unknown_mapper harness_failure load.mapper_unsupported && no_out neg_unknown_mapper
+  rrun neg_unknown_model ds_proto progress,time --model no_such_model=1
+  neg_run neg_unknown_model harness_failure model.unknown_name && no_out neg_unknown_model
+  rrun neg_bad_chunk ds_proto progress,time --chunk-mclk 3
+  neg_run neg_bad_chunk harness_failure usage_chunk_mclk && no_out neg_bad_chunk
+  # a verify DIR longer than 900 bytes that names the good directory by dot segments: cut to 900 bytes it would still read the good directory and print pass, so the C verifier must refuse it (harness_failure, verify_bad_path), never cut it
+  vl_dir=$(awk -v b="$good" 'BEGIN { s = b; while (length(s) < 905) s = s "/."; print s }')
+  if "$bin" --verify "$vl_dir" > "$work/vl.out" 2> "$work/vl.err"; then vl_rc=0; else vl_rc=$?; fi
+  vl_want=$(ord_of harness_failure) || harness "HARNESS_ERROR harness_failure is not in src/runner/outcomes.def"
+  if [ "$vl_rc" = "$vl_want" ] && grep -q 'verify_bad_path' "$work/vl.err" && grep -qx 'VERIFY outcome=harness_failure evidence=E0-repeatability-only' "$work/vl.out"; then
+    echo "HEADLESS_NEG neg_verify_long_dir exit=$vl_rc ok"
+    n_neg=$((n_neg + 1))
+  else
+    echo "CONTROL BROKEN neg_verify_long_dir (a verify DIR over 900 bytes gave exit $vl_rc, wanted harness_failure with verify_bad_path)"
+    hl_bad=1
+  fi
+
+  echo "HEADLESS_COUNTS agree=$n_agree repeat=$n_repeat xcheck=$n_xcheck timeprog=$n_timeprog flag=$n_flag neg=$n_neg verifiers=$n_ver xopt=$n_xopt"
+  echo "E0 headless: repeatability of runs, agreement with the independent writers and values of the conformance runner and the two verifiers; no accuracy, compatibility or hardware claim"
+  if [ "$hl_bad" -ne 0 ]; then
+    exit 1
+  fi
+  exit 0
+}
+
+case $mode in
+  verify) ;;
+  agree) cmd_agree "$@" ;;
+  *) usage ;;
+esac
+
+v_dir=""
+v_expect=""
+v_have=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --expect) [ $# -ge 2 ] || usage; v_expect=$2; v_have=1; shift 2 ;;
+    --root) [ $# -ge 2 ] || usage; if [ -n "$v_dir" ] && [ "$v_dir" != "$2" ]; then usage; fi; v_dir=$2; shift 2 ;;
+    -*) usage ;;
+    *) if [ -n "$v_dir" ] && [ "$v_dir" != "$1" ]; then usage; fi; v_dir=$1; shift ;;
+  esac
+done
+[ -n "$v_dir" ] || usage
+# an --expect that names no code would make a control assert nothing: with no violations got and want are both empty and the control would pass vacuously. Exit 2, never 0.
+if [ "$v_have" -eq 1 ] && [ -z "$(printf '%s' "$v_expect" | tr -d ', \t\r\n')" ]; then
+  harness "HARNESS_EMPTY_EXPECT --expect names no code"
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+viol0="$tmp/viol0"
+viol="$tmp/viol"
+: > "$viol0"
+
+# addv FILE CODE LINE DETAIL: one violation, TAB separated (a TAB inside the detail is turned into a space)
+addv() {
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$(printf '%s' "$4" | tr '\t' ' ')" >> "$viol0"
+}
+
+man="$v_dir/run.manifest"
+outcome=""
+if [ ! -e "$man" ]; then
+  addv run.manifest RUN_NO_MANIFEST 0 "no run.manifest in the directory: the run is incomplete, never a pass" # rule-nomanifest
+  outcome=missing_artifact
+elif [ ! -f "$man" ]; then
+  addv run.manifest RUN_MANIFEST_SHAPE 0 "run.manifest is not a regular file"
+  outcome=harness_failure
+else
+  shape=0
+  msize=$(wc -c < "$man" | tr -d ' ')
+  if [ "$msize" -gt 65536 ]; then addv run.manifest RUN_MANIFEST_SHAPE 0 "the manifest is larger than 64 KiB"; shape=1; fi # rule-oversize
+  if [ "$shape" -eq 0 ]; then
+    nonprint=$(tr -d '\n -~' < "$man" | wc -c | tr -d ' ')
+    if [ "$nonprint" -ne 0 ]; then addv run.manifest RUN_MANIFEST_SHAPE 0 "the manifest holds a byte outside printable ASCII and LF"; shape=1; fi # rule-ascii
+  fi
+  if [ "$shape" -eq 0 ]; then
+    lastb=$(tail -c 1 "$man" | od -An -tx1 | tr -d ' \n')
+    if [ "$lastb" != 0a ]; then addv run.manifest RUN_MANIFEST_SHAPE 0 "the manifest has no final LF"; shape=1; fi # rule-lf
+  fi
+  if [ "$shape" -eq 1 ]; then
+    outcome=harness_failure
+  else
+    # the size and the sha256 of every fixed name that exists in the directory: one call of the host sha tool and one of wc (a name that is absent is simply not listed)
+    : > "$tmp/files.tsv"
+    list=""
+    for an in $art_names; do
+      if [ -f "$v_dir/$an" ]; then list="$list $an"; fi
+    done
+    if [ -n "$list" ]; then
+      # shellcheck disable=SC2086
+      (cd "$v_dir" && $sha_cmd $list) > "$tmp/sha.out" || harness "HARNESS_SHA256_FAILED $sha_cmd"
+      # shellcheck disable=SC2086
+      (cd "$v_dir" && wc -c $list) > "$tmp/wc.out" || harness "HARNESS_WC_FAILED"
+      awk 'FILENAME == ARGV[1] { size[$2] = $1; next } { nm = $2; if (substr(nm, 1, 1) == "*") nm = substr(nm, 2); printf "%s\t%s\t%s\n", nm, size[nm], $1 }' "$tmp/wc.out" "$tmp/sha.out" > "$tmp/files.tsv" || harness "HARNESS_AWK_FAILED run-check (files)"
+    fi
+    # the manifest: one awk pass of a line grammar that mirrors the canonical layout; the first line that is not canonical ends the pass with one violation (RUN_MANIFEST_SHAPE, RUN_PATH or RUN_CLAIMS)
+    awk -v ftsv="$tmp/files.tsv" '
+function addv(file, code, ln, detail) {
+  printf "V\t%s\t%s\t%s\t%s\n", file, code, ln, detail
+}
+function maxo(a, b) {
+  return rk[b] > rk[a] ? b : a
+}
+function add(kind, key, arg, cap, cls) {
+  n++
+  sk[n] = kind; skey[n] = key; sarg[n] = arg; scap[n] = cap; scls[n] = cls
+}
+function desc(i) {
+  if (sk[i] == "B") return "a blank line"
+  if (sk[i] == "T") return "the table header [" skey[i] "]"
+  if (sk[i] == "V") return "a bind_ or model_ line or the key " skey[i + 1]
+  return "the line " skey[i] " = value"
+}
+function fail(i, ln, why,   code) {
+  bad = 1
+  code = "RUN_MANIFEST_SHAPE"
+  if (scls[i] == "claims") code = "RUN_CLAIMS" # rule-claims
+  if (sk[i] == "F" && badpath) code = "RUN_PATH" # rule-path
+  addv("run.manifest", code, ln, why)
+}
+function unq(s,   m) {
+  m = length(s)
+  if (m < 2 || m > 202 || substr(s, 1, 1) != "\"" || substr(s, m, 1) != "\"") return BAD
+  s = substr(s, 2, m - 2)
+  if (index(s, "\"") > 0 || index(s, "\\") > 0) return BAD
+  return s
+}
+function canon(s) {
+  if (s !~ /^(0|[1-9][0-9]*)$/) return 0
+  if (length(s) > 20) return 0
+  if (length(s) == 20 && (s "") > "18446744073709551615") return 0
+  return 1
+}
+function okvar(ln,   m, nm, pre) {
+  m = index(ln, " = ")
+  if (m < 2) return 0
+  nm = substr(ln, 1, m - 1)
+  if (nm !~ /^(bind|model)_[a-z0-9_]+$/) return 0
+  pre = (substr(nm, 1, 5) == "bind_") ? 5 : 6
+  if (length(nm) - pre > 60) return 0
+  return unq(substr(ln, m + 3)) != BAD
+}
+function okline(i, ln,   k, key, v, t, a) {
+  k = sk[i]; key = skey[i]
+  if (k == "B") return ln == ""
+  if (k == "T") return ln == "[" key "]"
+  if (index(ln, key " = ") != 1) return 0
+  v = substr(ln, length(key) + 4)
+  if (k == "N") {
+    if (!canon(v)) return 0
+    if (sarg[i] != "" && (v "") != (sarg[i] "")) return 0
+    if (scap[i] != "") val[scap[i]] = v
+    return 1
+  }
+  t = unq(v)
+  if (t == BAD) return 0
+  if (k == "S") {
+    if (scap[i] != "") val[scap[i]] = t
+    return 1
+  }
+  if (k == "L") return (t "") == (sarg[i] "")
+  if (k == "Y") {
+    if (t != "yes" && t != "no") return 0
+    val[scap[i]] = t
+    return 1
+  }
+  if (k == "F") {
+    if ((t "") != (sarg[i] "")) {
+      badpath = (index(t, "/") > 0 || index(t, "\\") > 0)
+      return 0
+    }
+    return 1
+  }
+  if (k == "H") {
+    a = sarg[i]
+    if (val["pres" a] == "yes") {
+      if (length(t) != 64 || t !~ /^[0-9a-f]+$/) return 0
+    } else if (t != "none") return 0
+    val[scap[i]] = t
+    return 1
+  }
+  if (k == "O") {
+    if (!(t in rk)) return 0
+    val["outcome"] = t
+    return 1
+  }
+  return 0
+}
+BEGIN {
+  BAD = "\001"
+  rk["pass"] = 0; rk["skip"] = 1; rk["timeout"] = 2; rk["guest_failure"] = 3; rk["missing_artifact"] = 4; rk["cancelled"] = 5; rk["harness_failure"] = 6
+  split("progress.tsv time.txt video.dsvr psg.dspe pcm.dspa trace.insn trace.dev identity.record", fname, " ")
+  split("artifact_progress artifact_time artifact_video artifact_psg artifact_pcm artifact_trace_insn artifact_trace_dev artifact_identity", tname, " ")
+  add("T", "manifest", "", "", "")
+  add("N", "format", "1", "", "")
+  add("L", "tool", "duospool-run", "", "")
+  add("N", "abi_version", "", "", "")
+  add("N", "progress_grid_mclk", "", "", "")
+  add("B", "", "", "", "")
+  add("T", "request", "", "", "")
+  add("S", "profile", "", "", "")
+  add("N", "rev", "", "", "")
+  add("S", "mapper", "", "", "")
+  add("S", "byte_order", "", "", "")
+  add("S", "header", "", "", "")
+  add("S", "has_seed", "", "", "")
+  add("N", "seed", "", "", "")
+  add("V", "", "", "", "")
+  add("N", "until_mclk", "", "", "")
+  add("S", "verdict", "", "", "")
+  add("S", "stop_on_verdict", "", "", "")
+  add("S", "expect", "", "expectstr", "")
+  add("N", "max_bytes", "", "", "")
+  add("B", "", "", "", "")
+  add("T", "inputs", "", "", "")
+  add("S", "content_sha256", "", "", "")
+  add("N", "content_len", "", "", "")
+  add("S", "input_sha256", "", "", "")
+  add("N", "input_events", "", "", "")
+  for (a = 1; a <= 8; a++) {
+    add("B", "", "", "", "")
+    add("T", tname[a], "", "", "")
+    add("F", "file", fname[a], "", "")
+    add("Y", "expected", "", "exp" a, "")
+    add("Y", "present", "", "pres" a, "")
+    add("N", "bytes", "", "bytes" a, "")
+    add("N", "records", "", "", "")
+    add("N", "lost", "", "lost" a, "")
+    add("H", "sha256", a, "sha" a, "")
+  }
+  add("B", "", "", "", "")
+  add("T", "outcome", "", "", "")
+  add("O", "outcome", "", "", "")
+  add("S", "reason", "", "", "")
+  add("S", "stop", "", "", "")
+  add("S", "judged_by", "", "", "")
+  add("B", "", "", "", "claims")
+  add("T", "claims", "", "", "claims")
+  add("L", "tier", "E0 repeatability only", "", "claims")
+  add("L", "statement", "no accuracy or hardware claim", "", "claims")
+  while ((getline row < ftsv) > 0) {
+    split(row, p, "\t")
+    fsize[p[1]] = p[2]
+    fsha[p[1]] = p[3]
+  }
+  close(ftsv)
+  pos = 1
+}
+{
+  if (bad) next
+  while (1) {
+    if (pos > n) {
+      fail(n, NR, "text after the last line of the claims table")
+      break
+    }
+    if (sk[pos] == "V") {
+      if (okvar($0)) break
+      pos++
+      continue
+    }
+    if (okline(pos, $0)) pos++
+    else fail(pos, NR, "line " NR " is not " desc(pos))
+    break
+  }
+}
+END {
+  if (!bad && pos <= n) fail(pos, NR + 1, "the manifest ends before " desc(pos))
+  if (bad) {
+    print "O\tharness_failure"
+    exit 0
+  }
+  # the request names the artifacts it expects and the tables must say the same (trace covers both trace tables): a manifest that lists expected = "no" for what the request asked for would pass with nothing checked. The identity table has no name in the list and is left to its own rows
+  split("progress time video psg pcm trace", en, " ")
+  canon_expect = ""
+  for (a = 1; a <= 6; a++) {
+    if (val["exp" a] == "yes") canon_expect = canon_expect (canon_expect == "" ? "" : ",") en[a]
+  }
+  if (canon_expect == "" || (canon_expect "") != (val["expectstr"] "") || val["exp6"] != val["exp7"]) {
+    addv("run.manifest", "RUN_MANIFEST_SHAPE", 0, "the expect list of the request (" val["expectstr"] ") does not match the expected rows of the artifact tables") # rule-expect
+    print "O\tharness_failure"
+    exit 0
+  }
+  rec = val["outcome"]
+  implied = "pass"
+  filebad = 0
+  for (a = 1; a <= 8; a++) {
+    nm = fname[a]
+    if (val["lost" a] != "0") implied = maxo(implied, "harness_failure")
+    if (val["exp" a] == "yes" && val["pres" a] == "no") implied = maxo(implied, "missing_artifact")
+    if (val["exp" a] != "yes" || val["pres" a] != "yes") continue
+    miss = !(nm in fsize)
+    if (miss) { addv(nm, "RUN_MISSING_FILE", 0, "the manifest lists " nm " as present but the directory has no such file"); filebad = 1 } # rule-missing
+    if (!miss && (fsize[nm] "") != (val["bytes" a] "")) { addv(nm, "RUN_SHORT_FILE", 0, nm " holds " fsize[nm] " bytes, the manifest says " val["bytes" a]); filebad = 1 } # rule-short
+    if (!miss && (fsize[nm] "") == (val["bytes" a] "") && (fsha[nm] "") != (val["sha" a] "")) { addv(nm, "RUN_DIGEST", 0, "the sha256 of " nm " is " fsha[nm] ", the manifest says " val["sha" a]); filebad = 1 } # rule-digest
+  }
+  if (rk[rec] < rk[implied]) addv("run.manifest", "RUN_OUTCOME_PRECEDENCE", 0, "the manifest records " rec " but its own tables imply " implied) # rule-precedence
+  printed = rec
+  if (filebad) printed = maxo(printed, "missing_artifact")
+  printed = maxo(printed, implied)
+  print "O\t" printed
+}
+' "$man" > "$tmp/run.out" || harness "HARNESS_AWK_FAILED run-check (manifest)"
+    awk -F'\t' '$1 == "V" { printf "%s\t%s\t%s\t%s\n", $2, $3, $4, $5 }' "$tmp/run.out" >> "$viol0" || harness "HARNESS_AWK_FAILED run-check (violations)"
+    outcome=$(awk -F'\t' '$1 == "O" { print $2 }' "$tmp/run.out") || harness "HARNESS_AWK_FAILED run-check (outcome)"
+    [ -n "$outcome" ] || harness "HARNESS_NO_OUTCOME the manifest pass printed no outcome"
+  fi
+fi
+
+sort -u "$viol0" > "$viol"
+
+if [ "$v_have" -eq 1 ]; then
+  got=$(awk -F'\t' '{ print $2 }' "$viol" | sort -u | tr '\n' ',' | sed 's/,$//')
+  want=$(printf '%s\n' "$v_expect" | tr ',' '\n' | sort -u | tr '\n' ',' | sed 's/,$//')
+  if [ "$got" = "$want" ]; then
+    echo "OUTCOME $outcome"
+    echo "EXPECT_OK"
+    exit 0
+  fi
+  echo "EXPECT_MISMATCH wanted '$want' got '${got:-<none>}'" >&2
+  cat "$viol" >&2
+  exit 1
+fi
+
+cat "$viol"
+echo "OUTCOME $outcome"
+if [ -s "$viol" ]; then
+  exit 1
+fi
+echo "E0 run-check: the directory holds what its manifest says and the manifest is the canonical layout; repeatability of a read-back only, no accuracy or hardware claim"
+echo "STATUS run-check ok"
+exit 0
