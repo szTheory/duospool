@@ -22,6 +22,10 @@ claim.
 If everything else fails, this must hold. A feature that cannot be reproduced
 and evidenced is not supported, regardless of how it looks in a frontend.
 
+## Current State
+
+v1 (First Vertical Slice) is complete and archived in `.planning/milestones/`. Nothing has been pushed since the Phase 1 commit; the branch `gsd/phase-05-psg-raw-audio` carries all later work. No next milestone is defined; start one with `/gsd-new-milestone`. Open tech debt is listed in `.planning/milestones/v1-MILESTONE-AUDIT.md`.
+
 ## Requirements
 
 ### Validated
@@ -242,4 +246,4 @@ This document evolves at phase transitions and milestone boundaries.
 5. Refresh only the sibling/LibFuturo evidence that could change the live decision
 
 ---
-*Last updated: 2026-12-01 after Phase 6 (headless runner, installed-consumer proof, staged verification; E0 repeatability; first real CI run and push are owner hand-offs)*
+*Last updated: 2026-12-01 after v1 milestone (First Vertical Slice shipped locally: 48/48 requirements, 8/8 phases verified, audit tech_debt with no blockers; evidence tier E0 repeatability plus E1 documentary; push, first hosted CI run, first staged.yml run, decision 0008 and the audit-history.allow review are owner hand-offs)*
