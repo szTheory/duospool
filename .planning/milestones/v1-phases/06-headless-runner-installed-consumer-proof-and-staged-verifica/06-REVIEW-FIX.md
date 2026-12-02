@@ -1,7 +1,7 @@
 ---
 phase: 06-headless-runner-installed-consumer-proof-and-staged-verifica
 fixed_at: 2026-12-01T00:00:00Z
-review_path: /Users/jon/projects/duospool/.planning/phases/06-headless-runner-installed-consumer-proof-and-staged-verifica/06-REVIEW.md
+review_path: <repo>/.planning/phases/06-headless-runner-installed-consumer-proof-and-staged-verifica/06-REVIEW.md
 iteration: 1
 findings_in_scope: 5
 fixed: 5

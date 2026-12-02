@@ -27,7 +27,7 @@ tech_debt:
       - "Default profile bindings are literals in six places (consumer, run-cli.sh, api_test.c, fuzz target, run-check, consumer-proof); a new open profile field fails them loudly"
       - "tests/fuzz/regress/MANIFEST is header-only; the crash-to-regression path is proved with planted inputs only"
       - "CORE-05 snapshot/restore has no host-facing path (core and conformance only); the public boundary emits no run record"
-      - "Full-history scripts/audit-history . exits 1 on 3 TEXT-PATTERN home-path-mac hits (invented path /Users/someone/lab quoted in Phase 6 docs); scripts/audit-history.allow gained one allowance in 2b094dd that needs owner review"
+      - "Full-history scripts/audit-history . exits 1 on 3 TEXT-PATTERN home-path-mac hits (invented path <invented-home>/lab quoted in Phase 6 docs); scripts/audit-history.allow gained one allowance in 2b094dd that needs owner review"
       - "Info review items open: Phase 2 IN-01..IN-03, Phase 3 core IN-01 (constants duplicated across four core files), Phase 6 review info items (dsr_dsv1_done magic check, pkg-install viol counter, fixed 4096-record PSG sink, linux-repro mutable ubuntu tag)"
       - "Phase 6 WR-02 closure is partial: identity table is not required to be expected=yes"
   - phase: 06-headless-runner-installed-consumer-proof-and-staged-verifica
