@@ -94,7 +94,7 @@ E4 = differential vs another emulator (finds disagreements, decides nothing).
 
 ### Integration
 
-- [ ] **INTG-01**: LibFuturo fit is evaluated with a prototype adapter over the real core, or a reproducible case documents each concrete mismatch (e.g. input mask width, sample point, palette/geometry, audio cadence, content spans), without adopting LibFuturo as a dependency.
+- [x] **INTG-01**: LibFuturo fit is evaluated with a prototype adapter over the real core, or a reproducible case documents each concrete mismatch (e.g. input mask width, sample point, palette/geometry, audio cadence, content spans), without adopting LibFuturo as a dependency. (reproducible-case form; LibFuturo side assumed, contract access deferred (decision 7))
 
 ## v2 Requirements
 
@@ -202,7 +202,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | CI-01 | Phase 2 | Complete |
 | CI-02 | Phase 6 | Complete |
 | PERF-01 | Phase 6 | Complete |
-| INTG-01 | Phase 6 | Pending |
+| INTG-01 | Phase 6 | Complete |
 
 **Coverage:**
 - v1 requirements: 48 total
