@@ -2906,6 +2906,29 @@ selftest() {
     fi
   fi
 
+  # (q5b) the expect rule of run-check is what turns the expect-mismatch control red (WR-02, D-255): the control, run with --expect RUN_MANIFEST_SHAPE, is met on an unmutated copy of scripts/ (exit 0, EXPECT_OK) while ok-minimal passes; with the line tagged
+  # rule-expect deleted from the copy of the checker the shape violation is no longer reported, so the same run must exit 1. A verifier that trusts the expected rows of a manifest whose request lists more would pass a stripped directory with nothing checked.
+  if st_want mutation-run-check-expect; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    rcr="tests/gate/run-check/expect-mismatch"
+    if sh "$cp_dir/run-check" verify "$rcr" --expect RUN_MANIFEST_SHAPE > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    st_alive=0
+    if [ "$r0" -eq 0 ] && grep -qx 'EXPECT_OK' "$tmp/st.out"; then st_alive=1; fi
+    if sh "$cp_dir/run-check" verify tests/gate/run-check/ok-minimal > "$tmp/st.out" 2>&1 && grep -qx 'STATUS run-check ok' "$tmp/st.out"; then :; else st_alive=0; fi
+    before=$(grep -c 'rule-expect$' "$cp_dir/run-check" || true)
+    grep -v 'rule-expect$' "$cp_dir/run-check" > "$cp_dir/run-check.mutated" || true
+    mv "$cp_dir/run-check.mutated" "$cp_dir/run-check"
+    after=$(grep -c 'rule-expect$' "$cp_dir/run-check" || true)
+    if sh "$cp_dir/run-check" verify "$rcr" --expect RUN_MANIFEST_SHAPE > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$before" -ge 1 ] && [ "$after" -eq 0 ] && [ "$r" -eq 1 ]; then
+      echo "SELFTEST mutation-run-check-expect PASS"
+    else
+      echo "SELFTEST mutation-run-check-expect FAIL (alive $st_alive, tagged lines $before then $after, exit $r)"; failed=1
+    fi
+  fi
+
   # (q6) the leak scan of pkg-install is what turns the leak-planted and leak-no-prefix-map controls red (T-06-16, D-260, D-261): with the line tagged rule-leak-count deleted from the copy, a runner that holds the repository root and an archive built without
   # the prefix map are no longer reported, so both controls of the copy's consumer-proof negatives flip from met to broken. A leak scan that cannot see a build path would let the installed files carry one.
   if st_want mutation-pkg-leak; then

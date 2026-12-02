@@ -1,0 +1,6 @@
+[time]
+until_mclk = 4000000
+machine_time = 4000020
+stop = "until"
+overshoot = 20
+steps = 83447
