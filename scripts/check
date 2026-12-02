@@ -11,6 +11,8 @@
 #                combinable with --stage, off by default. Time is a record and a warning, never a failure.
 #   every run (not --selftest) truncates and writes build/gate/results.tsv: stage, verdict, seconds, one TAB-separated line each
 # stdout: one line per stage  CHECK <stage> PASS|FAIL|ERROR , then  CHECK RESULT PASS|FAIL
+#   a full run also prints CHECK_STAGE_NOT_RUN <function> for every stage_* function defined in this file that no run_stage line ran,
+#   and fails (v1 audit WARNING 1: a deleted run_stage line must not leave the verdict at PASS)
 # exit  : 0 all stages pass | 1 a stage failed (violation or broken control) | 2 harness error in a stage
 set -eu
 LC_ALL=C; export LC_ALL
@@ -2060,6 +2062,23 @@ nc_romlike() {
   nc_report romlike-binary "$ncm_ok" "$tmp/nc.d"
 }
 
+# inv_control: must-fail control for inventory_missing. Returns 0 when the control holds: a complete list reports nothing, a list
+# missing one function reports exactly it, an empty list reports all, and a file with no column-0 stage function reports
+# NO_STAGE_FUNCTIONS. The live wiring of the verdict is proven by the selftest mutation-stage-inventory.
+inv_control() {
+  printf 'stage_aa() {\n}\nstage_bb() {\n}\nstage_cc() {\n}\n  stage_dd() {\n# stage_ee() {\n' > "$tmp/inv-ctl.sh"
+  printf '  stage_dd() {\n# stage_ee() {\n' > "$tmp/inv-ctl-none.sh"
+  ic_a=$(inventory_missing "$tmp/inv-ctl.sh" " stage_aa stage_bb stage_cc")
+  [ -z "$ic_a" ] || return 1
+  ic_b=$(inventory_missing "$tmp/inv-ctl.sh" " stage_aa stage_cc")
+  [ "$ic_b" = "stage_bb" ] || return 1
+  ic_c=$(inventory_missing "$tmp/inv-ctl.sh" "")
+  [ "$ic_c" = "$(printf 'stage_aa\nstage_bb\nstage_cc')" ] || return 1
+  ic_d=$(inventory_missing "$tmp/inv-ctl-none.sh" " stage_aa")
+  [ "$ic_d" = "NO_STAGE_FUNCTIONS" ] || return 1
+  return 0
+}
+
 stage_named_controls() {
   nc_rc=0
   mkdir -p build/gate && : > build/gate/named-controls.txt || { echo "HARNESS_ERROR cannot write build/gate/named-controls.txt"; return 2; }
@@ -2083,6 +2102,10 @@ stage_named_controls() {
     echo "HARNESS_ERROR a runner of the live controls is still running (pid $(tr '\n' ' ' < "$tmp/nc.pids"))"
     for nc_p in $(cat "$tmp/nc.pids"); do kill "$nc_p" 2> /dev/null || true; done
     nc_rc=2
+  fi
+  if ! inv_control; then
+    echo "CONTROL BROKEN stage-inventory (the comparison of defined and run stages did not report a missing stage, or reported one for a complete list)"
+    [ "$nc_rc" -ne 0 ] || nc_rc=1
   fi
   return "$nc_rc"
 }
@@ -4882,6 +4905,41 @@ TEOF
     fi
   fi
 
+  # (si) a deleted run_stage line must turn the full verdict red, and only the tagged verdict line does that (v1 audit WARNING 1). Stage
+  # execution is stubbed in a scratch copy (line count asserted) so the full run is instant; the runner, ran_fns and verdict stay real.
+  if st_want mutation-stage-inventory; then
+    st_ran=1
+    mini="$tmp/selftest/mini-inv"
+    rm -rf "$mini"
+    mkdir -p "$mini"
+    cp -R "$here" "$mini/scripts"
+    sb=$(grep -c '^  if "\$fn" > ' "$mini/scripts/check" || true)
+    sed 's/^  if "\$fn" > .*$/  rc=0/' "$mini/scripts/check" > "$mini/scripts/check.mutated"
+    mv "$mini/scripts/check.mutated" "$mini/scripts/check"
+    sa=$(grep -c '^  if "\$fn" > ' "$mini/scripts/check" || true)
+    st_alive=0
+    if sh "$mini/scripts/check" > "$tmp/st.out" 2>&1; then r0=0; else r0=$?; fi
+    if [ "$r0" -eq 0 ] && grep -qx 'CHECK RESULT PASS' "$tmp/st.out" && ! grep -q '^CHECK_STAGE_NOT_RUN' "$tmp/st.out"; then st_alive=1; fi
+    b1=$(grep -cxF 'run_stage consumer-negatives stage_consumer_negatives' "$mini/scripts/check" || true)
+    grep -vxF 'run_stage consumer-negatives stage_consumer_negatives' "$mini/scripts/check" > "$mini/scripts/check.mutated" || true
+    mv "$mini/scripts/check.mutated" "$mini/scripts/check"
+    a1=$(grep -cxF 'run_stage consumer-negatives stage_consumer_negatives' "$mini/scripts/check" || true)
+    if sh "$mini/scripts/check" > "$tmp/st.out" 2>&1; then r1=0; else r1=$?; fi
+    st_red=0
+    if [ "$r1" -eq 1 ] && grep -qx 'CHECK RESULT FAIL' "$tmp/st.out" && grep -qx 'CHECK_STAGE_NOT_RUN stage_consumer_negatives' "$tmp/st.out"; then st_red=1; fi
+    b2=$(grep -c '# rule-stage-inventory$' "$mini/scripts/check" || true)
+    grep -v '# rule-stage-inventory$' "$mini/scripts/check" > "$mini/scripts/check.mutated" || true
+    mv "$mini/scripts/check.mutated" "$mini/scripts/check"
+    a2=$(grep -c '# rule-stage-inventory$' "$mini/scripts/check" || true)
+    if sh "$mini/scripts/check" > "$tmp/st.out" 2>&1; then r2=0; else r2=$?; fi
+    if [ "$st_alive" -eq 1 ] && [ "$st_red" -eq 1 ] && [ "$sb" -eq 1 ] && [ "$sa" -eq 0 ] && [ "$b1" -eq 1 ] && [ "$a1" -eq 0 ] \
+      && [ "$b2" -eq 1 ] && [ "$a2" -eq 0 ] && [ "$r2" -eq 0 ] && grep -qx 'CHECK RESULT PASS' "$tmp/st.out"; then
+      echo "SELFTEST mutation-stage-inventory PASS"
+    else
+      echo "SELFTEST mutation-stage-inventory FAIL (alive $st_alive, red $st_red, stub $sb then $sa, run line $b1 then $a1, tag $b2 then $a2, exits $r0 $r1 $r2)"; failed=1
+    fi
+  fi
+
   # a selected NAME that matched no mutation is a usage error, never a vacuous pass
   if [ -n "$st_sel" ] && [ "$st_ran" -eq 0 ]; then usage; fi
   if [ "$failed" -eq 0 ]; then echo "SELFTEST RESULT PASS"; return 0; fi
@@ -4890,6 +4948,22 @@ TEOF
 }
 
 # ---- runner ----
+
+# inventory_missing SCRIPT RANLIST : prints each stage_* function defined at column 0 in SCRIPT that is not in RANLIST (a space-separated
+# word list), one per line, and NO_STAGE_FUNCTIONS when SCRIPT defines none. The expected set comes from the function definitions,
+# never from the run_stage lines, so a deleted run_stage line is visible (v1 audit WARNING 1).
+inventory_missing() {
+  awk -v ran="$2" '
+    BEGIN { n = split(ran, a, " "); for (i = 1; i <= n; i++) seen[a[i]] = 1; defd = 0 }
+    /^stage_[a-z0-9_]+ *[(][)]/ {
+      match($0, /^stage_[a-z0-9_]+/)
+      f = substr($0, 1, RLENGTH)
+      defd++
+      if (!(f in seen)) print f
+    }
+    END { if (defd == 0) print "NO_STAGE_FUNCTIONS" }
+  ' "$1"
+}
 
 # run_stage NAME FUNCTION : prints the verdict line, then any detail output indented. With --stage NAME every other stage is
 # skipped and the one match is remembered, so an unknown NAME can be refused after the list instead of passing vacuously.
@@ -4900,6 +4974,7 @@ run_stage() {
     return 0
   fi
   stage_ran=1
+  ran_fns="$ran_fns $fn"
   t0=$(date +%s)
   if "$fn" > "$tmp/out" 2>&1; then rc=0; else rc=$?; fi
   secs=$(( $(date +%s) - t0 ))
@@ -4926,6 +5001,7 @@ usage() {
 
 only_stage=""
 stage_ran=0
+ran_fns=""
 st_sel=""
 # --timing may stand anywhere: take it out of the argument list, keeping the order of the rest
 timing=0
@@ -5031,6 +5107,8 @@ if [ -n "$only_stage" ]; then
   if [ "$fails" -gt 0 ]; then exit 1; fi
   exit 0
 fi
+inv_miss=$(inventory_missing "$here/check" "$ran_fns") || { echo "HARNESS_ERROR cannot read the stage inventory" >&2; exit 2; }
+[ -z "$inv_miss" ] || { for im in $inv_miss; do echo "CHECK_STAGE_NOT_RUN $im"; done; fails=$((fails + 1)); }   # rule-stage-inventory
 if [ "$errs" -gt 0 ]; then
   echo "CHECK RESULT FAIL"
   exit 2
