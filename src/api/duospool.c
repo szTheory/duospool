@@ -140,18 +140,23 @@ uint32_t duospool_boot(void *memory, size_t memory_size, const duospool_boot_req
     if (request != NULL) {
         __builtin_memset(&creq, 0, sizeof creq);
         creq.struct_size = (uint32_t)sizeof creq;
-        if (request->struct_size != (uint32_t)sizeof *request || request->reserved != 0u || request->reserved2 != 0u || !map_bindings(request, &creq.bindings)) {
-            creq.struct_size = 0u; /* the core refuses it as load.request_invalid, after the memory block was judged */
+        if (request->struct_size != (uint32_t)sizeof *request) {
+            /* a struct of another size: nothing past struct_size is read, the memory the host declared is all that is touched; the core refuses it as load.request_invalid after the memory block was judged */
+            creq.struct_size = 0u;
+        } else {
+            if (request->reserved != 0u || request->reserved2 != 0u || !map_bindings(request, &creq.bindings)) {
+                creq.struct_size = 0u; /* the core refuses it as load.request_invalid, after the memory block was judged */
+            }
+            creq.profile_id = request->profile_id;
+            creq.profile_rev = request->profile_rev;
+            creq.mapper = request->mapper;
+            creq.byte_order = request->byte_order;
+            creq.header = request->header;
+            creq.content = request->content;
+            creq.len = request->length;
+            creq.powerup_seed = request->powerup_seed;
+            creq.has_seed = request->has_seed;
         }
-        creq.profile_id = request->profile_id;
-        creq.profile_rev = request->profile_rev;
-        creq.mapper = request->mapper;
-        creq.byte_order = request->byte_order;
-        creq.header = request->header;
-        creq.content = request->content;
-        creq.len = request->length;
-        creq.powerup_seed = request->powerup_seed;
-        creq.has_seed = request->has_seed;
         /*
          * The core judges the overlap of the block with the request, the content and the result last, over ITS request and result, which are locals here. The host's
          * own request and result structs are what must not overlap the block: when they do, a stand-in content pointer into the block (never read before the last
