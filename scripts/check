@@ -403,7 +403,7 @@ stage_licence_files() {
 # every tests/licence/<case>/ with an EXPECT is a must-fail control run under its own --root; every
 # tests/licence/ok-<case>/ must pass. Exit 1 from the checker means the control is broken.
 # lc_nosha_control SCRIPT (WR-04): with every tool of /usr/bin and /bin on PATH except the two sha256 tools, SCRIPT must exit 2 with HARNESS_NO_SHA256 and never print the STATUS line or LICENSE_HASH_MISMATCH: a missing tool is a harness error, not a tampered licence file.
-# The scratch directory is made of symlinks, so the checker still finds its other tools. Returns 0 when the control holds; the selftest mutation-licence-sha-tool runs it against a copy of the script with the guard removed.
+# The scratch PATH directory is made of symlinks, so the checker still finds its other tools; the scratch root holds an empty LICENSE-APACHE, the file that makes the checker look for a sha tool. Returns 0 when the control holds; the selftest mutation-licence-sha-tool runs it against a copy of the script with the guard removed.
 lc_nosha_control() {
   ln_dir="$tmp/lc-nosha-path"
   rm -rf "$ln_dir"
@@ -415,7 +415,11 @@ lc_nosha_control() {
     esac
     [ -e "$ln_dir/$ln_b" ] || ln -s "$ln_f" "$ln_dir/$ln_b" 2> /dev/null || true
   done
-  if env PATH="$ln_dir" /bin/sh "$1" --root "$root" > "$tmp/lc.out" 2>&1; then ln_r=0; else ln_r=$?; fi
+  ln_root="$tmp/lc-nosha-root"
+  rm -rf "$ln_root"
+  mkdir -p "$ln_root"
+  : > "$ln_root/LICENSE-APACHE"
+  if env PATH="$ln_dir" /bin/sh "$1" --root "$ln_root" > "$tmp/lc.out" 2>&1; then ln_r=0; else ln_r=$?; fi
   if [ "$ln_r" -ne 2 ] || ! grep -qx 'HARNESS_NO_SHA256 neither sha256sum nor shasum is on PATH' "$tmp/lc.out" || grep -q 'LICENSE_HASH_MISMATCH\|^STATUS ' "$tmp/lc.out"; then
     return 1
   fi
