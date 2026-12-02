@@ -68,7 +68,7 @@ re_verification:
   gaps_closed: []
   gaps_remaining: []
   regressions:
-    - "scripts/audit-history full-history mode no longer reports clean at HEAD: 3 TEXT-PATTERN home-path-mac hits, all the invented path /Users/someone/lab quoted in Phase 6 docs (Warning, outside the roadmap contract; see Anti-Patterns)."
+    - "scripts/audit-history full-history mode no longer reports clean at HEAD: 3 TEXT-PATTERN home-path-mac hits, all the invented path <invented-home>/lab quoted in Phase 6 docs (Warning, outside the roadmap contract; see Anti-Patterns)."
 ---
 
 # Phase 1: Owner Decisions, Claim Ledger and Toolchain Spike Verification Report
@@ -151,7 +151,7 @@ Every requirement ID in the PLAN frontmatter (TOOL-01 x10, PROF-01 and PROF-05 i
 | File | Line | Pattern | Severity | Impact |
 |------|------|---------|----------|--------|
 | scripts, docs, ledger, profile | - | TBD/FIXME/XXX | None found | No unreferenced debt markers in Phase 1 files. |
-| `.planning/phases/06-.../06-10-SUMMARY.md` (and Phase 6 review-fix history blobs) | 95 | `home-path-mac` hits for the invented path `/Users/someone/lab` | Warning | `sh scripts/audit-history .` (full history) now exits 1 with 3 hits; the Phase 1 report said clean. The string is the invented path of the bench-lint path-leak negative control, not a real home directory or credential, and `scripts/audit-history.allow` already allowlists the control file itself (`tests/gate/bench-lint/path-leak/bench.toml`). The prose that quotes it in Phase 6 docs is not allowlisted. The fast PR gate runs `--range`, not full history, so CI is not red. Not a Phase 1 roadmap truth and no secret exposed. Suggested fix (automatable, Phase 6 owner): add narrow `TEXT-PATTERN:home-path-mac` allow lines for those paths, or reword the Phase 6 docs; the one-time Phase 1 full-history audit (plan 01-12) was clean when run. |
+| `.planning/phases/06-.../06-10-SUMMARY.md` (and Phase 6 review-fix history blobs) | 95 | `home-path-mac` hits for the invented path `<invented-home>/lab` | Warning | `sh scripts/audit-history .` (full history) now exits 1 with 3 hits; the Phase 1 report said clean. The string is the invented path of the bench-lint path-leak negative control, not a real home directory or credential, and `scripts/audit-history.allow` already allowlists the control file itself (`tests/gate/bench-lint/path-leak/bench.toml`). The prose that quotes it in Phase 6 docs is not allowlisted. The fast PR gate runs `--range`, not full history, so CI is not red. Not a Phase 1 roadmap truth and no secret exposed. Suggested fix (automatable, Phase 6 owner): add narrow `TEXT-PATTERN:home-path-mac` allow lines for those paths, or reword the Phase 6 docs; the one-time Phase 1 full-history audit (plan 01-12) was clean when run. |
 | `docs/decisions/0001-language-build.md` | 19, 115 | Present-tense phrasing that predates the owner decision; tag described as "local" | Info | Does not contradict the Decision section or front matter. |
 | Phase 1 review (`01-REVIEW*.md`) | - | CR-01..03, WR-05, WR-06 fixed; other advisories open | Info | Dispositioned in writing in Phase 1; WR-07 (a deleted negative control is invisible to the gate) was the weakest point of the "gate is not vacuous" claim then. Later phases added the named-controls and inventory stages (`named-controls`, `inventory`, `inventory-negatives`), which address that class. |
 

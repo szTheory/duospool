@@ -92,7 +92,7 @@ Spread: one tree read 638 s (load 30) and 522 s (load 8); B0 re-runs 616 and 546
 
 ## Deviations from Plan
 
-**1. [Rule 3 - Blocking] Phase audit hit.** tests/gate/bench-lint/path-leak/bench.toml (06-08) holds the invented path /Users/someone/lab for its negative control; audit-history flagged home-path-mac. Added a narrow allowance line to scripts/audit-history.allow (same form as two earlier owner-approved ones). Owner may want to confirm. Commit 2b094dd.
+**1. [Rule 3 - Blocking] Phase audit hit.** tests/gate/bench-lint/path-leak/bench.toml (06-08) holds the invented path <invented-home>/lab for its negative control; audit-history flagged home-path-mac. Added a narrow allowance line to scripts/audit-history.allow (same form as two earlier owner-approved ones). Owner may want to confirm. Commit 2b094dd.
 
 **2. [Interpretation] Median projection** as above; docs/ci-timings-b0.tsv not rewritten.
 
