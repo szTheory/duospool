@@ -239,11 +239,41 @@ static int sha_form(const struct vtext *in, int present, char *out)
     return 0;
 }
 
+/* the expect list of the request as bits, in the one order the writer prints it (progress,time,video,psg,pcm,trace); any other text, an empty list or a repeated name is not canonical. 0 on success */
+static int expect_bits(const struct vtext *t, unsigned *bits)
+{
+    static const struct {
+        const char *name;
+        unsigned bit;
+    } names[] = {{"progress", DSR_EXP_PROGRESS}, {"time", DSR_EXP_TIME}, {"video", DSR_EXP_VIDEO}, {"psg", DSR_EXP_PSG}, {"pcm", DSR_EXP_PCM}, {"trace", DSR_EXP_TRACE}};
+    size_t pos = 0u;
+    size_t k;
+
+    *bits = 0u;
+    for (k = 0u; k < sizeof names / sizeof names[0]; k++) {
+        size_t n = strlen(names[k].name);
+
+        if (t->n - pos >= n && memcmp(t->p + pos, names[k].name, n) == 0 && (pos + n == t->n || t->p[pos + n] == ',')) {
+            *bits |= names[k].bit;
+            pos += n;
+            if (pos < t->n) {
+                pos++; /* the comma; a list that ends in one leaves pos at the end and is caught below */
+                if (pos == t->n) {
+                    return -1;
+                }
+            }
+        }
+    }
+    return pos == t->n && *bits != 0u ? 0 : -1;
+}
+
 /* the whole manifest: 0 on success, otherwise a reason token naming the first thing that is not canonical */
 static const char *parse_manifest(const char *buf, size_t len, struct vparsed *pm)
 {
     struct reader r;
     struct vtext in;
+    struct vtext ex;
+    unsigned want;
     uint64_t x;
     unsigned id;
     unsigned o;
@@ -256,7 +286,7 @@ static const char *parse_manifest(const char *buf, size_t len, struct vparsed *p
         return "manifest_shape_manifest";
     }
     if (read_table(&r, "request", 1) != 0 || str_key(&r, "profile", &in) != 0 || num_key(&r, "rev", &x) != 0 || str_key(&r, "mapper", &in) != 0 || str_key(&r, "byte_order", &in) != 0 || str_key(&r, "header", &in) != 0 || str_key(&r, "has_seed", &in) != 0
-        || num_key(&r, "seed", &x) != 0 || read_variable_lines(&r) != 0 || num_key(&r, "until_mclk", &x) != 0 || str_key(&r, "verdict", &in) != 0 || str_key(&r, "stop_on_verdict", &in) != 0 || str_key(&r, "expect", &in) != 0 || num_key(&r, "max_bytes", &x) != 0) {
+        || num_key(&r, "seed", &x) != 0 || read_variable_lines(&r) != 0 || num_key(&r, "until_mclk", &x) != 0 || str_key(&r, "verdict", &in) != 0 || str_key(&r, "stop_on_verdict", &in) != 0 || str_key(&r, "expect", &ex) != 0 || num_key(&r, "max_bytes", &x) != 0) {
         return "manifest_shape_request";
     }
     if (read_table(&r, "inputs", 1) != 0 || str_key(&r, "content_sha256", &in) != 0 || num_key(&r, "content_len", &x) != 0 || str_key(&r, "input_sha256", &in) != 0 || num_key(&r, "input_events", &x) != 0) {
@@ -275,6 +305,27 @@ static const char *parse_manifest(const char *buf, size_t len, struct vparsed *p
         ok = str_key(&r, "expected", &in) == 0 && yes_no(&in, &a->expected) == 0 && str_key(&r, "present", &in) == 0 && yes_no(&in, &a->present) == 0 && num_key(&r, "bytes", &a->bytes) == 0 && num_key(&r, "records", &x) == 0 && num_key(&r, "lost", &a->lost) == 0
              && str_key(&r, "sha256", &in) == 0 && sha_form(&in, a->present, a->sha) == 0;
         if (!ok) {
+            return "manifest_shape_artifact";
+        }
+    }
+    /* the artifacts the request asked for are the artifacts the tables expect: a manifest whose tables say expected = "no" for what the request lists is not what this runner wrote, and would pass with nothing checked */
+    if (expect_bits(&ex, &want) != 0) {
+        return "manifest_shape_request";
+    }
+    for (id = 0u; id < (unsigned)ART_COUNT; id++) {
+        unsigned bit = 0u;
+
+        switch (id) {
+        case ART_PROGRESS: bit = DSR_EXP_PROGRESS; break;
+        case ART_TIME: bit = DSR_EXP_TIME; break;
+        case ART_VIDEO: bit = DSR_EXP_VIDEO; break;
+        case ART_PSG: bit = DSR_EXP_PSG; break;
+        case ART_PCM: bit = DSR_EXP_PCM; break;
+        case ART_TRACE_INSN:
+        case ART_TRACE_DEV: bit = DSR_EXP_TRACE; break;
+        default: break; /* the identity record has no bit: the runner always writes it, and the check of it stays with the table */
+        }
+        if (id != (unsigned)ART_IDENTITY && pm->art[id].expected != ((want & bit) != 0u)) {
             return "manifest_shape_artifact";
         }
     }
