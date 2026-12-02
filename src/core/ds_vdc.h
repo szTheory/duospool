@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
- * ds_vdc.h - the private entry points of the VCE and the VDC (plan 04-02; D-137, F-9, F-21, F-24, F-28, F-29). Private to the core and its tests like ds_core.h; no public header exists (D-05).
+ * ds_vdc.h - the private entry points of the VCE and the VDC (plan 04-02; D-137, F-9, F-21, F-24, F-28, F-29). Private to the core and its tests like ds_core.h; the only public header is include/duospool/duospool.h, provisional 0.x.
  * All VDC and VCE time advances through ONE function, ds_vdc_advance (beam.c): monotone, composable (advance(a) then advance(b) equals advance(b) when no access lies between) and inclusive (every event with time <= stamp is processed, in time order,
  * before the access that carries the stamp). A stamp at or below the folded point does nothing and never rewinds (F-29); a NULL obs folds without a log, and a bus-less access (stamp = machine time) is the same call (F-29).
  * It is called from three places and from nowhere else: (1) at the head of every read and write of hardware windows 0 and 1 and every read of $1403, with the stamp the bus already computed after charging the penalty (bus.c, F-24); (2) in the interrupt sample, before the

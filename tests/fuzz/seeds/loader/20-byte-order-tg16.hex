@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# refused: byte order tg16 declared and bound, which the core does not support
+120002010000130000000000eaea80fc00f0

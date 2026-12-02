@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# accepted: power-up policy seeded-prng-v1 with a seed (header bytes 8 to 11 are the seed)
+120001018100030078563412eaea80fc00f0

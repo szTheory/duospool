@@ -8,11 +8,14 @@
 #   LICENSE-APACHE must match the pinned apache.org sha256 (LICENSE_HASH_MISMATCH).
 #   LICENSE-MIT and LICENSE-0BSD must carry the holder line (LICENSE_HOLDER_MISSING) and their permission
 #   sentence, matched as a fixed string (LICENSE_TEXT_MISSING).
-#   Every regular file under ROOT/scripts/ must carry both SPDX lines in its first five lines (SPDX_HEADER_MISSING). So must every
+#   Every regular file under ROOT/scripts/ must carry both SPDX lines in its first five lines (SPDX_HEADER_MISSING). So must every regular file under ROOT/include/,
+#   ROOT/api/, ROOT/consumer/ and ROOT/packaging/ (the public header, its manifest, the consumer and the pkg-config template: plan 06-05, D-238), with the same MIT OR Apache-2.0 id; a root without one of
+#   these directories is unaffected. So must every
 #   .c, .h and .def file under ROOT/src/ and ROOT/tests/ (D-71), with the same MIT OR Apache-2.0 id; the one exclusion is
 #   ROOT/tests/licence/, which holds deliberately headerless controls (a control must be able to lack a header). Every regular
 #   file under ROOT/fixtures/ must carry the holder line and the id 0BSD (fixture sources are 0BSD, D-01). So must every regular file under ROOT/tests/oracle/
-#   (numeric data transcribed from cited manual pages, 0BSD like the fixtures; plan 03-08, D-131).
+#   (numeric data transcribed from cited manual pages, 0BSD like the fixtures; plan 03-08, D-131). So must every regular file under ROOT/tests/fuzz/seeds, ROOT/tests/fuzz/regress and ROOT/tests/fuzz/plant (the hex corpus,
+#   its MANIFEST and the plant triggers: 0BSD, plan 06-07).
 # stdout: sorted violations  FILE<TAB>CODE<TAB>LINE<TAB>DETAIL , then one line  RECORDS n
 # stdout on a met --expect: the single line EXPECT_OK (scripts/check treats a silent exit 0 as a dead checker)
 # exit  : 0 pass (or --expect met) | 1 violations (or --expect not met) | 2 usage or harness error
@@ -71,7 +74,17 @@ for f in LICENSE-MIT LICENSE-APACHE LICENSE-0BSD; do
 done
 
 if [ -f "$root/LICENSE-APACHE" ]; then
-  got=$(shasum -a 256 "$root/LICENSE-APACHE" | awk '{ print $1 }')
+  # one tool, picked once as scripts/fuzz does (preflight accepts either); neither is a harness error, never a hash mismatch (WR-04)
+  if command -v sha256sum > /dev/null 2>&1; then
+    sha_tool="sha256sum"
+  elif command -v shasum > /dev/null 2>&1; then
+    sha_tool="shasum -a 256"
+  else
+    echo "HARNESS_NO_SHA256 neither sha256sum nor shasum is on PATH" >&2 # rule-no-sha
+    exit 2
+  fi
+  # shellcheck disable=SC2086
+  got=$($sha_tool "$root/LICENSE-APACHE" | awk '{ print $1 }')
   if [ "$got" != "$apache_sha256" ]; then
     printf 'LICENSE-APACHE\tLICENSE_HASH_MISMATCH\t0\t%s\n' "$got" >> "$viol0"
   fi
@@ -120,6 +133,14 @@ if [ -d "$root/tests" ]; then
 fi
 spdx_scan "$tmp/code.list" "$spdx_id"
 
+# include/, api/, consumer/ and packaging/: every regular file, the code id MIT OR Apache-2.0 and the holder line (plan 06-05, D-238; no new grant and no new identifier). A root without the directory is unaffected.
+for lic_dir in include api consumer packaging; do
+  if [ -d "$root/$lic_dir" ]; then
+    find "$root/$lic_dir" -type f > "$tmp/$lic_dir.list"
+    spdx_scan "$tmp/$lic_dir.list" "$spdx_id" # rule-new-dirs
+  fi
+done
+
 # fixtures/: every regular file, 0BSD
 if [ -d "$root/fixtures" ]; then
   find "$root/fixtures" -type f > "$tmp/fixtures.list"
@@ -131,6 +152,16 @@ if [ -d "$root/tests/oracle" ]; then
   find "$root/tests/oracle" -type f > "$tmp/oracle.list"
   spdx_scan "$tmp/oracle.list" "$spdx_fixture_id"
 fi
+
+# tests/fuzz/seeds, tests/fuzz/regress and tests/fuzz/plant: every regular file, 0BSD (the hand-written hex corpus, the MANIFEST of the regression files and the plant triggers, plan 06-07, D-238, D-268; the C sources of tests/fuzz
+# are code and are covered by the src and tests rule above). A root without these directories is unaffected.
+: > "$tmp/fuzz.list"
+for fuzz_dir in seeds regress plant; do
+  if [ -d "$root/tests/fuzz/$fuzz_dir" ]; then
+    find "$root/tests/fuzz/$fuzz_dir" -type f ! -name '.*' >> "$tmp/fuzz.list"
+  fi
+done
+spdx_scan "$tmp/fuzz.list" "$spdx_fixture_id" # rule-fuzz-corpus
 
 sort -u "$viol0" > "$viol"
 

@@ -30,13 +30,40 @@ leftmost-pixel bit order, flips, the CGY field value 2, the 12-slot and 17th spr
 flag that stays clear while its enable is clear and every other collision row are assumptions. Withheld for sprites: overflow timing,
 collision timing, collision of transparent pixels, the sprite width modes (SM and VM other than 0) and sprite pattern addressing for CGY 2.
 
+Phase 5 (PSG raw audio) covers the tone, attenuation, DDA and noise paths; LFO modulation was split off at the cut line into Phase 5.1, which adds it.
+DuoSpool executes the authored PSG diagnostic fixtures and emits a timestamped PSG register-event log (DSPE v1) and PCM (DSPA v1: one
+point sample per 192 master clocks, 2 x u32 unsigned) before any host resampling. The PSG entries listed as supported below are E1
+documentary: they equal the cited PSG manual page, not a hardware measurement. The channel period rows equal the manual formula under the
+bound psg_tick_divisor 6; the PSG clock stays an open profile field, so no pitch or timing claim is made. Noise output repeats across
+fresh runs under the same power-on policy (E0). Select 1 modulates select 0 through the LFO (P8-6): the manual-literal (MAN) LFO rows (lfo_static,
+lfo_ctl1, lfo_needs_sel1 and lfo_dynamic) equal the P8-6 to P8-9 formulas under the bound psg_tick_divisor 6, the PSG clock staying an open profile
+field, and the sign extension of w - 16 is the P8-7 reading (P8-8 draws 4 added bits, DX-4 of LED-AUD-0011). The restart after a TRG release
+and the 12-bit wrap of the modulated value are labelled assumptions, LED-AUD-0011 is a labelled assumption, and no LFO rate, depth or
+timing claim is made. A hash of either stream is repeatability evidence (E0) only, never a verdict. Withheld for
+audio: any pitch in Hz, the PSG clock, any absolute period or frequency ratio as a hardware fact, the sample rate as the hardware's, the
+noise sequence or spectrum, the volume curve or dB values, DC level or centring, the HuC6280A, leak, filtering, F = 0, NFc = 0 or FLF = 0
+behaviour, R6 writes while playing, the key-on phase, LFO timing, an LFO rate or depth, the sum-15 boundary, PSG read values, and how any commercial software sounds.
+
+Phase 6 (headless runner, installed-consumer proof and staged verification) is complete locally, and every result in it is E0 repeatability.
+`include/duospool/duospool.h` is a provisional 0.x public header with nine functions and an exact-version pin; nothing in it is frozen. `duospool-run` is a
+headless runner that writes raw video, the PSG log and raw audio as separate hashed artifacts with a manifest written last, and an absent, short, long or altered
+artifact is the outcome `missing_artifact`, never a pass. A separate C consumer, built against an installed prefix after the source and build trees were
+deleted, links the static archive (no shared library) and prints the same machine time and digest as the in-tree runner; that proof runs on Linux and macOS and nothing
+is published. The fast gate replays the fuzz seeds and crash inputs under AddressSanitizer and UndefinedBehaviorSanitizer, and `ds_bench` asserts the output of three named workloads
+while it times them (the fast gate runs it without timing). A staged weekly workflow for fuzzing and benchmarks exists and has not yet run on a hosted runner.
+`docs/integration/libfuturo/MISMATCHES.tsv` records where the public header may differ from an outside C interface that is known here only from one secondhand paragraph,
+as reproducible cases on the DuoSpool side: every statement about the outside interface is assumed, nothing from it is in this repository, and a fit is not accuracy,
+compatibility or qualification.
+
 Supported entries (evidence tier E1, documentary): LED-CPU-0001, LED-CPU-0002, LED-CPU-0005, LED-CPU-0014, LED-CPU-0016,
-LED-IRQ-0002, LED-IRQ-0004 (part a only), LED-VID-0006, LED-VID-0008, LED-VID-0009, LED-VID-0014, LED-VID-0016 and
-LED-VID-0017. Supported here means the model equals the cited manual page: a documentary comparison, not a hardware measurement.
+LED-IRQ-0002, LED-IRQ-0004 (part a only), LED-VID-0006, LED-VID-0008, LED-VID-0009, LED-VID-0014, LED-VID-0016,
+LED-VID-0017, LED-AUD-0005 and LED-AUD-0008. Supported here means the model equals the cited manual page: a documentary comparison, not a hardware measurement.
 Each Phase 4 entry is scoped by its statement to the page-stated part only: LED-VID-0008 covers the RR, DV and VD flags, their
 enables and the clear on read (the OR and CR flags are raised by the sprite model, a labelled assumption outside the E1 statement), LED-VID-0009 the next-line statements for BXR and
 BYR, LED-VID-0014 the trigger, the length and the DCR bits of the VRAM copy (the cancel at a display start is a modelling reading), and
-LED-VID-0017 exactly the control register contents 00h and 01h.
+LED-VID-0017 exactly the control register contents 00h and 01h. LED-AUD-0005 covers the wave RAM modes with the D/A load stated for
+chON 1 and DDA 1 only (a latch load with chON 0 is a labelled assumption), and LED-AUD-0008 covers silence at chON 0, at R1 or R5 $00 and at a P8-10 sum of
+16 or more, and a strictly lower level per register step only while that sum stays at most 4.
 
 Guest-recorded interrupt positions agree with the model's position for the profile's line count (E2 self-consistency); the position
 is a labelled modelling assumption.
@@ -48,6 +75,8 @@ The block-transfer cost entry, LED-CPU-0007, stays assumed. Every other claim is
 Withheld claim words: "accurate", "cycle-accurate", "interrupt-accurate", "pad-accurate", "hardware-verified", "compatible", "supports TG-16/PC Engine", "boots", "passes the CPU tests". None of them is used here without an evidence class, and the gate rejects each one anywhere else in this file.
 
 Withheld claim words: "pixel-accurate", "raster-accurate", "scanline-accurate", "dot-accurate", "sprite-accurate", "scroll-accurate", "colour-accurate", "timing-accurate", "DMA-accurate", "VRAM-timing-accurate", "renders correctly", "displays correctly", "plays games", "video-compatible". None of them is used here without an evidence class.
+
+Withheld claim words: "pitch-accurate", "sound-accurate", "audio-accurate", "sample-accurate", "noise-accurate", "LFO-accurate", "volume-accurate", "band-limited", "sounds correct", "plays music", "authentic sound", "audio-compatible". None of them is used here without an evidence class.
 
 ## Local gate
 
@@ -73,14 +102,18 @@ Exit codes: 0 every stage passed, 1 a stage failed or a control was broken, 2 a 
 mutation name, a dead checker, a missing tool).
 
 Tool prerequisites: a POSIX `sh`, cmake, ninja, a C11 compiler reachable as `cc` (clang or gcc), `nm`, perl, iconv, awk,
-git, a sha256 tool (`sha256sum` or `shasum`), and the cc65 assembler tools `ca65` and `ld65` (`brew install cc65` locally,
-`apt-get install cc65` in CI; they build the authored fixtures, which are never committed as binaries). The stage `preflight` reports a missing one by name. The `sanitizers` stage
+git, a sha256 tool (`sha256sum` or `shasum`), `pkgconf` or `pkg-config` (`brew install pkgconf` locally, `apt-get install pkgconf` in CI and in the Linux container;
+it reads the `duospool.pc` file of the installed package), and the cc65 assembler tools `ca65` and `ld65` (`brew install cc65` locally,
+`apt-get install cc65` in CI; they build the authored fixtures, which are never committed as binaries). The stage `preflight` reports a missing one by name, `pkgconf` or `pkg-config` included. The `sanitizers` stage
 also links the compiler's AddressSanitizer and UndefinedBehaviorSanitizer runtimes: gcc ships them with its libraries, while
 Ubuntu's clang needs the separate package `libclang-rt-18-dev` (a link error naming `libclang_rt.asan` means it is missing).
 
 ## Where things are
 
 - `docs/decisions/` holds the decision records and their index.
+- `include/duospool/` holds the provisional public header and `api/` its reviewed function list and pin; `src/api/` is the wrapper over the private core and `src/runner/` the headless runner.
+- `consumer/` and `packaging/` hold the independent installed-package consumer and the pkg-config template; `tests/api/`, `tests/fuzz/` and `tests/bench/` hold the wrapper tests, the fuzz targets with their seeds and the benchmark.
+- `docs/integration/` holds the mismatch record of the outside C interface; `docs/ci-timings.md` records the gate timings.
 - `ledger/` holds the claim ledger and its schema.
 - `PROVENANCE.md` is the register of any code copied from another project.
 

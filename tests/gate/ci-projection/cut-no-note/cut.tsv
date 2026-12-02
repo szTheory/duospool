@@ -1,0 +1,4 @@
+s1	PASS	10
+s2	PASS	20
+@clang-build	PASS	80
+@gcc-build	PASS	40

@@ -1,20 +1,18 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 5
-current_phase_name: PSG Raw Audio
-current_plan: Not started
-status: planning
-stopped_at: Phase 04.1 complete, ready to plan Phase 5
-last_updated: "2026-11-13T02:08:07.491Z"
-last_activity: 2026-11-12
-last_activity_desc: Phase 04.1 complete, transitioned to Phase 5
-state_head: 9909561642c7635af558ea8f291dcc121b82e524
+status: Awaiting next milestone
+stopped_at: Phase 6 complete — all phases complete
+last_updated: "2026-12-02T02:54:43.653Z"
+last_activity: 2026-12-01
+last_activity_desc: Milestone v1 completed and archived
+state_head: 4d29754d85fab8853c713b90e3a071e0ec348bb3
 progress:
-  total_phases: 7
-  completed_phases: 5
-  total_plans: 91
-  completed_plans: 91
-  percent: 71
+  total_phases: 8
+  completed_phases: 8
+  total_plans: 114
+  completed_plans: 114
+  percent: 100
+current_phase: 6
 ---
 
 # Project State
@@ -24,22 +22,19 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-09)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** Phase 04.1 - VDC Sprites (Phase 4 complete locally, sprites split off at the D-180 cut)
+**Current focus:** Phase 6 — Headless Runner, Installed-Consumer Proof and Staged Verification
 
 ## Current Position
 
-Phase: 5 — PSG Raw Audio
-Current Plan: Not started
-Total Plans in Phase: 3
-Status: Ready to plan
-Last activity: 2026-11-12 — Phase 04.1 complete, transitioned to Phase 5
-
-Progress: [███████░░░] 71%
+Phase: Milestone v1 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-12-01 — Milestone v1 completed and archived
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 91
+- Total plans completed: 114
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -52,6 +47,9 @@ Progress: [███████░░░] 71%
 | 3 | 38 | - | - |
 | 4 | 16 | - | - |
 | 04.1 | 3 | - | - |
+| 5 | 10 | - | - |
+| 5.1 | 3 | - | - |
+| 6 | 10 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: -
@@ -151,6 +149,29 @@ Progress: [███████░░░] 71%
 | Phase 04.1 P01 | 57min | 4 tasks | 36 files |
 | Phase 04.1 P02 | about 1.7 h (local) | 3 tasks | 27 files |
 | Phase 04.1 P03 | about 1.9 hours | 3 tasks | 7 files |
+| Phase 5 P01 | 45 min | 3 tasks | 45 files |
+| Phase 05 P02 | 50 min | 2 tasks | 20 files |
+| Phase 05 P03 | 220 min | 3 tasks | 46 files |
+| Phase 05 P04 | 3h10m | 3 tasks | 41 files |
+| Phase 05 P05 | 130 min | 3 tasks | 74 files |
+| Phase 05 P06 | 135 min | 3 tasks | 35 files |
+| Phase 05 P12 | 90 min | 2 tasks | 15 files |
+| Phase 5 P07 | about 1 h | 3 tasks | 33 files |
+| Phase 05 P08 | 3h40m | 3 tasks | 5 files |
+| Phase 05 P10 | 4h35m | 4 tasks | 34 files |
+| Phase 05.1 P01 | 45min | 3 tasks | 31 files |
+| Phase 05.1 P02 | 64min | 3 tasks | 16 files |
+| Phase 05.1 P03 | 144min | 3 tasks | 8 files |
+| Phase 06 P01 | about 8 h wall on a loaded shared host | 3 tasks | 159 files |
+| Phase 06 P02 | 55min | 2 tasks | 22 files |
+| Phase 06 P03 | 45min | 2 tasks | 17 files |
+| Phase 06 P04 | 87min | 3 tasks | 44 files |
+| Phase 06 P05 | 1.5h | 2 tasks | 64 files |
+| Phase 06 P06 | 2h | 2 tasks | 9 files |
+| Phase 06 P07 | 2h | 3 tasks | 252 files |
+| Phase 06 P08 | resumed | 3 tasks | 30 files |
+| Phase 6 P09 | about 4 h wall (incl. Linux runs) | 2 tasks | 31 files |
+| Phase 06 P10 | 6h | 3 tasks | 40 files |
 
 ## Accumulated Context
 
@@ -336,6 +357,78 @@ Recent decisions affecting current work:
 - [Phase 04.1]: COLLISION is sprite 0 against a taken entry of another SATB index, both opaque at a dot of the window; the flag is in the record with the IE bits clear and in the status only through ds_vdc_flag at the EV_RCR of the displayed line
 - [Phase 04.1]: The cap of 16 shows only where 2 * (e - 2) exceeds 16, so the 17 sprite scene runs with HDE 5 and carries the guest check the toy vid-spr-limit turns red
 - [Phase 04.1]: 04.1-03: no sprite entry promoted under ER-2 (LED-VID-0011 and 0012 stay assumed, 0015 deferred, 0008 not widened); README sprite paragraph states E0 and labelled assumptions only
+- [Phase 5]: 05-01: the P8 islabel rule has its own negative control p8-fact-no-img (FACT route); the positive root is ok-p8-label
+- [Phase 5]: 05-01: ER-1 image read of the PSG manual found no number that differs from 05-RESEARCH; OCR errata confirmed
+- [Phase 5]: 05-01: local warm gate baseline for cut trigger (3) is 270.0 s user CPU at load 5.7-9.1 (trigger above 337.5 s)
+- [Phase 05]: 05-02: IN-03 is step 0 of ds_obs_sinks_check through one helper ds_obs_overlaps_instance (no fourth ranges_overlap copy)
+- [Phase 05]: 05-02: a result that overlaps the instance is never written; REFUSED as the return value is the only report
+- [Phase 05]: 05-02: pcm reuses struct ds_obs_chan; chan_slot's drop-newest rule is the F-2 sticky full rule for one-size frames
+- [Phase 05]: 05-03: the closed-form channel catch-up landed in Task 2 with the restore domain, so a restored running channel is folded and rebased like the noise counters
+- [Phase 05]: 05-03: the D-203 hostile rows landed with the rules (R4) in two new cases, snapshot_refusal_psg and snapshot_refusal_psgt, because the 400-character line rule leaves no room in snapshot_refusal_fields
+- [Phase 05]: 05-03: a counter starts at offset (stamp - B) + d x Fe - stamp mod d (next event (w - w mod d) + d x Fe); stored distances are offsets from B = machine_time - 1
+- [Phase 05]: 05-04: group ids keep the plan's side suffixes (period_L, cycle_order_R); the runner accepts [a-z][a-zA-Z0-9_]* for group ids, lower case for scene names and case ids
+- [Phase 05]: 05-04: a scene row names one case; another case may judge that scene only with expect_red (the d = 3 control audio_tone_sel0_d3)
+- [Phase 05]: 05-04: aexp selector items are flat; reg, val and nth bind to the most recent anchor; a window [from, to) holds the samples with from <= 192 s < to
+- [Phase 05]: 05-04: in chunk_equiv an audio header off the closed form is a counted check, a lost frame stays harness_failure, so the fold toy turns the case guest_failure
+- [Phase 05]: 05-05: KINDCLASS carries the form of each kind; audio-check and the runner refuse a group whose form is not its kind's
+- [Phase 05]: 05-05: disputed points are found in the row or marked by the author with the literal item mark=MARKER (held, keyon, latch_off, lfo_wrap need the mark)
+- [Phase 05]: 05-05: golden digests live in a golden row (golden SCENE pcm_sha256= psg_sha256=); header groups take class DEF:<ledger ids> (ER-19)
+- [Phase 05]: 05-05: kinds judged by a later plan are parsed and refused as harness_failure when judged, never a pass
+- [Phase 05]: 05-06: every pan, attenuation and twin anchor carries val= (toy psg-chsel-mask moves the R4 $00 writes of (b) at selects 4 and 5 to selects 0 and 1, which would shift a plain nth count)
+- [Phase 05]: 05-06: side pairs of one literal share a group of two rows and group ids are short (D-230 budget); the twin red list is 7 merged groups
+- [Phase 05]: 05-06: Task 3b (event rows, mask probe, ev_edge) split to 05-12: psg_tone.aexp holds 32,406 of 32,768 bytes; 05-12 needs a D-230 decision (cap or relocation) first
+- [Phase 05]: 05-12: AEXP_MAX_BYTES is 49152 (D-233); the oversize control pads to 49,153 bytes and ok-size-cap to exactly 49,152; the C reader has no byte cap
+- [Phase 05]: 05-12: every new R2 decode row follows a program-written R3 (a first R2 after power-on posts the power-on F high nibble, an ASSUMED input under ER-10)
+- [Phase 05]: 05-12: the disputed edges (mirror, $080A, R7 at select 3, selects 6 and 7) are one ASSUMED ev_edge group in tone_atten with mark= items
+- [Phase 5]: 05-07: the noise level is recomputed from the stored LFSR state by the RF-6 parity (mask $30C01); PSGT stores no output bit, the wave counter keeps running under NE
+- [Phase 5]: 05-07: the 256-bit noise_seq string is committed in psg_mod.aexp, drawn outside the repository after reproducing the 40-bit RESEARCH string; no gate-time generator
+- [Phase 5]: 05-07: aud12-d becomes a named limit (the wave is unheard under NE); rf5-a goes to later:05-09; cycle_linear and dda_equals_wave move to 05-10
+- [Phase 05]: 05-08: LED-AUD-0008 supported (E1 documentary) under ER-2 and ER-22; LED-AUD-0003 and -0005 stay assumed on recorded blocking clauses
+- [Phase 05]: 05-08: cut trigger (3) borderline (+20.0 / +32.4 percent user CPU in two pairs, +22.2 / +25.2 percent instructions); executor recommends the cut (LFO to Phase 5.1); the orchestrator decides
+- [Phase 05]: D-234: the orchestrator took the D-217 cut: plan 05-09 (LFO) is Phase 05.1 plan 05.1-01, 05.1-02 closes the LFO scope, and 05-10 closes Phase 5 next with the LFO under DSPE UNMODELLED (AUD-02 and AUD-03 complete there, AUD-01 completes in 05.1)
+- [Phase 05]: 05-10: LED-AUD-0005 supported (E1 documentary) after narrowing clause (c) to chON 1 and DDA 1 (P8-4); the chON 0 latch is the ASSUMED group d_hold1
+- [Phase 05]: 05-10: LED-AUD-0002 and -0003 stay assumed with their blocking clauses recorded; -0001, -0006, -0011 held by ER-14
+- [Phase 05]: 05-10: trigger (3) by instruction count +22.2 percent gate, +25.2 percent sanitize against 9619efe, equal to checkpoint A; recorded, not decided (D-234)
+- [Phase 05.1]: 05.1-01: select 0 is folded in closed form between select-1 steps (F0' is constant there), one iteration per select-1 step; the select-1 period is coupled only while the LFO applies and TRG = 0, and key-on and the DDA and TRG releases start from that period
+- [Phase 05.1]: 05.1-01: the lfo_ctl1 decode group is AF0 only and listed in AUDIO_TOY_EXEMPT; audio_judge_forms is at 130 assertions (05.1-02 gates above it); psg_lfo runs to 15M make 335,585 insn records, so proof-set cases keep their own until
+- [Phase 05.1]: 05.1-01: no epoch, serial or text bump; the LFO fills behaviour into the unreleased epoch 6 (C-08)
+- [Phase 05.1]: 05.1-02: the lfo_dynamic judge reads only the stream (no switch instant), so dyn is MAN and judges neither the TRG restart (D-220) nor switch timing (D-208)
+- [Phase 05.1]: 05.1-02: kill lists as the sweep observes: rel AF0,AF5,AF6,AF7,AF8; dyn AF0,AF2,AF4,AF5,AF6,AF7,AF8; ev_r8 AF0,AF8 (AF9 relabels no global record)
+- [Phase 05.1]: 05.1-02: chunk_equiv_audio_psg_lfo runs to 8,000,000 (chunk_equiv needs the DSV1 done state, 7,951,284, before its deadline, D-95); the other proof-set cases stop at 3,750,000 = R9 $01 stamp 3,509,820 + 2 x 115,200, rounded up
+- [Phase 05.1]: 05.1-02: no epoch, serial or text bump; the LFO scenes fill behaviour into the unreleased epoch 6 (C-08)
+- [Phase 05.1]: 05.1-03: LED-AUD-0002 stays assumed although every clause has a MAN group in a guest-fixture case; the ER-2 promotion edits were not made (orchestrator direction) and the clause table is recorded in the entry
+- [Phase 05.1]: 05.1-03: the README claims only the MAN LFO rows under the bound divisor 6 (P8-7 reading of the w - 16 extension named); the restart and the 12-bit wrap are labelled assumptions; trigger (3) fires on the instruction measure (+28.65 and +30.23 percent over 05-01), recorded not decided on
+- [Phase 06]: 06-01: duospool_boot writes its result on a refusal like ds_boot (status, field index, NULL machine); every other public refusal writes nothing into machine, sinks, descriptors, result or event arrays
+- [Phase 06]: 06-01: a host request or result struct that overlaps the machine block is refused as load.memory_invalid in the core order through a stand-in content pointer, because the core sees only the wrapper local copies
+- [Phase 06]: 06-01: status words are the core own numbers in the domains LOAD 1, RUN 2, INPUT 3 (MODEL, STIM, SNAPSHOT reserved), so duospool_refusal_name needs no table and the drift check is the round trip against the core names
+- [Phase 06]: 06-01: archive writability is judged by section (nm -m on Darwin, objdump -h on Linux with a non-zero size rule) and archive undefined symbols against core-boundary.allow, which holds the stack-protector pair (D-282)
+- [Phase 06]: 06-02: ds_script_parse reports the first error of a fixed pass order: size, bytes outside 0x20 to 0x7E other than LF and CR, carriage returns, line length, header, event lines, event count, end line, trailing text
+- [Phase 06]: 06-02: the last segment of a buffer that does not end in LF is never an event line (a script that stops there is no_end); a field that is not digits is the error of its own field (number, port, button) after the structure (syntax) is judged
+- [Phase 06]: 06-02: the script limits are tied to the core's DS_INPUT_MAX and DS_PORT_COUNT by static asserts in script.c, so script.h keeps to stddef and stdint; script_refusal_coverage requires every code observed at least twice
+- [Phase 06]: 06-03: every failure that can be found before the run starts happens before OUT is created, so a boot, model, script or budget-estimate refusal leaves no directory (exit 3); a failure after OUT exists (lost record, counted budget, write error) still ends with a finished manifest of outcome harness_failure
+- [Phase 06]: 06-03: the stop token of the manifest and time.txt is until, callback, cancelled or aborted, the reason is a token without spaces, and the DSPA stream header takes first and sample_mclk from the sink header of the first call
+- [Phase 06]: 06-03: the conformance guest kind runs to its bound with no stop callback while the audio, video, bus, cpu and vdc kinds stop at the done block, so the 06-04 agreement runs use --stop-on-verdict only for the second group
+- [Phase 06]: 06-04: a verify returns the highest precedence of the recorded outcome, the artifact check (absent, not present, short, long or another sha256 is missing_artifact) and what the manifest's own tables imply (a lost count above zero is harness_failure); the C verifier and the awk verifier apply the same rule and the run takes its final outcome and exit code from the C one after writing its manifest
+- [Phase 06]: 06-04: RUN_OUTCOME_PRECEDENCE means the recorded outcome ranks below what the manifest's own tables imply; a deleted file under a recorded pass is RUN_MISSING_FILE alone
+- [Phase 06]: 06-04: the headless matrix reads every expected value from the flattened conformance cases, outcomes.def, src/core and scripts/conformance-run; the core refusal names of the flag rows were read from boot.c and boot_order.def and are checked against refusals.def
+- [Phase 06]: 06-04: the plan's copier-prefixed image row cannot hold (the core refuses a declared copier header in every case, LED-LOAD-0002, D-277), so the rows assert load.profile_mismatch, load.header_unsupported and load.size_not_bank_multiple; 06-07 must move its copier-header seed to the refused class
+- [Phase 06]: 06-04: psg_tone and spr_limit are guest-kind cases that run to their deadline (stop=until); --stop-on-verdict is for the audio and video kind cases only (audio_tone_sel0 9747960 and video_vce_pal 3500052, stop=callback); the 06-03 summary names the fixtures psg-tone and spr-limit for the callback group, but the cases of those names are guest kind
+- [Phase 06]: 06-05: the release preset sets the build type empty and carries -O2 -fwrapv and a prefix map in DS_EXTRA_FLAGS (no NDEBUG, no CMake optimisation level, build id the constant word release)
+- [Phase 06]: 06-05: the pkg-config prefix is pcfiledir plus the relative path computed from the install library directory, so pkgconf prints un-normalised flags with dot-dot components that follow a moved prefix
+- [Phase 06]: 06-05: pkgconf or pkg-config sits before ca65 and ld65 in the default preflight list so the mutation-preflight-ca65 selftest keeps matching
+- [Phase 06]: 06-05: the leak scan also counts the install prefix path, a fifth pattern beyond the plan's four; decision 12 is recorded owner-recorded as ADR 0009
+- [Phase 06]: 06-06: the first independent proof forced no change of include/duospool/duospool.h or api/duospool.api; the nine-function shape, the PCM first-index field and the exact-version pin were enough for a separate host, so nothing was re-pinned and the ABI number stays 1
+- [Phase 06]: 06-06: the consumer-negatives matrix has thirteen controls (the plan names ten, D-261 twelve): the dependency-path check has its own control and selftest mutation, and the stage treats fewer than twelve CONSUMER_NEG lines as a harness error
+- [Phase 06]: 06-06: the proof step evidence-equal runs the in-tree duospool-run itself with the same request and compares the consumer's machine time and digest with its [machine] table, so the comparison is computed live in the stage and no digest or machine time is pinned in any expect file
+- [Phase 06]: 06-06: pkg-install and consumer-proof read the repository root from DUOSPOOL_PKG_ROOT when a selftest runs a mutated copy of scripts/, and the exit-time cleanup of the scratch source carries its own rule tag so that mutation-pkg-rmsrc can show the deletion is what makes the proof installed-only
+- [Phase 06]: The 06-07 libFuzzer shim reads a plant as --plant NAME or --plant=NAME; the single-argument form is for an engine command line
+- [Phase 06]: 06-07: the script prediction of D-279 is checked as corrected by D-281: port 1 only, no opposite directions and strictly increasing times must be accepted by duospool_input_push; equal times, another port and a decreasing time must still answer success or a typed refusal
+- [Phase 06]: 06-07: a loader refusal is judged by its LOAD-domain name, a field index of none or below 64 (the public header names no field count), no machine and a host block byte-identical against 0xA5
+- [Phase 06]: 06-07: fuzz-check takes an --opts file for the mini-root caps and the replay log, so a control needs no half-megabyte file; the real stage never passes it
+- [Phase 06]: 06-08: test-clock mode is selected by --test-clock alone and applies no pin; bench-check runs 13 correctness controls and takes no timing
+- [Phase 6]: 06-09: liveness corpus holds the seeds and the saved plant input; mutation alone did not find the 4-byte-magic plants (0/9 in 30 s, 0/3 in 300 s), so liveness proves report, artifact and replay, not discovery
+- [Phase 6]: 06-09: WF_STAGED is three tagged rule lines for staged.yml; a list directly under on is WF_UNPARSABLE
+- [Phase 06]: 06-10: the 540 s rule is judged on the median of two final runs: 540 s, at the limit, no cut; B0 file untouched
 
 ### Pending Todos
 
@@ -359,6 +452,10 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-12T23:36:58.502Z
-Stopped at: Phase 04.1 complete, ready to plan Phase 5
+Last session: 2026-12-02T01:02:40.993Z
+Stopped at: Phase 6 complete — all phases complete
 Resume file: None
+
+## Operator Next Steps
+
+- Start the next milestone with /gsd-new-milestone

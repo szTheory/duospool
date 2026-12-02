@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# file	sha256	bytes	origin	class
+loader/0001-206402cab345.hex	206402cab345415716d9a33469feba57a90dc200c064bc0190b4191af058b0eb	13	local	crash

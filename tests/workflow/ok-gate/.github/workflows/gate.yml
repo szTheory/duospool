@@ -11,8 +11,8 @@
 #   3. gcc versus clang diagnostics and undefined behaviour (the gate runs one compiler; a build step in each job runs a compiler on its own build directory)
 #   4. awk dialect drift (the gate runs again under the other awk implementation)
 # Three jobs, no paths filter and no cache: measure first, and revisit when docs/ci-timings.md shows a step over 30 seconds.
-#   gate-gawk  checkout, tool versions, cc65, the gate under the image's default awk (gawk on the 2026-11 image), the range audit, gcc build
-#   gate-mawk  checkout, tool versions, cc65, the gate under the other awk (mawk on that image), clang build
+#   gate-gawk  checkout, tool versions, cc65 and pkgconf, the gate under the image's default awk (gawk on the 2026-11 image), the range audit, gcc build
+#   gate-mawk  checkout, tool versions, cc65 and pkgconf, the gate under the other awk (mawk on that image), clang build
 #   gate       the required check name (the ruleset asks for gate): a tiny job that needs both and fails unless both concluded success
 # The two work jobs run in parallel on separate runners, so the critical path is the slower of them (docs/ci-timings.md, quick task 261112-ci-parallel-awk:
 # the measured single-job path was 856 s and 1048 s; the expected parallel path is about 520 s, unverified on CI until the owner authorises a push).
@@ -21,7 +21,7 @@
 # Timeouts: 25 minutes per work job and 5 for the aggregator. The estimated work-job path is about 7 to 9 minutes (from the single-job step times in
 # docs/ci-timings.md), so 25 minutes is about three times the slower estimate; a limit only bounds a hung job. Every job needs a timeout (WF_NO_TIMEOUT)
 # and its own permissions: contents: read block (WF_NO_PERMISSIONS), though the top-level block already applies to every job.
-# First-run review items for this shape: the two critical paths against the estimate, the repeated cc65 install and checkout cost, and whether the
+# First-run review items for this shape: the two critical paths against the estimate, the repeated cc65 and pkgconf install and checkout cost, whether pkgconf is already on the image, and whether the
 # second awk needs the apt install fallback (the Tool versions step prints which awk is the default).
 name: gate
 on:
@@ -61,14 +61,18 @@ jobs:
             clang --version | sed -n 1p
             for t in gawk mawk awk; do command -v "$t" || echo "$t: absent"; done
             readlink -f "$(command -v awk)"
+            echo "nproc: $(nproc)"
+            sed -n '/^model name/{p;q;}' /proc/cpuinfo
           } >> "$GITHUB_STEP_SUMMARY"
       # The fixture assembler (ca65 and ld65 from cc65) comes from the Ubuntu archive with apt signature checking. The gate's preflight stage
       # fails closed without it. Package identity is not trusted by version string: the encoding-matrix bytes and the manifest hash pins are
       # the identity check (fixtures/lib/TOOLS.md, D-128). No action and no secret is involved (D-60, D-62).
-      - name: Install cc65
+      # pkgconf (plan 06-05, D-236) comes from the same archive on the same line: the tool that reads the installed package's duospool.pc. cc65 stays named on the line (WF_NO_CC65_STEP).
+      # The install is the guard, so there is no apt fallback; the line is unverified until the first CI run.
+      - name: Install cc65 and pkgconf
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq cc65
+          sudo apt-get install -y -qq cc65 pkgconf
       - name: Gate
         run: sh scripts/check
       # The base commit of the pull request reaches the command through the environment, never through the script text (D-62).
@@ -101,11 +105,13 @@ jobs:
             clang --version | sed -n 1p
             for t in gawk mawk awk; do command -v "$t" || echo "$t: absent"; done
             readlink -f "$(command -v awk)"
+            echo "nproc: $(nproc)"
+            sed -n '/^model name/{p;q;}' /proc/cpuinfo
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Install cc65
+      - name: Install cc65 and pkgconf
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq cc65
+          sudo apt-get install -y -qq cc65 pkgconf
       # The other awk implementation (the one that is not the image default) goes first on PATH through a symlink in a temporary directory;
       # nothing system-wide is switched. If it is not installed, apt installs it as a fallback (a choice recorded for review, D-74).
       # The clang step below runs under the default awk, as it did when it was a step of the single job.

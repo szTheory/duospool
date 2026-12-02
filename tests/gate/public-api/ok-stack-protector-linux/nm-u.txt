@@ -1,0 +1,4 @@
+toy.a[toy.c.o]:
+__stack_chk_fail U 0 0
+__stack_chk_guard U 0 0
+memcpy U 0 0

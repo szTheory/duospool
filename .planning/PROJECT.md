@@ -22,6 +22,10 @@ claim.
 If everything else fails, this must hold. A feature that cannot be reproduced
 and evidenced is not supported, regardless of how it looks in a frontend.
 
+## Current State
+
+v1 (First Vertical Slice) is complete and archived in `.planning/milestones/`. Nothing has been pushed since the Phase 1 commit; the branch `gsd/phase-05-psg-raw-audio` carries all later work. No next milestone is defined; start one with `/gsd-new-milestone`. Open tech debt is listed in `.planning/milestones/v1-MILESTONE-AUDIT.md`.
+
 ## Requirements
 
 ### Validated
@@ -55,6 +59,28 @@ and evidenced is not supported, regardless of how it looks in a frontend.
   RAM through the status register) — Phase 4.1 (evidence tier E0
   repeatability; no sprite ledger entry is supported, the sprite statements
   are labelled assumptions with their page disagreements recorded)
+- ✓ Raw PSG audio: six channels, wave RAM, noise and DDA, a 30-step volume curve, a
+  timestamped PSG event log and PCM at one point sample per 192 master clocks,
+  judged by hand-written literals in the audio-check stage with a fault sweep and
+  toy controls — Phase 5 (evidence tier E0 repeatability; LED-AUD-0005 and
+  LED-AUD-0008 are supported at E1 documentary, the other audio entries are
+  labelled assumptions; the PSG clock divisor stays an open profile field)
+- ✓ PSG LFO: select 1 modulates select 0 by the page-level shifts, with the
+  12-bit wrap, the TRG hold and the coupled select-1 step, judged by hand
+  literals in a third audio fixture with a shift toy that turns red — Phase 5.1
+  (evidence tier E0; only the manual-literal rows are claimed, under divisor 6;
+  the restart, the wrap and LED-AUD-0011 are labelled assumptions and no LFO
+  rate, depth or timing claim is made)
+
+- ✓ A headless runner and an installed package any outside consumer can use: a
+  `.dsin` script format, per-observation artifact files with a manifest that
+  `--verify` re-checks, an installed prefix with a C header and `.pc` file, an
+  independent C consumer built outside the tree, and a staged fuzz and benchmark
+  workflow that stays out of the fast gate; plus the LibFuturo fit record
+  (11 assumed-side mismatches, five with a reproducer) — Phase 6 (evidence tier
+  E0 repeatability and negative controls; the 540 s CI projection sits at its
+  limit and is an estimate until the first real CI run; the LibFuturo side is
+  assumed, contract access deferred, decision 7)
 
 ### Active
 
@@ -71,7 +97,7 @@ live in `.planning/REQUIREMENTS.md`.
       (PSG events and PCM, before device playback), and guest progress.
       (Instruction and device-write sinks, the pad read log, machine time and
       guest-RAM verdicts exist from Phase 3, the raw video sink from Phase 4,
-      sprites from Phase 4.1; audio is Phase 5.)
+      sprites from Phase 4.1, the PSG event and PCM sinks from Phase 5.)
 - [ ] A headless runner (or equivalent consumer) that can load content, apply a
       scripted input, run for a bounded machine time, and emit observations.
 - [ ] Original, rights-cleared diagnostic fixtures with a manifest (source,
@@ -220,4 +246,4 @@ This document evolves at phase transitions and milestone boundaries.
 5. Refresh only the sibling/LibFuturo evidence that could change the live decision
 
 ---
-*Last updated: 2026-11-12 after Phase 4.1 (VDC sprites in the raw video record; E0 repeatability, no sprite entry supported; the supported set stays thirteen E1 entries)*
+*Last updated: 2026-12-01 after v1 milestone (First Vertical Slice shipped locally: 48/48 requirements, 8/8 phases verified, audit tech_debt with no blockers; evidence tier E0 repeatability plus E1 documentary; push, first hosted CI run, first staged.yml run, decision 0008 and the audit-history.allow review are owner hand-offs)*
