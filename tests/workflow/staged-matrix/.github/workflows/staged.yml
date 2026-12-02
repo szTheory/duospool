@@ -126,8 +126,10 @@ jobs:
       - name: Named-workload benchmark
         run: |
           sh scripts/bench
+          test -s build/bench/bench.toml
           {
             echo '```'
             cat build/bench/bench.toml
             echo '```'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat build/bench/bench.toml
