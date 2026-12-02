@@ -310,8 +310,12 @@ static int measure(const char *dir, const char *name, uint64_t limit, uint64_t *
     uint64_t total = 0u;
     FILE *fp;
     unsigned i;
-    int n = snprintf(path, sizeof path, "%.900s/%.40s", dir, name);
+    int n;
 
+    if (strlen(dir) > 900u) {
+        return -1; /* a longer name is refused, never cut: a cut name would read the artifacts of another directory */
+    }
+    n = snprintf(path, sizeof path, "%s/%.40s", dir, name);
     if (n <= 0 || (size_t)n >= sizeof path) {
         return -1;
     }
@@ -370,8 +374,11 @@ void dsr_verify_dir(const char *dir, struct dsr_verify *out)
     out->recorded = DSR_harness_failure;
     out->check = DSR_pass;
     out->reason = "verify_bad_path";
-    n = snprintf(path, sizeof path, "%.900s/run.manifest", dir);
-    if (dir[0] == '\0' || n <= 0 || (size_t)n >= sizeof path) {
+    if (dir[0] == '\0' || strlen(dir) > 900u) {
+        return; /* refused before any path is built: a name cut to 900 bytes would verify another directory */
+    }
+    n = snprintf(path, sizeof path, "%s/run.manifest", dir);
+    if (n <= 0 || (size_t)n >= sizeof path) {
         return;
     }
     fp = fopen(path, "rb");

@@ -660,6 +660,17 @@ cmd_agree() {
   neg_run neg_unknown_model harness_failure model.unknown_name && no_out neg_unknown_model
   rrun neg_bad_chunk ds_proto progress,time --chunk-mclk 3
   neg_run neg_bad_chunk harness_failure usage_chunk_mclk && no_out neg_bad_chunk
+  # a verify DIR longer than 900 bytes that names the good directory by dot segments: cut to 900 bytes it would still read the good directory and print pass, so the C verifier must refuse it (harness_failure, verify_bad_path), never cut it
+  vl_dir=$(awk -v b="$good" 'BEGIN { s = b; while (length(s) < 905) s = s "/."; print s }')
+  if "$bin" --verify "$vl_dir" > "$work/vl.out" 2> "$work/vl.err"; then vl_rc=0; else vl_rc=$?; fi
+  vl_want=$(ord_of harness_failure) || harness "HARNESS_ERROR harness_failure is not in src/runner/outcomes.def"
+  if [ "$vl_rc" = "$vl_want" ] && grep -q 'verify_bad_path' "$work/vl.err" && grep -qx 'VERIFY outcome=harness_failure evidence=E0-repeatability-only' "$work/vl.out"; then
+    echo "HEADLESS_NEG neg_verify_long_dir exit=$vl_rc ok"
+    n_neg=$((n_neg + 1))
+  else
+    echo "CONTROL BROKEN neg_verify_long_dir (a verify DIR over 900 bytes gave exit $vl_rc, wanted harness_failure with verify_bad_path)"
+    hl_bad=1
+  fi
 
   echo "HEADLESS_COUNTS agree=$n_agree repeat=$n_repeat xcheck=$n_xcheck timeprog=$n_timeprog flag=$n_flag neg=$n_neg verifiers=$n_ver xopt=$n_xopt"
   echo "E0 headless: repeatability of runs, agreement with the independent writers and values of the conformance runner and the two verifiers; no accuracy, compatibility or hardware claim"
