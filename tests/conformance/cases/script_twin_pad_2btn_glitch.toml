@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The .dsin twin of the glitch script of the two-button pad fixture (plan 06-02; D-256, T-06-06): tests/conformance/inputs/pad_2btn_glitch.dsin is the hand transcription of pad_2btn_glitch.toml (ten events, three pulses of 12 master clocks) for the C parser of the headless runner (src/runner/script.c). The kind script_twin parses it
+# and compares the event count and every time, port and mask with the INPUT rows of the awk flattener for the TOML sibling, which is the oracle. The same case runs in the sanitize mode. The twin is data under the licence of its TOML sibling (0BSD). A test input declared by a case, never a claim about any pad. Evidence tier E0.
+id = "script_twin_pad_2btn_glitch"
+kind = "script_twin"
+fixture = "none"
+request = "pad_2btn_glitch"
+expect = "equal"
+meaning = "The .dsin twin of the glitch pad script parses to exactly the events the awk flattener prints for its TOML sibling: the same count and the same time, port and mask of every event"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+input = "pad_2btn_glitch"

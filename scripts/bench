@@ -1,0 +1,161 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# bench - the local and staged entry point of the named-workload benchmark (plan 06-08; D-271 to D-274, T-06-27 to T-06-30). It is NOT part of the fast gate: the gate runs ds_bench in its check mode (stage bench-check, one iteration per workload, no timing)
+# and the canned-clock controls; the timed run is this script on the release preset (an optimised gcc build, CC defaults to gcc), locally and in the staged job. Evidence tier E0: the numbers are one host's repeatability measurement,
+# paired with assertions that the machine still does what the pins say (a repeatability change detector); no hardware speed or accuracy claim, and nothing here is pasted into a document or read by the gate.
+# usage: bench                    build the fixtures and the release build of ds_bench, run it in measure mode and judge the record with scripts/bench-lint
+#        bench --check            the same with the check mode (one iteration per workload, no timing)
+#        bench --print-pins NAME  print the observed pins of the workload NAME as workload keys (never rewrites tests/bench/workloads.toml; a human pastes them with the old-and-new comment)
+#        bench --facts DIR PRESET write DIR/build.txt and DIR/host.txt (the sanitised facts the record carries) and nothing else
+#        bench --sanitize         the sanitiser alone: standard input to standard output, the form every host or build value takes
+# Host strings (uname, the CPU model) and build facts are UNTRUSTED text that ends up in a TOML record: every byte outside letters, digits, space and . _ , : + ( ) / - is dropped (so a quote, a backslash or a newline cannot end a string or start a
+# key or a table), a value is cut to 80 characters, an empty one reads "unknown", and no value is a path of this checkout (the build flags are fixed words, never the cache string). The record is build/bench/bench.toml, one file per invocation.
+# stdout: the summary lines of ds_bench (BENCH_RUN, BENCH_MEASURE, BENCH_SUMMARY) and the line of bench-lint. exit: ds_bench's status (0 passed, 1 an assertion failed) | 2 refused, a harness error, a missing artifact, or a record that bench-lint refuses.
+set -eu
+LC_ALL=C; export LC_ALL
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/.." && pwd)
+cd "$root"
+
+usage() {
+  echo "usage: bench [--check | --print-pins NAME | --facts DIR PRESET | --sanitize]" >&2
+  exit 2
+}
+
+# sanitize: standard input to standard output, one line of at most 80 characters from the safe set (a newline is dropped, so several lines join)
+sanitize() {
+  head -c 4096 | tr -cd 'A-Za-z0-9 ._,:+()/-' | cut -c1-80
+}
+
+# fact TEXT: the sanitised text, or the word unknown when nothing is left
+fact() {
+  f_v=$(printf '%s' "$1" | sanitize)
+  if [ -z "$f_v" ]; then f_v=unknown; fi
+  printf '%s' "$f_v"
+}
+
+# write_facts DIR PRESET: DIR/build.txt (commit, preset, flags) and DIR/host.txt (system, machine, cpu_model, cpu_count), key=value lines
+write_facts() {
+  wf_dir=$1
+  wf_preset=$2
+  mkdir -p "$wf_dir"
+  wf_commit=$(git rev-parse --short HEAD 2> /dev/null || echo unknown)
+  if ! git diff --quiet HEAD -- 2> /dev/null; then wf_commit="$wf_commit+dirty"; fi
+  case $wf_preset in
+    release) wf_flags='-O2 -fwrapv' ;;
+    gate) wf_flags='-fwrapv' ;;
+    *) wf_flags=unknown ;;
+  esac
+  wf_cpu=""
+  if [ -r /proc/cpuinfo ]; then
+    wf_cpu=$(sed -n 's/^model name[[:space:]]*:[[:space:]]*//p' /proc/cpuinfo 2> /dev/null | head -n 1)
+  fi
+  if [ -z "$wf_cpu" ] && command -v sysctl > /dev/null 2>&1; then
+    wf_cpu=$(sysctl -n machdep.cpu.brand_string 2> /dev/null || true)
+  fi
+  wf_n=$(getconf _NPROCESSORS_ONLN 2> /dev/null || nproc 2> /dev/null || sysctl -n hw.ncpu 2> /dev/null || echo 0)
+  case $wf_n in
+    '' | *[!0-9]*) wf_n=0 ;;
+  esac
+  {
+    printf 'commit=%s\n' "$(fact "$wf_commit")"
+    printf 'preset=%s\n' "$(fact "$wf_preset")"
+    printf 'flags=%s\n' "$(fact "$wf_flags")"
+  } > "$wf_dir/build.txt"
+  {
+    printf 'system=%s\n' "$(fact "$(uname -s) $(uname -r)")"
+    printf 'machine=%s\n' "$(fact "$(uname -m)")"
+    printf 'cpu_model=%s\n' "$(fact "$wf_cpu")"
+    printf 'cpu_count=%s\n' "$wf_n"
+  } > "$wf_dir/host.txt"
+}
+
+mode=measure
+pins_name=""
+case ${1-} in
+  '') ;;
+  --check) [ $# -eq 1 ] || usage; mode=check ;;
+  --print-pins) [ $# -eq 2 ] || usage; mode=pins; pins_name=$2 ;;
+  --facts) [ $# -eq 3 ] || usage; write_facts "$2" "$3"; echo "STATUS bench-facts ok"; exit 0 ;;
+  --sanitize) [ $# -eq 1 ] || usage; sanitize; echo; exit 0 ;;
+  *) usage ;;
+esac
+
+out=build/bench
+mkdir -p "$out"
+rm -f "$out/bench.toml"
+
+# the fixtures: the authored images are assembled here, in a tree of their own under build/ (a missing assembler is exit 2, never a pass)
+if sh "$here/fixture-build" --out "$out/ftree" > "$out/fixture-build.out" 2>&1; then :; else
+  cat "$out/fixture-build.out"
+  echo "BENCH_HARNESS the fixtures could not be built"
+  exit 2
+fi
+
+# the workloads and the manifests of the images they name, through the one TOML parser
+if sh "$here/conformance-flatten" tests/bench/workloads.toml > "$out/workloads.tsv" 2> "$out/flatten.err"; then :; else
+  cat "$out/flatten.err"
+  echo "BENCH_HARNESS tests/bench/workloads.toml did not flatten"
+  exit 2
+fi
+roms=$(awk -F'\t' '$1 == "K" && $4 == "rom" { print $6 }' "$out/workloads.tsv" | sort -u)
+set --
+for r in $roms; do
+  stem=$(printf '%s' "$r" | tr '-' '_')
+  case $stem in
+    '' | *[!a-z0-9_]*) echo "BENCH_HARNESS a rom name of the workloads is outside a-z 0-9 - and _"; exit 2 ;;
+  esac
+  set -- "$@" "fixtures/manifest/$stem.toml"
+done
+if [ $# -eq 0 ] || ! sh "$here/conformance-flatten" "$@" > "$out/manifests.tsv" 2> "$out/flatten.err"; then
+  cat "$out/flatten.err" 2> /dev/null || true
+  echo "BENCH_HARNESS the fixture manifests did not flatten"
+  exit 2
+fi
+
+# the release build of ds_bench (an optimised build: ds_bench refuses to time any other). The build directory is under build/ and is removed only when it was configured with another compiler
+CC=${CC:-gcc}
+export CC
+cc_path=$(command -v "$CC" 2> /dev/null || true)
+if [ -z "$cc_path" ]; then
+  echo "BENCH_HARNESS the compiler $CC is not available"
+  exit 2
+fi
+if [ -f build/release/CMakeCache.txt ] && ! grep -Fxq "CMAKE_C_COMPILER:FILEPATH=$cc_path" build/release/CMakeCache.txt; then
+  rm -rf build/release
+fi
+if cmake --preset release > "$out/build.out" 2>&1 && cmake --build --preset release --target ds_bench >> "$out/build.out" 2>&1; then :; else
+  cat "$out/build.out"
+  echo "BENCH_HARNESS the release build of ds_bench failed"
+  exit 2
+fi
+if [ ! -x build/release/ds_bench ]; then
+  echo "BENCH_HARNESS build/release/ds_bench is missing after the build"
+  exit 2
+fi
+
+common="--workloads $out/workloads.tsv --manifests $out/manifests.tsv --rom-dir $out/ftree/fixtures"
+if [ "$mode" = pins ]; then
+  # shellcheck disable=SC2086 (the options are words by construction)
+  if build/release/ds_bench --print-pins "$pins_name" $common; then rc=0; else rc=$?; fi
+  exit "$rc"
+fi
+
+write_facts "$out" release
+# shellcheck disable=SC2086
+if build/release/ds_bench --mode "$mode" $common --out "$out/bench.toml" --build-info "$out/build.txt" --host-info "$out/host.txt"; then rc=0; else rc=$?; fi
+if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+  echo "BENCH_HARNESS ds_bench ended with status $rc"
+  exit 2
+fi
+if [ ! -f "$out/bench.toml" ]; then
+  echo "BENCH_HARNESS ds_bench wrote no record"
+  exit 2
+fi
+if sh "$here/bench-lint" "$out/bench.toml"; then :; else
+  echo "BENCH_HARNESS bench-lint refuses the record"
+  exit 2
+fi
+exit "$rc"

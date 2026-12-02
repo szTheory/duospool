@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# plant trap (D-269): a 256 KiB accepted boot and the magic TRAP at tail offset 0; death by signal under --plant trap, a clean accepted replay without the flag
+12000101000003000000000054524150eaea80fc00f0

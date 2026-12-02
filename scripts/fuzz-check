@@ -1,0 +1,336 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# fuzz-check - the corpus and replay-log checker of the fuzz fast path (plan 06-07; D-267, D-268, D-276, T-06-23, T-06-24, T-06-26). It reads the text corpus under ROOT/tests/fuzz (the hand-written seeds, the regression files that a crash was promoted to, the plant triggers and the
+# MANIFEST of the regression files) and, when given one, the replay log that the stage fuzz-replay wrote, and refuses a corpus that cannot do its job: a target with no seed, a corpus that is not text or not ASCII, a file or a tree over its cap, a MANIFEST that disagrees with the files, a replay
+# that printed nothing, and a replay in which one target only ever refused or only ever accepted (a vacuous replay proves nothing). It judges the form of a corpus and a log, never what an input does: that is the replay under ASan and UBSan. Evidence tier E0 (a check of text).
+# usage: fuzz-check [--expect CODE[,CODE...]] [--root DIR] [--replay-log FILE] [--opts FILE]
+#   --root DIR         the root that holds tests/fuzz (default: the repository root)
+#   --replay-log FILE  the REPLAY lines of one replay run (ds_fuzz_replay stdout, both targets); omitted: the static layers only
+#   --opts FILE        test plumbing for the mini-root controls (tests/gate/fuzz-check/CASE/opts): lines KEY VALUE with KEY one of seed_bytes regress_bytes seed_count regress_count total_bytes (a cap in place of the real one, so a control
+#                      needs no half-megabyte file) and replay_log (a path relative to the opts file, the same as --replay-log). The real stage never passes it.
+# The corpus (D-268): tests/fuzz/seeds/TARGET/*.hex (at most 24 files of at most 1024 bytes each), tests/fuzz/regress/TARGET/NNNN-SHA12.hex (at most 64 files of at most 4096 decoded bytes), tests/fuzz/plant/*.hex (the plant triggers, the seed cap), tests/fuzz/regress/MANIFEST, at most
+#   524,288 bytes in all; TARGET is loader or script. A hex file is ASCII text: comment lines that start with a hash (the first five lines carry the 0BSD SPDX identifier and the holder line) and lines of at most 64 lowercase hex digits, an even count per line, no empty line.
+#   MANIFEST is a TSV (comment lines allowed): file (relative to tests/fuzz/regress), sha256 of the decoded bytes, decoded byte count, origin, class. It has no fixed-in column. NAME-SHA12 in a file name is the first 12 digits of that sha256.
+# Codes (printed verbatim): FUZZ_TARGET_NO_SEEDS FUZZ_MANIFEST_DRIFT FUZZ_FILE_TOO_BIG FUZZ_BAD_HEX FUZZ_NO_SPDX FUZZ_DUP_ROW FUZZ_UNKNOWN_TARGET FUZZ_REPLAY_EMPTY FUZZ_OUTCOME_VACUOUS
+# Every rule line carries a trailing tag comment rule-NAME; the selftest mutations delete the tagged lines of a copy of this script and show the matching control flip.
+# stdout: sorted violations  FILE<TAB>CODE<TAB>LINE<TAB>DETAIL , then (clean) FUZZ_CHECK ... and  STATUS fuzz-check ok n=N tier=E0-repeatability-only
+# stdout on a met --expect: the single line EXPECT_OK (scripts/check treats a silent exit 0 as a dead checker)
+# exit  : 0 pass (or --expect met) | 1 violations (or --expect not met) | 2 usage or harness error
+# The decoding of a regression file for its sha256 uses perl pack and the host sha tool (sha256sum or shasum -a 256). Awk: no interval expression, gensub, asort or strtonum (D-276), so mawk and gawk read it alike.
+set -eu
+LC_ALL=C; export LC_ALL
+here=$(cd "$(dirname "$0")" && pwd)
+
+SEED_MAX_BYTES=1024
+REGRESS_MAX_BYTES=4096
+SEED_MAX_FILES=24
+REGRESS_MAX_FILES=64
+TOTAL_MAX_BYTES=524288
+
+usage() {
+  echo "usage: fuzz-check [--expect CODE[,CODE...]] [--root DIR] [--replay-log FILE] [--opts FILE]" >&2
+  exit 2
+}
+
+expect=""
+have_expect=0
+root=$(cd "$here/.." && pwd)
+replay_log=""
+opts=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --expect) [ $# -ge 2 ] || usage; expect=$2; have_expect=1; shift 2 ;;
+    --root) [ $# -ge 2 ] || usage; root=$2; shift 2 ;;
+    --replay-log) [ $# -ge 2 ] || usage; replay_log=$2; shift 2 ;;
+    --opts) [ $# -ge 2 ] || usage; opts=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+# an --expect that names no code would make a control assert nothing (WR-05): exit 2, never 0
+if [ "$have_expect" -eq 1 ] && [ -z "$(printf '%s' "$expect" | tr -d ', \t\r\n')" ]; then
+  echo "HARNESS_EMPTY_EXPECT --expect names no code" >&2
+  exit 2
+fi
+if [ ! -d "$root" ]; then
+  echo "HARNESS_NO_FILE $root" >&2
+  exit 2
+fi
+root=$(cd "$root" && pwd)
+
+# the options file of a mini-root: a cap in place of a real cap, and the replay log
+if [ -n "$opts" ]; then
+  [ -f "$opts" ] || { echo "HARNESS_NO_FILE $opts" >&2; exit 2; }
+  opts_dir=$(cd "$(dirname "$opts")" && pwd)
+  while IFS=' ' read -r ok ov; do
+    case $ok in
+      ''|'#'*) continue ;;
+    esac
+    case $ok in
+      seed_bytes|regress_bytes|seed_count|regress_count|total_bytes)
+        case $ov in
+          ''|*[!0-9]*) echo "HARNESS_BAD_OPTS $opts: $ok needs a number" >&2; exit 2 ;;
+        esac
+        ;;
+    esac
+    case $ok in
+      seed_bytes) SEED_MAX_BYTES=$ov ;;
+      regress_bytes) REGRESS_MAX_BYTES=$ov ;;
+      seed_count) SEED_MAX_FILES=$ov ;;
+      regress_count) REGRESS_MAX_FILES=$ov ;;
+      total_bytes) TOTAL_MAX_BYTES=$ov ;;
+      replay_log) replay_log="$opts_dir/$ov" ;;
+      *) echo "HARNESS_BAD_OPTS $opts: unknown key $ok" >&2; exit 2 ;;
+    esac
+  done < "$opts"
+fi
+if [ -n "$replay_log" ] && [ ! -f "$replay_log" ]; then
+  echo "HARNESS_NO_FILE $replay_log" >&2
+  exit 2
+fi
+
+if command -v sha256sum > /dev/null 2>&1; then sha_tool="sha256sum"; else sha_tool="shasum -a 256"; fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+tab=$(printf '\t')
+viol0="$tmp/viol0"
+viol="$tmp/viol"
+: > "$viol0"
+fz="$root/tests/fuzz"
+
+# v REL CODE LINE DETAIL : one violation
+v() {
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$viol0"
+}
+
+# the corpus files: every regular file under seeds, regress and plant (a dot file is not part of a corpus)
+: > "$tmp/files"
+for sub in seeds regress plant; do
+  if [ -d "$fz/$sub" ]; then
+    find "$fz/$sub" -type f ! -name '.*' | sort >> "$tmp/files"
+  fi
+done
+case $(cat "$tmp/files") in
+  *" "*) echo "HARNESS_BAD_FILENAME a space in a corpus file name" >&2; exit 2 ;;
+esac
+if grep -q "$tab" "$tmp/files"; then
+  echo "HARNESS_BAD_FILENAME a TAB in a corpus file name" >&2
+  exit 2
+fi
+
+# classify every file: hex files go to the awk reader below, the MANIFEST to its own layer, anything else is not a corpus file
+: > "$tmp/hexfiles"
+: > "$tmp/sizes"
+n_seed_loader=0
+n_seed_script=0
+n_regress_loader=0
+n_regress_script=0
+n_plant=0
+total_bytes=0
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  rel=${f#"$root"/}
+  size=$(wc -c < "$f" | tr -d ' ')
+  total_bytes=$((total_bytes + size))
+  case $rel in
+    tests/fuzz/regress/MANIFEST) continue ;;
+    tests/fuzz/seeds/loader/*.hex) n_seed_loader=$((n_seed_loader + 1)) ;;
+    tests/fuzz/seeds/script/*.hex) n_seed_script=$((n_seed_script + 1)) ;;
+    tests/fuzz/regress/loader/*.hex) n_regress_loader=$((n_regress_loader + 1)) ;;
+    tests/fuzz/regress/script/*.hex) n_regress_script=$((n_regress_script + 1)) ;;
+    tests/fuzz/plant/*.hex) n_plant=$((n_plant + 1)) ;;
+    tests/fuzz/seeds/*/*.hex|tests/fuzz/regress/*/*.hex)
+      v "$rel" FUZZ_UNKNOWN_TARGET 0 "the target directory is neither loader nor script, so the stage never replays this file" # rule-unknown-target
+      ;;
+    *)
+      v "$rel" FUZZ_BAD_HEX 0 "a corpus file is a .hex file in a target directory (or the MANIFEST)" # rule-corpus-name
+      continue
+      ;;
+  esac
+  printf '%s\t%s\n' "$rel" "$size" >> "$tmp/sizes"
+  if [ "$size" -eq 0 ]; then
+    v "$rel" FUZZ_NO_SPDX 0 "an empty file: the SPDX lines are missing" # rule-spdx
+    continue
+  fi
+  printf '%s\n' "$f" >> "$tmp/hexfiles"
+done < "$tmp/files"
+
+# a target with no seed is a fuzz target that replays nothing (an empty regress directory is legal)
+[ "$n_seed_loader" -gt 0 ] || v tests/fuzz/seeds/loader FUZZ_TARGET_NO_SEEDS 0 "the loader target has no seed file" # rule-no-seeds
+[ "$n_seed_script" -gt 0 ] || v tests/fuzz/seeds/script FUZZ_TARGET_NO_SEEDS 0 "the script target has no seed file" # rule-no-seeds
+
+# the counts and the total
+[ "$n_seed_loader" -le "$SEED_MAX_FILES" ] || v tests/fuzz/seeds/loader FUZZ_FILE_TOO_BIG 0 "$n_seed_loader seed files: at most $SEED_MAX_FILES" # rule-count
+[ "$n_seed_script" -le "$SEED_MAX_FILES" ] || v tests/fuzz/seeds/script FUZZ_FILE_TOO_BIG 0 "$n_seed_script seed files: at most $SEED_MAX_FILES" # rule-count
+[ "$n_regress_loader" -le "$REGRESS_MAX_FILES" ] || v tests/fuzz/regress/loader FUZZ_FILE_TOO_BIG 0 "$n_regress_loader regression files: at most $REGRESS_MAX_FILES" # rule-count
+[ "$n_regress_script" -le "$REGRESS_MAX_FILES" ] || v tests/fuzz/regress/script FUZZ_FILE_TOO_BIG 0 "$n_regress_script regression files: at most $REGRESS_MAX_FILES" # rule-count
+[ "$total_bytes" -le "$TOTAL_MAX_BYTES" ] || v tests/fuzz FUZZ_FILE_TOO_BIG 0 "the corpus is $total_bytes bytes: at most $TOTAL_MAX_BYTES" # rule-total
+
+# the hex reader: one awk pass over every non-empty hex file. Rows: V REL CODE LINE DETAIL for a violation, S REL DIGITS for a clean file's digit count.
+if [ -s "$tmp/hexfiles" ]; then
+  # shellcheck disable=SC2046
+  if awk -v root="$root/" '
+    function flush(   rel) {
+      if (cur == "") return
+      rel = cur; if (index(rel, root) == 1) rel = substr(rel, length(root) + 1)
+      if (!spdx_id || !spdx_holder) printf "V\t%s\tFUZZ_NO_SPDX\t1\tthe first five lines need the 0BSD identifier and the holder line\n", rel  # rule-spdx
+      printf "S\t%s\t%d\n", rel, digits
+    }
+    FNR == 1 { flush(); cur = FILENAME; digits = 0; spdx_id = 0; spdx_holder = 0 }
+    FNR <= 5 && index($0, "SPDX-License-Identifier: 0BSD") > 0 { spdx_id = 1 }
+    FNR <= 5 && index($0, "SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors") > 0 { spdx_holder = 1 }
+    {
+      rel = cur; if (index(rel, root) == 1) rel = substr(rel, length(root) + 1)
+      if (substr($0, 1, 1) == "#") {
+        if ($0 ~ /[^ -~]/) printf "V\t%s\tFUZZ_BAD_HEX\t%d\ta comment line holds a byte that is not printable ASCII\n", rel, FNR  # rule-hex-ascii
+        next
+      }
+      if (length($0) == 0) { printf "V\t%s\tFUZZ_BAD_HEX\t%d\tan empty line\n", rel, FNR; next }  # rule-hex-empty
+      if ($0 !~ /^[0-9a-f]+$/) { printf "V\t%s\tFUZZ_BAD_HEX\t%d\ta character that is not a lowercase hex digit\n", rel, FNR; next }  # rule-hex-char
+      if (length($0) > 64) printf "V\t%s\tFUZZ_BAD_HEX\t%d\ta line of more than 64 digits\n", rel, FNR  # rule-hex-long
+      if (length($0) % 2 == 1) printf "V\t%s\tFUZZ_BAD_HEX\t%d\tan odd number of digits on a line\n", rel, FNR  # rule-hex-odd
+      digits += length($0)
+    }
+    END { flush(); print "E" }
+  ' $(cat "$tmp/hexfiles") > "$tmp/hexrows" 2> "$tmp/hexrows.err"; then :; else
+    cat "$tmp/hexrows.err" >&2
+    echo "FUZZ_STAGE_DEAD the hex reader failed" >&2
+    exit 2
+  fi
+  if [ "$(tail -n 1 "$tmp/hexrows")" != "E" ]; then
+    echo "FUZZ_STAGE_DEAD the hex reader printed no closing row" >&2
+    exit 2
+  fi
+  awk -F "$tab" '$1 == "V" { printf "%s\t%s\t%s\t%s\n", $2, $3, $4, $5 }' "$tmp/hexrows" >> "$viol0"
+  awk -F "$tab" '$1 == "S" { printf "%s\t%s\n", $2, $3 }' "$tmp/hexrows" > "$tmp/digits"
+else
+  : > "$tmp/digits"
+fi
+
+# the size caps: a seed or a plant file by its text size, a regression file by its decoded size
+while IFS="$tab" read -r rel digits; do
+  [ -n "$rel" ] || continue
+  size=$(awk -F "$tab" -v r="$rel" '$1 == r { print $2 }' "$tmp/sizes")
+  case $rel in
+    tests/fuzz/regress/*)
+      dec=$((digits / 2))
+      [ "$dec" -le "$REGRESS_MAX_BYTES" ] || v "$rel" FUZZ_FILE_TOO_BIG 0 "$dec decoded bytes: at most $REGRESS_MAX_BYTES" # rule-size-regress
+      ;;
+    *)
+      [ "$size" -le "$SEED_MAX_BYTES" ] || v "$rel" FUZZ_FILE_TOO_BIG 0 "$size bytes: at most $SEED_MAX_BYTES" # rule-size-seed
+      ;;
+  esac
+done < "$tmp/digits"
+
+# the MANIFEST layer: rows against files, the sha256 of the decoded bytes and the byte count
+manifest="$fz/regress/MANIFEST"
+mrel=tests/fuzz/regress/MANIFEST
+if [ -f "$manifest" ]; then
+  head -n 5 "$manifest" > "$tmp/mhead"
+  if ! grep -Fq 'SPDX-License-Identifier: 0BSD' "$tmp/mhead" || ! grep -Fq 'SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors' "$tmp/mhead"; then
+    v "$mrel" FUZZ_NO_SPDX 1 "the first five lines need the 0BSD identifier and the holder line" # rule-spdx
+  fi
+  if awk -F "$tab" '
+    /^#/ || /^[ \t]*$/ { next }
+    {
+      if (NF != 5 || $1 !~ /^(loader|script)\/[0-9][0-9][0-9][0-9]-[0-9a-f]+\.hex$/ || $2 !~ /^[0-9a-f]+$/ || length($2) != 64 || $3 !~ /^[0-9]+$/ || $4 !~ /^[A-Za-z0-9._-]+$/ || $5 !~ /^[a-z][a-z-]*$/) {
+        printf "V\t%s\t%d\tFUZZ_MANIFEST_DRIFT\tmalformed row: file, sha256, bytes, origin, class (five TAB separated columns)\n", FILENAME, NR
+        next
+      }
+      printf "R\t%s\t%s\t%s\t%d\n", $1, $2, $3, NR
+    }
+  ' "$manifest" > "$tmp/mrows" 2> "$tmp/mrows.err"; then :; else
+    cat "$tmp/mrows.err" >&2
+    echo "FUZZ_STAGE_DEAD the MANIFEST reader failed" >&2
+    exit 2
+  fi
+  grep "^V$tab" "$tmp/mrows" | awk -F "$tab" -v m="$mrel" '{ printf "%s\t%s\t%s\t%s\n", m, $4, $3, $5 }' >> "$viol0" || true
+  : > "$tmp/seen"
+  grep "^R$tab" "$tmp/mrows" | while IFS="$tab" read -r _ mfile msha mbytes mline; do
+    if grep -qx "$mfile" "$tmp/seen"; then
+      v "$mrel" FUZZ_DUP_ROW "$mline" "the file $mfile has two rows" # rule-dup-row
+      continue
+    fi
+    printf '%s\n' "$mfile" >> "$tmp/seen"
+    f="$fz/regress/$mfile"
+    if [ ! -f "$f" ]; then
+      v "$mrel" FUZZ_MANIFEST_DRIFT "$mline" "the row names $mfile, which is not a file" # rule-manifest-file
+      continue
+    fi
+    perl -ne 'chomp; next if /^#/; print pack("H*", $_);' "$f" > "$tmp/decoded" 2> /dev/null || { v "$mrel" FUZZ_BAD_HEX "$mline" "$mfile could not be decoded"; continue; }
+    got_sha=$($sha_tool "$tmp/decoded" | awk '{ print $1 }')
+    got_bytes=$(wc -c < "$tmp/decoded" | tr -d ' ')
+    [ "$got_sha" = "$msha" ] || v "$mrel" FUZZ_MANIFEST_DRIFT "$mline" "the sha256 of the decoded bytes of $mfile is $got_sha, the row says $msha" # rule-manifest-sha
+    [ "$got_bytes" = "$mbytes" ] || v "$mrel" FUZZ_MANIFEST_DRIFT "$mline" "$mfile decodes to $got_bytes bytes, the row says $mbytes" # rule-manifest-bytes
+    case $mfile in
+      *-"$(printf '%.12s' "$got_sha")".hex) ;;
+      *) v "$mrel" FUZZ_MANIFEST_DRIFT "$mline" "the name of $mfile does not end in the first 12 digits of its sha256 $got_sha" ;; # rule-manifest-name
+    esac
+  done
+  # a regression file with no row
+  for f in "$fz"/regress/loader/*.hex "$fz"/regress/script/*.hex; do
+    [ -f "$f" ] || continue
+    rf=${f#"$fz"/regress/}
+    if ! awk -F "$tab" -v want="$rf" '$1 == want { found = 1 } END { exit !found }' "$manifest"; then
+      v "tests/fuzz/regress/$rf" FUZZ_MANIFEST_DRIFT 0 "the file has no row in MANIFEST" # rule-manifest-row
+    fi
+  done
+else
+  v "$mrel" FUZZ_MANIFEST_DRIFT 0 "tests/fuzz/regress/MANIFEST is missing" # rule-manifest-file
+fi
+
+# the replay-log layer: every target must have REPLAY lines, and both an accepted (or script-ok) and a refusal outcome
+if [ -n "$replay_log" ]; then
+  if awk '
+    $1 == "REPLAY" && ($2 == "loader" || $2 == "script") {
+      n[$2]++
+      oc = ""
+      for (i = 5; i <= NF; i++) if (index($i, "outcome=") == 1) oc = substr($i, 9)
+      if (oc == "accepted" || oc == "script-ok") acc[$2]++
+      else if (oc == "refusal") ref[$2]++
+    }
+    END {
+      nt = split("loader script", t, " ")
+      for (k = 1; k <= nt; k++) {
+        x = t[k]
+        if (n[x] == 0) { printf "V\ttests/fuzz\tFUZZ_REPLAY_EMPTY\t0\tthe replay log has no REPLAY line for the %s target\n", x; continue }  # rule-replay-empty
+        if (acc[x] == 0 || ref[x] == 0) printf "V\ttests/fuzz\tFUZZ_OUTCOME_VACUOUS\t0\tthe %s target has %d accepted and %d refused outcomes: both must occur\n", x, acc[x], ref[x]  # rule-outcome-vacuous
+      }
+      print "E"
+    }
+  ' "$replay_log" > "$tmp/logrows" 2> "$tmp/logrows.err"; then :; else
+    cat "$tmp/logrows.err" >&2
+    echo "FUZZ_STAGE_DEAD the replay-log reader failed" >&2
+    exit 2
+  fi
+  if [ "$(tail -n 1 "$tmp/logrows")" != "E" ]; then
+    echo "FUZZ_STAGE_DEAD the replay-log reader printed no closing row" >&2
+    exit 2
+  fi
+  awk -F "$tab" '$1 == "V" { printf "%s\t%s\t%s\t%s\n", $2, $3, $4, $5 }' "$tmp/logrows" >> "$viol0"
+fi
+
+sort -u "$viol0" > "$viol"
+
+if [ "$have_expect" -eq 1 ]; then
+  cut -f2 "$viol" | sort -u | tr '\n' ',' | sed 's/,$//' > "$tmp/got"
+  printf '%s\n' "$expect" | tr ',' '\n' | sort -u | tr '\n' ',' | sed 's/,$//' > "$tmp/want"
+  if cmp -s "$tmp/got" "$tmp/want"; then
+    echo "EXPECT_OK"
+    exit 0
+  fi
+  echo "EXPECT_MISMATCH wanted '$(cat "$tmp/want")' got '$(cat "$tmp/got")'" >&2
+  cat "$viol" >&2
+  exit 1
+fi
+
+cat "$viol"
+if [ -s "$viol" ]; then
+  exit 1
+fi
+nfiles=$(sed -n '$=' "$tmp/digits" || true)
+echo "FUZZ_CHECK hex_files=${nfiles:-0} seeds_loader=$n_seed_loader seeds_script=$n_seed_script regress_loader=$n_regress_loader regress_script=$n_regress_script plants=$n_plant bytes=$total_bytes"
+echo "STATUS fuzz-check ok n=${nfiles:-0} tier=E0-repeatability-only"
+exit 0

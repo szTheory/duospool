@@ -1,0 +1,252 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# E0 repeatability record (D-53): a 256 KiB synthetic image booted under the zero power-on policy, no seed.
+# It shows that the same inputs print the same bytes. It does not show that the machine behaviour is right. Machine time counts master clocks and the power-on values are modelling assumptions (LED-PROF-0002).
+# The runner skips this comment block and compares the rest byte for byte. History of the block before plan 05-03 is in git (plans 03-03 to 04.1-01); this block keeps the method and the derivation of every literal in the file now.
+# Derivation of the literals. The profile and content hashes were recomputed with the host sha tool (shasum -a 256) over the profile and content streams rebuilt without the C code; they have not changed since plan 03-03.
+# schedule_sha256 is the sha256 of zero bytes (a no-input boot is an explicit empty script, plan 03-28), checked with shasum -a 256 over an empty file and not taken from printer output.
+# format_version, behaviour_epoch, the time unit, the field and model tables, [stimulus], [input], [run], [limits], every [constants] row (NAME = "VALUE LEDGER", in the order of src/core/constants.def) and every [withheld] id (count = N, then id_1 to id_N in sorted
+# order: the open fields the default request binds, the unresolved profile behaviours, LED-LOAD-0003, LED-LOAD-0005, LED-PROF-0002 and the ledger id of every row of src/core/model_params.def and src/core/constants.def) were written by hand from the def files and
+# the ledger, never copied from printer output. The epoch and the constants are not in the digest stream.
+# The digest line (current regeneration method, the P15 method of plan 04-03, used for every serial bump): a scratch copy of the OLD tree dumps the OLD digest stream of this boot, and its shasum -a 256 must equal the committed OLD digest before anything
+# else is done; a throwaway script outside the repository, which never calls the new core, sets the new serial version and appends the new frames written by hand from the documented layout; shasum -a 256 of the stream it wrote is the new digest.
+# The digest now in the file is the serial version 9 stream (24 regions, 92553 bytes; plan 05-03, D-202): the version 8 stream of this boot (92255 bytes, the 21 regions PROF .. SATB) was dumped by a scratch copy of the version 8 tree and its shasum -a 256
+# equalled the committed version 8 digest (bff30afe...) first; the script set the version to 9 and appended PSG0 (42 zero bytes), PSGW (192 zero bytes: the zero policy draws no wave) and PSGT (24 zero bytes for the six frozen channel counters,
+# then 01 00 00 00 four times: both noise distances 1 and both LFSRs psg_lfsr_reset 1 at machine time 0). The version 8 frames were derived in plan 04-03 the same way from version 7 (VCE0 3, PALT 1024, VDC0 45, BEAM 33, VDMA 25, VRAM 65536, SATB 512 bytes,
+# zero except BEAM: rcr_counter 16384, frame_lines 262 and display_k 0xFFFF, F-11).
+# Plan 05-03 also moved format_version 7 to 8 and behaviour_epoch 5 to 6, added the 15 psg_ rows of src/core/constants.def to [constants] (49 rows) and LED-AUD-0004, -0007, -0008, -0009 (the volume table, PR-8), -0010, -0012 and -0014 to [withheld]
+# (42 ids), all written by hand from the defs; epoch 6 is unreleased (D-202, R11).
+# Evidence tier E0 throughout.
+[record]
+format_version = 8
+
+[core]
+build_id = "unset"
+behaviour_epoch = 6
+
+[profile]
+id = "pce-hucard-2btn"
+rev = 1
+sha256 = "da2b433d08c7494048d6744976de2c5b0f5c2de269ef38bb6018eecc223a1bf0"
+
+[field_media_slot]
+status = "owner-selected"
+value = "hucard"
+bound_by = "constant"
+
+[field_expansion_port]
+status = "owner-selected"
+value = "absent"
+bound_by = "constant"
+
+[field_vdc_count]
+status = "owner-selected"
+value = "1"
+bound_by = "constant"
+
+[field_vpc]
+status = "owner-selected"
+value = "false"
+bound_by = "constant"
+
+[field_chip_revision]
+status = "owner-selected"
+value = "huc6280"
+bound_by = "constant"
+
+[field_input_port1]
+status = "owner-selected"
+value = "pad2"
+bound_by = "constant"
+
+[field_io_1000_d6_value]
+status = "open"
+value = "1"
+bound_by = "run-request"
+
+[field_io_1000_d7_value]
+status = "open"
+value = "1"
+bound_by = "run-request"
+
+[field_lines_per_frame]
+status = "open"
+value = "262"
+bound_by = "run-request"
+
+[field_psg_tick_divisor]
+status = "open"
+value = "6"
+bound_by = "run-request"
+
+[field_content_byte_order]
+status = "open"
+value = "pce"
+bound_by = "run-request"
+
+[field_content_copier_header]
+status = "open"
+value = "refuse"
+bound_by = "run-request"
+
+[field_powerup_policy]
+status = "open"
+value = "zero"
+bound_by = "run-request"
+
+[withheld]
+count = 42
+id_1 = "LED-AUD-0001"
+id_2 = "LED-AUD-0004"
+id_3 = "LED-AUD-0007"
+id_4 = "LED-AUD-0008"
+id_5 = "LED-AUD-0009"
+id_6 = "LED-AUD-0010"
+id_7 = "LED-AUD-0012"
+id_8 = "LED-AUD-0014"
+id_9 = "LED-CPU-0003"
+id_10 = "LED-CPU-0004"
+id_11 = "LED-CPU-0006"
+id_12 = "LED-CPU-0008"
+id_13 = "LED-CPU-0009"
+id_14 = "LED-CPU-0010"
+id_15 = "LED-CPU-0012"
+id_16 = "LED-CPU-0015"
+id_17 = "LED-CPU-0017"
+id_18 = "LED-IO-0001"
+id_19 = "LED-IO-0003"
+id_20 = "LED-IO-0004"
+id_21 = "LED-IRQ-0001"
+id_22 = "LED-IRQ-0003"
+id_23 = "LED-IRQ-0005"
+id_24 = "LED-IRQ-0006"
+id_25 = "LED-IRQ-0007"
+id_26 = "LED-IRQ-0010"
+id_27 = "LED-LOAD-0001"
+id_28 = "LED-LOAD-0002"
+id_29 = "LED-LOAD-0003"
+id_30 = "LED-LOAD-0005"
+id_31 = "LED-PROF-0002"
+id_32 = "LED-VID-0001"
+id_33 = "LED-VID-0002"
+id_34 = "LED-VID-0003"
+id_35 = "LED-VID-0004"
+id_36 = "LED-VID-0007"
+id_37 = "LED-VID-0010"
+id_38 = "LED-VID-0011"
+id_39 = "LED-VID-0014"
+id_40 = "LED-VID-0015"
+id_41 = "LED-VID-0016"
+id_42 = "LED-VID-0017"
+
+[content]
+sha256 = "cb038cda079ab0edec440521c4dc250a8a8c2af6e068470dbda7f05ff07b0287"
+size = 262144
+mapper = "plain"
+mapper_rule = "plain-v1"
+byte_order = "pce"
+header_handling = "none"
+
+[power_on]
+policy = "zero"
+policy_version = 1
+seed_present = false
+seed = 0
+
+[model_tma_zero]
+value = "bus_latch"
+ledger = "LED-CPU-0015"
+status = "assumed"
+bound_by = "default"
+
+[model_irq_i_sample]
+value = "pre"
+ledger = "LED-IRQ-0005"
+status = "open"
+bound_by = "default"
+
+[model_vd_irq_phase]
+value = "line_start"
+ledger = "LED-IRQ-0001"
+status = "open"
+bound_by = "default"
+
+[model_rcr_origin]
+value = "first_active"
+ledger = "LED-IRQ-0010"
+status = "open"
+bound_by = "default"
+
+[stimulus]
+events = 0
+
+[input]
+events = 0
+schedule_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+[constants]
+cycle_mclk_low = "12 LED-CPU-0003"
+cycle_mclk_high = "3 LED-CPU-0003"
+reset_cost_mclk = "0 LED-CPU-0004"
+undefined_opcode_bytes = "1 LED-CPU-0010"
+undefined_opcode_cycles = "2 LED-CPU-0010"
+unmapped_read = "255 LED-CPU-0012"
+vdc_vce_penalty_cycles = "1 LED-CPU-0017"
+tam_zero_noop = "1 LED-CPU-0015"
+tma_multibit_highest = "1 LED-CPU-0015"
+timer_hold_on_stop = "1 LED-IRQ-0003"
+irq_sample_cycles_before_end = "1 LED-IRQ-0006"
+interrupt_entry_cycles = "8 LED-CPU-0009"
+speed_switch_extra_cycles = "0 LED-CPU-0006"
+block_prologue_cycles = "14 LED-CPU-0008"
+block_irq_after_epilogue = "1 LED-IRQ-0007"
+pad_clr_high_nibble = "0 LED-IO-0003"
+io_poweron_latch = "255 LED-IO-0003"
+pad_settle_mclk = "0 LED-IO-0004"
+line_mclk = "1365 LED-VID-0001"
+rcr_counter_poweron = "16384 LED-IRQ-0010"
+raster_phase_mclk = "0 LED-VID-0004"
+line_sample_offset_mclk = "0 LED-VID-0004"
+vce_div_cr0 = "4 LED-VID-0017"
+vce_div_cr1 = "3 LED-VID-0017"
+vce_div_cr2 = "2 LED-VID-0002"
+vce_div_cr3 = "2 LED-VID-0002"
+vce_unused_read = "255 LED-VID-0016"
+vce_data_hi_unused_or = "254 LED-VID-0016"
+vdc_vram_words = "32768 LED-VID-0007"
+vdc_oob_read = "0 LED-VID-0007"
+vdc_bsy_level = "0 LED-VID-0015"
+vdc_dma_dots_per_word = "4 LED-VID-0014"
+bg_off_index = "0 LED-VID-0010"
+vid_cgy2_as = "3 LED-VID-0011"
+psg_mclk_per_sample = "192 LED-AUD-0014"
+psg_sample_phase_mclk = "0 LED-AUD-0014"
+psg_tick_phase_mclk = "0 LED-AUD-0012"
+psg_f0_as = "4096 LED-AUD-0007"
+psg_lfo_f0_as = "256 LED-AUD-0007"
+psg_noise_nf0_ticks = "32 LED-AUD-0007"
+psg_lfsr_reset = "1 LED-AUD-0010"
+psg_lfsr_taps = "137219 LED-AUD-0010"
+psg_noise_high_level = "31 LED-AUD-0010"
+psg_silence_att = "30 LED-AUD-0008"
+psg_select_67_drop = "1 LED-AUD-0004"
+psg_wave_write_when_on = "1 LED-AUD-0004"
+psg_keyon_widx_step = "0 LED-AUD-0004"
+psg_dda_release_restart = "1 LED-AUD-0004"
+psg_trg_release_restart = "1 LED-AUD-0004"
+
+[run]
+reason = "none"
+overshoot = 0
+stop_point = "none"
+steps = 0
+
+[limits]
+size_cap = 1048576
+
+[machine]
+time = 0
+time_unit = "master-clocks"
+digest_algorithm = "sha256"
+digest = "50ad8746bbe272d13ebea964c3d4702f358b29deb44edb55d6e4589b708b0f83"

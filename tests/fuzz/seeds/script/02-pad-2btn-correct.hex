@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# script-ok, push ok (FUZZ_PREDICT valid): the text of tests/conformance/inputs/pad_2btn_correct.dsin, four port-1 events with strictly increasing times
+64756f73706f6f6c2d696e70757420310a3020312072756e0a31343030303020
+3120692072696768740a3332303030302031206969207570206c6566740a3531
+3030303020312073656c65637420726967687420646f776e0a656e640a

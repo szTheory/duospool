@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# plant heap (D-269): a 384 KiB accepted boot and the magic HEAP; an AddressSanitizer heap-buffer-overflow under --plant heap, clean without the flag
+13000101000003000000000048454150eaea80fc00f0

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The toy controls (tests/controls/NAME/RULE) that also get a bench executable ds_toy_bench_NAME (plan 06-08; D-273, D-274): the benchmark run on a deliberately wrong core must turn red. One name per line.
+psg-atten-max

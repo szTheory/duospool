@@ -1,0 +1,109 @@
+[manifest]
+format = 1
+tool = "duospool-run"
+abi_version = 1
+progress_grid_mclk = 1048576
+
+[request]
+profile = "pce-hucard-2btn"
+rev = 1
+mapper = "plain"
+byte_order = "pce"
+header = "none"
+has_seed = "no"
+seed = 0
+bind_lines_per_frame = "262"
+bind_powerup_policy = "zero"
+until_mclk = 4000000
+verdict = "dsv1:1:8"
+stop_on_verdict = "no"
+expect = "progress,time"
+max_bytes = 268435456
+
+[inputs]
+content_sha256 = "1111111111111111111111111111111111111111111111111111111111111111"
+content_len = 262144
+input_sha256 = "none"
+input_events = 0
+
+[artifact_progress]
+file = "progress.tsv"
+expected = "yes"
+present = "yes"
+bytes = 83
+records = 3
+lost = 0
+sha256 = "bb1073d265737c253bb6047ce76edc817f564dce60aba17db6ca0dcc1c34b224"
+
+[artifact_time]
+file = "time.txt"
+expected = "yes"
+present = "no"
+bytes = 95
+records = 1
+lost = 0
+sha256 = "none"
+
+[artifact_video]
+file = "video.dsvr"
+expected = "no"
+present = "no"
+bytes = 0
+records = 0
+lost = 0
+sha256 = "none"
+
+[artifact_psg]
+file = "psg.dspe"
+expected = "no"
+present = "no"
+bytes = 0
+records = 0
+lost = 0
+sha256 = "none"
+
+[artifact_pcm]
+file = "pcm.dspa"
+expected = "no"
+present = "no"
+bytes = 0
+records = 0
+lost = 0
+sha256 = "none"
+
+[artifact_trace_insn]
+file = "trace.insn"
+expected = "no"
+present = "no"
+bytes = 0
+records = 0
+lost = 0
+sha256 = "none"
+
+[artifact_trace_dev]
+file = "trace.dev"
+expected = "no"
+present = "no"
+bytes = 0
+records = 0
+lost = 0
+sha256 = "none"
+
+[artifact_identity]
+file = "identity.record"
+expected = "no"
+present = "no"
+bytes = 0
+records = 0
+lost = 0
+sha256 = "none"
+
+[outcome]
+outcome = "harness_failure"
+reason = "out_open_failed"
+stop = "until"
+judged_by = "dsv1"
+
+[claims]
+tier = "E0 repeatability only"
+statement = "no accuracy or hardware claim"
