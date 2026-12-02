@@ -1,6 +1,6 @@
 ---
 phase: 04-vce-vdc-raw-video
-verified: 2026-11-12T17:39:16Z
+verified: 2026-12-01T00:00:00Z
 status: passed
 score: 5/5 must-haves verified
 covered_files:
@@ -106,7 +106,7 @@ covered_files:
   - "tests/controls/vid-palette-mask/RULE"
   - "tests/controls/vid-rcr-base/RULE"
   - "tests/controls/vid-scroll-latch/RULE"
-covered_digest: "v4:sha256:a1bfa90eb2892968368740e8624aa6fef51224026f631e614aff09f0439684f0"
+covered_digest: "v4:sha256:6f478a0425e1e0d64e28d62a9c4f9fafe155254df88cda4d3b8fcfc71b94544b"
 behavior_unverified: 0
 overrides_applied: 0
 deferred:
@@ -125,9 +125,9 @@ deferred:
 
 **Phase Goal (after the D-180 cut):** Authored display fixtures produce per-scanline raw video and record interrupt timing in guest RAM. Background, DMA, palette, and dot-clock behaviour are checked against literal expectations, never against a frame hash alone. Sprites are Phase 04.1.
 **Scope verified:** plans 04-01 to 04-13, 04-17, 04-18, 04-19 at HEAD `7b4a81f`; ROADMAP criteria 1 to 5 as reworded after the cut (criterion 2 covers the VRAM register, DMA and status half only).
-**Verified:** 2026-11-12 (local macOS machine, Apple clang 21, BWK awk; load average 7 to 10 during the runs)
+**Verified:** 2026-12-01 (re-verified at HEAD `9a9ae0c`; original run 2026-11-12 at `7b4a81f`; local macOS machine, Apple clang 21, BWK awk; load average 7 to 10 during the runs)
 **Status:** passed
-**Re-verification:** No, initial verification
+**Re-verification:** Yes, after later-phase changes (Phases 04.1 and 5 touched covered files). Prior status passed, score 5/5; this run: passed, 5/5. No regressions.
 **Evidence tier of everything below:** E0 repeatability, E2 self-consistency, and E1 documentary for the six Phase 4 `supported` entries only. Nothing here claims hardware accuracy, compatibility, or that any game runs.
 
 ## Verdict in one paragraph
@@ -189,6 +189,27 @@ Renderer mutants, read from the toy evidence of this run:
 - `vid-emit-mutates` turns `video_vce_pal` red.
 
 Fault sweeps: there are 10 `video_fault_sweep_*` cases (F0 to F9 record faults), and `video-check` requires one per literal scene. It also requires every scene to be toyed or listed with a reason in `tests/conformance/VIDEO_TOY_EXEMPT`. Selftests `mutation-video-hash-only`, `-group-vacuous`, `-rules` (14) and `-lex` (6) all PASS.
+
+## Re-verification at HEAD 9a9ae0c (2026-12-01)
+
+Method: the orchestrator ran the full `sh scripts/check` (CHECK RESULT PASS) and `sh scripts/check --selftest` (228 PASS) at HEAD; `build/gate/results.txt` holds 413 RESULT lines, all `pass`. I read that file for the Phase 4 cases and `build/gate/controls.txt` for the toys, ran `sh scripts/check --stage video-check` (PASS), and compared the covered files against `7b4a81f`. Tiers are unchanged: E0, E2, and E1 documentary for the six Phase 4 supported entries only. The sections below this one (gate run table, claims, CI status, supported-set count of 13) are the original 2026-11-12 record and are kept as history; this section supersedes them where they differ.
+
+**Phase 4 cases at HEAD (all `pass`):** video_bg_basic_solid 11, video_bg_enab 12, video_bg_scroll 10, video_bg_scroll_asym 6, video_vce_dot 15, video_vce_pal 38, vid_active_window 8, vid_frame_lines 7, vdc_reg 37, vdc_dma 24, vdc_satb_data 768, vdc_stat 27, vdc_irq 16, vdc_irq_agree 12, vdc_irq_agree_263 12, vdc_irq_agree_hdw, vdc_irq_agree_lb, vdc_irq_ratio 2, vce_pal 32, video_hash_not_verdict 37, vdc_dma_lenr_live, vdc_snapshot_mid_dma, vdc_random_regs, vdc_regmask, vdc_vram_sweep, vdc_vblank_wrap, vdc_advance_pure, chunk_equiv_video_bg_scroll, snapshot_restore_video_bg, and 13 video_fault_sweep cases (10 original plus 3 sprite ones from 04.1). Toys `vid-bit-order`, `vid-dot-div`, `vid-emit-mutates`, `vid-palette-mask`, `vid-rcr-base` and `vid-scroll-latch` are RED_OK; the seventh, `vid-spr-limit`, belongs to 04.1.
+
+**What later phases changed (honest account):**
+- Assertion counts grew: vdc_stat 21 to 27 checks and video_vce_pal 32 to 38 assertions (04.1 rows added to shared cases). The original rows still pass. The REQUIRED set grew from 318 to 413 results with the Phase 04.1 and Phase 5 cases.
+- The DSVR v1 header gained fields in bytes 32 to 35 (line_dirty, slots_used, covering, version) from 04.1. Every Phase 4 header field (origin, frame, line, frame_lines, line_mclk, div, vce_cr, active_x/w, border, latched registers) is still present and the Phase 4 literals still pass against it.
+- **Invalidated statement:** the original VID-04 note "OR and CR are raised by no event until 4.1" is out of date. Phase 04.1 now raises OR and CR through the sprite model. README states those two flags are a labelled assumption outside the E1 statement of LED-VID-0008, so VID-04's page-stated scope (RR, VD, DV, DS) is still the only supported part.
+- The ledger `supported` set is now 15, not 13: the six Phase 4 entries (LED-VID-0006/0008/0009/0014/0016/0017) are unchanged and still supported; LED-AUD-0005 and LED-AUD-0008 were added by Phase 5. LED-VID-0013 is still `assumed`. No sprite entry is supported.
+- The sprite scope listed under `deferred` in the frontmatter was delivered by Phase 04.1 (README: complete locally, E0 only); this phase's claims do not depend on it.
+- REQUIREMENTS.md now ticks VID-01 to VID-06 and maps VID-02 and VID-06 to Phase 4.1. That agrees with the tree, and I did not edit the file. Warning 1 below (unticked boxes) is resolved.
+- Warnings 2 to 9 and the residuals table are carried unchanged. None was weakened and none became a gap. Warning 3 (four scenes with no renderer mutant) is unchanged.
+
+**Requirement ID cross-reference:** plan frontmatter IDs are VID-01, VID-02 (04-01, ledger only), VID-03, VID-04, VID-05, VID-06. All appear in REQUIREMENTS.md and none is orphaned. Phase 4 owns VID-01, VID-03, VID-04, VID-05 and the non-sprite share of VID-06; VID-02 is owned by 04.1.
+
+**Not re-run by me:** the full gate and selftest (I relied on the orchestrator's green run), rights-check and audit-history. The known full-history `audit-history .` exit 1 (3 home-path-mac hits in Phase 6 docs) is an owner-review item, not a Phase 4 gap. CI has still not run on this work; push and the first CI run are owner hand-offs.
+
+**Status after re-verification:** passed, 5/5, behavior_unverified 0, no gaps, no human verification items.
 
 ## Requirements Coverage
 
@@ -286,5 +307,5 @@ show that each literal group can fail, and a hash is never a verdict. The sprite
 
 ---
 
-_Verified: 2026-11-12_
+_Verified: 2026-12-01 (re-verification)_
 _Verifier: Claude (gsd-verifier)_
