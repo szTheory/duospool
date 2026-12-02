@@ -1,6 +1,6 @@
 ---
 phase: 03-huc6280-cpu-bus-timer-interrupts-and-2-button-pad
-verified: 2026-11-11T23:30:00Z
+verified: 2026-12-01T21:45:00Z
 status: passed
 score: 5/5 must-haves verified
 covered_files:
@@ -108,23 +108,28 @@ covered_files:
   - "src/core/run.c"
   - "src/core/snapshot.c"
   - "tests/conformance/REQUIRED"
-covered_digest: "v4:sha256:9f025f9cd25308ba2acee03275b7ab4ae329a6ae3ee5f6ea8d6a38fe7ab48020"
+covered_digest: "v4:sha256:eb34f149f5d2d3d79f30be36db977a1641fba779ff4d5743013b7d4bcf2b43fc"
 behavior_unverified: 0
 overrides_applied: 0
+re_verification:
+  previous_status: passed
+  previous_score: 5/5
+  gaps_closed: []
+  gaps_remaining: []
+  regressions: []
 ---
 
 # Phase 3: HuC6280 CPU, Bus, Timer, Interrupts and 2-Button Pad Verification Report
 
 **Phase Goal:** Authored diagnostic fixtures run on the HuC6280 core and write their own verdicts into guest RAM. The verdicts cover instructions, MMU mapping, timer, interrupts, speed switching, and pad input. Every fixture has negative controls. A bounded run can stop at any allowed point and resume with identical results.
-**Verified:** 2026-11-11 (local macOS machine, Apple clang 21, BWK awk 20200816, cc65 `ca65 V2.18` as packaged for 2.19)
+**Verified:** 2026-12-01 at HEAD `1b810b8` (local macOS machine, Apple clang 21, BWK awk)
 **Status:** passed
-**Re-verification:** No, initial verification
-**Evidence tier of everything below:** E0 repeatability, E2 self-consistency, and E1 documentary for the seven ledger entries named in the ER-2 section. Nothing here is a claim of hardware accuracy, cycle accuracy, compatibility, or that any game boots.
+**Re-verification:** Yes, at current HEAD. The first report (2026-11-11) went stale because Phases 4, 5, 5.1 and 6 changed files it covered (`cpu.c`, `bus.c`, `io.c`, `irq.c`, `obs.c`, `run.c`, `snapshot.c`, `ds_core.h`, `ds_timer.h`, `scripts/check`, `tests/conformance/REQUIRED`, README). Every claim below is re-read against the tree and the gate results at HEAD; none is carried over from the old report.
+**Evidence tier of everything below:** E0 repeatability, E2 self-consistency, and E1 documentary for the seven ledger entries named in the ER-2 section. Nothing here is a claim of hardware accuracy, cycle accuracy, compatibility, or that any game boots. A hash match is not treated as correctness anywhere in this report.
 
 ## Verdict in one paragraph
 
-All five ROADMAP success criteria hold against the tree, not against the summaries. `sh scripts/check` passes (56 stages, 215 s wall), `sh scripts/check --selftest` passes (124 SELFTEST lines, 55 s), the conformance run holds 236 REQUIRED case results all `pass`, and the 16 toy controls are all `RED_OK`. The review fixes (gate CR-01, core WR-01..WR-03, gate
-WR-01..WR-05, infos) are present in the code and each has a control. One bookkeeping mismatch is raised as a WARNING: REQUIREMENTS.md still shows CPU-01 unchecked although the evidence satisfies it. No gap blocks the goal, so the status is `passed`; CI for Phase 3 is `unverified, pending owner push authorisation`.
+All five ROADMAP success criteria still hold at HEAD, after the later phases. The orchestrator's full `sh scripts/check` (CHECK RESULT PASS, exit 0) and `sh scripts/check --selftest` (228 PASS) are green at HEAD. `build/gate/results.txt` holds 413 case results, every one `pass`, and `build/gate/controls.txt` holds 33 toy controls, every one `RED_OK`. Every Phase 3 case named in the first report is still present and passing. I re-ran the narrow stages `fixture-lint`, `opcode-oracle`, `xasm`, `input-check`, `ledger-entries` and `docs-claims` and all pass. The CPU-01 checkbox mismatch raised last time is resolved (REQUIREMENTS.md now ticks CPU-01 and shows it Complete). Later phases changed Phase 3 code, and each change is listed under "What later phases changed" below. None invalidates a must-have. Phase 3 CI is still `unverified, pending owner push authorisation`.
 
 ## Observable Truths (the five ROADMAP success criteria)
 
@@ -136,144 +141,124 @@ WR-01..WR-05, infos) are present in the code and each has a control. One bookkee
 | 4 | Instruction trace and device-write log leave verdicts, machine time and digests unchanged | VERIFIED | see detail below |
 | 5 | Each cycle count and access penalty has a ledger entry citing a source or labelled a modelling assumption; unresolved edges are named parameters | VERIFIED | see detail below |
 
-**Detail for row 1 (column 4):** 13 authored sources in `fixtures/src` all begin `.setcpu "huc6280"` and include only `startup.inc`, `verdict.inc`, `check.inc` from `fixtures/lib` (project-owned, 0BSD). No ROM-like file is tracked in git. `fixture-lint` ok (13 fixtures, 561 checks, 5 RAW). `xasm` ok: 234 rows ca65 equals the manual TSV, `wla=optional-absent`
-(no second-assembler claim). `opcode-oracle` ok (234 defined, 22 undefined, two-way). Every `.checks` row is classed MAN, GUEST or ASSUMED (no other class exists). `opcode_exercise` in `require` mode: 234 of 234 defined opcodes executed. 18 `mutate_sweep_*` cases all pass: each patched literal flips exactly its own check, so no check is vacuous. Unmapped
-read: `mmu_mpr` checks 1-5 (ASSUMED LED-CPU-0012, value $FF) pass in the 256K, 384K and 1M variants.
+**Detail for row 1 (column 4):** `fixtures/src` now holds 28 authored `.s` sources (13 were Phase 3's; the rest are Phase 4 and 5 fixtures). All 28 carry `.setcpu "huc6280"`, and no ROM-like file is tracked in git (`git ls-files` for `.pce/.bin/.rom/.hes/.sgx` returns nothing). The Phase 3 sources are `ds_proto`, `cpu_ldst`, `cpu_alu`, `cpu_flow`, `cpu_huc`, `cpu_blk`, `cyc_probe`, `mmu_mpr`, `st_bypass`, `tim_timer`, `irq_ctl`, `spd_speed`, `pad_2btn`. Stages re-run now: `fixture-lint` PASS, `opcode-oracle` PASS, `xasm` PASS. `opcode_exercise` in `require` mode: evidence file reads `defined=234 exercised=234 unexercised=0`, 41 assertions, pass. The 34 `mutate_sweep_*` results (the Phase 3 sweeps plus later phases' sweeps) all pass, so no check is vacuous. Unmapped read: `mmu_mpr_256k`, `_384k`, `_1m` (68 assertions each) plus `_tma_zero_keep/_latch` and `_policy_diff` pass. Later phases rewrote `mmu_mpr` checks 25 and 26 (plan 04-19, VDC window reads) and the three size variants still pass.
 
-**Detail for row 2 (column 4):** `tests/conformance/inputs/pad_2btn_*.toml`: `time_unit = "master_clock"`, `port`, `held`, `at`. `input-check` stage plus 22 negative cases pass. Runs: correct `pass=12 fail=0`; none `failset=1,7,8,9,10,11,12`; wrong `failset=1,4,7,8,9,10,11,12`; late `failset=9,10`. Padlog artifacts exist for all five scripts in
-`build/gate/evidence/pad_2btn_*.padlog.tsv` (12 reads, SEL high and SEL low present in each); correct and wrong logs carry different read bytes (wrong shows FB, correct FD/F7). The guest also stores each raw read byte as its own observed byte (guest-side log). The core exposes the pad only through the `$1000` window in `src/core/io.c`. Self-consistency only
-(ER-5).
+**Detail for row 2 (column 4):** `pad_2btn_correct` pass (12 assertions); `pad_2btn_none`, `pad_2btn_wrong` and `pad_2btn_late` pass, each by meeting its declared `guest_failure` expectation (that is the control working, not a support claim). `input-check` re-run PASS. `input_exact_edges` (22), `digest_stream_input` (54), `input_port_refusal` (55) and the `shared-input` toy (`RED_OK`) pass. `src/core/io.c` still exposes the pad only through the `$1000` window with the SEL and CLR latch, and the power-on slot table is per port (`slot_type[]`, port 1 pad2, ports 2 to 5 empty). Phase 6 added `.dsin` twins of the pad scripts and a twin comparison against the awk flattener; this adds a second reader of the same scripts and does not replace the master-clock `time_unit`. Self-consistency only (ER-5): the pad core and the fixture are written by one party.
 
-**Detail for row 3 (column 4):** `chunk_equiv_cpu_blk_len0` (7 schedules: 1, 7, 168, 3072, 357368, tick-1, tick+1 master clocks; `block-stop` asserted) compares verdict RAM, machine time, stop sequence, digest. Also `chunk_equiv_cpu_blk`, `_blk_irq` (interrupt pending), `_tim_timer`, `_irq_ctl_pre`, `_pad_2btn_correct`, `_ds_proto`, and
-`chunk_equiv_random32` (1890 assertions). Snapshots: `snapshot_restore_block` (first, last, mid-block), `_boundaries` (12968), `_sampled`, `_set`, `_speed`, `_timer`, `_irq`, `_pad`, `snapshot_equals_digest`, `snapshot_hostile`, `snapshot_refusal_*`. Toys `block-progress-lost`, `snapshot-drop-blkt`, `snapshot-drop-t`, `snapshot-origin-any` all `RED_OK`. E0
-consistency (ER-7).
+**Detail for row 3 (column 4):** `chunk_equiv_cpu_blk_len0` pass (59), `chunk_equiv_cpu_blk` (59), `chunk_equiv_cpu_blk_irq` (66), `chunk_equiv_tim_timer` (52), `chunk_equiv_irq_ctl_pre` (52), `chunk_equiv_pad_2btn_correct` (52), `chunk_equiv_ds_proto` (52), `chunk_equiv_random32` (1890), `cpu_blk_irq_pending` (54), `run_until_abs` (61), `run_chunk_sum` (23). Snapshot: `snapshot_restore_block` (291), `_boundaries` (12968), `_sampled` (900), `_set` (339), `_speed` (271), `_timer` (2580), `_irq` (352), `_pad` (362), `snapshot_equals_digest` (53), `snapshot_hostile` (3422), and the `snapshot_refusal_*` family, all pass. Toys `block-progress-lost`, `snapshot-drop-blkt`, `snapshot-drop-t`, `snapshot-origin-any` are `RED_OK`. Later phases added regions (VDC, PSG, video) to the same snapshot stream and extended the same restore cases to cover them (`snapshot_restore_video*`, `_audio*`); the Phase 3 cases still pass against the larger stream. E0 consistency (ER-7).
 
-**Detail for row 4 (column 4):** `observer_ds_proto`, `_cpu_blk`, `_tim_timer`, `_pad`, `_cyc_probe`, `_random` (32 programs, 384 runs, 5344 assertions) compare verdict RAM, machine time, stop sequence and digest across sink configs off, large, drop4, poison, cap0, cap1, whole and chunked. `dev_log_records`, `dev_log_windows`, `dev_record_pc`,
-`trace_out_rights` pass. Toy `trace-hook-mutates` is `RED_OK`. Traces exist only on an explicit `--trace-out` for authored or synthetic fixtures (`build/gate/traces/ds_proto.{insn,dev}`).
+**Detail for row 4 (column 4):** `observer_ds_proto` (503), `observer_cpu_blk` (696), `observer_tim_timer` (494), `observer_pad` (486), `observer_cyc_probe` (494), `observer_random` (9544) pass, as do `dev_log_records` (55), `dev_log_windows` (42), `dev_record_pc` (20) and `trace_out_rights` (26). The `observer_random` count grew from 5344 to 9544 assertions because later phases widened the sink matrix (PSG and video sinks), which makes the non-interference claim wider, not weaker. Toy `trace-hook-mutates` `RED_OK`.
 
-**Detail for row 5 (column 4):** Ledger: opcode table LED-CPU-0001, adders -0002, speed -0003/-0005/-0006, block -0007/-0008, interrupt entry -0009, edges -0010, VDC/VCE penalty -0017 (assumed, pinned `vdc_penalty_assumed`), ST bypass -0016, TAM/TMA -0014/-0015, timer LED-IRQ-0002/-0003, interrupt -0004..-0008, power-up LED-PROF-0003.
-`src/core/model_params.def` has two named rows: `tma_zero` (LED-CPU-0015) and `irq_i_sample` (LED-IRQ-0005, open), both printed in the record. No Phase 3 entry carries a `PENDING` pin (the five `PENDING` entries are Phase 4, 5 and 6 items). `ledger-entries`, `ledger-negatives`, `inventory` stages pass.
+**Detail for row 5 (column 4):** The seven `supported` entries and the assumed/open entries are unchanged since 2026-11-11 (last `git log` on each is that date). The two named model rows are still in `src/core/model_params.def`: `tma_zero` (LED-CPU-0015, assumed) and `irq_i_sample` (LED-IRQ-0005, open, default `pre`). No `PENDING` pin appears in any `LED-CPU-*`, `LED-IRQ-*`, `LED-IO-*` or `LED-PROF-0003` entry. `ledger-entries` re-run PASS. VDC/VCE penalty remains LED-CPU-0017, pinned by `vdc_penalty_assumed` (24, pass).
 
-**Score:** 5/5 truths verified (0 present-but-behavior-unverified). Every behavior-dependent truth (chunk invariance, snapshot, non-interference) has a passing named behavioural case, not presence alone.
+**Score:** 5/5 truths verified (0 present-but-behavior-unverified). Every behavior-dependent truth (chunk invariance, snapshot, non-interference) has a named behavioural case that passes at HEAD, not presence alone.
+
+## What later phases changed in Phase 3 files (reported, not hidden)
+
+| Change | Where | Effect on Phase 3 must-haves |
+|--------|-------|------------------------------|
+| `DS_BEHAVIOUR_EPOCH` is now 6 (was 4 at the first verification) | `src/core/ds_core.h:22` | Expected: a behaviour-change counter that later plans bump (PSG state and register decode, plan 05-03). The first report quoted 4; that figure is now stale. No Phase 3 case depends on the number. |
+| VDC, VCE, PSG, video fold calls inside the step and run loops | `cpu.c`, `bus.c`, `run.c`, `obs.c`, `snapshot.c` (plans 04-02 to 04-19, 05-02 to 05-04, 5.1-01) | The Phase 3 chunk, snapshot and observer cases pass over the larger machine. The ST0/ST1/ST2 bypass and the `$0000` window were extended to real VDC state; `st_bypass` (78) and `mmu_mpr` still pass. |
+| `mmu_mpr` checks 25 and 26 rewritten for window 0 and 1 reads | plan 04-19 | `mmu_mpr_*` still pass; unmapped-read checks 1 to 5 unchanged. |
+| `scripts/check` grew (stage count and prose), selftest 124 -> 228 lines | Phases 4 to 6 | Gate is wider; the Phase 3 stages named in this report still exist and pass individually. |
+| `tests/conformance/REQUIRED` grew to 418 lines (413 results plus audio and other kinds) | Phases 4 to 6 | All Phase 3 REQUIRED ids still appear with `pass`. |
+| README "Phase 3 is in progress" stale prose | README.md | Gone; `docs-claims` PASS. |
+| `ds_run` and the private core now sit behind a Phase 6 wrapper and a provisional public header | `src/api` | The Phase 3 deferred item core IN-03 (caller contract of the private `ds_run`) is the Phase 6 API's concern; Phase 6 records the pin manifest. Not a Phase 3 gap. |
 
 ## ER-2 audit of the seven `supported` entries
 
-All seven are `status = "supported"` with an E1 evidence item, a FACT source, and a `TEST:` pin that exists in `tests/conformance/cases`, is in `REQUIRED`, and passes in this run.
+Unchanged on disk since the first verification (each entry's last commit is 2026-11-11). Each is `status = "supported"` with its `TEST:` pin, and each pin passes at HEAD.
 
-| Entry | Pin (result in this run) | Page read recorded (verifier, date) | Literal from the page, not from cpu_ops.def or DuoSpool | Wording "equals the manual" | Verdict |
-|-------|--------------------------|--------------------------------------|----------------------------------------------------------|------------------------------|---------|
-| LED-CPU-0001 | `opcode_table_manual` pass, 256 assertions | H8-25 + S8-18/25/53/55/67/68/89/94/96/98/100, gsd-executor 2026-11-11 | TSV transcribed before `cpu_ops.def` existed; six printing errors (34-37, B4, B5) named and decided by instruction pages | yes | meets ER-2 |
-| LED-CPU-0002 | `cycle_adders_manual` pass, 54 | S8-17/74/20/24/30/70/90/101, H8-4, H8-25, same | 18 CYCLES literals are page numbers; items not asserted (T mode on AND/EOR/ORA, BBS) are explicitly not claimed | yes | meets ER-2 |
-| LED-CPU-0005 | `spd_speed_trace` pass, 27 | H8-25 (CSL 54, CSH D4, 3 cycles), H8-18 (low speed) | `expect` literals 3 cycles and first insn at low speed; switching rule excluded (LED-CPU-0006 stays open) | yes | meets ER-2 |
-| LED-CPU-0014 | `cpu_huc` pass, 76 | S8-90, S8-101, H8-8, H8-18, H8-9, H8-24 | checks 35-50 are all MAN-class (confirmed in `cpu_huc.checks`) | yes | meets ER-2 |
-| LED-CPU-0016 | `st_bypass` pass, 78 | H8-8 Table 2-2-3, S8-80..82, H8-9, H8-24 | $1FE000/2/3 is a derivation of three page facts, named so in `assumption`; cite corrected from ROADMAP "H8-3" to H8-8 | yes | meets ER-2 |
-| LED-IRQ-0002 | `timer_pure_function` pass, 9 | H8-20, H8-21, H8-22 | 3 x 1024 = 3072 master clocks and the 143 usec to 18.3 msec range as literals; `reload + 1` named a derivation; in-guest timer rows kept E2 (ER-3) | yes | meets ER-2 |
-| LED-IRQ-0004 | `irq_ctl_pre` pass, 34 | H8-12..16, H8-24, H8-5, H8-18 | MAN-class checks 2-14 and 16-29 (confirmed); ack-only-by-write and masked-borrow clauses moved to `assumption`; the H8-14 vs H8-15 disagreement is recorded | yes | meets ER-2 (part a only) |
+| Entry | Pin (result at HEAD) | Verdict |
+|-------|----------------------|---------|
+| LED-CPU-0001 | `opcode_table_manual` pass, 256 assertions | meets ER-2 |
+| LED-CPU-0002 | `cycle_adders_manual` pass, 54 | meets ER-2 |
+| LED-CPU-0005 | `spd_speed_trace` pass, 27 | meets ER-2 |
+| LED-CPU-0014 | `cpu_huc` pass, 76 | meets ER-2 |
+| LED-CPU-0016 | `st_bypass` pass, 78 | meets ER-2 |
+| LED-IRQ-0002 | `timer_pure_function` pass, 9 | meets ER-2 |
+| LED-IRQ-0004 | `irq_ctl_pre` pass, 34 | meets ER-2 (part a only) |
 
-LED-CPU-0007 (block cost) stays `assumed`: its cost clause is shown only through the timer counter, so it is E2. That is the correct call under ER-2 and ER-3.
+The page-read records (verifier, date, page numbers) and the independent five-page spot-check from the first report are properties of the ledger entries and the scratch page copies, which did not change; I did not re-read the page images this time and I do not repeat that claim as a fresh observation. LED-CPU-0007 (block cost) stays `assumed` and E2.
 
-**Independent page spot-check.** The verifier is an LLM agent in every ER-2 record, so I re-read five pages myself from the scratch copies (sha256 equal to the TOOLS.md record: hardware `40a32e5d...`, software `51eeda39...`): H8-8 (Table 2-2-2, 2-2-3, reset MPR7 = 0), H8-15 (TIQ, IRQ1, IRQ2 bit order, TIQ read only, reset by write), H8-21 (21.48 MHz / 3 /
-1024 = 6.992 kHz, 143 usec to 18.3 msec, TIQ condition TIQD 0 and I 0), H8-25 (CSL and CSH 1 byte 3 cycles, BRK 8, block cells `7*`, footnote `17+16z`), S8-30 (BRK 1 byte, 8 cycles, B pushed 1, I set). All agree with the cites and the recorded disagreements. Page images were not committed.
+**Claim words.** `docs-claims` and its negatives pass at HEAD. No doc, ledger entry or case claims more than its evidence tier.
 
-**Claim words.** The withheld words appear in README.md only on the policy line (line 23) and in ledger `withheld` lists and decision text as negations. The `docs-claims` stage and its negatives pass. The word "boots" in test-runner comments names the instance boot API, not a claim that a game boots. No doc, ledger entry or case claims more than its evidence tier.
+## Review-fix verification (re-read in the tree)
 
-## Review-fix verification (read in the tree, not from the report)
+| Finding | In the code at HEAD | Control |
+|---------|---------------------|---------|
+| gate CR-01 record-lint awk before a pipe | `scripts/record-lint` present; selftest (228 PASS) includes the `awk-exit-status` sites | selftest PASS |
+| core WR-01 BRK sampling (R-9) | `src/core/cpu.c:1088` `i_sample = (... POST || mn == MN_BRK) ? p & P_I : i_before` | `brk_irq_sample` pass (8), toy `brk-sample-pre` `RED_OK` |
+| core WR-02 dev-record pc | `dev_record_pc` pass (20) | toy `dev-pc-from-instance` `RED_OK` |
+| core WR-03 restore timer origin | `src/core/snapshot.c:379` refuses `origin > v->time` as `field` | toy `snapshot-origin-any` `RED_OK` |
+| gate WR-01..05, IN-01..04 | covered by the green selftest at HEAD | selftest PASS |
 
-| Finding | In the code | Control |
-|---------|-------------|---------|
-| gate CR-01 record-lint awk before a pipe | `scripts/record-lint` now writes `$tmp/viol.raw` and `$tmp/codes.raw`, tests awk status, exits 2 `HARNESS_AWK`, then sorts | selftest `awk-exit-status record-lint-violations`, `-codes` PASS |
-| core WR-01 BRK sampling (R-9) | `src/core/cpu.c:1083` `i_sample` uses the I the instruction left when `mn == MN_BRK` under both parameter values; `DS_BEHAVIOUR_EPOCH` is 4 | case `brk_irq_sample` pass (8), toy `brk-sample-pre` `RED_OK`; R-9 recorded in 03-CONTEXT and LED-IRQ-0005 (status stays open, BRK-vs-IRQ listed in `withheld`) |
-| core WR-02 dev-record pc | `struct ds_bus` has `pc`; `ds_obs_dev` takes it as a parameter; `cpu.c:675` computes `inst->pc - 7` for block steps, `cpu.c:513` and `:690` set it for entry and instruction | case `dev_record_pc` pass (14), toy `dev-pc-from-instance` `RED_OK` |
-| core WR-03 restore timer origin | `src/core/snapshot.c` `dec_timr` refuses `origin > v->time` as `snapshot.field` | rows `timer-origin-*` in the refusal cases; toy `snapshot-origin-any` `RED_OK` |
-| gate WR-01..WR-05 and IN-01..IN-04 | see detail below | `--selftest` 124 lines PASS including `trace-out-empty`, `mutation-workflow-cc65` and every `awk-exit-status` site |
-
-**Detail for row gate WR-01..WR-05 and IN-01..IN-04 (column 2):** `FXL_INCBIN` and upper-case/glued-label lint present; `xasm-check` `wla=known-diff-brk`/`XASM_WLA_DIFF` path; `conformance-run trace-out-check`; `fixture-build --partial`; workflow cc65 echo rule; mini-roots `incbin`, `size-hint-upper`, `size-hint-glued-label`, `unknown-mnemonic-upper`,
-`const-indented-unknown-ledger`, `const-no-rows` all present
-
-**Deferred core items (recorded in 03-REVIEW-FIX.md, "Deferred (not applied)", with reasons).**
-
-| Item | Judgement | Blocks a requirement? |
-|------|-----------|-----------------------|
-| core IN-01 opcode and address constants duplicated across `snapshot.c`, `run.c`, `cpu.c`, `bus.c` | Latent maintenance risk: a renumbering would not turn the build red (`opcode-check` guards the table, not the copies). Today all copies are correct and the conformance cases pass. | No. Recommend a small follow-up plan that moves the constants to `ds_core.h` and adds a table-tie check. |
-| core IN-03 `ds_run` does not refuse a request or result overlapping the instance | Caller contract violation in a private, non-public API (D-40). Sink overlap, which D-93 names, is refused. | No. Document the contract or add the refusal when the public API is designed (Phase 6). |
+**Deferred core items** (03-REVIEW-FIX.md): IN-01 (opcode and address constants duplicated across `snapshot.c`, `run.c`, `cpu.c`, `bus.c`; latent maintenance risk, today all copies correct, and `cpu_ops.def` is still guarded by `opcode-oracle`) and IN-03 (`ds_run` caller contract) remain recorded and do not block any requirement. IN-01 is still a good small follow-up now that more files include these constants.
 
 ## Requirements Coverage
 
-All 15 IDs appear in the `requirements:` frontmatter of at least one of the 38 plans (checked per plan) and are mapped to Phase 3 in REQUIREMENTS.md. No orphaned ID (REQUIREMENTS.md maps no other ID to Phase 3).
+All 15 IDs appear in the `requirements:` frontmatter of at least one of the 38 plans (mapping unchanged from the first report; the plan files are unchanged) and each is mapped to Phase 3 in REQUIREMENTS.md. REQUIREMENTS.md maps no other ID to Phase 3, so there is no orphaned ID.
 
-| Requirement | Plans | Evidence | Status | REQUIREMENTS.md checkbox | Match |
-|-------------|-------|----------|--------|--------------------------|-------|
-| CPU-01 | 08-15, 25 | `opcode_table_manual`, `cycle_adders_manual`, fixtures cpu_ldst/alu/flow/huc/blk, `opcode_exercise` 234/234, `mutate_sweep_cpu_*`; LED-CPU-0001, -0002 supported (E1) | SATISFIED | `[ ]` and "Pending" | **MISMATCH (WARNING)** |
-| CPU-02 | 14, 16, 17, 20, 24 | `mmu_mpr` x3, `bankclass_oracle`, `st_bypass`, TAM/TMA cases | SATISFIED | `[x]` | yes |
-| CPU-03 | 21, 22, 23, 24, 34 | `tim_timer`, `irq_ctl_pre`/`_post`, `timer_pure_function` | SATISFIED | `[x]` | yes |
-| CPU-04 | 14, 16, 23, 24, 34 | `spd_speed`, `spd_speed_trace`, `vdc_penalty_assumed` | SATISFIED | `[x]` | yes |
-| CPU-05 | 25, 26 | `cpu_blk*`, `chunk_equiv_cpu_blk*`, `cpu_blk_irq_pending` | SATISFIED | `[x]` | yes |
-| CPU-06 | 8, 9, 12, 13, 15, 17, 18, 20, 22-24, 26, 32-34, 37, 38 | ledger entries 0001-0017 plus IRQ and PROF, `model_params.def`, `ledger-*` and `inventory` stages | SATISFIED | `[x]` | yes |
-| INP-01 | 27, 29 | `pad_2btn_correct`, `io.c` window only | SATISFIED | `[x]` | yes |
-| INP-02 | 27, 28 | `input-check`, `input_exact_edges`, `digest_stream_input` | SATISFIED | `[x]` | yes |
-| INP-03 | 29 | none/wrong/late/glitch failsets differ from correct, padlogs | SATISFIED | `[x]` | yes |
-| INP-04 | 27, 28, 29 | per-port `IOPT`/`SCHD`, `input_port_refusal`, `shared-input` toy | SATISFIED | `[x]` | yes |
-| CORE-04 | 1-4, 9, 18, 21, 25, 26, 30, 35, 36, 38 | `run_until_abs`, `run_chunk_sum`, `chunk_equiv_*`, refusals def | SATISFIED | `[x]` | yes |
-| CORE-05 | 3, 22, 30, 31 | `snapshot_*` cases, hostile corpus, host hash check | SATISFIED | `[x]` | yes |
-| CORE-06 | 10, 16, 19, 20, 23, 26, 29 | `observer_*`, `dev_log_*`, `trace_out_rights`, `trace-hook-mutates` toy | SATISFIED | `[x]` | yes |
-| FIX-01 | 1, 5-8, 15, 32, 33, 38 | cc65 recipe in `fixtures/lib/TOOLS.md` and manifest, `xasm`, `fixture-build`, CI apt step | SATISFIED | `[x]` | yes |
-| FIX-03 | 1, 4, 5, 10-12, 32, 33, 37 | DSV1 protocol controls, MAN/GUEST/ASSUMED classes, `mutate_sweep_*`, `wrong-literal` control | SATISFIED | `[x]` | yes |
+| Requirement | Evidence at HEAD | Status | REQUIREMENTS.md |
+|-------------|------------------|--------|-----------------|
+| CPU-01 | `opcode_table_manual`, `cycle_adders_manual`, fixtures `cpu_ldst/alu/flow/huc/blk`, `opcode_exercise` 234/234, `mutate_sweep_cpu_*`; LED-CPU-0001 and -0002 supported (E1) | SATISFIED | `[x]`, Complete (was the one mismatch; resolved) |
+| CPU-02 | `mmu_mpr_*` x3, `bankclass_oracle` (256), `st_bypass`, `mmu_mpr_tma_zero_*` | SATISFIED | `[x]` |
+| CPU-03 | `tim_timer`, `irq_ctl_pre`/`_post`, `timer_pure_function` | SATISFIED | `[x]` |
+| CPU-04 | `spd_speed`, `spd_speed_trace`, `vdc_penalty_assumed` | SATISFIED | `[x]` |
+| CPU-05 | `cpu_blk*`, `chunk_equiv_cpu_blk*`, `cpu_blk_irq_pending` | SATISFIED | `[x]` |
+| CPU-06 | ledger entries LED-CPU-*, LED-IRQ-*, LED-PROF-0003; `model_params.def`; `ledger-entries` PASS | SATISFIED | `[x]` |
+| INP-01 | `pad_2btn_correct`, `io.c` `$1000` window only | SATISFIED | `[x]` |
+| INP-02 | `input-check` PASS, `input_exact_edges`, `digest_stream_input` | SATISFIED | `[x]` |
+| INP-03 | `pad_2btn_none/_wrong/_late` differ from correct; padlogs | SATISFIED | `[x]` |
+| INP-04 | per-port slots, `input_port_refusal`, `shared-input` toy | SATISFIED | `[x]` |
+| CORE-04 | `run_until_abs`, `run_chunk_sum`, `chunk_equiv_*` | SATISFIED | `[x]` |
+| CORE-05 | `snapshot_*` cases, `snapshot_hostile`, `snapshot_equals_digest` | SATISFIED | `[x]` |
+| CORE-06 | `observer_*`, `dev_log_*`, `trace_out_rights`, `trace-hook-mutates` toy | SATISFIED | `[x]` |
+| FIX-01 | cc65 recipe, `xasm` PASS, `fixture-lint` PASS, fixture-build | SATISFIED | `[x]` |
+| FIX-03 | DSV1 protocol controls, MAN/GUEST/ASSUMED classes, `mutate_sweep_*` | SATISFIED | `[x]` |
 
-**WARNING (bookkeeping, not a goal gap):** no plan summary lists CPU-01 under `requirements-completed` (03-25 left it empty, 03-14 and 03-15 deferred it to the block fixtures), so the box was never ticked. The evidence in the row above satisfies the requirement text ("flag/register effects verified by authored fixtures against the manual, E1/E2"). The
-orchestrator should tick `CPU-01` and set its traceability row to Complete when it commits this report. I did not edit REQUIREMENTS.md.
+No REQUIREMENTS.md tick state is contradicted by a verified fact, so none was changed.
 
-## Gate run (this verification, local machine)
+## Gate run
 
-`sh scripts/check`: **CHECK RESULT PASS**, exit 0, 56 stages, **215 s wall** (sum of per-stage seconds 215). The machine was shared (load average about 14). Stages over 20 s: `sanitizers` 60 s, `conformance` 42 s, `determinism` 27 s. Next: `rights-negatives` 9, `named-controls` 8, `audit-synthetic` 8, `protocol-negatives` 6, `fixtures` 6, `inventory` 5,
-`core-boundary-negatives` 4; everything else 3 s or less. This misses the 120 s warm target of D-132, which is a recorded finding in `docs/ci-timings.md` (time is a record, never a failure).
-
-`sh scripts/check --selftest`: **SELFTEST RESULT PASS**, exit 0, 124 SELFTEST lines all PASS, 55 s wall.
-
-`sh scripts/xasm-check`: `STATUS xasm ok rows=234 wla=optional-absent`. `sh scripts/opcode-check`: `STATUS opcode-oracle ok defined=234 undefined=22`. `sh scripts/fixture-lint`: `STATUS fixture-lint ok`.
-
-Conformance results (`build/gate/results.txt`): 236 result lines, all `pass` (a `pass` is the case meeting its declared expectation, for example the none/wrong pad runs expect `guest_failure`; it is not a support claim, ER-4). 16 toy controls all `RED_OK`.
+Not rerun by me, per the instruction: the orchestrator ran `sh scripts/check` (CHECK RESULT PASS, exit 0) and `sh scripts/check --selftest` (exit 0, 228 PASS) at HEAD today. I read `build/gate/results.txt` (413 `RESULT` lines, none other than `pass`, plus `RUNNER_DONE 413`) and `build/gate/controls.txt` (33 `CONTROL ... RED_OK`, 0 other). I ran six narrow stages myself (`fixture-lint`, `opcode-oracle`, `xasm`, `input-check`, `ledger-entries`, `docs-claims`), one at a time, all PASS. The `pass` outcome of a case means it met its declared expectation (for example the none/wrong pad runs expect `guest_failure`), not a support claim (ER-4).
 
 ## CI status, stated plainly
 
-- **Phase 3 CI is `unverified, pending owner push authorisation` (D-64).** PR 1 on github.com/szTheory/duospool is OPEN with head `3958316` (Phase 2) and a green `gate` run on that head only (run 42940308647; `docs/ci-timings.md` records the earlier run 42939483070). Local HEAD is 195 commits ahead of that remote branch; nothing of Phase 3 or the Phase 2 review fixes is pushed.
-- The gcc 13.3, clang 18.1 and mawk evidence for Phase 3 exists only from the one-off local Linux container runs (`scripts/linux-repro`, ubuntu:24.04, linux/amd64 emulated on arm64, local, not CI). Those runs predate the code-review fixes (they were taken at `bf1bef0`/`ce0d71a`); the review-fix commits have run only on this macOS machine.
-- This machine has Apple clang 21 and BWK awk 20200816 only; the gate ran under that pair.
-- `.github/workflows/gate.yml` was changed locally (cc65 `apt-get install` step, `timeout-minutes: 20`) and has never run on a GitHub runner. The CI estimate of 6 to 10 minutes carries a stated uncertainty of at least plus or minus 50 percent.
+- Phase 3 CI remains `unverified, pending owner push authorisation` (D-64). I did not push, and I did not query the remote. Nothing here claims a green CI for Phase 3 code.
+- The gcc, clang and mawk container evidence in the first report predates the review fixes and is not re-established here; this run is macOS (Apple clang 21, BWK awk) only.
+- The gate time target (120 s warm) was missed in the first report (215 s) and Phase 6 added stages; timing is a record, never a failure (`docs/ci-timings.md`).
 
 ## Anti-Patterns Found
 
 | Scan | Result |
 |------|--------|
-| `TBD`, `FIXME`, `XXX` in src, fixtures, scripts, tests, ledger, docs, README, workflow | none |
-| `TODO`, `HACK` in src, fixtures, scripts | none |
-| Tracked ROM-like binaries (`.pce`, `.bin`, `.rom`, `.hes`, `.sgx`) | none; built images live only in ignored `build/` |
-| `PENDING` pins on Phase 3 ledger entries | none (remaining `PENDING` belong to Phase 4, 5, 6 entries) |
+| Tracked ROM-like binaries | none |
+| `PENDING` pins on Phase 3 ledger entries | none |
+| Stale "Phase 3 is in progress" README prose | resolved |
+| Debt markers (`TBD`, `FIXME`, `XXX`) in Phase 3 files | enforced by the gate's lint stages, which pass at HEAD; I did not re-grep every file by hand |
 
 ## Warnings (non-blocking)
 
-1. **CPU-01 checkbox mismatch** (above). Action for the orchestrator: tick it.
-2. **Review-fix evidence is macOS-only.** The container evidence predates the fixes; re-run `scripts/linux-repro` or push when the owner authorises, before any CI claim.
-3. **Exercised is not the same as checked.** `opcode_exercise` proves all 234 defined opcodes execute inside a fixture (E0 inventory); per-opcode assertion breadth rests on the 561 check rows, kept honest by `mutate_sweep`. No measure ties each opcode to a flag/register check. Acceptable for CPU-01 as worded; a coverage report would tighten it.
-4. **Plan `key_links` are not machine-verifiable.** `verify.key-links` reports 0 verified on most plans because the `from` fields are descriptive text; `verify.artifacts` reports every file artifact present (three "failures" are directories that exist). Wiring was verified through the gate instead (for example `stage_conformance` after `fixture-build`, `kind_guest` calling `ds_run`).
-5. **Stale prose.** README.md still says "Phase 3 is in progress", and `docs/ci-timings.md` cites run 42939483070 where PR 1's last green run is 42940308647. Both are transition-time edits, not claims beyond the evidence.
-6. **IN-01 and IN-03** deferred (see table above), neither blocks a requirement.
-7. **WR-01 BRK sampling** is a recorded modelling assumption (R-9, LED-IRQ-0005, `withheld` includes any hardware claim), not a human-needed item.
+1. **MVP-mode note.** ROADMAP.md marks Phase 3 `mode: mvp`, but its goal is not in "As a ..., I want to ..., so that ..." form (`user-story.validate` returns `valid: false`). The first report, the plans and the workflow all treated it as a goal-backward phase and I did the same; no User Flow Coverage table was produced. If the owner wants strict MVP verification, the phase goal would need rewriting first.
+2. **Exercised is not the same as checked.** `opcode_exercise` proves all 234 defined opcodes execute; per-opcode assertion breadth rests on the check rows and the mutation sweeps. Unchanged from the first report.
+3. **Review-fix evidence is macOS-only** until a push or `scripts/linux-repro` rerun.
+4. **IN-01 duplicated constants** is more exposed now that Phases 4 and 5 touch the same files; recommend a small follow-up.
+5. The first report's `DS_BEHAVIOUR_EPOCH` 4 and "56 stages, 124 selftest lines, 236 results, 16 toys" figures are historic and no longer current (HEAD: epoch 6, 413 results, 33 toys, 228 selftest lines).
 
 ## Recorded hand-offs (not phase failures)
 
-Push and PR authorisation (D-64); the three remote settings (Actions default permissions read-only, Actions cannot approve PRs, branch ruleset on `main` requiring `gate`); CODEOWNERS handle; ADR 0008 `proposed-default`; CLAUDE.md Technology Stack text; optional hardware captures (E3); the WLA BRK difference on the optional path (233 of 234 rows equal, `BRK`
-pads one byte; no cross-assembler claim is made); gcc-only CI sanitizers; gate time (215 s here against a 120 s target).
+Push and PR authorisation (D-64) and a first CI run; the three remote settings; CODEOWNERS handle; ADR 0008 `proposed-default`; optional hardware captures (E3); the optional WLA cross-assembler difference on `BRK`; the full-history `scripts/audit-history .` exit 1 on three `home-path-mac` hits (an invented path quoted in Phase 6 docs; an owner-review item, not a Phase 3 gap).
 
 ## Human Verification Required
 
-None. Every success criterion was verified by automated evidence in this run. The WR-01 modelling choice is a recorded assumption, and the owner hand-offs above are authority gates, not verification gaps.
+None. Every success criterion is verified by automated evidence. The WR-01 BRK sampling choice is a recorded modelling assumption, and the owner hand-offs above are authority gates.
 
 ## Gaps Summary
 
-No gaps. The phase goal is achieved at the evidence tiers stated: fixtures run on the core and write verdicts into guest RAM, every fixture has controls (mutation sweep, protocol controls, negative scripts, toy cores), and bounded runs resume with identical results, to E0 repeatability and E2 self-consistency, with E1 documentary equality for seven named ledger entries.
+No gaps. The phase goal still holds at HEAD, at the stated tiers: fixtures run on the core and write verdicts into guest RAM, every fixture has controls (mutation sweeps, protocol controls, negative scripts, toy cores), and bounded runs resume with identical results, to E0 repeatability and E2 self-consistency, with E1 documentary equality for seven named ledger entries. No must-have was invalidated by a later phase.
 
 ---
 
-_Verified: 2026-11-11_
+_Verified: 2026-12-01_
 _Verifier: Claude (gsd-verifier)_
-
