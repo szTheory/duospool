@@ -13,6 +13,7 @@ boot_overlap_content
 boot_overlap_request
 boot_overlap_result
 boot_bad_struct_size
+boot_short_struct
 boot_reserved_nonzero
 boot_unknown_binding
 boot_duplicate_binding

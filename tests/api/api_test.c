@@ -405,6 +405,26 @@ static int boot_bad_range(unsigned lo, unsigned hi, char *why, size_t cap)
 }
 
 static int t_boot_bad_struct_size(char *why, size_t cap) { return boot_bad_range(BAD_SIZE_LOW, BAD_RESERVED, why, cap); }
+
+/* a host built against a smaller request: a heap block that holds only the 4 bytes of struct_size, declaring that size. The wrapper must refuse it as load.request_invalid and read nothing past those 4 bytes (the sanitize preset catches a read past them) */
+static int t_boot_short_struct(char *why, size_t cap)
+{
+    struct mach k = mach_zero;
+    unsigned char *small = (unsigned char *)malloc(sizeof(uint32_t));
+    uint32_t declared = (uint32_t)sizeof(uint32_t);
+    int ok;
+
+    REQUIRE(small != NULL, "out of memory");
+    if (!mach_alloc(&k)) {
+        free(small);
+        REQUIRE(0, "out of memory");
+    }
+    memcpy(small, &declared, sizeof declared);
+    ok = boot_refused(&k, k.mem, k.size, (const duospool_boot_request *)(const void *)small, "load.request_invalid", why, cap);
+    free(small);
+    mach_free(&k);
+    return ok;
+}
 static int t_boot_reserved_nonzero(char *why, size_t cap) { return boot_bad_range(BAD_RESERVED, BAD_UNKNOWN, why, cap); }
 static int t_boot_unknown_binding(char *why, size_t cap) { return boot_bad_range(BAD_UNKNOWN, BAD_DUPLICATE, why, cap); }
 static int t_boot_duplicate_binding(char *why, size_t cap) { return boot_bad_range(BAD_DUPLICATE, BAD_END, why, cap); }
@@ -843,6 +863,7 @@ static const struct tcase cases[] = {
     {"boot_overlap_request", t_boot_overlap_request},
     {"boot_overlap_result", t_boot_overlap_result},
     {"boot_bad_struct_size", t_boot_bad_struct_size},
+    {"boot_short_struct", t_boot_short_struct},
     {"boot_reserved_nonzero", t_boot_reserved_nonzero},
     {"boot_unknown_binding", t_boot_unknown_binding},
     {"boot_duplicate_binding", t_boot_duplicate_binding},
