@@ -582,6 +582,12 @@ cmd_agree() {
   t_half_manifest() { head -c $(($(file_size "$good/run.manifest") / 2)) "$good/run.manifest" > "$tm_dir/run.manifest"; }
   t_lost() { sed 's/^lost = 0$/lost = 1/' "$good/run.manifest" > "$tm_dir/run.manifest"; }
   t_path() { sed 's/^file = "pcm.dspa"$/file = "..\/pcm.dspa"/' "$good/run.manifest" > "$tm_dir/run.manifest"; }
+  # the pcm file removed and its table rewritten as not expected while the request still lists pcm: a stripped manifest that would verify with nothing checked, so both verifiers must refuse it as harness_failure
+  t_strip_expected() {
+    rm -f "$tm_dir/pcm.dspa"
+    awk '/^\[artifact_pcm\]$/ { m = 1 } /^\[artifact_trace_insn\]$/ { m = 0 } m && /^expected = "yes"$/ { print "expected = \"no\""; next } m && /^present = "yes"$/ { print "present = \"no\""; next } m && /^sha256 = "[0-9a-f]+"$/ { print "sha256 = \"none\""; next } { print }' "$good/run.manifest" > "$tm_dir/run.manifest"
+    if cmp -s "$good/run.manifest" "$tm_dir/run.manifest"; then harness "HARNESS_ERROR the stripped manifest equals the good one"; fi
+  }
   tamper del_pcm missing_artifact t_del_pcm
   tamper trunc_pcm missing_artifact t_trunc_pcm
   tamper flip_pcm missing_artifact t_flip_pcm
@@ -591,6 +597,7 @@ cmd_agree() {
   tamper del_identity missing_artifact t_del_identity
   tamper lost_recorded harness_failure t_lost
   tamper path_in_manifest harness_failure t_path
+  tamper strip_expected harness_failure t_strip_expected
   # an output directory that already holds a file: refused (3) and nothing touched
   mkdir "$work/neg_nonempty" && printf 'keep\n' > "$work/neg_nonempty/keep.txt" || harness "HARNESS_ERROR cannot create the non-empty output directory"
   rrun neg_nonempty ds_proto progress,time
@@ -811,7 +818,10 @@ function okline(i, ln,   k, key, v, t, a) {
   }
   t = unq(v)
   if (t == BAD) return 0
-  if (k == "S") return 1
+  if (k == "S") {
+    if (scap[i] != "") val[scap[i]] = t
+    return 1
+  }
   if (k == "L") return (t "") == (sarg[i] "")
   if (k == "Y") {
     if (t != "yes" && t != "no") return 0
@@ -863,7 +873,7 @@ BEGIN {
   add("N", "until_mclk", "", "", "")
   add("S", "verdict", "", "", "")
   add("S", "stop_on_verdict", "", "", "")
-  add("S", "expect", "", "", "")
+  add("S", "expect", "", "expectstr", "")
   add("N", "max_bytes", "", "", "")
   add("B", "", "", "", "")
   add("T", "inputs", "", "", "")
@@ -920,6 +930,17 @@ BEGIN {
 END {
   if (!bad && pos <= n) fail(pos, NR + 1, "the manifest ends before " desc(pos))
   if (bad) {
+    print "O\tharness_failure"
+    exit 0
+  }
+  # the request names the artifacts it expects and the tables must say the same (trace covers both trace tables): a manifest that lists expected = "no" for what the request asked for would pass with nothing checked. The identity table has no name in the list and is left to its own rows
+  split("progress time video psg pcm trace", en, " ")
+  canon_expect = ""
+  for (a = 1; a <= 6; a++) {
+    if (val["exp" a] == "yes") canon_expect = canon_expect (canon_expect == "" ? "" : ",") en[a]
+  }
+  if (canon_expect == "" || (canon_expect "") != (val["expectstr"] "") || val["exp6"] != val["exp7"]) {
+    addv("run.manifest", "RUN_MANIFEST_SHAPE", 0, "the expect list of the request (" val["expectstr"] ") does not match the expected rows of the artifact tables") # rule-expect
     print "O\tharness_failure"
     exit 0
   }
