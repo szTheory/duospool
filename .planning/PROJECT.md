@@ -68,6 +68,16 @@ and evidenced is not supported, regardless of how it looks in a frontend.
   the restart, the wrap and LED-AUD-0011 are labelled assumptions and no LFO
   rate, depth or timing claim is made)
 
+- ✓ A headless runner and an installed package any outside consumer can use: a
+  `.dsin` script format, per-observation artifact files with a manifest that
+  `--verify` re-checks, an installed prefix with a C header and `.pc` file, an
+  independent C consumer built outside the tree, and a staged fuzz and benchmark
+  workflow that stays out of the fast gate; plus the LibFuturo fit record
+  (11 assumed-side mismatches, five with a reproducer) — Phase 6 (evidence tier
+  E0 repeatability and negative controls; the 540 s CI projection sits at its
+  limit and is an estimate until the first real CI run; the LibFuturo side is
+  assumed, contract access deferred, decision 7)
+
 ### Active
 
 These are hypotheses until shipped and validated. Detailed, ID'd requirements
@@ -232,4 +242,4 @@ This document evolves at phase transitions and milestone boundaries.
 5. Refresh only the sibling/LibFuturo evidence that could change the live decision
 
 ---
-*Last updated: 2026-11-14 after Phase 5.1 (PSG LFO modelled and judged by hand literals; E0 repeatability; the supported set stays fifteen E1 entries)*
+*Last updated: 2026-12-01 after Phase 6 (headless runner, installed-consumer proof, staged verification; E0 repeatability; first real CI run and push are owner hand-offs)*
