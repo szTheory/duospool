@@ -23,13 +23,13 @@ evidence policy are owner-recorded in
 
 ### Source Review and Claim Reconciliation
 
-- [ ] **SRC-01**: For each claim selected for v1.1 review, its cited source
+- [x] **SRC-01**: For each claim selected for v1.1 review, its cited source
   record identifies the source and byte identity, maps the reviewed fact to
   the applicable page label (including printed and PDF page numbers when they
   differ), and records who reviewed it and when. Unknown edition, publisher,
   or rights provenance stays labeled unknown; scans are not copied into the
   repository or CI without permission.
-- [ ] **CLM-01**: A bounded set of high-impact existing claims for
+- [x] **CLM-01**: A bounded set of high-impact existing claims for
   `pce-hucard-2btn@r1` is checked against its cited primary-manual pages. Each
   resulting ledger status and wording matches what that page actually supports;
   unclear or disputed behavior remains assumed or open, with its limit stated.
@@ -88,8 +88,8 @@ Each v1.1 requirement maps to one phase in the [active roadmap](ROADMAP.md).
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | INV-01 | Phase 9 | Pending |
-| SRC-01 | Phase 7 | Pending |
-| CLM-01 | Phase 7 | Pending |
+| SRC-01 | Phase 7 | Complete |
+| CLM-01 | Phase 7 | Complete |
 | DIAG-01 | Phase 8 | Pending |
 | FIX-01 | Phase 8 | Pending |
 | GATE-01 | Phase 9 | Pending |
@@ -99,4 +99,4 @@ Each v1.1 requirement maps to one phase in the [active roadmap](ROADMAP.md).
 
 ---
 *Requirements defined: 2026-12-03*  
-*Last updated: 2026-12-03 after v1.1 research and scope selection*
+*Last updated: 2026-12-03 after Phase 7 verification*

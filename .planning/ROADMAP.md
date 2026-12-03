@@ -21,7 +21,7 @@ frontend and public API changes are outside its scope.
 
 ## Phases
 
-- [ ] **Phase 7: Source Review and Claim Reconciliation** - Trace selected claims to reviewed manufacturer documentation and reconcile their wording and status.
+- [x] **Phase 7: Source Review and Claim Reconciliation** - Trace selected claims to reviewed manufacturer documentation and reconcile their wording and status (completed 2026-12-03)
 - [ ] **Phase 8: PSG Diagnostic Eligibility** - Establish the evidence tier of the existing PSG-period diagnostic and the provenance of any new fixture used for support.
 - [ ] **Phase 9: Profile Inventory and Support Verification** - Make the full claim status visible and verify the support wording and final local gate.
 
@@ -32,13 +32,15 @@ frontend and public API changes are outside its scope.
 **Goal**: A maintainer can trace each claim in a bounded set of high-impact `pce-hucard-2btn@r1` behaviors to the exact manufacturer document passage and judge the resulting ledger wording and status.
 **Depends on**: Nothing
 **Requirements**: SRC-01, CLM-01
+**Status**: Complete (verified 2026-12-03)
 **Success Criteria** (what must be TRUE):
 
 1. A maintainer can identify the selected claims and follow each citation to the reviewed source image. The source record identifies the document and its byte identity, maps the fact to the applicable label with both printed and PDF numbering where they differ, and names the reviewer and review date.
 2. A maintainer can compare each reviewed passage against the final ledger wording and status. Clear passages support only the stated behavior, and unclear or disputed behavior is labeled assumed or open, with the specific limit recorded.
 3. Unknown publisher, edition, and redistribution provenance is visible as unknown. Repository and CI inputs contain scans only when their use is permitted.
 
-**Plans**: TBD
+**Plans**: 1/1 plans executed
+- [x] 07-01-PLAN.md
 
 ### Phase 8: PSG Diagnostic Eligibility
 
@@ -72,6 +74,6 @@ frontend and public API changes are outside its scope.
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 7. Source Review and Claim Reconciliation | 0/TBD | Not started | - |
+| 7. Source Review and Claim Reconciliation | 1/1 | Complete | 2026-12-03 |
 | 8. PSG Diagnostic Eligibility | 0/TBD | Not started | - |
 | 9. Profile Inventory and Support Verification | 0/TBD | Not started | - |
