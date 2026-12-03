@@ -2,16 +2,18 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 # Seed entry for research conflict C1 (PSG clock). A modelling assumption, not an established hardware fact.
 # Amended by plan 05-01 (05-CONTEXT D-183, D-213): the statement names the literal divisor; P8-9, P8-12 and H8-23 are image-read FACT sources; the disagreement is rewritten (DX-1). Status unchanged (ER-14).
+# Phase 7 source review: .planning/phases/07-source-review-and-claim-reconciliation/07-SOURCE-REVIEW.md
+# P8-12 cross-checks the ordinary waveform arithmetic at its stated 7.16 MHz PSG input.
 id = "LED-AUD-0001"
-statement = "DuoSpool clocks every PSG counter at master/d, d the bound psg_tick_divisor; d = 6 equals P8-9 with fmaster = OSC1/3 (H8-23), checked against the P8-12 table, and d = 3 doubles every PSG frequency relative to those pages; no hardware measurement exists. Modelling assumption."
+statement = "DuoSpool models one PSG counter tick per d OSC1 ticks (rate OSC1/d). At d = 6 an ordinary waveform at positive F takes 6F OSC1 ticks per word and 192F per 32-word cycle, matching P8-9 when its PSG input is CLKP = OSC1/3 (H8-23). Modelling assumption."
 profile = "pce-hucard-2btn"
 status = "assumed"
 sources = ["REPORT|pcetech.txt|effective tick master/6 (SUMMARY C1)", "CODE|Geargrafx, Mednafen, Ares|each models master/6 (SUMMARY C1)", "FACT|P8-9|gsd-executor image 2026-11-13: fOUT = fmaster/(2 x 32 x F), fmaster 7.16 MHz supplied by the CPU", "FACT|H8-23|same read: CLKP f = OSC1/3", "FACT|P8-12|same read: scale table at 7.16 MHz, A4 F 254 440.45 Hz, C1 F 3,421 32.70 Hz"]
 evidence = []
-disagreement = "DX-1: P8-9 (fOUT = fmaster/(2 x 32 x F), 7.16 MHz from the CPU), H8-23 (CLKP = OSC1/3) and P8-12 (computed at 7.16 MHz) against the master/6 x 32F wording of pcetech and three emulators: one formula, 6F master clocks per step. Only OSC1/3 x 32F contradicts the pages, and d = 3 implements it. What stays unmeasured is the hardware."
+disagreement = "DX-1: P8-9 implies 2F CLKP ticks per word, equivalent to the OSC1/6 tick convention in pcetech and the cited emulators. Changing d from 6 to 3 halves divisor-dependent model periods for identical positive inputs and applicable playback conditions. The actual console clock and timing remain unmeasured."
 pinning_test = "TEST:audio_tone_sel0_d3"
-updated = "2026-11-13"
-assumption = "psg_tick_divisor stays an open profile field (3 or 6) bound by the run request; every audio case binds 6 except the d = 3 expect_red control (D-183, D-211); no literal is computed from the bound value, and the status is held by ER-14."
+updated = "2026-12-03"
+assumption = "The run request binds d through the open psg_tick_divisor profile field (3 or 6). The d = 3 expect_red control exercises the alternative binding (D-183, D-211). ER-14 holds the status while physical pitch and timing remain unverified."
 revisit_phase = 5
 withheld = ["any PSG pitch claim", "any PSG period claim", "any PSG timing claim", "PCM rate claims tied to the tick", "pitch-accurate"]
 origin = "SUMMARY C1"
