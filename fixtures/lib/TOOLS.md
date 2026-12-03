@@ -48,7 +48,7 @@ as a one-off cross-check when it happens to be on PATH and print `optional-absen
 The three PDFs are read as untrusted data from a scratch directory outside the repository. Only the URL, the byte count, the SHA-256 and the page label are recorded here (ER-9); no text and no image of a page is committed. The page labels in `fixtures/lib/cites.txt` follow the page rules below.
 
 
-- HuC6280 Hardware Manual (label H8-n is PDF page n+3): https://raw.githubusercontent.com/MiSTer-devel/TurboGrafx16_MiSTer/master/docs/HuC6280%20-%20CMOS%208-bit%20Microprocessor%20Hardware%20Manual.pdf ; 1196754 bytes ; sha256 `40a32e5dec7fefd8ea1893be91a53e6f6d4eae5f9c86154019ae792b40374fcb`
+- HuC6280 Hardware Manual (label H8-n is PDF page n+3): https://raw.githubusercontent.com/MiSTer-devel/TurboGrafx16_MiSTer/827d45f45799b8ab3a536510847f2108a92e81bd/docs/HuC6280%20-%20CMOS%208-bit%20Microprocessor%20Hardware%20Manual.pdf ; 1196754 bytes ; sha256 `40a32e5dec7fefd8ea1893be91a53e6f6d4eae5f9c86154019ae792b40374fcb`
 - HuC6280 Software Manual (label S8-n is PDF page n+2): https://raw.githubusercontent.com/MiSTer-devel/TurboGrafx16_MiSTer/master/docs/HuC6280%20-%20CMOS%208-bit%20Microprocessor%20Software%20Manual.pdf ; 2416355 bytes ; sha256 `51eeda397e413527fe33f5446d83bd6ff7a49da2a0fd56cf3840c65c0920fd0c`
 - Hu7 CD BIOS Manual (printed page 28 is PDF page 27): https://raw.githubusercontent.com/MiSTer-devel/TurboGrafx16_MiSTer/master/docs/Hu7%20CD%20System%20-%20BIOS%20Manual.pdf ; 1053799 bytes ; sha256 `8e92ead829d9c93316bc66b2eb271e43c7f7e8a91d86db00e1d798ab7c908a6e`
 
@@ -63,7 +63,7 @@ Two more manuals are cited from Phase 4 on (plan 04-01, ER-1, ER-9). Both were d
 One more manual is cited from Phase 5 on (plan 05-01, ER-1, ER-9). It was downloaded from the same MiSTer docs folder into a scratch directory outside the repository, matched against the byte count and SHA-256 below, rendered at 150 dpi and read as images on 2026-11-13 (verifier gsd-executor; the per-page facts are the `P8-` rows of
 `fixtures/lib/cites.txt`). No page text and no page image is committed.
 
-- HuC6280 CMOS Programmable Sound Generator Manual (label P8-n is PDF page n+2): https://raw.githubusercontent.com/MiSTer-devel/TurboGrafx16_MiSTer/master/docs/HuC6280%20-%20CMOS%20Programmable%20Sound%20Generator%20Manual.pdf ; 934252 bytes ; sha256 `2f463fd388cd64bc1bef79d259cf456c2c6d4bd8aaba25918b71f2443af6c04b` ; 14 PDF pages ; read 2026-11-13 ; pages P8-2 to P8-10 and P8-12
+- HuC6280 CMOS Programmable Sound Generator Manual (label P8-n is PDF page n+2): https://raw.githubusercontent.com/MiSTer-devel/TurboGrafx16_MiSTer/827d45f45799b8ab3a536510847f2108a92e81bd/docs/HuC6280%20-%20CMOS%20Programmable%20Sound%20Generator%20Manual.pdf ; 934252 bytes ; sha256 `2f463fd388cd64bc1bef79d259cf456c2c6d4bd8aaba25918b71f2443af6c04b` ; 14 PDF pages ; read 2026-11-13 ; pages P8-2 to P8-10 and P8-12
   (P8-1 and P8-11 are not used by any decision).
 
 Whether the hosting mirror may redistribute these documents is not settled here; this repository does not redistribute them.
