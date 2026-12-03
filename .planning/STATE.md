@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v1.1
 milestone_name: Base HuCard Profile Evidence and Qualification
 status: planning
-last_updated: "2026-12-03T18:05:38.099Z"
+last_updated: "2026-12-03T19:16:17.666Z"
 last_activity: 2026-12-03
 progress:
-  total_phases: 0
+  total_phases: 3
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -17,17 +17,19 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-09)
+See: .planning/PROJECT.md (updated 2026-12-03)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** Phase 6 — Headless Runner, Installed-Consumer Proof and Staged Verification
+**Current focus:** Phase 7 — Source Review and Claim Reconciliation
 
 ## Current Position
 
-Phase: Not started (defining requirements)
-Plan: —
-Status: Defining requirements
-Last activity: 2026-12-03 — Milestone v1.1 started
+Phase: 7 (Source Review and Claim Reconciliation)
+Plan: Not yet planned
+Status: Planning
+Last activity: 2026-12-03 — v1.1 roadmap drafted for owner review
+
+Progress: [░░░░░░░░░░] 0%
 
 
 ## Performance Metrics
@@ -175,6 +177,11 @@ Last activity: 2026-12-03 — Milestone v1.1 started
 ## Accumulated Context
 
 ### Decisions
+
+- v1.1 evaluates evidence for `pce-hucard-2btn@r1`. The milestone keeps r1's selected values and open fields, with hardware capture and expansion deferred.
+- Decision 0008 limits E4 emulator agreement to triage. The PSG-period eligibility decision depends on an independent expectation and a wrong-result control, and `psg_tick_divisor` remains open.
+
+Prior milestone decisions follow.
 
 Decisions are logged in the PROJECT.md Key Decisions table.
 Recent decisions affecting current work:
@@ -435,11 +442,9 @@ None yet.
 
 ### Blockers/Concerns
 
-- [Phase 1]: Owner decisions recorded 2026-11-09: language/build (1) = C11 + CMake + Ninja (owner chose against the Rust nominal leader), first-profile scope (2), API/ABI posture (6), licence/visibility (8), fixture rights (9), CI provider (14). Phase 2 is unblocked.
-- [Phase 3]: No fixture can be admitted until the licence (8) and fixture-rights (9) decisions are recorded.
-- [Phases 4-5]: Hardware timing conflicts (C1 PSG clock, C2 line count, C3 IRQ position, C4 dot-clock encoding, C5 active width) stay modelling assumptions. Settling them needs a primary source or an owner-approved capture (10).
-- [Phase 6]: LibFuturo evaluation needs owner-supplied or owner-authorized access to the current contract (7). Package format needs decision 12.
-- RESOLVED 2026-11-09: Phase 2 language/build gate cleared. Record 0001 is owner-recorded: C11 + CMake + Ninja (owner chose it after the scorer returned proposed-default, Rust 80.20 vs C 79.00)
+- v1.1 phase work awaits roadmap approval. The approved requirements are mapped to Phases 7–9.
+- Phase 7 still needs to confirm source identity, provenance and the selected claim passages. Phase 8 still needs to establish whether the PSG expectation is independent.
+- Open timing fields and access to the current LibFuturo contract remain outside v1.1 scope. The [v1 archive](milestones/v1-ROADMAP.md) records the earlier decisions and gates.
 
 ## Deferred Items
 
@@ -451,10 +456,10 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-03T17:09:16.873Z
-Stopped at: Session resumed, proceeding to resume
+Last session: 2026-12-03T19:16:17.666Z
+Stopped at: v1.1 roadmap drafted and requirements mapped for owner review
 Resume file: None
 
 ## Operator Next Steps
 
-- Start the next milestone with /gsd-new-milestone
+- Review the v1.1 roadmap. After approval and milestone setup, open a fresh context and run `$gsd-autonomous` to begin Phase 7.

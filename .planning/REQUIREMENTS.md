@@ -83,19 +83,19 @@ clear:
 
 ## Traceability
 
-The roadmap agent will map every v1.1 requirement to exactly one phase.
+Each v1.1 requirement maps to one phase in the [active roadmap](ROADMAP.md).
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| INV-01 | Pending roadmap | Pending |
-| SRC-01 | Pending roadmap | Pending |
-| CLM-01 | Pending roadmap | Pending |
-| DIAG-01 | Pending roadmap | Pending |
-| FIX-01 | Pending roadmap | Pending |
-| GATE-01 | Pending roadmap | Pending |
-| DOC-01 | Pending roadmap | Pending |
+| INV-01 | Phase 9 | Pending |
+| SRC-01 | Phase 7 | Pending |
+| CLM-01 | Phase 7 | Pending |
+| DIAG-01 | Phase 8 | Pending |
+| FIX-01 | Phase 8 | Pending |
+| GATE-01 | Phase 9 | Pending |
+| DOC-01 | Phase 9 | Pending |
 
-**Coverage:** 7 v1.1 requirements; 0 mapped until roadmap creation.
+**Coverage:** All 7 v1.1 requirements are mapped exactly once.
 
 ---
 *Requirements defined: 2026-12-03*  
