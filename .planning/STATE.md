@@ -5,8 +5,8 @@ milestone_name: Base HuCard Profile Evidence and Qualification
 current_phase: 7
 current_phase_name: Source Review and Claim Reconciliation
 status: complete
-stopped_at: 07-VERIFICATION.md passed; Phase 8 is next
-last_updated: "2026-12-03T21:35:10Z"
+stopped_at: Phase 8 context gathered
+last_updated: "2026-12-03T23:11:52.435Z"
 last_activity: 2026-12-03
 last_activity_desc: Phase 7 source review and claim reconciliation verified
 progress:
@@ -462,9 +462,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-03T21:35:10Z
-Stopped at: Phase 7 verification passed; Phase 8 is next
-Resume file: None
+Last session: 2026-12-03T23:11:52.421Z
+Stopped at: Phase 8 context gathered
+Resume file: <repo-root>/.planning/phases/08-psg-diagnostic-eligibility/08-CONTEXT.md
 
 ## Operator Next Steps
 
