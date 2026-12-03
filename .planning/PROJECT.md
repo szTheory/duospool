@@ -24,7 +24,16 @@ and evidenced is not supported, regardless of how it looks in a frontend.
 
 ## Current State
 
-v1 (First Vertical Slice) is complete and archived in `.planning/milestones/`. Nothing has been pushed since the Phase 1 commit; the branch `gsd/phase-05-psg-raw-audio` carries all later work. No next milestone is defined; start one with `/gsd-new-milestone`. Open tech debt is listed in `.planning/milestones/v1-MILESTONE-AUDIT.md`.
+v1 (First Vertical Slice) is complete and archived in `.planning/milestones/`. Its evidence supports deterministic repeatability and bounded documentary claims, not broad hardware accuracy or game compatibility. See `.planning/ROLLING-ROADMAP.md` for the current branch, CI, and next-milestone direction; recheck that volatile integration state before external actions. Open tech debt is listed in `.planning/milestones/v1-MILESTONE-AUDIT.md`.
+
+## Current Milestone: v1.1 Base HuCard Profile Evidence and Qualification
+
+**Goal:** Strengthen the evidence for a bounded subset of `pce-hucard-2btn@r1` claims and make their support status clear without implying physical-hardware qualification.
+
+**Target features:**
+- Reconcile selected high-impact profile claims against cited sources and independently judgeable diagnostics where those add useful evidence.
+- Preserve unresolved profile fields as open unless evidence and an explicit owner decision justify changing the profile.
+- Publish a supported/assumed/open inventory with support language limited to what the evidence establishes.
 
 ## Requirements
 
@@ -84,32 +93,18 @@ v1 (First Vertical Slice) is complete and archived in `.planning/milestones/`. N
 
 ### Active
 
-These are hypotheses until shipped and validated. Detailed, ID'd requirements
-live in `.planning/REQUIREMENTS.md`.
+These are hypotheses for the current milestone until shipped and validated.
+Detailed, ID'd requirements live in `.planning/REQUIREMENTS.md`.
 
-- [ ] A first named base PC Engine/TG-16 profile (region, console revision, CPU
-      revision, video timing, controller signaling, content format) with
-      documented evidence for each behavior claimed. (Thirteen CPU, interrupt,
-      timer and video ledger entries are supported at E1 documentary level; the
-      rest are labelled modelling assumptions.)
-- [ ] Separate observations of CPU/device effects, logical input, machine time,
-      raw emulated video (before host scaling/colour conversion), raw audio
-      (PSG events and PCM, before device playback), and guest progress.
-      (Instruction and device-write sinks, the pad read log, machine time and
-      guest-RAM verdicts exist from Phase 3, the raw video sink from Phase 4,
-      sprites from Phase 4.1, the PSG event and PCM sinks from Phase 5.)
-- [ ] A headless runner (or equivalent consumer) that can load content, apply a
-      scripted input, run for a bounded machine time, and emit observations.
-- [ ] Original, rights-cleared diagnostic fixtures with a manifest (source,
-      build recipe, hashes, license, notices, redistribution terms, test
-      meaning) as the dependable fast test suite. (CPU, MMU, timer, interrupt,
-      speed-switch and pad fixtures exist from Phase 3, VDC and VCE display
-      fixtures from Phase 4, sprite fixtures from Phase 4.1; audio fixtures are still
-      to come.)
-- [ ] An installed-consumer/package proof: an independent consumer built
-      against the installed artifact with source/build paths unavailable.
-- [ ] Measured, workload-identified performance tracking, with correct output
-      held constant while optimizing.
+- [ ] Selected high-impact claims in `pce-hucard-2btn@r1` have source-attributed,
+      tiered evidence and independently judgeable diagnostics where those
+      diagnostics can distinguish correct behavior from repeatability alone.
+- [ ] The profile's supported, assumed, and open behaviors are inventoried;
+      unresolved profile fields remain open absent new evidence and an explicit
+      owner decision.
+- [ ] Public support language stays within the evidence actually established;
+      emulator agreement, hashes, boot, or presentation alone do not qualify a
+      hardware-accuracy or broad compatibility claim.
 
 ### Out of Scope
 
@@ -154,13 +149,14 @@ profiles, independent oracles, fixture manifests, distinct test outcomes,
 fail-closed inventories, staged CI, and source-attributed profiling. These are
 engineering evidence, not PC Engine hardware facts.
 
-**Research leads (dated 2026-11-09, not authoritative):** MAME `pce.cpp` driver
-(active code with its own TODOs), MiSTer TurboGrafx16 `sgxtech.txt`
-(SuperGrafx reverse engineering), TurboSharp `pcetech.txt` (console-measured
-timing notes with author caveats), PCE_Soundtest (MIT, HuC6280 vs HuC6280A PSG
-differences), 240p Test Suite PCE source (GPL-2.0-or-later display tests).
-Primary HuC6280/HuC6270/HuC6260 manuals and test programs with explicit fixture
-rights are still to be located.
+**Research leads and evidence limits.** Manufacturer HuC6280/HuC6270/HuC6260
+manual scans are available through a community mirror; verify each page and
+claim and do not infer redistribution rights from the mirror. MAME's current
+PC Engine driver is implementation evidence, while MiSTer's SuperGrafx notes
+and TurboSharp's console measurements are reverse-engineering leads with
+stated uncertainty. Rights-cleared test programs must be assessed individually
+before use as fixtures. See `.planning/ROLLING-ROADMAP.md` for the dated source
+links and current decision-specific provenance.
 
 **LibFuturo.** The reviewed C interface is experimental and in-process. It
 offers opaque instances, content plus a config ID, a 32-bit logical-button
@@ -172,8 +168,7 @@ raster-timed behavior, multitap/turbo input, single content span vs HuCard +
 system card + CD tracks, PC Engine palette/geometry/variable timing, audio
 cadence.
 
-**Project state.** Greenfield. At initialization the repository contained only
-planning configuration, the bootstrap pack, and `AGENTS.md`. After Phase 1 it holds the claim ledger (`ledger/`), the first-profile record (`profiles/`), decision records (`docs/decisions/`), licence files, and a fail-closed shell gate (`scripts/check`). The core language is C11 with CMake and Ninja (record 0001). After Phase 3 it also holds a HuC6280 CPU with an MMU and I/O bus, a closed-form timer, an interrupt controller, a 2-button pad on the SEL/CLR protocol, bounded runs in master clocks, trace and device-write sinks, snapshot/restore, 13 authored guest fixtures built with ca65, and a 56-stage gate with 236 conformance cases and 16 toy controls. After Phase 2 it also holds a C11 core shell (`src/core`: profile resolve, HuCard boot/refusal, mapper boundary, power-on policy, state digest), a run-record printer, a conformance runner with 104 required cases, and a 47-stage fail-closed gate. No video or audio exists yet. The repository is public at github.com/szTheory/duospool; PR 1 (the Phase 2 branch) is open and unmerged; Phase 3 and the Phase 2 review fixes are local only, pending owner push authorisation.
+**Project state.** The v1 vertical slice is complete. The repository has a C11/CMake/Ninja core, the named base HuCard profile, HuC6280 execution and input, raw VCE/VDC video and PSG audio outputs, authored diagnostics, snapshot/restore, the headless runner, an installed-consumer proof, and staged fuzzing and benchmarking. Claim evidence and fixture provenance live in `ledger/`, `profiles/`, `fixtures/`, and `docs/decisions/`; `sh scripts/check` is the local fail-closed gate. Treat profile and milestone records as the authority for exact support claims, and `.planning/ROLLING-ROADMAP.md` as the dated source for changing remote integration status.
 
 ## Constraints
 
@@ -210,10 +205,10 @@ planning configuration, the bootstrap pack, and `AGENTS.md`. After Phase 1 it ho
 | Run a source-grounded sibling/LibFuturo review at startup and at each milestone discussion | Owner-selected | ✓ Owner decision |
 | Automate useful verification; favor small dependencies; keep CI efficient without reducing evidence | Owner-selected | ✓ Owner decision |
 | Close milestones cleanly; target frequent releases when rights, qualification and authority permit | Owner-selected | ✓ Owner decision |
-| First vertical slice: base PC Engine/TG-16 profile + HuCard + original diagnostic fixture + headless runner + installed-consumer proof | Seed recommendation; small enough to diagnose, broad enough to exercise input/timing/video/audio/lifecycle seams | — Proposed (candidate, not owner-selected) |
+| First vertical slice: base PC Engine/TG-16 profile + HuCard + original diagnostic fixture + headless runner + installed-consumer proof | Established the initial bounded product slice without making it a permanent capability ceiling | ✓ Delivered in v1 |
 | Exact first profile (region, console revision, CPU revision HuC6280 vs HuC6280A, video timing) | Requires research and owner input | → docs/decisions/0002-first-profile.md (owner-recorded scope; disputed fields open) |
 | SuperGrafx, CD-ROM²/Super CD-ROM², Arcade Card, multitap/peripherals in product scope | Each changes architecture, timing, media, rights, and testing cost; must earn a roadmap slot via a named user outcome | — Open (not in v1; not excluded from the North Star) |
-| Language and build system | Research recommendation pending; decide at Phase 1 discussion | → docs/decisions/0001-language-build.md (owner-recorded) |
+| Language and build system | C11 with CMake and Ninja selected after the recorded spike | → docs/decisions/0001-language-build.md (owner-recorded) |
 | Host/platform targets, package format | Decide when the installed-consumer proof is planned | — Open |
 | Core API/ABI shape and evolution policy | Do not freeze before a real consumer proof | → docs/decisions/0003-api-abi.md (owner-recorded) |
 | LibFuturo adoption | Candidate only; requires a prototype adapter or a named concrete mismatch | — Open |
@@ -224,7 +219,7 @@ planning configuration, the bootstrap pack, and `AGENTS.md`. After Phase 1 it ho
 | Release policy details | Owner authority | — Open |
 | CI provider | Thin wrapper around scripts/check; workflow is Phase 2 | → docs/decisions/0006-ci-provider.md (owner-recorded) |
 | Copied-code provenance rule | Owner principle: small flat dependency tree, copy with provenance over a new dep | → docs/decisions/0007-copied-code-provenance.md (owner-recorded principle) |
-| Evidence-tier policy (E4 triage only) | Emulator agreement is not correctness | → docs/decisions/0008-evidence-tier-policy.md (proposed-default) |
+| Evidence-tier policy (E4 triage only) | Emulator agreement can triage disagreements but cannot establish correctness | → docs/decisions/0008-evidence-tier-policy.md (owner-recorded and settled 2026-12-01) |
 | GSD config: existing `.planning/config.json` preserved; `granularity: standard` added because it was unset (consistent with `nyquist_validation: true`) | Routine, reversible | ✓ Applied at init |
 
 ## Evolution
@@ -246,4 +241,4 @@ This document evolves at phase transitions and milestone boundaries.
 5. Refresh only the sibling/LibFuturo evidence that could change the live decision
 
 ---
-*Last updated: 2026-12-01 after v1 milestone (First Vertical Slice shipped locally: 48/48 requirements, 8/8 phases verified, audit tech_debt with no blockers; evidence tier E0 repeatability plus E1 documentary; push, first hosted CI run, first staged.yml run, decision 0008 and the audit-history.allow review are owner hand-offs)*
+*Last updated: 2026-12-03 after starting milestone v1.1; v1 evidence, stale project-state notes, and the settled decision 0008 were reconciled against the milestone archive and rolling roadmap.*
