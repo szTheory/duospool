@@ -5,6 +5,8 @@
 - ✅ **v1 First Vertical Slice** — Phases 1-6 incl. 04.1 and 05.1 (shipped 2026-12-01, audit: tech_debt, no blockers)
 - 🚧 **v1.1 Base HuCard Profile Evidence and Qualification** — Phases 7–9
 
+## v1.1 Base HuCard Profile Evidence and Qualification
+
 ## Overview
 
 v1.1 strengthens the evidence for selected claims in `pce-hucard-2btn@r1`
