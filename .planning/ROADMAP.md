@@ -37,10 +37,13 @@ The existing profile evidence is a starting point for discovery.
 4. A maintainer can use the acceptance plan to check guest progress, machine time, raw video, raw audio, and host presentation separately. Each proposed correctness claim names an independent oracle. Hash matches provide repeatability evidence and emulator agreement serves as triage.
 5. A downstream maintainer can use the recommendation to scope the next consumer. It records the user outcome, candidate host and content path, acceptance evidence, automated checks, dependencies, major failure cases, costs, and owner decisions needed before implementation.
 
-**Plans**: TBD
+**Plans**: 1 plan
+
+Plans:
+- [ ] 10-01-PLAN.md - Document the owner play workflow, evidence plan, and downstream consumer recommendation.
 
 ## Progress
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 10. Owner-first Host Workflow Discovery | 0/TBD | Not started | - |
+| 10. Owner-first Host Workflow Discovery | 0/1 | Planned | - |
