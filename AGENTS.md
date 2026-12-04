@@ -75,6 +75,44 @@ tool prerequisites, and `scripts/docs-check` keeps those claims true.
 These apply to every phase, including autonomous runs. They record the owner's
 standing instructions so a later phase does not re-ask or re-derive them.
 
+### Milestone transition: update direction, select, and scope the next candidate
+
+- At each milestone boundary, automatically refresh `.planning/ROLLING-ROADMAP.md`
+  before opening the next GSD milestone. Keep it separate from
+  `.planning/ROADMAP.md`, which is the phase plan for the active GSD milestone.
+- Show immediate, near-term, mid-term, and long-term emulator direction with
+  concise rationale and provenance. Label owner decisions, source-backed facts,
+  code observations, historical reports, proposals, and unknowns separately.
+  Reconcile stale audit, state, CI, and branch claims against current evidence.
+- At the boundary, save current evidence, open questions, and candidate
+  directions in `.planning/ROLLING-ROADMAP.md`. Show immediate, near-term,
+  mid-term, and long-term proposals with their rationale and provenance.
+- In `$gsd-new-milestone`, fan out around the actual decision across relevant
+  product, security, architecture, CPU/bus, video/audio, testing, performance,
+  build, DevOps, and consumer lenses. Prefer primary PC Engine sources where
+  they can change the decision. Compare options and failure cases, challenge
+  the leading recommendation once, and stop when another pass would not change
+  the recommendation, risk, or evidence plan.
+- The owner delegates next-candidate selection: choose the strongest
+  evidence-supported candidate and carry it forward without asking the owner
+  to pick among proposals. Label that choice as an agent recommendation under
+  this standing delegation, not as a new owner decision.
+- Scope the selected candidate before downstream phase work: state the user
+  outcome, bounded goal, inclusions, exclusions, evidence and verification
+  path, success or stop conditions, cost, and owner-only gates. Keep the
+  rolling roadmap directional; use GSD requirements and phase-roadmap steps for
+  their formal artifacts, and leave implementation detail and execution to
+  their phase workflows.
+- Ask the owner only for a material choice that this delegation does not cover,
+  such as rights, visibility, physical hardware capture, external publication,
+  or an irreversible action.
+- `$gsd-autonomous` requires an initialized `ROADMAP.md`; run it only after the
+  new-milestone workflow has produced the approved requirements and phases.
+- Keep the roadmap high-signal and current. Do not promote an agent
+  recommendation to an owner decision, convert an assumption into a hardware
+  fact, or treat a hash or emulator agreement as an independent correctness
+  oracle.
+
 ### Discuss phases: fan out, adversarially, then synthesize
 
 - For every open decision point, fan out subagents (one per decision area, in
