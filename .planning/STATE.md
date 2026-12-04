@@ -5,16 +5,16 @@ milestone_name: Base HuCard Profile Evidence and Qualification
 current_phase: 7
 current_phase_name: Source Review and Claim Reconciliation
 status: complete
-stopped_at: Phase 8 context gathered
-last_updated: "2026-12-03T23:11:52.435Z"
+stopped_at: Completed 08-01-PLAN.md
+last_updated: "2026-12-04T02:06:40.402Z"
 last_activity: 2026-12-03
 last_activity_desc: Phase 7 source review and claim reconciliation verified
+state_head: f547f6cafdbcaae925ee2cdb2c1f7b1f42006e9d
 progress:
   total_phases: 3
   completed_phases: 1
-  total_plans: 1
-  completed_plans: 1
-  percent: 33
+  total_plans: 2
+  completed_plans: 2
 ---
 
 # Project State
@@ -178,6 +178,7 @@ Progress: [███░░░░░░░] 33%
 | Phase 6 P09 | about 4 h wall (incl. Linux runs) | 2 tasks | 31 files |
 | Phase 06 P10 | 6h | 3 tasks | 40 files |
 | Phase 07 P01 | 17min | 2 tasks | 4 files |
+| Phase 08 P01 | 54m | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -441,6 +442,8 @@ Recent decisions affecting current work:
 - [Phase 6]: 06-09: WF_STAGED is three tagged rule lines for staged.yml; a list directly under on is WF_UNPARSABLE
 - [Phase 06]: 06-10: the 540 s rule is judged on the median of two final runs: 540 s, at the limit, no cut; B0 file untouched
 - [Phase 07]: The PSG clock and period claims retain assumed status after the documentary review, with the r1 PSG divisor open.
+- [Phase 08]: Eligible bounded E2 evidence for select 0 at F=256 and divisor 6; the positive and divisor-3 control matched their exact raw PCM period expectations.
+- [Phase 08]: LED-AUD-0006 remains assumed and psg_tick_divisor remains open; the E2 result is host-model evidence, not hardware qualification.
 
 ### Pending Todos
 
@@ -451,6 +454,7 @@ None yet.
 - v1.1 phase work awaits roadmap approval. The approved requirements are mapped to Phases 7–9.
 - Phase 7 still needs to confirm source identity, provenance and the selected claim passages. Phase 8 still needs to establish whether the PSG expectation is independent.
 - Open timing fields and access to the current LibFuturo contract remain outside v1.1 scope. The [v1 archive](milestones/v1-ROADMAP.md) records the earlier decisions and gates.
+- GSD progress recalculation skipped for Phase 08: STATE.md names milestone v1.1, but ROADMAP.md has no parser-recognized milestone heading; progress field remains stale until the milestone scope is reconciled.
 
 ## Deferred Items
 
@@ -462,9 +466,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-03T23:11:52.421Z
-Stopped at: Phase 8 context gathered
-Resume file: <repo-root>/.planning/phases/08-psg-diagnostic-eligibility/08-CONTEXT.md
+Last session: 2026-12-04T02:04:39.195Z
+Stopped at: Completed 08-01-PLAN.md
+Resume file: None
 
 ## Operator Next Steps
 

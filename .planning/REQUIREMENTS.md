@@ -36,14 +36,14 @@ evidence policy are owner-recorded in
 
 ### Independent Diagnostic Evidence
 
-- [ ] **DIAG-01**: The existing PSG-period diagnostic candidate is evaluated
+- [x] **DIAG-01**: The existing PSG-period diagnostic candidate is evaluated
   for E2 eligibility. It is promoted only if its expected result is derived
   independently of emulator output and trace data, its clock/cadence
   assumptions are explicit, and a negative control demonstrates that a wrong
   result is rejected. Otherwise its current lower evidence status is retained
   and the reason is recorded. This does not close `psg_tick_divisor` or claim
   physical pitch or hardware qualification.
-- [ ] **FIX-01**: Any new diagnostic fixture used to support a claim has
+- [x] **FIX-01**: Any new diagnostic fixture used to support a claim has
   recorded source, recipe, toolchain, hash, license, notices, redistribution
   terms, meaning, and verdict source. Only original or explicitly
   rights-cleared fixtures are admitted.
@@ -90,8 +90,8 @@ Each v1.1 requirement maps to one phase in the [active roadmap](ROADMAP.md).
 | INV-01 | Phase 9 | Pending |
 | SRC-01 | Phase 7 | Complete |
 | CLM-01 | Phase 7 | Complete |
-| DIAG-01 | Phase 8 | Pending |
-| FIX-01 | Phase 8 | Pending |
+| DIAG-01 | Phase 8 | Complete |
+| FIX-01 | Phase 8 | Complete |
 | GATE-01 | Phase 9 | Pending |
 | DOC-01 | Phase 9 | Pending |
 

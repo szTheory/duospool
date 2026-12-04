@@ -54,8 +54,8 @@ frontend and public API changes are outside its scope.
 3. The result is limited to its named test conditions. `psg_tick_divisor` remains open, with physical pitch and hardware qualification outside the claim.
 4. Any new fixture used for support is original or explicitly rights-cleared. Its record gives the source, build recipe, toolchain, hash, license, notices, redistribution terms, meaning, and verdict source.
 
-**Plans**: 1 plan
-- [ ] 08-01-PLAN.md — Evaluate the existing PSG period diagnostic and record the bounded eligibility decision.
+**Plans**: 1/1 plans executed
+- [x] 08-01-PLAN.md — Evaluate the existing PSG period diagnostic and record the bounded eligibility decision.
 
 ### Phase 9: Profile Inventory and Support Verification
 
@@ -76,5 +76,5 @@ frontend and public API changes are outside its scope.
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 7. Source Review and Claim Reconciliation | 1/1 | Complete | 2026-12-03 |
-| 8. PSG Diagnostic Eligibility | 0/TBD | Not started | - |
+| 8. PSG Diagnostic Eligibility | 1/1 | In Progress | - |
 | 9. Profile Inventory and Support Verification | 0/TBD | Not started | - |
