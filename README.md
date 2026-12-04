@@ -8,6 +8,8 @@ DuoSpool is a working name and is not trademark-cleared.
 
 ## Status
 
+Scope profile: `pce-hucard-2btn@r1`. [Full claim inventory](docs/claim-inventory/pce-hucard-2btn-r1.md)
+
 Phases 1 to 3 are complete locally. The core is a deterministic machine shell that accepts or refuses plain HuCard bytes under a named
 profile, and it executes the authored fixture suite through a bounded run measured in master clocks. Every outcome comes from a
 fresh, headless, repeatable run, and a matching hash proves repeatability only.
@@ -55,9 +57,10 @@ while it times them (the fast gate runs it without timing). A staged weekly work
 as reproducible cases on the DuoSpool side: every statement about the outside interface is assumed, nothing from it is in this repository, and a fit is not accuracy,
 compatibility or qualification.
 
-Supported entries (evidence tier E1, documentary): LED-CPU-0001, LED-CPU-0002, LED-CPU-0005, LED-CPU-0014, LED-CPU-0016,
+Supported entries (bounded evidence): LED-CPU-0001, LED-CPU-0002, LED-CPU-0005, LED-CPU-0014, LED-CPU-0016,
 LED-IRQ-0002, LED-IRQ-0004 (part a only), LED-VID-0006, LED-VID-0008, LED-VID-0009, LED-VID-0014, LED-VID-0016,
 LED-VID-0017, LED-AUD-0005 and LED-AUD-0008. Supported here means the model equals the cited manual page: a documentary comparison, not a hardware measurement.
+Support applies only to the behavior covered by the recorded evidence. E0 establishes repeatability only. E4 is differential triage only. Neither qualifies a claim for support. DuoSpool claims neither physical hardware accuracy nor broad game compatibility. Assumed, open, and deferred entries are shown in the full claim inventory linked above.
 Each Phase 4 entry is scoped by its statement to the page-stated part only: LED-VID-0008 covers the RR, DV and VD flags, their
 enables and the clear on read (the OR and CR flags are raised by the sprite model, a labelled assumption outside the E1 statement), LED-VID-0009 the next-line statements for BXR and
 BYR, LED-VID-0014 the trigger, the length and the DCR bits of the VRAM copy (the cancel at a display start is a modelling reading), and
@@ -68,9 +71,7 @@ chON 1 and DDA 1 only (a latch load with chON 0 is a labelled assumption), and L
 Guest-recorded interrupt positions agree with the model's position for the profile's line count (E2 self-consistency); the position
 is a labelled modelling assumption.
 
-The block-transfer cost entry, LED-CPU-0007, stays assumed. Every other claim is a labelled modelling assumption in
-`ledger/entries`, and the gate makes no second-assembler claim (the optional WLA-DX cross-check is a local one-off recorded in
-`docs/ci-timings.md`).
+The block-transfer cost entry, LED-CPU-0007, stays assumed. The inventory preserves each other entry's actual status, rather than classifying all of them as assumptions. The gate makes no second-assembler claim (the optional WLA-DX cross-check is a local one-off recorded in `docs/ci-timings.md`).
 
 Withheld claim words: "accurate", "cycle-accurate", "interrupt-accurate", "pad-accurate", "hardware-verified", "compatible", "supports TG-16/PC Engine", "boots", "passes the CPU tests". None of them is used here without an evidence class, and the gate rejects each one anywhere else in this file.
 
