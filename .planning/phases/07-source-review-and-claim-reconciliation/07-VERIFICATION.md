@@ -1,6 +1,6 @@
 ---
 phase: 07-source-review-and-claim-reconciliation
-verified: 2026-12-03T22:52:31Z
+verified: 2026-12-04T01:50:39Z
 status: passed
 score: 5/5 must-haves verified
 covered_files:
@@ -12,6 +12,7 @@ covered_files:
   - ".planning/phases/07-source-review-and-claim-reconciliation/07-SECURITY.md"
   - ".planning/phases/07-source-review-and-claim-reconciliation/07-SOURCE-REVIEW.md"
   - ".planning/phases/07-source-review-and-claim-reconciliation/07-VALIDATION.md"
+  - ".planning/phases/08-psg-diagnostic-eligibility/08-ELIGIBILITY.md"
   - "fixtures/lib/TOOLS.md"
   - "fixtures/lib/cites.txt"
   - "ledger/entries/LED-AUD-0001.toml"
@@ -22,7 +23,7 @@ covered_files:
   - "tests/conformance/cases/audio_tone_sel0.toml"
   - "tests/conformance/cases/audio_tone_sel0_d3.toml"
   - "tests/conformance/psgkinds.c"
-covered_digest: "v4:sha256:960f1b7362903a739ade8366213b863c6162790cb71bafc27943c4074e9fe60e"
+covered_digest: "v4:sha256:7b1804859c40056f8a5303aa41f6e7d551613fe2e1c35a31d0854b4493d94703"
 behavior_unverified: 0
 overrides_applied: 0
 ---
@@ -31,97 +32,104 @@ overrides_applied: 0
 
 **Phase Goal:** A maintainer can trace each claim in a bounded set of high-impact `pce-hucard-2btn@r1` behaviors to the exact manufacturer document passage and judge the resulting ledger wording and status.
 
-**Verified:** 2026-12-03T22:52:31Z
+**Verified:** 2026-12-04T01:50:39Z
 **Status:** passed
-**Initial/re-verification mode:** Initial-mode review. Step 0 found the earlier report but it had no `gaps:` section, so the full truth review was repeated.
+**Mode:** Initial-mode verification; the prior report had no `gaps:` section.
+
+## Verification Scope
+
+This refresh checked the Phase 7 source-review record, its pinned manual and citation links, the current ledger and profile, and the later Phase 8 eligibility record. The Phase 7 page inspection remains historical evidence documented in 07-SOURCE-REVIEW.md and 07-01-SUMMARY.md. This refresh did not fetch or render the manual pages again, rerun the Phase 8 conformance capture, or measure physical hardware.
+
+At Phase 7's execution baseline, 5b7c5cf, LED-AUD-0006 had an empty evidence array, as the Phase 7 plan and summary recorded. Phase 8 later added the single bounded E2 row now present in that entry. The Phase 7 plan and summary remain unchanged as historical records; the current row is attributed to the Phase 8 eligibility decision.
 
 ## Goal Achievement
 
 | # | Observable truth | Status | Evidence |
 |---|---|---|---|
-| 1 | A maintainer can identify the two selected claims and follow each citation to the exact page in the pinned manual copies, including byte identity, printed/PDF labels, reviewer, and date. | ✓ VERIFIED | I fetched both commit-pinned PDFs into task scratch, matched the recorded byte counts and SHA-256 values, checked their PDF page counts, and rendered/read H8-23 / PDF 26, P8-9 / PDF 11, and P8-12 / PDF 14. The source review names Codex and 2026-12-03, links each printed label to its citation row, and links each pinned page. See [source review](07-SOURCE-REVIEW.md#reviewed-pages), [manual registry](../../../fixtures/lib/TOOLS.md#manuals-cited-never-committed), and [citation records](../../../fixtures/lib/cites.txt). |
-| 2 | A maintainer can compare the reviewed passages with the final ledger wording and status; the ledger does not claim more than the cited material supports. | ✓ VERIFIED | Both review rows link to the canonical entries and describe their remaining limits. The entries remain `assumed` with `evidence = []`; physical clock, pitch, and timing accuracy remain outside the claim. The source review separates the manual equations from model agreement and from physical behavior. See [claim reconciliation](07-SOURCE-REVIEW.md#claim-reconciliation), [LED-AUD-0001](../../../ledger/entries/LED-AUD-0001.toml#L7), and [LED-AUD-0006](../../../ledger/entries/LED-AUD-0006.toml#L10). |
-| 3 | The review distinguishes the manual PSG driving clock from OSC1 machine ticks, accounts for waveform, noise, and LFO periods, and states what the scale-table cross-check establishes. | ✓ VERIFIED | H8-23 shows CLKP at OSC1/3. P8-9 gives the three rate equations and their stated domains. Converting the equations yields 6F OSC1 ticks per ordinary word, 192F per 32-word cycle, 384NFc per noise-counter interval, and 6F2FLF per advancing LFO word (192F2FLF per 32-word cycle). At P8-12's stated 7.16 MHz input, 7160000/(64×254) = 440.45275591 Hz and 7160000/(64×3421) = 32.70242619 Hz; these round to the table's 440.45 and 32.70 Hz PSG values. This is arithmetic consistency at the table input, not measured console pitch. |
-| 4 | Both canonical claims remain assumed with empty evidence arrays, and the r1 profile leaves `psg_tick_divisor` open. | ✓ VERIFIED | The two TOML records retain their status, empty evidence arrays, and existing test pins. The profile has status `open`, proposal 6, and allowed values 3 and 6, with no selected value ([r1 profile](../../../profiles/pce-hucard-2btn/r1.toml#L72)). The implementation reads the request-bound divisor in [psg.c](../../../src/core/psg.c#L27). |
-| 5 | Publisher, edition, scan origin, and redistribution rights remain visibly unknown; scans and copied manual passages are not added to repository or CI without permission. | ✓ VERIFIED | The source review explicitly keeps all four provenance/rights fields unknown, and the tool record says redistribution permission is unsettled. The implementation diff for this phase is limited to the source-review Markdown, two pinned URL records, and two ledger entries; it adds no PDF/page image, changes no CI input, and contains only short facts, formulas, and derived arithmetic. The temporary downloads and renders were removed and their scratch directory absence was checked. |
+| 1 | A maintainer can identify both selected claims and trace each to the reviewed manual bytes, printed label, PDF page, reviewer, and date. | ✓ VERIFIED | 07-SOURCE-REVIEW.md names the reviewer and date, maps H8-23 to PDF 26, P8-9 to PDF 11, and P8-12 to PDF 14, and links each page to the matching citation row. TOOLS.md pins the Hardware and PSG manuals to the same upstream commit and records each byte count and digest. This refresh checked those records and links; it did not re-inspect the page images. |
+| 2 | The review distinguishes the PSG driving clock from OSC1 ticks, explains waveform, noise, and LFO periods, and states the scale-table cross-check's limit. | ✓ VERIFIED | The review maps CLKP = OSC1/3, applies that conversion to the P8-9 rate equations, and explains the LFO reciprocal and noise-counter interval. Its P8-12 arithmetic is explicitly limited to agreement at the table's stated input, not measured console pitch. The matching H8-23, P8-9, and P8-12 citation rows exist in cites.txt. |
+| 3 | The current ledger wording and status remain traceable to the documentary review and do not turn later diagnostic evidence into a broader hardware claim. | ✓ VERIFIED | LED-AUD-0001 and LED-AUD-0006 link back to the review. Both remain assumed. LED-AUD-0006 now contains exactly one E2 row for select 0 at F=256 and divisor 6: the host raw-DSPA PCM period judge, 1,024 sample indices across four rising-crossing intervals on each side. The Phase 8 record bounds that result and keeps physical timing, pitch, and hardware qualification outside the claim. |
+| 4 | At Phase 7 close, both claims were assumed with empty evidence arrays and the r1 divisor remained open; the current later evidence event preserves those status boundaries. | ✓ VERIFIED | The Phase 7 baseline ledger at 5b7c5cf had empty evidence arrays. The current ledger still marks both entries assumed, and r1 keeps psg_tick_divisor open with proposal 6 and allowed values 3 and 6. The current LED-AUD-0006 E2 row is the separate Phase 8 update described above. |
+| 5 | Unknown source provenance and rights remain visible, and reviewed scans or copied manual passages are absent from repository and CI inputs. | ✓ VERIFIED | 07-SOURCE-REVIEW.md labels publisher, edition, scan origin, and redistribution rights unknown. The tracked repository contains no manual PDFs or rendered page images, and the Phase 7 implementation did not add CI inputs or copied manual passages. The exact source links and hashes identify hosted bytes; they do not establish permission or provenance. |
 
 **Score:** 5/5 truths verified (0 present, behavior-unverified).
 
-## Source Facts, Derivations, and Model Results
+## Source Facts, Derivations, and Later Model Evidence
 
 | Evidence class | What is established | Boundary |
 |---|---|---|
-| Pinned document content | H8-23 identifies CLKP as OSC1/3. P8-9 prints the waveform, LFO, and noise rate equations, gives the stated zero cases and applicability, and identifies channels 5 and 6 for R7. P8-12 prints the 7.16 MHz table values. | These statements describe the exact scanned copies fetched from the pinned community mirror. The byte hashes identify those copies; they do not authenticate the publisher, edition, scan origin, or redistribution rights. |
-| Derived arithmetic | Reciprocal rates and the CLKP conversion produce the OSC1 intervals recorded above. The A4 and C1 calculations agree with the printed PSG column to two decimals. | These are calculations from the page content. They do not establish the console's actual OSC1 rate, pitch, or timing accuracy. |
-| DuoSpool model | `psg.c` computes channel steps from `d × F`, LFO-coupled steps from `d × F2 × FLF`, and noise intervals from `d × 64 × NFc`; at `d = 6` those match the derived periods. A `d = 3` binding halves divisor-dependent model periods. `TRG = 1` holding select 1 is a separate model condition recorded in LED-AUD-0011. | These are implementation/model results, not manufacturer facts or an independent hardware verdict. The existing pinning cases are present, but no runtime test was run in this documentation-only verification. |
+| Phase 7 source record | The review provides pinned manual URLs and digests, page-label/PDF-page mapping, matching citation records, and claim-by-claim limits. | This verification refresh relies on the recorded Phase 7 page inspection; it did not repeat that inspection. The publisher, edition, scan origin, and rights remain unknown. |
+| Derived arithmetic | The documented CLKP ratio converts the manual PSG rates to the OSC1 periods in the review. The scale-table calculations agree with the printed PSG values at the stated 7.16 MHz input. | This does not establish the physical console clock, pitch, or timing accuracy. |
+| Phase 8 diagnostic record | 08-ELIGIBILITY.md documents an independent 1,024-sample expectation, fresh positive and divisor-3 control results, and the bounded E2 disposition. | Those are Phase 8 host-runner results, not a fresh run by this verifier and not a physical hardware measurement. They do not promote the claim from assumed or close the profile divisor. |
 
 ## Required Artifacts
 
 | Artifact | Expected | Status | Details |
 |---|---|---|---|
-| `fixtures/lib/TOOLS.md` | Two commit-pinned manual URLs with preserved counts, hashes, page offsets, and rights language | ✓ VERIFIED | L2 substantive; both URLs point to commit `827d45f45799b8ab3a536510847f2108a92e81bd`. Local fetches matched 1,196,754 bytes / `40a32e5dec7fefd8ea1893be91a53e6f6d4eae5f9c86154019ae792b40374fcb` and 934,252 bytes / `2f463fd388cd64bc1bef79d259cf456c2c6d4bd8aaba25918b71f2443af6c04b`. |
-| `07-SOURCE-REVIEW.md` | Dated page record and two-claim reconciliation | ✓ VERIFIED | Substantive; contains exact page links, citation anchors, both claim rows, status, and provenance limits. |
-| `ledger/entries/LED-AUD-0001.toml` | Canonical assumed PSG clock wording and review backlink | ✓ VERIFIED | Substantive; status/evidence preserved; review comment resolves to the report. |
-| `ledger/entries/LED-AUD-0006.toml` | Canonical assumed waveform/noise/LFO wording and review backlink | ✓ VERIFIED | Substantive; clause limits and model applicability are recorded; review comment resolves. |
-| `fixtures/lib/cites.txt` | Existing H8-23, P8-9, and P8-12 page-read records | ✓ VERIFIED | The review links to rows 37, 170, and 172 respectively; entries are present. |
-| `profiles/pce-hucard-2btn/r1.toml` | Open divisor boundary retained | ✓ VERIFIED | Unchanged by Phase 7 implementation; `psg_tick_divisor` remains open. |
+| fixtures/lib/TOOLS.md | Pinned manual URLs, byte counts, hashes, and page offsets | ✓ VERIFIED | Both reviewed manuals use the pinned MiSTer commit and retain the documented byte counts and SHA-256 values. |
+| 07-SOURCE-REVIEW.md | Dated claim reconciliation with exact page links and limits | ✓ VERIFIED | Contains the two claim rows, page mappings, reviewer/date, and explicit provenance and hardware limits. |
+| ledger/entries/LED-AUD-0001.toml | Canonical assumed PSG clock claim and review backlink | ✓ VERIFIED | Backlink resolves; status remains assumed and evidence remains empty. |
+| ledger/entries/LED-AUD-0006.toml | Canonical assumed period claim and review backlink | ✓ VERIFIED | Backlink resolves; status remains assumed. Its only evidence row is the Phase 8 E2 row with the scope stated above. |
+| profiles/pce-hucard-2btn/r1.toml | Open divisor boundary | ✓ VERIFIED | psg_tick_divisor remains open; proposal 6 and allowed values 3 and 6 remain recorded. |
+| fixtures/lib/cites.txt | Existing H8-23, P8-9, and P8-12 page-read records | ✓ VERIFIED | All three anchors referenced by the review exist and identify the relevant facts. |
 
-The GSD artifact query reported 4/4 declared plan artifacts passing. I also inspected each artifact's contents and verified the links rather than treating existence as sufficient.
+The GSD artifact query passed all four artifacts declared by the Phase 7 plan. I also checked the linked source and citation records directly.
 
 ## Key Link Verification
 
 | From | To | Via | Status | Details |
 |---|---|---|---|---|
-| `ledger/entries/LED-AUD-0001.toml` | `07-SOURCE-REVIEW.md` | Phase 7 review comment and reciprocal claim row | ✓ WIRED | Declared GSD link verified; both directions resolve. |
-| `ledger/entries/LED-AUD-0006.toml` | `07-SOURCE-REVIEW.md` | Phase 7 review comment and reciprocal claim row | ✓ WIRED | Declared GSD link verified; both directions resolve. |
-| `07-SOURCE-REVIEW.md` | `fixtures/lib/TOOLS.md` | Pinned source identity, hashes, byte counts, offsets | ✓ WIRED | Declared GSD link verified; both URL records and rights note are present. |
-| `07-SOURCE-REVIEW.md` | `fixtures/lib/cites.txt` | H8-23, P8-9, and P8-12 citation rows | ✓ WIRED | Declared GSD link verified; each anchor points to its matching page record. |
-| `07-SOURCE-REVIEW.md` | Pinned PDF pages | Commit-pinned GitHub page links | ✓ WIRED | The three links identify the same commit and paths used for the local hash-checked fetches; rendered page labels match the links. |
+| LED-AUD-0001.toml | 07-SOURCE-REVIEW.md | Review backlink and reciprocal claim row | ✓ WIRED | The declared link resolves in both directions. |
+| LED-AUD-0006.toml | 07-SOURCE-REVIEW.md | Review backlink and reciprocal claim row | ✓ WIRED | The declared link resolves in both directions. |
+| 07-SOURCE-REVIEW.md | fixtures/lib/TOOLS.md | Pinned source identity, hashes, byte counts, and page offsets | ✓ WIRED | The source record points to both manual entries and records the unresolved rights boundary. |
+| 07-SOURCE-REVIEW.md | fixtures/lib/cites.txt | H8-23, P8-9, and P8-12 page citations | ✓ WIRED | All three cited rows and anchors exist. |
 
-## Data-Flow Trace (Level 4)
+The GSD key-link query verified all four plan-declared links. The three external page links point at the same commit and PDF page numbers named in the source record.
 
-| Artifact | Data variable | Source | Produces real evidence | Status |
-|---|---|---|---|---|
-| `07-SOURCE-REVIEW.md` | Manual equations and table values | Hash-checked external PDF bytes, rendered locally to the cited pages | Yes; the values come from the cited page images | ✓ FLOWING |
-| `ledger/entries/LED-AUD-0001.toml` | Clock claim and status | Source review plus the request-bound model divisor in `psg.c` | Yes; source fact, arithmetic derivation, and model result remain distinguishable | ✓ FLOWING |
-| `ledger/entries/LED-AUD-0006.toml` | Period clauses and status | Source review plus `noise_period` and `chan_period` in `psg.c` | Yes; source equations are connected to actual model formulas | ✓ FLOWING |
+## Data-Flow Trace
 
-These artifacts document evidence; they do not render dynamic application values. No static/mock data path is involved.
+| Artifact | Evidence variable | Source | Status |
+|---|---|---|---|
+| 07-SOURCE-REVIEW.md | Manual equations and table values | Pinned PDF links and the H8-23, P8-9, and P8-12 citation records | ✓ FLOWING |
+| LED-AUD-0001.toml | Clock claim and status | Source review plus the profile's still-open divisor boundary | ✓ FLOWING |
+| LED-AUD-0006.toml | Period claim and current evidence | Source review plus the separately linked Phase 8 eligibility record | ✓ FLOWING |
+
+These are documentation and ledger records, not rendered application values. The later evidence path ends at the Phase 8 record, which describes the bounded host-runner result; this refresh did not reproduce that run.
 
 ## Behavioral Spot-Checks
 
 | Behavior | Command | Result | Status |
 |---|---|---|---|
-| Runtime behavior changed by this phase | N/A — documentation-only phase; no runtime code changed | No runtime behavior to execute for this phase goal | ? SKIPPED |
-
-The current ledger structure check was run and passed. The full project gate was not rerun for this report refresh; its prior execution results remain documented in [07-01-SUMMARY.md](07-01-SUMMARY.md#verification), and are not treated as a fresh run here.
+| Runtime behavior introduced by Phase 7 | Not applicable; Phase 7 changed documentation and ledger records only | No Phase 7 runtime behavior to execute | ? SKIPPED |
 
 ## Probe Execution
 
-No phase-declared or conventional probes apply to this documentation-only phase.
+No phase-declared or conventional probes apply to this documentation and ledger phase.
 
 ## Requirements Coverage
 
-| Requirement | Source Plan | Description | Status | Evidence |
+| Requirement | Source plan | Description | Status | Evidence |
 |---|---|---|---|---|
-| SRC-01 | 07-01 | Byte identity, page-label/PDF mapping, reviewer/date, unknown provenance and rights, no unpermitted scans in repository or CI | ✓ SATISFIED | Direct hash-checked fetch and rendered page review; source metadata and rights limits are recorded. |
-| CLM-01 | 07-01 | Reconcile a bounded set of high-impact profile claims to primary-manual pages and retain assumed/open status for uncertainty | ✓ SATISFIED | Both canonical claims are linked to page-based reconciliation and retain scoped wording, assumed status, empty evidence, and the open divisor. |
+| SRC-01 | 07-01 | Source byte identity, page mapping, reviewer/date, unknown provenance and rights, no unpermitted scans in repository or CI | ✓ SATISFIED | The source registry, citation rows, and dated review record contain the required identity and limits. |
+| CLM-01 | 07-01 | Reconcile bounded high-impact claims to primary-manual pages while retaining assumed/open status where evidence is limited | ✓ SATISFIED | Both ledger entries link to the review and retain assumed status; the profile divisor remains open. The later E2 row is separately scoped by Phase 8. |
 
-No Phase 7 requirements are orphaned: REQUIREMENTS.md maps SRC-01 and CLM-01 to Phase 7, and the plan declares both.
+No Phase 7 requirements are orphaned. REQUIREMENTS.md maps SRC-01 and CLM-01 to Phase 7, and the plan declares both.
 
 ## Anti-Patterns Found
 
-No actionable stubs, broken wiring, debt markers, or unsupported hardware/rights claims were found in the phase implementation diff. The text scan's `placeholder` match in TOOLS.md is an unrelated historical assembler note about fixed operand placeholders, not an incomplete phase artifact.
+| File | Line | Pattern | Severity | Impact |
+|---|---:|---|---|---|
+| fixtures/lib/TOOLS.md | 27 | Historical use of “placeholder” in an assembler-matrix note | Info | It refers to fixed operand placeholders in an unrelated encoding record, not an incomplete Phase 7 artifact. No actionable stub or debt marker was found. |
 
 ## Human Verification Required
 
-None. The source-page inspection was performed directly during this verification; the project phase instructions call for no owner UAT for this documentation-only reconciliation.
+None. The source-page inspection is recorded as Phase 7 work. This refresh makes no new claim about the physical console and requires no owner UAT.
 
 ## Gaps Summary
 
-No gaps found. The manual formula and table checks support the narrow ledger wording and the model's arithmetic at the stated inputs. Publisher, edition, scan origin, redistribution rights, physical clock, and actual console timing remain explicitly unresolved. The open divisor and assumed ledger status are intentional phase boundaries, not verification gaps.
+No gaps found. The Phase 7 records still let a maintainer trace the bounded claims to their documented source pages and judge the current ledger wording and status. The one E2 row on LED-AUD-0006 is a later Phase 8 event, limited to the named model diagnostic; the ledger remains assumed and psg_tick_divisor remains open. This refresh did not repeat the manual-page review, the Phase 8 conformance run, or any hardware validation.
 
 ---
 
-_Verified: 2026-12-03T22:52:31Z_
+_Verified: 2026-12-04T01:50:39Z_
 _Verifier: the agent (gsd-verifier)_

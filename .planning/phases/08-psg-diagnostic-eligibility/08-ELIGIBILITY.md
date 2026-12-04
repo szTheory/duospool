@@ -1,6 +1,6 @@
 # Phase 8 PSG diagnostic eligibility
 
-**Reviewed:** 2026-12-03 by Codex (`gsd-executor`)  
+**Reviewed:** 2026-12-03 by Codex (`gsd-executor`)
 **Scope:** `pce-hucard-2btn@r1`, select 0 waveform at F=256 under the request-bound divisor 6.
 
 ## Independent expected-period derivation
