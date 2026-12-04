@@ -24,16 +24,24 @@ and evidenced is not supported, regardless of how it looks in a frontend.
 
 ## Current State
 
-v1 (First Vertical Slice) and v1.1 (Base HuCard Profile Evidence and Qualification) are complete. Their evidence supports deterministic repeatability and bounded documentary claims, not broad hardware accuracy or game compatibility. See `.planning/ROLLING-ROADMAP.md` for current emulator direction and recheck volatile branch, remote, and CI state before external actions. Open v1.1 caveats are recorded in `.planning/v1.1-MILESTONE-AUDIT.md`.
+v1 (First Vertical Slice), v1.1 (Base HuCard Profile Evidence and Qualification), and v1.2 (Owner-first Host Workflow Discovery) are complete. v1.2 passed all six requirements and its milestone audit. It delivered a source-linked local HuCard play scenario, a native macOS host recommendation, current consumer-gap analysis, and a bounded evidence handoff. It did not implement a host, alter the public API, run an owner-content session, or qualify hardware. The evidence supports deterministic repeatability and bounded documentary claims, not broad hardware accuracy or game compatibility. See `.planning/ROLLING-ROADMAP.md` for current direction and recheck volatile branch, remote, and CI state before external actions. v1.1 caveats are in `.planning/v1.1-MILESTONE-AUDIT.md`; the [v1.2 audit](.planning/milestones/v1.2-MILESTONE-AUDIT.md) and [Phase 10 handoff](.planning/milestones/v1.2-phases/10-owner-first-host-workflow-discovery/10-WORKFLOW-DISCOVERY.md) are archived under `.planning/milestones/`.
 
-## Current Milestone: v1.2 Owner-first Host Workflow Discovery
+## Next Milestone Goals
+
+**Agent recommendation under the owner's standing delegation:** Consider an installed-consumer feasibility proof for post-step live input and raw-video observation using a project-authored fixture. The current API exposes neither operation, so the separately approved proof scope would need to include a minimal candidate interface as provisional test material. Use installed-consumer evidence before making any stable public-contract or compatibility decision. This is not a new owner decision, API approval, or implementation authorization.
+
+The next milestone has not been opened. `$gsd-new-milestone` must establish its requirements and approved scope before downstream implementation. Keep native UI, owner-content acceptance, stable API/ABI commitments, external content use, and hardware qualification behind their stated evidence and authority gates.
+
+<details>
+<summary>Completed milestone record: v1.2 Owner-first Host Workflow Discovery</summary>
 
 **Goal:** Document the owner-approved local HuCard play workflow for the existing `pce-hucard-2btn@r1` profile and define the host, content, interaction, and evidence boundaries needed to guide a later consumer milestone.
 
-**Target features:**
-- Document the approved owner job as a concrete start-to-finish scenario with an observable completion condition.
-- Define the selected workflow's host, input, raw video/audio, content-rights, and lifecycle needs while preserving the host-independent core boundary.
-- Map the scenario onto the existing runner, installed consumer, and provisional API; record evidence and unresolved owner gates without implementing a frontend or freezing an interface.
+**Delivered:** A source-linked scenario and evidence handoff. The exact image, provenance, declarations, named input, expected response, and bound remain unresolved prerequisites for later owner-content acceptance.
+
+**Exclusions:** No host, platform, dependency, API/ABI change, game/firmware payload, hosted CI, hardware capture, physical qualification, or publication was implemented or authorized by this milestone.
+
+</details>
 
 ## Requirements
 
@@ -90,28 +98,35 @@ v1 (First Vertical Slice) and v1.1 (Base HuCard Profile Evidence and Qualificati
   E0 repeatability and negative controls; the 540 s CI projection sits at its
   limit and is an estimate until the first real CI run; the LibFuturo side is
   assumed, contract access deferred, decision 7)
+- ✓ **WF-01:** A maintainer can follow a documented owner-operated local HuCard
+  play scenario through an observable guest result — v1.2 Phase 10; exact
+  owner-content acceptance values remain unresolved.
+- ✓ **HOST-01:** The discovery record recommends a host direction and maps host
+  and core responsibilities — v1.2 Phase 10; native macOS remains a
+  recommendation, not an implementation approval.
+- ✓ **CONSUMER-01:** The runner and installed C consumer are mapped to the
+  scenario with concrete gaps — v1.2 Phase 10; live input and public raw video
+  still need an installed-consumer proof.
+- ✓ **CONTENT-01:** Local content handling and separate repository/CI rights
+  boundaries are documented — v1.2 Phase 10; no image or provenance finding was
+  made.
+- ✓ **EVID-01:** Guest progress, machine time, raw output, and presentation have
+  separate evidence paths and claim limits — v1.2 Phase 10.
+- ✓ **HANDOFF-01:** The downstream consumer recommendation records outcome,
+  proof order, costs, failure cases, and owner gates — v1.2 Phase 10.
 
 ### Active
 
-These are hypotheses for the current milestone until shipped and validated.
-The owner approved the v1.2 requirements and they are mapped to Phase 10. The
-active `.planning/REQUIREMENTS.md` records v1.2; v1.1 requirements are preserved
-in `.planning/REQUIREMENTS-v1.1.md`.
-
-- [ ] One owner-first workflow is selected from a bounded candidate set and
-      described with a concrete start-to-finish scenario and observable result.
-- [ ] The workflow's host, logical input, raw output, content, lifecycle, and
-      rights needs are mapped to the current core and installed consumer.
-- [ ] The workflow has a lawful content path and an evidence plan that separates
-      guest progress, machine time, raw video/audio, and host presentation.
-- [ ] Any API, platform, profile, rights, or publication change remains an
-      explicit owner gate unless independently authorized.
+No next-milestone requirements are approved. The agent-recommended candidate
+above is planning input; `$gsd-new-milestone` must produce the next requirements
+and scope before implementation. v1.2 requirements are archived under
+`.planning/milestones/`.
 
 ### Out of Scope
 
-Exclusions for the current milestone. Most are deferrals, not permanent
-exclusions. Each needs a named user outcome and enough source and test
-evidence before it gets a roadmap slot.
+The following remain unselected or gated; they are not permanent product
+exclusions. Each needs a named user outcome and enough source and test evidence
+before it gets a roadmap slot.
 
 - Commercial ROMs, BIOS/system-card firmware, disc images, or private saves in
   the repository or CI — rights boundary; a hash does not grant redistribution
@@ -120,12 +135,13 @@ evidence before it gets a roadmap slot.
   title-screen screenshots, emulator-to-emulator hash agreement presented as
   correctness) — violates the core value; evidence must be tied to an
   independent oracle or labeled as repeatability only.
-- Freezing a public API/ABI before a real consumer proves it — premature
-  contracts lock in untested shapes.
+- Stable API/ABI and compatibility commitments before an installed consumer
+  evaluates the provisional input/video candidate — premature commitments lock
+  in untested shapes.
 - Adopting LibFuturo as a dependency or contract before a real DuoSpool
   core/consumer proof — it is an integration candidate only.
-- Production frontend, host/platform expansion, or public API/ABI freeze during
-  workflow discovery — these require a selected user outcome and consumer proof.
+- Native frontend implementation before the installed-consumer seam proof and
+  its own approved scope — it would build on unproven input/video interfaces.
 - Copying a sibling project's license, CI machinery, release policy, or field
   layouts — sibling projects are engineering evidence, not inherited policy.
 - Physical-hardware qualification claims without recorded setup and
@@ -171,7 +187,7 @@ raster-timed behavior, multitap/turbo input, single content span vs HuCard +
 system card + CD tracks, PC Engine palette/geometry/variable timing, audio
 cadence.
 
-**Project state.** The v1 vertical slice is complete. The repository has a C11/CMake/Ninja core, the named base HuCard profile, HuC6280 execution and input, raw VCE/VDC video and PSG audio outputs, authored diagnostics, snapshot/restore, the headless runner, an installed-consumer proof, and staged fuzzing and benchmarking. Claim evidence and fixture provenance live in `ledger/`, `profiles/`, `fixtures/`, and `docs/decisions/`; `sh scripts/check` is the local fail-closed gate. Treat profile and milestone records as the authority for exact support claims, and `.planning/ROLLING-ROADMAP.md` as the dated source for changing remote integration status.
+**Project state.** v1, v1.1, and v1.2 are complete. The repository has a C11/CMake/Ninja core, the named base HuCard profile, HuC6280 execution and input, raw VCE/VDC video and PSG audio outputs, authored diagnostics, snapshot/restore, the headless runner, an installed-consumer proof, and staged fuzzing and benchmarking. v1.2 adds a documented local-play workflow and records the missing installed-consumer seams; it adds no runtime host. Claim evidence and fixture provenance live in `ledger/`, `profiles/`, `fixtures/`, and `docs/decisions/`; `sh scripts/check` is the local fail-closed gate. Treat profile and milestone records as the authority for exact support claims, and `.planning/ROLLING-ROADMAP.md` as the dated source for changing remote integration status.
 
 ## Constraints
 
@@ -212,8 +228,10 @@ cadence.
 | Exact first profile (region, console revision, CPU revision HuC6280 vs HuC6280A, video timing) | Requires research and owner input | → docs/decisions/0002-first-profile.md (owner-recorded scope; disputed fields open) |
 | SuperGrafx, CD-ROM²/Super CD-ROM², Arcade Card, multitap/peripherals in product scope | Each changes architecture, timing, media, rights, and testing cost; must earn a roadmap slot via a named user outcome | — Open (not in v1; not excluded from the North Star) |
 | Language and build system | C11 with CMake and Ninja selected after the recorded spike | → docs/decisions/0001-language-build.md (owner-recorded) |
-| Host/platform targets, package format | Decide when the installed-consumer proof is planned | — Open |
-| Core API/ABI shape and evolution policy | Do not freeze before a real consumer proof | → docs/decisions/0003-api-abi.md (owner-recorded) |
+| Owner-first local HuCard play as the primary workflow | The owner selected the scenario; exact content and acceptance values remain unresolved | ✓ Owner decision; documented in v1.2 |
+| Host/platform targets, package format | Phase 10 recommends native macOS for a later host; target remains unselected pending consumer evidence and scope | — Agent recommendation; owner decision open |
+| Core API/ABI shape and evolution policy | The current API has no post-step input or public raw-video sink; evaluate a minimal provisional candidate through an installed consumer before any stable contract choice | → docs/decisions/0003-api-abi.md; no ABI freeze |
+| Next consumer proof | Prove live input/raw video through the installed package with an authored fixture and provisional interface candidate | — Agent recommendation under standing delegation; milestone not opened |
 | LibFuturo adoption | Candidate only; requires a prototype adapter or a named concrete mismatch | — Open |
 | License and repository visibility | Owner authority; do not copy a sibling's or LibFuturo's provisional license | → docs/decisions/0004-licence-visibility.md (owner-recorded) |
 | CPU/video/audio timing fidelity targets, performance budget | Requires research and measurement | — Open |
@@ -242,6 +260,8 @@ This document evolves at phase transitions and milestone boundaries.
 3. Audit Out of Scope — reasons still valid?
 4. Update Context with current state
 5. Refresh only the sibling/LibFuturo evidence that could change the live decision
+6. Keep the active GSD milestone closed until `$gsd-new-milestone` creates its
+   requirements and phase roadmap; a rolling-roadmap candidate is not approval
 
 ---
-*Last updated: 2026-12-04 after selecting v1.2 Owner-first Host Workflow Discovery; v1.1 closeout evidence and next-candidate tradeoffs were reconciled against the milestone archive, source review, and rolling roadmap.*
+*Last updated: 2026-12-04 after v1.2 Owner-first Host Workflow Discovery; verification, milestone audit, and next-candidate tradeoffs were reconciled against the source-linked handoff and rolling roadmap.*

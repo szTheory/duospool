@@ -2,48 +2,29 @@
 
 ## Milestones
 
-- ✅ **v1 First Vertical Slice** — Phases 1–6 including 4.1 and 5.1 ([archived roadmap](milestones/v1-ROADMAP.md))
-- ✅ **v1.1 Base HuCard Profile Evidence and Qualification** — Phases 7–9 ([archived roadmap](ROADMAP-v1.1.md))
-- 🚧 **v1.2 Owner-first Host Workflow Discovery** — Phase 10
+- ✅ **v1 First Vertical Slice** — Phases 1–6, including 4.1 and 5.1; completed 2026-12-01 ([roadmap](milestones/v1-ROADMAP.md))
+- ✅ **v1.1 Base HuCard Profile Evidence and Qualification** — Phases 7–9; completed 2026-12-04 ([roadmap](ROADMAP-v1.1.md), [audit](v1.1-MILESTONE-AUDIT.md))
+- ✅ **v1.2 Owner-first Host Workflow Discovery** — Phase 10; completed 2026-12-04 ([roadmap](milestones/v1.2-ROADMAP.md), [audit](milestones/v1.2-MILESTONE-AUDIT.md))
 
-## v1.2 — Owner-first Host Workflow Discovery
+## Completed Phases
 
-## Overview
+<details>
+<summary>✅ v1 First Vertical Slice — 8 phases, 114 plans</summary>
 
-The owner approved local play of a HuCard image they are entitled to use as
-the primary scenario for the existing `pce-hucard-2btn@r1` profile. Discovery
-will identify a target host and content path, then recommend a concrete
-workflow for a later consumer milestone. The work is limited to documenting
-the scenario, reviewing existing consumer evidence, and planning acceptance.
-The existing profile evidence is a starting point for discovery.
-[Phase 9 verification](milestones/v1.1-phases/09-profile-inventory-and-support-verification/09-VERIFICATION.md)
+See the [archived v1 roadmap](milestones/v1-ROADMAP.md) for phase goals and results.
 
-## Phases
+</details>
 
-- [ ] **Phase 10: Owner-first Host Workflow Discovery** - Recommend one host and content path for owner-operated local HuCard play, with acceptance evidence and owner decisions identified.
+<details>
+<summary>✅ v1.1 Base HuCard Profile Evidence and Qualification — 3 phases, 3 plans</summary>
 
-## Phase Details
+See the [v1.1 roadmap](ROADMAP-v1.1.md) and [milestone audit](v1.1-MILESTONE-AUDIT.md).
 
-### Phase 10: Owner-first Host Workflow Discovery
+</details>
 
-**Goal**: A maintainer can use a documented local HuCard play scenario and its evidence plan to scope a later host consumer for `pce-hucard-2btn@r1`.
-**Depends on**: Nothing
-**Requirements**: WF-01, HOST-01, CONSUMER-01, CONTENT-01, EVID-01, HANDOFF-01
-**Success Criteria** (what must be TRUE):
+<details>
+<summary>✅ v1.2 Owner-first Host Workflow Discovery — 1 phase, 1 plan</summary>
 
-1. The discovery record defines the owner’s actions from selecting a HuCard image through an observable guest result, with assumptions and a completion condition. It records the owner-stated authority basis, identifies an available source or an unresolved source decision, and states local handling limits. Repository or CI use of game and firmware payloads requires separately established rights; links and hashes serve only as references and identifiers.
-2. The discovery record recommends one target host and explains why it fits the scenario. A maintainer can identify which work belongs to the host and which belongs to the deterministic core for content loading, physical and logical input, raw video/audio and presentation, and lifecycle. Any host or platform decision that needs owner approval is explicit.
-3. A maintainer can trace the scenario through the existing headless runner and installed C consumer, identify the steps each supports, and see concrete integration gaps and later consumer needs. The recommendation treats the C API as provisional.
-4. A maintainer can use the acceptance plan to check guest progress, machine time, raw video, raw audio, and host presentation separately. Each proposed correctness claim names an independent oracle. Hash matches provide repeatability evidence and emulator agreement serves as triage.
-5. A downstream maintainer can use the recommendation to scope the next consumer. It records the user outcome, candidate host and content path, acceptance evidence, automated checks, dependencies, major failure cases, costs, and owner decisions needed before implementation.
+Phase 10 documented a source-linked local HuCard play scenario, recommended a native macOS host direction, mapped existing consumer gaps, and defined an evidence handoff. No host or API was implemented. See the [archived roadmap](milestones/v1.2-ROADMAP.md), [audit](milestones/v1.2-MILESTONE-AUDIT.md), and [rolling roadmap](ROLLING-ROADMAP.md) for current direction and evidence limits.
 
-**Plans**: 1 plan
-
-Plans:
-- [ ] 10-01-PLAN.md - Document the owner play workflow, evidence plan, and downstream consumer recommendation.
-
-## Progress
-
-| Phase | Plans Complete | Status | Completed |
-|-------|----------------|--------|-----------|
-| 10. Owner-first Host Workflow Discovery | 0/1 | Planned | - |
+</details>

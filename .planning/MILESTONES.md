@@ -1,5 +1,18 @@
 # Milestones
 
+## v1.2 Owner-first Host Workflow Discovery (Shipped: 2026-12-04)
+
+**Phases completed:** 1 phases, 1 plans, 1 tasks
+
+**Key accomplishments:**
+- A source-linked local HuCard play scenario and evidence handoff now defines the proposed macOS-first consumer direction and its open acceptance prerequisites.
+
+**Known verification overrides:** 0 newly acknowledged; 1 previously acknowledged item carried forward and resolved (see [archived Phase 8 deferred items](milestones/v1.1-phases/08-psg-diagnostic-eligibility/deferred-items.md)).
+
+See the [v1.2 milestone audit](milestones/v1.2-MILESTONE-AUDIT.md) and [archived roadmap](milestones/v1.2-ROADMAP.md). The next candidate remains an agent recommendation; no new milestone is open.
+
+---
+
 ## v1 First Vertical Slice (Shipped: 2026-12-01)
 
 **Phases completed:** 8 phases, 114 plans, 104 tasks

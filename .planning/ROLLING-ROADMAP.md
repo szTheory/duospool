@@ -1,7 +1,7 @@
 # DuoSpool Rolling Roadmap
 
 Updated: 2026-12-04
-Status: v1.1 audit passed. v1.2 Owner-first Host Workflow Discovery is selected under the owner's standing delegation; the primary scenario and Phase 10 roadmap are owner-approved. Target host and exact content path remain open for Phase 10 discovery.
+Status: v1.2 Phase 10 verification and milestone audit passed; closeout is in progress. No host, API, package, or CI implementation has started. The next candidate below is an agent recommendation under the owner's standing delegation, not a new owner decision or implementation authorization.
 
 This document tracks direction across milestones. .planning/ROADMAP.md tracks the
 phase plan for the active GSD milestone. A selected candidate remains an agent
@@ -25,51 +25,60 @@ workflow.
   [HuC6270 manual, H7-12](https://archive.org/stream/PCEDev/HuC6270%20-%20CMOS%20Video%20Display%20Controller%20Manual_djvu.txt).
 - **Code and test observations:** v1.1 completed Phases 7–9 and passed its
   milestone audit. All seven requirements are satisfied and cross-phase wiring
-  is connected. The audit recorded a 67-stage local gate at 414 seconds summed
-  stage time; the later post-audit closeout gate passed the same 67 stages at
-  479 seconds summed time (conformance 79 seconds, sanitizers 215 seconds,
-  determinism 64 seconds). These are two local runs; use the later closeout run
-  as the current cost baseline. Neither is hosted CI evidence.
+  is connected. The later post-audit closeout gate passed 67 stages at 479
+  seconds summed stage time. This is local evidence, not hosted CI evidence.
   Phase 9 preserves the 75-row inventory and one non-authoritative rights
   advisory; the profile divisor remains open. See the [v1.1 milestone audit](v1.1-MILESTONE-AUDIT.md),
-  [Phase 9 verification](phases/09-profile-inventory-and-support-verification/09-VERIFICATION.md),
+  [Phase 9 verification](milestones/v1.1-phases/09-profile-inventory-and-support-verification/09-VERIFICATION.md),
   and [v1.1 requirements](REQUIREMENTS-v1.1.md).
-- **Historical reports:** The Dec. 1 v1 audit and the 2026-12-03 branch/CI notes
+- **v1.2 code and test observations:** Phase 10 passed semantic verification
+  6/6 and the milestone audit passed 6/6 requirements with no integration
+  blocker. The local gate passed after the phase changes; it checks repository
+  consistency and emulator behavior, not interactive host behavior. Nyquist
+  remains partial because a documentation-only phase has no conventional
+  behavior tests. See the [v1.2 milestone audit](milestones/v1.2-MILESTONE-AUDIT.md),
+  [Phase 10 verification](milestones/v1.2-phases/10-owner-first-host-workflow-discovery/10-VERIFICATION.md),
+  and [Phase 10 handoff](milestones/v1.2-phases/10-owner-first-host-workflow-discovery/10-WORKFLOW-DISCOVERY.md).
+- **Historical reports:** The Dec. 1 v1 audit and 2026-12-03 branch/CI notes
   are snapshots, not current remote status. No hosted CI run, push, or staged
-  workflow dispatch occurred in v1.1. Recheck remote state before any external
-  action.
-- **Unknowns:** Manual publisher/edition/scan provenance and redistribution
-  rights remain unknown. No hardware capture or physical qualification was
-  performed. The profile's PSG divisor and other open fields remain unresolved
-  by design.
+  workflow dispatch occurred in v1.1 or v1.2. Recheck remote state before any
+  external action.
+- **Unknowns:** The exact owner image, provenance, declarations, named action,
+  expected response, and machine-time bound remain unknown. Candidate input and
+  raw-video interfaces for a later consumer proof have not been designed or
+  approved. Manual publisher/edition/scan provenance and redistribution rights
+  remain unknown. No hardware capture or physical qualification was performed;
+  open profile values remain unresolved by design.
 
 ## Immediate
 
-1. **v1.1 is complete.** All phases and seven requirements passed review. The
-   later post-audit local gate is the current cost baseline; hosted CI and
-   remote integration remain unverified.
-2. **v1.2 selected and bounded:** Owner-first Host Workflow Discovery is the
-   agent-recommended candidate under the owner's standing delegation. The owner
-   approved local play of an entitled HuCard image as the primary scenario;
-   target host, exact content path, and public interface remain unresolved.
-3. **No external action is needed.** Dispatching the staged workflow, pushing,
-   hardware capture, redistribution, and publication remain separate owner
-   gates.
+1. **v1.2 is verified and audited.** Phase 10 documented the owner-approved
+  local-play scenario, host/core responsibilities, content boundary, and
+  evidence handoff. No runtime host or interface was implemented.
+2. **Next candidate:** Under the owner's standing delegation, recommend a
+  bounded installed-consumer feasibility proof for post-step live input and raw
+  video using a project-authored fixture. Because today's public API exposes
+  neither operation, that proof must include the smallest candidate interface
+  explicitly as provisional test material. This recommendation does not freeze
+  the API/ABI or start implementation.
+3. **No external action is needed for v1.2 closeout.** Owner-content use,
+  hardware capture, external CI, redistribution, release, and publication remain
+  separate gates.
 
-## Near term — selected and approved; Phase 10 ready for discussion
+## Completed milestone record — v1.2
 
 ### v1.2 Owner-first Host Workflow Discovery
 
-**Status:** Selected under the owner's standing delegation. The owner approved
-local play of a HuCard image they are entitled to use as the primary scenario.
-The target host, exact content path, and resulting implementation choices remain
-open; this proposal does not infer them.
+**Status:** Phase 10 and the v1.2 milestone audit passed. The following record
+preserves the original candidate selection and scope that led to v1.2. Its
+implementation scope ended with documentation; the future directions below are
+not approved by this completed milestone.
 
-**Goal:** Document the owner-approved local HuCard play workflow for DuoSpool,
+**Completed goal:** Document the owner-approved local HuCard play workflow for DuoSpool,
 with a concrete start-to-finish scenario and enough host, content, input/output,
 and evidence detail to guide a later consumer milestone.
 
-**Why this leads:** The installed package and independent C consumer already
+**Original rationale:** The installed package and independent C consumer already
 prove a developer integration path, while no owner-approved player workflow had
 been selected. The owner has now chosen local HuCard play; its host, input,
 video/audio presentation, content handling, lifecycle, and any resulting API
@@ -143,16 +152,108 @@ The rechecked source and code findings are in
 change, third-party content use, profile change, hardware qualification,
 external CI, or publication remains a separate gate.
 
+## Near term — recommended next candidate; milestone not opened
+
+### Installed-consumer feasibility proof for interactive seams
+
+**Status:** Agent recommendation under the owner's standing delegation. It is
+not a new owner decision, public API approval, or implementation authorization.
+The current v1.2 milestone is closing; no next milestone has been opened.
+
+**User outcome:** A maintainer can determine whether an interactive host can use
+DuoSpool through the installed C package for post-step input and raw-video
+observation, with a narrowly judged authored fixture and explicit evidence.
+
+**Bounded goal:** Build the smallest installed-only consumer proof that
+exercises post-step input and raw-video access through a candidate interface.
+Because today's public API exposes neither operation, the proof scope must
+include the smallest interface candidate as explicitly provisional test
+material. Use its results to retain, revise, or reject the candidate before any
+stable public-contract or compatibility decision. Do not build a desktop UI.
+
+**Why this leads:** Phase 10 and the integration audit identify a direct seam:
+the existing public input is a pre-run schedule and public sinks expose PSG/PCM
+but not raw video. An independent installed consumer and package proof already
+exist, so a fixture-based seam proof is a bounded next step. The narrower
+HuC6270 SATB experiment addresses one assumed hardware claim but does not
+unblock interactive use. A native macOS host depends on the missing seams and
+would add file selection, presentation, device, lifecycle, and packaging
+surfaces before they are proven.
+
+**Fan-out and adversarial synthesis:**
+
+- **Product and consumer:** Test the smallest boundary a future host needs;
+  this does not implement or validate owner-content play.
+- **Architecture and API:** The proof must exercise a provisional input/video
+  candidate. Keep the core independent of file systems, physical devices,
+  wall clocks, UI, and device output. Do not promise stable ABI compatibility.
+- **CPU, video, and audio:** Verify raw video at the installed consumer boundary
+  before host presentation. Keep the selected r1 profile and avoid new hardware
+  accuracy claims.
+- **Security and rights:** Use project-authored diagnostic fixtures. No owner
+  ROM, firmware, system card, private save, or third-party payload is needed.
+- **Testing and evidence:** Exercise input after stepping with correct-input,
+  no-input, and wrong-input controls; independently judge the guest response;
+  bound machine time; inspect raw video with an independent expectation; check
+  event/sink loss, refusal, fresh state, and package relocation.
+- **Build, performance, and DevOps:** Reuse the package and local gate. Add no
+  dependency or recurring CI job without measured need and a distinct failure
+  class.
+- **Adversarial challenge:** A proof cannot show unsupported operations through
+  today's API. Include only a minimal provisional interface candidate in the
+  separately approved proof scope; use evidence before any stable contract
+  choice. This changes proof order, not the recommended candidate.
+
+| Candidate | Evidence and trade-off | Direction |
+|---|---|---|
+| Installed-consumer live-input/raw-video proof | Directly tests the documented package gaps; moderate C/package/fixture scope; requires a candidate interface | Recommended |
+| Full native macOS host | Closest to local play but depends on missing seams and increases UI/device/lifecycle/package risk | Defer until the seam proof passes |
+| HuC6270 SATB evidence | Narrow source-linked software-model evidence; no physical qualification and no direct consumer progress | Alternate if that claim becomes a support gate |
+
+**Proposed scope for downstream discussion:**
+
+- **Include:** A provisional input-update surface and raw-video sink; installed
+  package/export checks; an independent C consumer; authored fixture and
+  correct/no-input/wrong-input controls; machine-time, event-loss, refusal, and
+  fresh-state checks; source-linked decision record; measured local-gate result.
+- **Exclude:** Native windowing or file selection, macOS device output, full
+  player lifecycle, owner/commercial content, compatibility guarantees, API/ABI
+  freeze, hardware capture, broad accuracy claims, and unmotivated CI expansion.
+- **Evidence path:** Consumer linked to the installed package with source/build
+  trees unavailable; independent guest oracle; raw video checked before host
+  presentation; explicit time, loss, refusal, and reset observations. Do not use
+  runner-private functions or hashes alone as correctness evidence.
+- **Cost:** Moderate C API/core, package, consumer, and fixture work. Run the
+  full local gate before commits. No new dependency or CI job is proposed by
+  default.
+- **Success / stop:** Pass only if post-step input and raw video both work via
+  the installed package and fixture controls distinguish correct, missing, and
+  wrong input. Stop if the proof needs private runner paths, lacks an independent
+  oracle, cannot bound sink memory/loss, or expands into a native player or
+  owner-content acceptance.
+- **Owner-only gates:** Keep candidate interfaces provisional. Stable
+  compatibility/ABI commitments, publication, external content use, physical
+  capture, or qualification need their separate owner authority. Exact
+  owner-image acceptance values remain unresolved.
+
+**Strongest alternate — HuC6270 SATB transfer evidence:** The checked manual
+copy describes a 256-word transfer, DVSSR high-byte trigger, and following
+VBlank start, but does not establish transfer duration or physical behavior.
+Publisher, edition, scan provenance, and redistribution rights remain unknown.
+A bounded authored-fixture test could refine a software-model claim, not
+qualify hardware. See the [SATB source review](research/v1.2-satb-source-review.md).
+
 ## Mid term
 
-- **Host consumer:** After Phase 10 recommends a host and content path and the
-  owner resolves any required gates, build a bounded consumer proof around the
-  approved input method, authorized content, observable completion, and
-  host/device boundaries. Keep the API provisional until that consumer proves a
-  stable shape. See decision 0003 and decision 0009.
-- **Claim evidence:** Revisit the SATB transfer experiment if the selected
-  workflow makes sprite loading or its support claim material. Preserve its
-  assumed status and avoid repeating broad inventory bookkeeping meanwhile.
+- **Native macOS consumer:** After the installed seam proof passes and the
+  owner resolves any required host/content gates, plan a bounded local-play
+  consumer using the recommended macOS direction. Require owner confirmation of
+  the actual image, declarations, action, response, and bound before owner
+  content can count as accepted. See decision 0003 and decision 0009.
+- **Claim evidence:** Revisit the SATB transfer experiment if sprite loading or
+  its support claim becomes a material user outcome. The checked manual copy
+  supports a narrow source claim, not physical timing qualification; preserve
+  the assumed status otherwise.
 - **Multitap:** Treat it as a separate input profile only after a concrete
   multiplayer outcome and independent protocol oracle are selected. Do not
   extend r1's owner-selected two-button scope silently.
@@ -182,6 +283,7 @@ external CI, or publication remains a separate gate.
 | Decision 0002 and the r1 profile | Owner decision | Base HuCard scope and selected/open values | Scope is not a hardware fact |
 | Decision 0008 and ledger schema | Owner decision | Evidence-tier meanings and support rules | Structural validation does not prove source interpretation |
 | Phase 7–9 verification reports and v1.1 audit | Code/test observations | Completed source review, bounded PSG evidence, full inventory and local gate | No physical hardware qualification or hosted CI evidence |
+| Phase 10 verification and v1.2 audit | Code/document observations | Six requirements pass; current package input/video gaps are recorded; installed fixture flow is wired | No interactive host session, conventional behavior tests, hosted CI, or hardware qualification |
 | Hudson/HuC6270 VDC manual, H7-11/H7-12 | Primary manual, rechecked as page images from a SHA-pinned MiSTer repository object on 2026-12-04 | 256 words, DVSSR high-byte trigger, following-VBlank start; see [source review](research/v1.2-satb-source-review.md) | Page does not state transfer duration or DS timing; original publisher, scan provenance, and redistribution rights remain unknown |
 | MAME HuC6270 implementation | Third-party code observation at a pinned current source revision | Compare implementation details and identify questions for a test | Not a hardware specification or independent correctness oracle; see the pinned link in the source review |
 | Current branch, remote and hosted CI | Unknown until checked for a specific external action | Avoid stale integration claims | No remote fetch, push or hosted run was performed for this refresh |
