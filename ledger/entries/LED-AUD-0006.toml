@@ -12,7 +12,7 @@ statement = "At psg_tick_divisor = 6, DuoSpool models these periods in OSC1 tick
 profile = "pce-hucard-2btn"
 status = "assumed"
 sources = ["FACT|P8-9|gsd-executor image 2026-11-13: fOUT = fmaster/(2 x 32 x F), fLFO = fmaster/(2 x 32 x F2 x FLF), fNCL = fmaster/(2 x 32 x 2 x NF), fmaster 7.16 MHz from the CPU", "FACT|H8-23|same read: the CPU supplies CLKP with f = OSC1/3", "FACT|P8-12|same read: A4 F 254 at 440.45 Hz and C1 F 3,421 at 32.70 Hz, both 7.16 MHz/(64 F)"]
-evidence = []
+evidence = ["E2|.planning/phases/08-psg-diagnostic-eligibility/08-ELIGIBILITY.md: select 0, F=256, psg_tick_divisor=6, audio_tone_sel0 host raw DSPA PCM period judge, 1024 sample indices across four rising-crossing intervals on each side"]
 disagreement = "P8-9 describes the LFO interval under the frequency label. The rate equation yields the full 32-word interval by reciprocation. The documented positive-input periods agree with the model at d = 6. The physical clock remains unmeasured (DX-1, LED-AUD-0001)."
 pinning_test = "TEST:audio_tone_sel0"
 updated = "2026-12-03"
