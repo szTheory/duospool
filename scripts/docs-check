@@ -21,6 +21,8 @@
 #                              the entries of ROOT/ledger/entries whose status is supported. Skipped when ROOT has no ledger/entries.
 #     DOCS_SUPPORTED_MEANING   at least one entry is supported and the README does not say what that means in the fixed plain words
 #                              documentary comparison and not a hardware measurement. Skipped when ROOT has no ledger/entries.
+#     DOCS_PROFILE_SUPPORT     when ROOT has profiles/pce-hucard-2btn/r1.toml, the Status section names that profile, links the existing
+#                              claim inventory, and states the bounded evidence and support clauses for the published scope.
 #     LFM_SHAPE LFM_DUP_ID LFM_STATUS LFM_VERDICT LFM_VERIFIED_NO_REF LFM_SOURCE LFM_PIN_UNRESOLVED LFM_ARITH LFM_CLAIM_WORD LFM_NO_DISCLAIMER
 #                              the mismatch record docs/integration/libfuturo/MISMATCHES.tsv (plan 06-10, D-262, D-263): one TAB row of eleven fields per area, pins resolved
 #                              against api/duospool.api, tests/conformance/REQUIRED and the private constant sources, stated integer arithmetic recomputed. Skipped when ROOT
@@ -172,6 +174,38 @@ if [ -d "$led" ]; then
     if grep -qF 'documentary comparison' "$tmp/readme.flat" && grep -qF 'not a hardware measurement' "$tmp/readme.flat"; then sm_ok=1; fi
     [ "$sm_ok" -eq 1 ] || addv README.md DOCS_SUPPORTED_MEANING 0 "supported entries exist but the README lacks the plain meaning" # rule-supported-meaning
   fi
+fi
+
+# pce-hucard-2btn@r1 support boundary (Phase 9): old documentation mini-roots without this profile retain their earlier coverage.
+profile_record="$root/profiles/pce-hucard-2btn/r1.toml"
+if [ -f "$profile_record" ]; then
+  inventory_target=docs/claim-inventory/pce-hucard-2btn-r1.md
+  status_file="$tmp/status-section"
+  status_flat="$tmp/status-flat"
+  status_count_file="$tmp/status-count"
+  awk -v count_file="$status_count_file" '
+    /^## Status[[:space:]]*$/ { in_status = 1; seen_status++; next }
+    in_status && /^## / { in_status = 0; next }
+    in_status { print }
+    END { print seen_status + 0 > count_file; close(count_file) }
+  ' "$readme" > "$status_file" || { echo "HARNESS_AWK_FAILED docs-check (README Status section)" >&2; exit 2; }
+  tr '\n' ' ' < "$status_file" | tr -s ' ' > "$status_flat"
+  profile_support_ok=1
+  [ "$(cat "$status_count_file")" -eq 1 ] || profile_support_ok=0
+  [ -f "$root/$inventory_target" ] && [ -r "$root/$inventory_target" ] || profile_support_ok=0
+  for required_text in \
+    'Scope profile: `pce-hucard-2btn@r1`.' \
+    '[Full claim inventory](docs/claim-inventory/pce-hucard-2btn-r1.md)' \
+    'Supported entries (bounded evidence):' \
+    'Support applies only to the behavior covered by the recorded evidence.' \
+    'E0 establishes repeatability only. E4 is differential triage only. Neither qualifies a claim for support.' \
+    'DuoSpool claims neither physical hardware accuracy nor broad game compatibility.' \
+    'Assumed, open, and deferred entries are shown in the full claim inventory linked above.' \
+    'documentary comparison' \
+    'not a hardware measurement'; do
+    grep -qF "$required_text" "$status_flat" || profile_support_ok=0
+  done
+  [ "$profile_support_ok" -eq 1 ] || addv README.md DOCS_PROFILE_SUPPORT 0 "Status must name pce-hucard-2btn@r1, link the inventory target, and preserve its bounded support clauses" # rule-profile-support
 fi
 
 # the LibFuturo mismatch record (plan 06-10; D-237, D-262, D-263, D-276): skipped exactly when ROOT has no docs/integration/libfuturo/MISMATCHES.tsv. Each row is one TAB separated record of

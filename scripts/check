@@ -1984,7 +1984,102 @@ stage_docs_claims() {
 # docs-claims-negatives (TOOL-02): every tests/docs/<case>/ is a mini-root (README.md, AGENTS.md, a stub scripts/check usage line): ok-<case> must pass and
 # a case with an EXPECT must fail with exactly that code set.
 stage_docs_claims_negatives() {
-  run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@scripts/check tests/docs tests/docs sh "$here/docs-check" --root @DIR@ @EXPECT@
+  dc_rc=0
+  run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@scripts/check tests/docs tests/docs sh "$here/docs-check" --root @DIR@ @EXPECT@ || dc_rc=$?
+
+  dc_root="$tmp/docs-profile-support"
+  dc_readme="$dc_root/README.md"
+  dc_out="$tmp/docs-profile-support.out"
+  if mkdir -p "$dc_root/profiles/pce-hucard-2btn" "$dc_root/docs/claim-inventory"; then :; else
+    echo "HARNESS_ERROR cannot create docs profile support root"
+    return 2
+  fi
+  if cp -R tests/docs/ok-supported/. "$dc_root/" \
+    && cp "$root/profiles/pce-hucard-2btn/r1.toml" "$dc_root/profiles/pce-hucard-2btn/r1.toml" \
+    && cp "$root/docs/claim-inventory/pce-hucard-2btn-r1.md" "$dc_root/docs/claim-inventory/pce-hucard-2btn-r1.md"; then :; else
+    echo "HARNESS_ERROR cannot prepare docs profile support fixture"
+    return 2
+  fi
+  if awk '
+    /^## Status[[:space:]]*$/ {
+      print
+      print ""
+      print "Scope profile: `pce-hucard-2btn@r1`."
+      print "[Full claim inventory](docs/claim-inventory/pce-hucard-2btn-r1.md)"
+      next
+    }
+    /^Supported entries \(evidence tier E1, documentary\):/ {
+      print "Supported entries (bounded evidence): LED-T-0001."
+      print "Support applies only to the behavior covered by the recorded evidence."
+      print "E0 establishes repeatability only. E4 is differential triage only. Neither qualifies a claim for support."
+      print "DuoSpool claims neither physical hardware accuracy nor broad game compatibility."
+      print "Assumed, open, and deferred entries are shown in the full claim inventory linked above."
+      print "Supported here means the model equals the cited page: a documentary comparison, not a hardware measurement."
+      in_support = 1
+      next
+    }
+    in_support && /^[[:space:]]*$/ { in_support = 0; print; next }
+    in_support { next }
+    { print }
+    END { if (FNR == 0) exit 1 }
+  ' tests/docs/ok-supported/README.md > "$tmp/docs-profile-support.README"; then :; else
+    echo "HARNESS_ERROR cannot construct docs profile support README"
+    return 2
+  fi
+  if ! cmp -s tests/docs/ok-supported/README.md "$tmp/docs-profile-support.README"; then
+    if cp "$tmp/docs-profile-support.README" "$dc_readme"; then :; else
+      echo "HARNESS_ERROR cannot install docs profile support README"
+      return 2
+    fi
+  else
+    echo "HARNESS_ERROR profile support fixture README did not change"
+    return 2
+  fi
+  if sh "$here/docs-check" --root "$dc_root" > "$dc_out" 2>&1 && grep -qx 'STATUS docs ok' "$dc_out"; then :; else
+    echo "CONTROL BROKEN profile support README positive fixture"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=1
+    return "$dc_rc"
+  fi
+  echo "DOCS_PROFILE_SUPPORT_CONTROL positive PASS"
+
+  if awk '
+    {
+      link = "[Full claim inventory](docs/claim-inventory/pce-hucard-2btn-r1.md)"
+      pos = index($0, link)
+      if (pos > 0) {
+        changed++
+        $0 = substr($0, 1, pos - 1) "Full claim inventory" substr($0, pos + length(link))
+      }
+      print
+    }
+    END { if (changed != 1) exit 1 }
+  ' "$dc_readme" > "$tmp/docs-profile-support.no-link.README" \
+    && ! cmp -s "$dc_readme" "$tmp/docs-profile-support.no-link.README"; then :; else
+    echo "HARNESS_ERROR link-only mutation did not remove exactly one Markdown link"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if cp "$tmp/docs-profile-support.no-link.README" "$dc_readme"; then :; else
+    echo "HARNESS_ERROR cannot install profile support link mutation"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if sh "$here/docs-check" --root "$dc_root" > "$dc_out" 2>&1; then dc_status=0; else dc_status=$?; fi
+  dc_violations=$(awk -F '\t' '$2 == "DOCS_PROFILE_SUPPORT" { n++ } END { print n + 0 }' "$dc_out") || {
+    echo "HARNESS_ERROR cannot inspect docs profile support failure"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  }
+  dc_lines=$(wc -l < "$dc_out" | tr -d ' ')
+  if [ "$dc_status" -ne 1 ] || [ "$dc_violations" -ne 1 ] || [ "$dc_lines" -ne 1 ]; then
+    echo "CONTROL BROKEN profile support link omission (exit $dc_status; wanted exactly DOCS_PROFILE_SUPPORT)"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=1
+    return "$dc_rc"
+  fi
+  echo "DOCS_PROFILE_SUPPORT_CONTROL link-omission PASS"
+  return "$dc_rc"
 }
 
 # ci-timings-controls (CI-01, D-63, D-64): scripts/ci-timings judged offline against a canned run. Nothing here touches a network: the --tsv mode is run with
