@@ -184,7 +184,7 @@ static int load_file(const char *dir, const char *name, unsigned char **buf, siz
 static int t_abi_version_matches_macro(char *why, size_t cap)
 {
     REQUIRE(duospool_abi_version() == DUOSPOOL_ABI_VERSION, "duospool_abi_version differs from the header macro");
-    REQUIRE(DUOSPOOL_ABI_VERSION == 1u, "the pinned manifest says abi 1");
+    REQUIRE(DUOSPOOL_ABI_VERSION == 2u, "the pinned manifest says abi 2");
     return 1;
 }
 
