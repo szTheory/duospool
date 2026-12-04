@@ -54,7 +54,8 @@ frontend and public API changes are outside its scope.
 3. The result is limited to its named test conditions. `psg_tick_divisor` remains open, with physical pitch and hardware qualification outside the claim.
 4. Any new fixture used for support is original or explicitly rights-cleared. Its record gives the source, build recipe, toolchain, hash, license, notices, redistribution terms, meaning, and verdict source.
 
-**Plans**: TBD
+**Plans**: 1 plan
+- [ ] 08-01-PLAN.md — Evaluate the existing PSG period diagnostic and record the bounded eligibility decision.
 
 ### Phase 9: Profile Inventory and Support Verification
 
