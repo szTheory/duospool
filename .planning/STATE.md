@@ -4,17 +4,17 @@ milestone: v1.3
 milestone_name: Installed Consumer Input and Raw Video Feasibility
 current_phase: 11
 current_phase_name: Installed Consumer Input and Raw Video Proof
-status: planning
-stopped_at: Phase 11 context gathered
-last_updated: "2026-12-04T22:57:06.508Z"
+status: executing
+stopped_at: Completed 11-01-PLAN.md
+last_updated: "2026-12-04T23:48:50.524Z"
 last_activity: 2026-12-04
-last_activity_desc: Gathered Phase 11 context and locked provisional input/video proof recommendations
-state_head: 1c5564df2db9c9d1b6ea4969f0b8c7fe0fef8d79
+last_activity_desc: Phase 11 execution started
+state_head: f0dc1b779ccae022ec8ea4d23779b57bad5de352
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 6
-  completed_plans: 0
+  completed_plans: 1
   percent: 0
 ---
 
@@ -25,14 +25,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-04)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** Plan Phase 11's installed-consumer proof for provisional post-step logical input and raw video.
+**Current focus:** Phase 11 — Installed Consumer Input and Raw Video Proof
 
 ## Current Position
 
-Phase: 11 (Installed Consumer Input and Raw Video Proof) — READY TO EXECUTE
-Plan: TBD
-Status: Phase 11 context gathered; ready for planning
-Last activity: 2026-12-04 — Gathered Phase 11 context and recorded provisional input/video proof decisions
+Phase: 11 (Installed Consumer Input and Raw Video Proof) — EXECUTING
+Plan: 2 of 6
+Status: Ready to execute
+Last activity: 2026-12-04 — Phase 11 execution started
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -183,6 +183,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 07 P01 | 17min | 2 tasks | 4 files |
 | Phase 08 P01 | 54m | 2 tasks | 3 files |
 | Phase 10 P01 | 21min | 1 tasks | 1 files |
+| Phase 11 P01 | 36m 29s | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -453,6 +454,8 @@ Recent decisions affecting current work:
 - [Phase 10]: Native macOS remains a recommended direction for a later consumer; no implementation, package, or API details were authorized by Phase 10.
 - [Phase 10]: The exact owner-entitled image, declarations, input action, expected response, and bound remain owner-confirmation prerequisites for later acceptance.
 - [v1.3 recommendation under standing delegation]: Evaluate provisional input and raw-video calls together through one independent installed C consumer with project-authored fixture evidence. See the [rolling roadmap](ROLLING-ROADMAP.md) for the candidate and its claim limits.
+- [Phase 11]: Video uses the existing tagged sink array and two-descriptor limit, with capacity measured in bytes.
+- [Phase 11]: The installed consumer validates provisional DSVR v1 framing from caller-owned storage; production and counters remain in the existing observer.
 
 ### Pending Todos
 
@@ -476,9 +479,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T21:17:10.149Z
-Stopped at: Phase 11 context gathered
-Resume file: .planning/phases/11-installed-consumer-input-and-raw-video-proof/11-CONTEXT.md
+Last session: 2026-12-04T23:48:50.498Z
+Stopped at: Completed 11-01-PLAN.md
+Resume file: None
 
 ## Operator Next Steps
 
