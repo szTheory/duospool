@@ -7,7 +7,7 @@
  * Evidence tier E0, repeatability: a pass line shows that this host, through the public boundary, saw the verdict block of one authored fixture; it says nothing about
  * hardware, game support or the quality of the emulation. Every printed line carries the label evidence=E0-repeatability-only.
  *
- * usage: consumer --rom FILE --fixture NAME --id N --checks N --until N [--evidence] [--pcm]
+ * usage: consumer --rom FILE --fixture NAME --id N --checks N --until N [--evidence] [--pcm | --video]
  *   --rom       the fixture image (a HuCard image, read with a bounded read and never a path from the image)
  *   --fixture   the fixture name as printed, lowercase letters, digits and underscores, at most 40 characters
  *   --id        the fixture id the guest must report in its DSV1 block (1 to 255)      --checks  the number of checks it must report (1 to 96)
@@ -15,9 +15,10 @@
  *   --evidence  a second line with the final machine time and the SHA-256 of the machine state (duospool_digest), lowercase hex
  *   --pcm       attaches the PSG and PCM sinks and prints a second line  pcm structure=ok|bad grid_mclk=N : the first PCM frame index is 0 and the frame count is within
  *               one of the machine time divided by the grid
+ *   --video     attaches a bounded video sink and independently checks DSVR record framing and per-run counters; mutually exclusive with --pcm
  * stdout: outcome=NAME fixture=NAME id=N checks=N pass=N fail=N stop=until|none [reason=TEXT] evidence=E0-repeatability-only
  * exit  : the outcome ordinal: 0 pass | 1 guest_failure | 2 timeout | 3 harness_failure (a refused call, a bad request, an unreadable image, an ABI mismatch with reason=abi_mismatch)
- *         A structure=bad PCM line exits 1. No path is ever printed.
+ *         A bad PCM structure is a guest failure; a bad video structure is a harness failure. No path is ever printed.
  *
  * The profile is pce-hucard-2btn revision 1 with mapper plain, byte order pce, header none and the seven default bindings below, all literals of this file.
  *
@@ -37,7 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define ABI_PIN 1u /* the ABI number this source was written against: compared with the library and with the header macro before anything else (D-259) */
+#define ABI_PIN 2u /* the ABI number this source was written against: compared with the library and with the header macro before anything else (D-259) */
 
 #define ROM_CAP 1048576u /* the largest image the profile accepts; a host-side bound for the read, the library refuses more as well */
 #define ROM_READ_CAP (ROM_CAP + 513u) /* a copier-prefixed image is refused by the library, never stripped; the read is bounded so that it can name the refusal */
@@ -47,6 +48,8 @@
 #define PSG_CAPACITY 4096u
 #define PCM_SLACK 64u
 #define PCM_FRAME_LIMIT (1u << 20)
+#define VIDEO_CAPACITY (1u << 20)
+#define VIDEO_HEADER_BYTES 64u
 #define FIXTURE_MAX 40u
 #define LABEL "evidence=E0-repeatability-only"
 
@@ -65,6 +68,7 @@ struct options {
     uint64_t until;
     int evidence;
     int pcm;
+    int video;
 };
 
 struct verdict {
@@ -286,6 +290,8 @@ static int parse_options(int argc, char **argv, struct options *o)
             o->evidence = 1;
         } else if (strcmp(a, "--pcm") == 0) {
             o->pcm = 1;
+        } else if (strcmp(a, "--video") == 0) {
+            o->video = 1;
         } else if (strcmp(a, "--rom") == 0 && next != NULL) {
             o->rom = next;
             have_rom = 1;
@@ -310,7 +316,7 @@ static int parse_options(int argc, char **argv, struct options *o)
             return 0;
         }
     }
-    return have_rom && have_fixture && have_id && have_checks && have_until;
+    return have_rom && have_fixture && have_id && have_checks && have_until && !(o->pcm && o->video);
 }
 
 /* ---- the host's memory ---- */
@@ -321,6 +327,7 @@ struct host {
     void *machine_memory;
     uint8_t *psg;
     uint8_t *pcm;
+    uint8_t *video;
 };
 
 static void host_free(struct host *h)
@@ -329,6 +336,7 @@ static void host_free(struct host *h)
     free(h->machine_memory);
     free(h->psg);
     free(h->pcm);
+    free(h->video);
     memset(h, 0, sizeof *h);
 }
 
@@ -378,6 +386,42 @@ static const char *status_text(uint32_t status)
     return name != NULL ? name : "unknown_status";
 }
 
+static uint16_t video_u16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8u));
+}
+
+/* Check only the byte framing needed to walk a bounded DSVR v1 record prefix. */
+static int video_records(const uint8_t *bytes, uint64_t length, uint32_t count)
+{
+    uint64_t offset = 0u;
+    uint32_t seen = 0u;
+
+    if (bytes == NULL || length == 0u) {
+        return 0;
+    }
+    while (offset < length) {
+        const uint8_t *record;
+        uint32_t record_bytes;
+        uint32_t active_w;
+        uint32_t payload_bytes;
+
+        if (length - offset < (uint64_t)VIDEO_HEADER_BYTES) {
+            return 0;
+        }
+        record = bytes + (size_t)offset;
+        record_bytes = (uint32_t)video_u16(record + 16u);
+        active_w = (uint32_t)video_u16(record + 24u);
+        payload_bytes = (4u * active_w + 7u) & ~7u;
+        if (record[35] != 1u || record_bytes != VIDEO_HEADER_BYTES + payload_bytes || (record_bytes & 7u) != 0u || (uint64_t)record_bytes > length - offset) {
+            return 0;
+        }
+        offset += (uint64_t)record_bytes;
+        seen++;
+    }
+    return offset == length && seen == count;
+}
+
 /* one consumer run; returns the exit code. host_free is the caller's. */
 static int consume(const struct options *o, struct host *h)
 {
@@ -399,6 +443,7 @@ static int consume(const struct options *o, struct host *h)
     uint32_t sink_count = 0u;
     uint64_t pcm_frames = 0u;
     int pcm_ok = 1;
+    int video_ok = 1;
     int code;
 
     memset(&v, 0, sizeof v);
@@ -472,6 +517,18 @@ static int consume(const struct options *o, struct host *h)
         sinks[1].capacity = (uint32_t)frames;
         sinks[1].data = h->pcm;
         sink_count = 2u;
+    } else if (o->video) {
+        h->video = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, VIDEO_CAPACITY);
+        if (h->video == NULL) {
+            set_verdict(&v, OUT_HARNESS_FAILURE, "out_of_memory");
+            say(o, &v, "none");
+            return OUT_HARNESS_FAILURE;
+        }
+        sinks[0].struct_size = (uint32_t)sizeof sinks[0];
+        sinks[0].kind = DUOSPOOL_SINK_VIDEO;
+        sinks[0].capacity = VIDEO_CAPACITY;
+        sinks[0].data = h->video;
+        sink_count = 1u;
     }
     memset(&rr, 0, sizeof rr);
     rr.struct_size = (uint32_t)sizeof rr;
@@ -501,6 +558,13 @@ static int consume(const struct options *o, struct host *h)
         pcm_ok = sinks[1].first == 0u && sinks[1].lost == 0u && sinks[1].seq == sinks[1].count && sinks[1].bytes == (uint64_t)sinks[1].count * DUOSPOOL_PCM_FRAME_BYTES &&
                  (sinks[1].count >= pcm_frames ? (uint64_t)sinks[1].count - pcm_frames <= 1u : pcm_frames - (uint64_t)sinks[1].count <= 1u);
     }
+    if (o->video) {
+        video_ok = sinks[0].bytes <= VIDEO_CAPACITY && sinks[0].first == 0u && sinks[0].count != 0u && sinks[0].bytes != 0u &&
+                   sinks[0].seq == (uint64_t)sinks[0].count + (uint64_t)sinks[0].lost && video_records(h->video, sinks[0].bytes, sinks[0].count);
+        if (!video_ok) {
+            set_verdict(&v, OUT_HARNESS_FAILURE, "video_structure");
+        }
+    }
     say(o, &v, "until");
     code = v.outcome;
     if (o->evidence) {
@@ -518,6 +582,10 @@ static int consume(const struct options *o, struct host *h)
             code = OUT_GUEST_FAILURE;
         }
     }
+    if (o->video) {
+        printf("video structure=%s count=%u lost=%u seq=%llu bytes=%llu first=%llu capacity=%u " LABEL "\n", video_ok ? "ok" : "bad", sinks[0].count, sinks[0].lost,
+               (unsigned long long)sinks[0].seq, (unsigned long long)sinks[0].bytes, (unsigned long long)sinks[0].first, (unsigned)VIDEO_CAPACITY);
+    }
     return code;
 }
 
@@ -529,7 +597,7 @@ int main(int argc, char **argv)
 
     memset(&h, 0, sizeof h);
     if (!parse_options(argc, argv, &o)) {
-        fprintf(stderr, "usage: consumer --rom FILE --fixture NAME --id N --checks N --until N [--evidence] [--pcm]\n");
+        fprintf(stderr, "usage: consumer --rom FILE --fixture NAME --id N --checks N --until N [--evidence] [--pcm | --video]\n");
         return OUT_HARNESS_FAILURE;
     }
     code = consume(&o, &h);

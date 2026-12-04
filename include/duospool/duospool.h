@@ -35,7 +35,7 @@
 extern "C" {
 #endif
 
-#define DUOSPOOL_ABI_VERSION 1u
+#define DUOSPOOL_ABI_VERSION 2u
 
 #if defined(__GNUC__) || defined(__clang__)
 #define DUOSPOOL_API extern __attribute__((visibility("default")))
@@ -68,15 +68,20 @@ extern "C" {
 #define DUOSPOOL_RUN_UNTIL 1u /* the only reason a successful run reports: the machine time reached the bound */
 
 /*
- * Sinks. A sink is host memory that one run fills with whole records. Two kinds exist.
+ * Sinks. A sink is host memory that one run fills with whole records. Three kinds exist.
  * PSG: one 24-byte record per write to a PSG register, in the DSPE layout. PCM: one 8-byte frame (left, then right, each a little-endian u32) for every 192
- * master clocks of machine time, sample s at the instant s * 192. The data pointer is 8-byte aligned (DUOSPOOL_SINK_ALIGN) and holds capacity records.
- * After a successful run the counters hold: count (records stored), lost (records dropped because the buffer was full, never a gap), seq (records
- * offered, count + lost), bytes (count times the record size) and first (the index of the first PCM sample of this run, the ceiling of the start time
- * over 192, and 0 for the PSG kind). The same kind may appear at most once in one run.
+ * master clocks of machine time, sample s at the instant s * 192. VIDEO: a provisional DSVR v1 stream of byte-encoded line records, without a file header.
+ * Each video record has a 64-byte little-endian header; its u16 record size is at offset 16, active_w is at offset 24, and its version byte is at offset 35.
+ * The payload is u16 index[active_w], then u16 colour[active_w], followed by zero padding; its length is 4 * active_w rounded up to 8 bytes. The record size
+ * is 64 plus that payload length. These video fields and the public format remain provisional.
+ * The data pointer is 8-byte aligned (DUOSPOOL_SINK_ALIGN). Capacity is measured in records for PSG, frames for PCM, and bytes for VIDEO. After a successful
+ * run the counters hold: count (records or frames stored), lost (whole records or frames dropped because the buffer was full), seq (offered, count + lost),
+ * bytes (stored bytes) and first (the index of the first PCM sample of this run, the ceiling of the start time over 192, and 0 for PSG and VIDEO). Video
+ * storage contains records only, with no file header. The same kind may appear at most once in one run.
  */
 #define DUOSPOOL_SINK_PSG 1u
 #define DUOSPOOL_SINK_PCM 2u
+#define DUOSPOOL_SINK_VIDEO 4u
 #define DUOSPOOL_SINK_ALIGN 8u
 #define DUOSPOOL_PSG_RECORD_BYTES 24u
 #define DUOSPOOL_PCM_FRAME_BYTES 8u
@@ -129,7 +134,7 @@ typedef struct duospool_input_event {
     uint32_t mask;
 } duospool_input_event;
 
-/* one sink of a run: struct_size and reserved as in the requests, then the kind, the capacity in records, the data and, written by a successful run, the counters */
+/* one sink of a run: struct_size and reserved as in the requests, then the kind, capacity in records/frames for PSG/PCM or bytes for VIDEO, the data and counters */
 typedef struct duospool_sink {
     uint32_t struct_size;
     uint32_t reserved;

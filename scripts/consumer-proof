@@ -17,6 +17,7 @@
 #                repeat             a second separate process, with and without --evidence, gives byte-identical output
 #                evidence-equal     the machine time and the digest of --evidence equal the [machine] table of the identity.record that the in-tree duospool-run (--gate-bin) writes for the same ROM and profile in this run
 #                pcm-structure      psg_tone with --pcm prints the lines of consumer/expect/psg_tone.txt
+#                relocation-video   the moved consumer produces a separate DSVR structure verdict from a complete record prefix
 #                relocation         the prefix is moved to another name, the consumer is rebuilt and run again, and the prefix is moved back (also when a step fails)
 #                cli                consumer/run-cli.sh over the installed bin/duospool-run passes, and its machine state equals the consumer's
 #                leak               the leak scan of scripts/pkg-install over the archive, the pc file, the runner and both consumer binaries finds no build path
@@ -316,6 +317,13 @@ if [ "$mode" = run ]; then
   if ! deps_check "$bin2.d" "$moved" "$src_path" "$main_src" > "$tmp/deps.out"; then cat "$tmp/deps.out"; step_fail deps-under-prefix "a dependency path of the rebuilt consumer is outside the moved prefix and the system roots"; fi
   run_bin "$bin2" --rom "$proj/roms/$proto_rom" --fixture ds_proto --id "$proto_id" --checks "$proto_checks" --until "$proto_until"
   if [ "$run_rc" -ne 0 ] || ! cmp -s "$tmp/run.out" "$work/pass1.out"; then step_fail relocation "the consumer rebuilt against the moved prefix gave other output"; fi # rule-relocation
+  run_bin "$bin2" --rom "$proj/roms/$proto_rom" --fixture ds_proto --id "$proto_id" --checks "$proto_checks" --until "$proto_until" --video
+  sed -n '1p' "$tmp/run.out" > "$tmp/video-pass.out"
+  if [ "$run_rc" -ne 0 ] || ! cmp -s "$tmp/video-pass.out" "$work/pass1.out" || ! grep -Eq '^video structure=ok count=[1-9][0-9]* lost=[0-9]+ seq=[0-9]+ bytes=[1-9][0-9]* first=0 capacity=1048576 evidence=E0-repeatability-only$' "$tmp/run.out"; then
+    cat "$tmp/run.out" "$tmp/run.err"
+    step_fail relocation-video "the moved consumer did not report a nonempty complete DSVR prefix with consistent framing"
+  fi # rule-relocation-video
+  echo "CONSUMER_PROOF relocation-video ok"
   mv "$moved" "$prefix" || harness "cannot move the prefix back"
   reloc_moved=""
   step_ok relocation
