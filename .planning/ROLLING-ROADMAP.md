@@ -1,11 +1,12 @@
 # DuoSpool Rolling Roadmap
 
 Updated: 2026-12-04
-Status: v1.1 audit passed. The next milestone proposal below is not owner-approved or initialized.
+Status: v1.1 audit passed. v1.2 Owner-first Host Workflow Discovery is selected under the owner's standing delegation; the primary scenario and Phase 10 roadmap are owner-approved. Target host and exact content path remain open for Phase 10 discovery.
 
 This document tracks direction across milestones. .planning/ROADMAP.md tracks the
-phase plan for the active GSD milestone. Proposed work remains a proposal until
-the owner starts the GSD workflow in a fresh context.
+phase plan for the active GSD milestone. A selected candidate remains an agent
+recommendation until the owner approves its bounded scope in the new-milestone
+workflow.
 
 ## Current footing and evidence freshness
 
@@ -23,14 +24,16 @@ the owner starts the GSD workflow in a fresh context.
   copy the scan or redistribute its text:
   [HuC6270 manual, H7-12](https://archive.org/stream/PCEDev/HuC6270%20-%20CMOS%20Video%20Display%20Controller%20Manual_djvu.txt).
 - **Code and test observations:** v1.1 completed Phases 7–9 and passed its
-  milestone audit. All seven requirements are satisfied, cross-phase wiring is
-  connected, and the latest post-audit local sh scripts/check --timing run
-  passed all 67 stages (479 seconds summed stage time; conformance 79 seconds;
-  sanitizers 215 seconds). This is local evidence, not a hosted CI result.
+  milestone audit. All seven requirements are satisfied and cross-phase wiring
+  is connected. The audit recorded a 67-stage local gate at 414 seconds summed
+  stage time; the later post-audit closeout gate passed the same 67 stages at
+  479 seconds summed time (conformance 79 seconds, sanitizers 215 seconds,
+  determinism 64 seconds). These are two local runs; use the later closeout run
+  as the current cost baseline. Neither is hosted CI evidence.
   Phase 9 preserves the 75-row inventory and one non-authoritative rights
   advisory; the profile divisor remains open. See the [v1.1 milestone audit](v1.1-MILESTONE-AUDIT.md),
   [Phase 9 verification](phases/09-profile-inventory-and-support-verification/09-VERIFICATION.md),
-  and [requirements](REQUIREMENTS.md).
+  and [v1.1 requirements](REQUIREMENTS-v1.1.md).
 - **Historical reports:** The Dec. 1 v1 audit and the 2026-12-03 branch/CI notes
   are snapshots, not current remote status. No hosted CI run, push, or staged
   workflow dispatch occurred in v1.1. Recheck remote state before any external
@@ -42,98 +45,114 @@ the owner starts the GSD workflow in a fresh context.
 
 ## Immediate
 
-1. **Close v1.1 locally.** The audit passed and all phase work is complete.
-   Do not start another phase or initialize v1.2 from this context.
-2. **Optional external CI evidence:** staged.yml has not had a hosted run.
-   Dispatching it would be an owner-controlled external action and is not a
-   prerequisite for the next milestone. No current default-branch or remote
-   run claim is made here.
+1. **v1.1 is complete.** All phases and seven requirements passed review. The
+   later post-audit local gate is the current cost baseline; hosted CI and
+   remote integration remain unverified.
+2. **v1.2 selected and bounded:** Owner-first Host Workflow Discovery is the
+   agent-recommended candidate under the owner's standing delegation. The owner
+   approved local play of an entitled HuCard image as the primary scenario;
+   target host, exact content path, and public interface remain unresolved.
+3. **No external action is needed.** Dispatching the staged workflow, pushing,
+   hardware capture, redistribution, and publication remain separate owner
+   gates.
 
-## Near term — proposal, not approved
+## Near term — selected and approved; Phase 10 ready for discussion
 
-### v1.2 HuC6270 SATB Transfer Evidence
+### v1.2 Owner-first Host Workflow Discovery
 
-**Status:** Proposed for owner review; no requirements or GSD roadmap have been
-created.
+**Status:** Selected under the owner's standing delegation. The owner approved
+local play of a HuCard image they are entitled to use as the primary scenario.
+The target host, exact content path, and resulting implementation choices remain
+open; this proposal does not infer them.
 
-**Goal:** Reconcile the narrow VRAM-to-SATB transfer claim LED-VID-0013 against
-the HuC6270 manual and a direct, deterministic observation tied to the VBlank
-boundary. Promote only the manual-stated count/trigger/start behavior if the
-observation distinguishes it from the current modeled DS delay; otherwise keep
-the claim assumed and record the gap.
+**Goal:** Document the owner-approved local HuCard play workflow for DuoSpool,
+with a concrete start-to-finish scenario and enough host, content, input/output,
+and evidence detail to guide a later consumer milestone.
 
-**Why this is the leading proposal:** The owner-selected base profile and
-evidence-bounded support policy remain the active product direction. The
-current inventory already covers all 75 r1 claims. Register access and
-background scrolling (LED-VID-0006 and LED-VID-0009) already have narrow E1
-evidence, so repeating those checks has low value. LED-VID-0013 remains assumed:
-the current final-word SATB check does not establish when the copy occurred.
-H7-12 provides a specific primary-source statement to test. A focused outcome
-can improve one existing claim without changing r1 values or widening the
-machine profile.
+**Why this leads:** The installed package and independent C consumer already
+prove a developer integration path, while no owner-approved player workflow had
+been selected. The owner has now chosen local HuCard play; its host, input,
+video/audio presentation, content handling, lifecycle, and any resulting API
+needs still require discovery. The SATB evidence gap is real and well bounded,
+but it affects one of 75 claims and the claim can safely remain assumed meanwhile.
 
-**Proposed scope for GSD to refine:**
+**Fan-out synthesis:**
 
-- Re-read and pin the source identity and H7-11/H7-12 page facts. Record the
-  manual's exact scope and uncertainty; do not add scan bytes or copied manual
-  text to the repository or CI.
-- Reuse the project-owned SATB fixture and compare a high-byte DVSSR access with
-  a low-byte-only control. Observe SATB at the VBlank event identified by the
-  manual-backed VD status, before DS is raised. Require a negative control that
-  fails if the copy is delayed until the modeled DS event.
-- Keep the ledger claim narrow: 256 words, high-byte trigger and next-VBlank
-  start only if all are independently judged. Leave copy duration, DS timing,
-  repeat behavior and hardware timing open/assumed. If the observation cannot
-  separate the VBlank copy from DS timing, retain assumed status and document
-  why; do not promote from a final-state comparison alone.
-- Update only the relevant ledger evidence, inventory row and support wording
-  after the evidence decision. Preserve the r1 profile values, E0/E4 limits and
-  all unrelated claims.
-- Run focused controls, measure the incremental stage, then run the existing
-  full sh scripts/check gate before commit. Add no CI job unless the evidence
-  identifies a distinct recurring failure class not covered by the current
-  GCC/Clang and gawk/mawk gate jobs.
+- **Product and consumer:** Discovery has the greatest downstream leverage.
+  The fan-out compared owner-operated play of HuCard content, developer
+  integration, and diagnostic/verification use. The owner approved local play
+  as the primary scenario; the other jobs remain later alternatives.
+- **Architecture and API:** Start from the existing headless runner and
+  installed C package. Name concrete mismatches before proposing interface
+  changes; keep the public API provisional and the core independent of host
+  devices, filesystems, clocks, and UI.
+- **CPU, video, and audio:** Keep the selected `pce-hucard-2btn@r1` profile.
+  Specify which raw machine outputs and timing observations the chosen workflow
+  needs; do not widen hardware or claim accuracy from a visible result alone.
+- **Security and rights:** Content is an input and rights boundary. Prefer
+  authored or explicitly rights-cleared content; no public mirror, hash, or
+  source citation grants redistribution permission.
+- **Testing and evidence:** Define an observable completion condition and an
+  evidence path that separates guest progress, machine time, raw video/audio,
+  and host presentation. Deterministic agreement remains repeatability unless
+  tied to an independent oracle.
+- **Build, performance, and DevOps:** Make no CI or dependency change during
+  discovery. Use the existing gate if a later implementation adds checks, and
+  measure any added stage before expanding CI.
 
-**Exclusions:** No hardware capture, physical qualification, exact transfer
-duration, DS timing claim, sprite overflow/collision resolution, graphics
-accuracy claim, broad game compatibility claim, profile revision, new host/UI,
-multitap, SuperGrafx, CD-ROM², firmware, commercial images, new dependency or
-scan redistribution.
+**Approved scope carried into the GSD requirements:**
 
-**Owner gates:** Starting v1.2 requires owner approval in a fresh GSD context.
-Physical hardware capture, redistribution of source material, a profile value
-change, a new external CI action, or publication each require their own
-authority decision. The proposed software-only source and fixture work does not
-authorize those actions.
+- Turn the owner-approved scenario into a concrete start, actions, expected
+  output, and completion state. Label assumptions separately from owner
+  decisions.
+- Identify the host and interaction needs: content selection, logical/physical
+  input boundary, display/audio output, pause/reset/exit, and whether persistent
+  storage is actually part of the selected scenario.
+- Identify a lawful content path and fixture policy. Do not add commercial
+  ROMs, firmware, private saves, or third-party payloads without explicit
+  rights.
+- Map the scenario onto today's runner, installed consumer, core API, and
+  host/package decisions. Report specific friction; do not freeze or change the
+  API or platform as part of discovery.
+- Produce a later implementation evidence plan. A throwaway prototype is
+  justified only if it resolves a named workflow or integration uncertainty;
+  production UI and emulator feature work stay downstream.
 
-**Evidence risks and failure cases:** Sampling SATB only after DS repeats the
-current timing ambiguity. Sampling at a model-internal timestamp without a
-manual-backed VBlank marker proves only model consistency. Marking existing
-DS-delayed rows MAN would repeat the Phase 4 review error. The authored fixture
-is project-owned and generated output remains uncommitted; hashes and links
-remain references, not rights evidence.
+**Success and stop conditions:** The approved primary workflow has a runnable
+or otherwise observable acceptance scenario, a lawful content path, explicit
+host and core responsibilities, and an evidence plan. If discovery cannot
+identify a workable host or content path without a new owner decision, record
+that as the next gate and do not infer a platform, audience, or release goal.
 
-**Strongest alternative:** a no-code host-workflow discovery milestone could
-identify a concrete user outcome, target host and rights-cleared content path
-before building a player-facing consumer. It has greater potential user value,
-but no workflow is selected and v1 already has an installed-consumer proof.
-If the owner wants product discovery to lead, defer the SATB proposal and name
-the workflow first. Multitap is weaker without a five-player outcome and an
-independent protocol oracle. Sprite overflow is weaker without new evidence:
-H7-4 and H7-19 disagree, and neither resolves the model's collision/flag timing.
+**Exclusions:** No production frontend, new host/platform, API/ABI freeze,
+profile revision, SuperGrafx, CD-ROM², multitap, save-state feature, commercial
+content, firmware, hardware capture, physical qualification, publication,
+dependency, or separate CI job.
 
-**GSD command sequence after owner approval:** In a fresh context, run
-$gsd-new-milestone first. Let that workflow create the approved milestone's
-requirements and phase roadmap. Only after those artifacts exist and are
-approved, run $gsd-autonomous. Do not initialize those artifacts while this
-proposal is being reviewed.
+**Strongest alternative: HuC6270 SATB Transfer Evidence.** H7-12 states 256
+words, a DVSSR high-byte trigger, and start at the following vertical-blanking
+period. A new test could sample the existing authored fixture at a guest-observed
+VD boundary before modeled DS, but VD phase itself is an assumption and the
+sample combines model status with internal SATB bytes. It would establish
+source-backed software conformance only, not physical timing. The claim can
+remain assumed until a later workflow makes this narrow evidence gap a priority.
+The rechecked source and code findings are in
+[the SATB source review](research/v1.2-satb-source-review.md).
+
+**Owner gates:** The primary job is owner-approved. Any platform/package
+change, third-party content use, profile change, hardware qualification,
+external CI, or publication remains a separate gate.
 
 ## Mid term
 
-- **Host consumer:** After the owner names a useful workflow, define the target
-  host, input method, rights-cleared content, observable completion criteria,
-  and host/device boundaries. Keep the API provisional until the consumer proves
-  a stable shape. See decision 0003 and decision 0009.
+- **Host consumer:** After Phase 10 recommends a host and content path and the
+  owner resolves any required gates, build a bounded consumer proof around the
+  approved input method, authorized content, observable completion, and
+  host/device boundaries. Keep the API provisional until that consumer proves a
+  stable shape. See decision 0003 and decision 0009.
+- **Claim evidence:** Revisit the SATB transfer experiment if the selected
+  workflow makes sprite loading or its support claim material. Preserve its
+  assumed status and avoid repeating broad inventory bookkeeping meanwhile.
 - **Multitap:** Treat it as a separate input profile only after a concrete
   multiplayer outcome and independent protocol oracle are selected. Do not
   extend r1's owner-selected two-button scope silently.
@@ -163,14 +182,16 @@ proposal is being reviewed.
 | Decision 0002 and the r1 profile | Owner decision | Base HuCard scope and selected/open values | Scope is not a hardware fact |
 | Decision 0008 and ledger schema | Owner decision | Evidence-tier meanings and support rules | Structural validation does not prove source interpretation |
 | Phase 7–9 verification reports and v1.1 audit | Code/test observations | Completed source review, bounded PSG evidence, full inventory and local gate | No physical hardware qualification or hosted CI evidence |
-| Hudson/HuC6270 VDC manual, H7-11/H7-12 | Primary source, accessed through an Internet Archive transcription | VDC register, transfer count, trigger and VBlank statements | Recheck the exact page image before adjudication; mirror/transcription grants no redistribution rights |
-| MAME HuC6270 implementation | Third-party code observation | Compare implementation details and identify questions for a test | Not a hardware specification or independent correctness oracle: [current source](https://github.com/mamedev/mame/blob/master/src/devices/video/huc6270.cpp) |
+| Hudson/HuC6270 VDC manual, H7-11/H7-12 | Primary manual, rechecked as page images from a SHA-pinned MiSTer repository object on 2026-12-04 | 256 words, DVSSR high-byte trigger, following-VBlank start; see [source review](research/v1.2-satb-source-review.md) | Page does not state transfer duration or DS timing; original publisher, scan provenance, and redistribution rights remain unknown |
+| MAME HuC6270 implementation | Third-party code observation at a pinned current source revision | Compare implementation details and identify questions for a test | Not a hardware specification or independent correctness oracle; see the pinned link in the source review |
 | Current branch, remote and hosted CI | Unknown until checked for a specific external action | Avoid stale integration claims | No remote fetch, push or hosted run was performed for this refresh |
 
 ## Milestone update rule
 
 At each milestone boundary, refresh this roadmap before opening the next GSD
 milestone. Reconcile the latest evidence and shipped work, update all four
-horizons, mark the next proposal as a proposal until owner approval, and leave
-GSD requirements, roadmap creation and phase work to the approved fresh-context
-workflow.
+horizons, fan out on the live decision, challenge and select the strongest
+candidate under the owner's standing delegation, then scope its outcome,
+boundaries, evidence path, costs, and owner gates. Keep the rolling roadmap
+directional; let the GSD requirements and phase-roadmap stages create their
+formal artifacts, and leave implementation to phase execution.

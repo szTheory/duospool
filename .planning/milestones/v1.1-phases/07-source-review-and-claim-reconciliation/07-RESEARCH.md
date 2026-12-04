@@ -54,8 +54,8 @@ Physical oscillator measurement, hardware qualification, closing `psg_tick_divis
 
 | ID | Description | Research Support |
 |----|-------------|------------------|
-| SRC-01 | For each claim selected for v1.1 review, its cited source record identifies the source and byte identity, maps the reviewed fact to the applicable page label (including printed and PDF page numbers when they differ), and records who reviewed it and when. Unknown edition, publisher, or rights provenance stays labeled unknown; scans are not copied into the repository or CI without permission. | Pinned source bytes and the existing page-label offsets are verified below; plan for one phase review record with source identity, page mapping, reviewer/date, and unknown provenance fields. `[VERIFIED: .planning/REQUIREMENTS.md:26-31]` |
-| CLM-01 | A bounded set of high-impact existing claims for `pce-hucard-2btn@r1` is checked against its cited primary-manual pages. Each resulting ledger status and wording matches what that page actually supports; unclear or disputed behavior remains assumed or open, with its limit stated. | P8-9, P8-12, and H8-23 were independently inspected as page images. Reconcile wording while preserving the assumed statuses and limits. `[VERIFIED: .planning/REQUIREMENTS.md:32-35]` |
+| SRC-01 | For each claim selected for v1.1 review, its cited source record identifies the source and byte identity, maps the reviewed fact to the applicable page label (including printed and PDF page numbers when they differ), and records who reviewed it and when. Unknown edition, publisher, or rights provenance stays labeled unknown; scans are not copied into the repository or CI without permission. | Pinned source bytes and the existing page-label offsets are verified below; plan for one phase review record with source identity, page mapping, reviewer/date, and unknown provenance fields. `[VERIFIED: .planning/REQUIREMENTS-v1.1.md:26-31]` |
+| CLM-01 | A bounded set of high-impact existing claims for `pce-hucard-2btn@r1` is checked against its cited primary-manual pages. Each resulting ledger status and wording matches what that page actually supports; unclear or disputed behavior remains assumed or open, with its limit stated. | P8-9, P8-12, and H8-23 were independently inspected as page images. Reconcile wording while preserving the assumed statuses and limits. `[VERIFIED: .planning/REQUIREMENTS-v1.1.md:32-35]` |
 </phase_requirements>
 
 ## Summary
@@ -77,7 +77,7 @@ Independent page-image review confirms the manual copy's stated relations: the P
 
 | Capability | Primary Tier | Secondary Tier | Rationale |
 |------------|-------------|----------------|-----------|
-| Preserve source identity and page mapping | Repository documentation | Local verification scripts | The task records byte identity, page labels, review date, and provenance limitations; no application runtime behavior changes. `[CITED: .planning/REQUIREMENTS.md:26-31]` |
+| Preserve source identity and page mapping | Repository documentation | Local verification scripts | The task records byte identity, page labels, review date, and provenance limitations; no application runtime behavior changes. `[CITED: .planning/REQUIREMENTS-v1.1.md:26-31]` |
 | Maintain claim text and status | Claim ledger | Review record | The ledger remains canonical; the review record links and explains the source reconciliation without duplicating profile inventory. `[CITED: .planning/phases/07-source-review-and-claim-reconciliation/07-CONTEXT.md]` |
 | Check artifact shape and links | Local verification | — | Existing scripts validate structure and citations but do not judge the source interpretation. `[VERIFIED: scripts/ledger-check:1-6; scripts/fixture-lint:1-5]` |
 
@@ -270,7 +270,7 @@ All four tools were available during this research; the downloads and rendered i
 | SRC-01 | Source bytes, hashes, page mapping, reviewer/date, and unknown provenance are recorded. | Structural check plus page-image review | `sh scripts/check` | Existing tool and citation records; phase review record is new |
 | CLM-01 | The two bounded ledger statements and limits match the inspected manual pages and retain an honest status. | Source review plus structural check | `sh scripts/check` | Existing ledger entries and cases; only narrow edits if review finds a wording mismatch |
 
-The automated gate establishes record shape and link/enum consistency. Page meaning is established by the recorded page-image review; do not describe the gate as proving hardware behavior. `[CITED: scripts/ledger-check; scripts/fixture-lint; .planning/REQUIREMENTS.md:26-35]`
+The automated gate establishes record shape and link/enum consistency. Page meaning is established by the recorded page-image review; do not describe the gate as proving hardware behavior. `[CITED: scripts/ledger-check; scripts/fixture-lint; .planning/REQUIREMENTS-v1.1.md:26-35]`
 
 ### Wave 0 Gaps
 

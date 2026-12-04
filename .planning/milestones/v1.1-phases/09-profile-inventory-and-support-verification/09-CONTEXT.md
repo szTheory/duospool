@@ -47,8 +47,8 @@ Make the claim boundary for the existing `pce-hucard-2btn@r1` profile inspectabl
 **Downstream agents MUST read these before planning or implementing.**
 
 ### Phase scope and profile boundary
-- `.planning/ROADMAP.md` - Phase 9 goal, requirements, exclusions, and success criteria.
-- `.planning/REQUIREMENTS.md` - INV-01, DOC-01, and GATE-01 acceptance requirements.
+- `.planning/ROADMAP-v1.1.md` - Phase 9 goal, requirements, exclusions, and success criteria.
+- `.planning/REQUIREMENTS-v1.1.md` - INV-01, DOC-01, and GATE-01 acceptance requirements.
 - `.planning/STATE.md` - Current v1.1 milestone position.
 - `docs/decisions/0002-first-profile.md` - Owner-selected scope, profile values, and r1 baseline.
 - `profiles/pce-hucard-2btn/r1.toml` - Frozen profile record and open proposals.

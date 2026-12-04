@@ -24,16 +24,16 @@ and evidenced is not supported, regardless of how it looks in a frontend.
 
 ## Current State
 
-v1 (First Vertical Slice) is complete and archived in `.planning/milestones/`. Its evidence supports deterministic repeatability and bounded documentary claims, not broad hardware accuracy or game compatibility. See `.planning/ROLLING-ROADMAP.md` for the current branch, CI, and next-milestone direction; recheck that volatile integration state before external actions. Open tech debt is listed in `.planning/milestones/v1-MILESTONE-AUDIT.md`.
+v1 (First Vertical Slice) and v1.1 (Base HuCard Profile Evidence and Qualification) are complete. Their evidence supports deterministic repeatability and bounded documentary claims, not broad hardware accuracy or game compatibility. See `.planning/ROLLING-ROADMAP.md` for current emulator direction and recheck volatile branch, remote, and CI state before external actions. Open v1.1 caveats are recorded in `.planning/v1.1-MILESTONE-AUDIT.md`.
 
-## Current Milestone: v1.1 Base HuCard Profile Evidence and Qualification
+## Current Milestone: v1.2 Owner-first Host Workflow Discovery
 
-**Goal:** Strengthen the evidence for a bounded subset of `pce-hucard-2btn@r1` claims and make their support status clear without implying physical-hardware qualification.
+**Goal:** Document the owner-approved local HuCard play workflow for the existing `pce-hucard-2btn@r1` profile and define the host, content, interaction, and evidence boundaries needed to guide a later consumer milestone.
 
 **Target features:**
-- Reconcile selected high-impact profile claims against cited sources and independently judgeable diagnostics where those add useful evidence.
-- Preserve unresolved profile fields as open unless evidence and an explicit owner decision justify changing the profile.
-- Publish a supported/assumed/open inventory with support language limited to what the evidence establishes.
+- Document the approved owner job as a concrete start-to-finish scenario with an observable completion condition.
+- Define the selected workflow's host, input, raw video/audio, content-rights, and lifecycle needs while preserving the host-independent core boundary.
+- Map the scenario onto the existing runner, installed consumer, and provisional API; record evidence and unresolved owner gates without implementing a frontend or freezing an interface.
 
 ## Requirements
 
@@ -94,17 +94,18 @@ v1 (First Vertical Slice) is complete and archived in `.planning/milestones/`. I
 ### Active
 
 These are hypotheses for the current milestone until shipped and validated.
-Detailed, ID'd requirements live in `.planning/REQUIREMENTS.md`.
+The owner approved the v1.2 requirements and they are mapped to Phase 10. The
+active `.planning/REQUIREMENTS.md` records v1.2; v1.1 requirements are preserved
+in `.planning/REQUIREMENTS-v1.1.md`.
 
-- [ ] Selected high-impact claims in `pce-hucard-2btn@r1` have source-attributed,
-      tiered evidence and independently judgeable diagnostics where those
-      diagnostics can distinguish correct behavior from repeatability alone.
-- [ ] The profile's supported, assumed, and open behaviors are inventoried;
-      unresolved profile fields remain open absent new evidence and an explicit
-      owner decision.
-- [ ] Public support language stays within the evidence actually established;
-      emulator agreement, hashes, boot, or presentation alone do not qualify a
-      hardware-accuracy or broad compatibility claim.
+- [ ] One owner-first workflow is selected from a bounded candidate set and
+      described with a concrete start-to-finish scenario and observable result.
+- [ ] The workflow's host, logical input, raw output, content, lifecycle, and
+      rights needs are mapped to the current core and installed consumer.
+- [ ] The workflow has a lawful content path and an evidence plan that separates
+      guest progress, machine time, raw video/audio, and host presentation.
+- [ ] Any API, platform, profile, rights, or publication change remains an
+      explicit owner gate unless independently authorized.
 
 ### Out of Scope
 
@@ -123,6 +124,8 @@ evidence before it gets a roadmap slot.
   contracts lock in untested shapes.
 - Adopting LibFuturo as a dependency or contract before a real DuoSpool
   core/consumer proof — it is an integration candidate only.
+- Production frontend, host/platform expansion, or public API/ABI freeze during
+  workflow discovery — these require a selected user outcome and consumer proof.
 - Copying a sibling project's license, CI machinery, release policy, or field
   layouts — sibling projects are engineering evidence, not inherited policy.
 - Physical-hardware qualification claims without recorded setup and
@@ -241,4 +244,4 @@ This document evolves at phase transitions and milestone boundaries.
 5. Refresh only the sibling/LibFuturo evidence that could change the live decision
 
 ---
-*Last updated: 2026-12-03 after starting milestone v1.1; v1 evidence, stale project-state notes, and the settled decision 0008 were reconciled against the milestone archive and rolling roadmap.*
+*Last updated: 2026-12-04 after selecting v1.2 Owner-first Host Workflow Discovery; v1.1 closeout evidence and next-candidate tradeoffs were reconciled against the milestone archive, source review, and rolling roadmap.*

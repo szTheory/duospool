@@ -1,102 +1,83 @@
 # Requirements: DuoSpool
 
-**Defined:** 2026-12-03  
-**Milestone:** v1.1 — Base HuCard Profile Evidence and Qualification  
-**Core Value:** For each claimed profile, a fresh deterministic headless run reproduces behavior and exposes the evidence behind the claim.
+**Defined:** 2026-12-04<br>
+**Milestone:** v1.2 — Owner-first Host Workflow Discovery<br>
+**Core Value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
 
-These requirements scope an evidence increment for the existing
-`pce-hucard-2btn@r1` profile. The research summary is
-[`.planning/research/SUMMARY.md`](research/SUMMARY.md); profile scope and
-evidence policy are owner-recorded in
-[`decision 0002`](../docs/decisions/0002-first-profile.md) and
-[`decision 0008`](../docs/decisions/0008-evidence-tier-policy.md).
+The owner-approved primary scenario is local play of a HuCard image the owner
+is entitled to use. This milestone discovers and documents the workflow and
+produces a downstream consumer recommendation. It does not implement a host or
+change the existing `pce-hucard-2btn@r1` profile. The target host, exact content
+source, and any public interface changes remain unresolved until evidence and
+the appropriate owner decisions support them. See the
+[rolling roadmap](ROLLING-ROADMAP.md) for provenance and longer-term direction.
 
-## v1.1 Requirements
+## v1.2 Requirements
 
-### Evidence Inventory
+### Workflow and Host
 
-- [x] **INV-01**: A maintainer can inspect a profile-bound inventory of every
-  claim ledger entry associated with `pce-hucard-2btn@r1`, including each
-  claim ID, narrow wording, supported/assumed/open status, evidence tier, and
-  linked source/fixture or explicit unresolved reason. E0 repeatability and E4
-  emulator differential evidence never appear as sufficient support.
+- [ ] **WF-01**: A maintainer can follow a documented start-to-finish scenario
+  for owner-operated local play, from selecting a HuCard image through an
+  observable guest result, including user actions and scenario assumptions.
+- [ ] **HOST-01**: The discovery record recommends one target host with a
+  rationale and maps content loading, input, video/audio output, and lifecycle
+  responsibilities across host and core. Any host or platform decision that
+  needs owner approval is called out without implementing it.
+- [ ] **CONSUMER-01**: The scenario is mapped to the existing headless runner
+  and installed C consumer, with concrete integration gaps and later consumer
+  needs recorded. The public API remains provisional and unchanged in v1.2.
 
-### Source Review and Claim Reconciliation
+### Content and Evidence
 
-- [x] **SRC-01**: For each claim selected for v1.1 review, its cited source
-  record identifies the source and byte identity, maps the reviewed fact to
-  the applicable page label (including printed and PDF page numbers when they
-  differ), and records who reviewed it and when. Unknown edition, publisher,
-  or rights provenance stays labeled unknown; scans are not copied into the
-  repository or CI without permission.
-- [x] **CLM-01**: A bounded set of high-impact existing claims for
-  `pce-hucard-2btn@r1` is checked against its cited primary-manual pages. Each
-  resulting ledger status and wording matches what that page actually supports;
-  unclear or disputed behavior remains assumed or open, with its limit stated.
-
-### Independent Diagnostic Evidence
-
-- [x] **DIAG-01**: The existing PSG-period diagnostic candidate is evaluated
-  for E2 eligibility. It is promoted only if its expected result is derived
-  independently of emulator output and trace data, its clock/cadence
-  assumptions are explicit, and a negative control demonstrates that a wrong
-  result is rejected. Otherwise its current lower evidence status is retained
-  and the reason is recorded. This does not close `psg_tick_divisor` or claim
-  physical pitch or hardware qualification.
-- [x] **FIX-01**: Any new diagnostic fixture used to support a claim has
-  recorded source, recipe, toolchain, hash, license, notices, redistribution
-  terms, meaning, and verdict source. Only original or explicitly
-  rights-cleared fixtures are admitted.
-
-### Verification and Support Language
-
-- [x] **GATE-01**: Any new checker or required diagnostic case runs through the
-  existing fail-closed `sh scripts/check` path and has a negative control.
-  Its incremental gate cost is measured; v1.1 does not add a CI job unless it
-  detects a distinct recurring failure that justifies the cost.
-- [x] **DOC-01**: Project support language and the profile inventory agree with
-  the claim ledger, name the applicable profile and evidence limits, and make
-  no unqualified hardware-accuracy or broad game-compatibility claim.
+- [ ] **CONTENT-01**: The owner-authorized content source and handling limits
+  for the scenario are documented. Game and firmware payloads stay out of the
+  repository and CI unless the required rights are explicitly established; a
+  hash or public link is not treated as permission.
+- [ ] **EVID-01**: The scenario has an acceptance and verification plan that
+  distinguishes guest progress, machine time, raw video/audio, and host
+  presentation, states the independent oracle for any correctness claim, and
+  treats hashes or emulator agreement as repeatability/triage only.
+- [ ] **HANDOFF-01**: A downstream consumer recommendation records the user
+  outcome, candidate host and content path, acceptance evidence, automated
+  checks, dependencies, major failure cases, cost considerations, and owner
+  gates. It is direction-setting input; no downstream consumer is implemented
+  in v1.2.
 
 ## Future Requirements
 
-Deferred until a named user outcome, evidence path, and required authority are
-clear:
-
-- A player-facing host workflow and any related public consumer/API changes.
-- Separate multitap, regional, or CPU-revision profiles.
-- SuperGrafx, CD-ROM²/Super CD-ROM², Arcade Card, special media, or additional
-  peripherals.
-- Physical-hardware measurement, analog capture, or hardware qualification.
-- Save-file, replay, debugger, or performance-optimization milestones.
+- Implement a host consumer after the target host, content path, and required
+  authority decisions are clear.
+- Make any production frontend, platform, package, or public API/ABI changes
+  only after a consumer proves the need and the owner approves the direction.
+- Add separate controller or hardware/media profiles only for a named user
+  outcome with an evidence plan.
+- Pursue physical-hardware qualification only with explicit owner authorization,
+  a defined setup, and recorded calibration and uncertainty.
 
 ## Out of Scope
 
 | Feature | Reason |
 |---------|--------|
-| Changing any open field or selected value in `pce-hucard-2btn@r1` | An open field is not a default. A profile change requires adequate evidence and an explicit owner decision; a changed profile needs a new revision. |
-| E3 hardware capture or physical-hardware qualification | Separate owner authorization, setup, and uncertainty record are required. |
-| SuperGrafx, CD-ROM²/Super CD-ROM², Arcade Card, multitap, and other expansions | These widen hardware, media, rights, and test scope without a selected v1.1 user outcome. |
-| Commercial ROMs, firmware/system cards, private saves, or third-party fixtures without explicit rights | A hash or public mirror does not grant use or redistribution permission. |
-| An API/ABI freeze, frontend, or new runtime dependency | No consumer or evidence gap has established a need for these in this milestone. |
-| Broad accuracy/compatibility claims from emulator agreement, hashes, boots, or screenshots | These do not provide independent evidence for such a claim; E4 remains triage only. |
+| Production host, UI, or emulator feature implementation | v1.2 establishes the workflow and consumer boundary only. |
+| New host platform, dependency, or public API/ABI freeze | No consumer proof establishes a need or stable interface yet. |
+| Changing selected or open values in `pce-hucard-2btn@r1`; adding SuperGrafx, CD-ROM², Arcade Card, regional, revision, or multitap support | These require separate user outcomes, evidence plans, and owner decisions. |
+| Commercial ROMs, firmware/system cards, disc images, private saves, or third-party payloads in the repository or CI without explicit rights | A hash, citation, or public mirror does not establish permission. |
+| Hardware capture, physical qualification, hosted CI changes, or publication | These are separate authority/cost gates and are not needed to document the workflow. |
+| Broad accuracy or compatibility claims based on a boot, title screen, hash, or emulator agreement | These do not establish correctness without an independent oracle. |
 
 ## Traceability
 
-Each v1.1 requirement maps to one phase in the [active roadmap](ROADMAP.md).
-
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| INV-01 | Phase 9 | Complete |
-| SRC-01 | Phase 7 | Complete |
-| CLM-01 | Phase 7 | Complete |
-| DIAG-01 | Phase 8 | Complete |
-| FIX-01 | Phase 8 | Complete |
-| GATE-01 | Phase 9 | Complete |
-| DOC-01 | Phase 9 | Complete |
+| WF-01 | Phase 10 | Pending |
+| HOST-01 | Phase 10 | Pending |
+| CONSUMER-01 | Phase 10 | Pending |
+| CONTENT-01 | Phase 10 | Pending |
+| EVID-01 | Phase 10 | Pending |
+| HANDOFF-01 | Phase 10 | Pending |
 
-**Coverage:** All 7 v1.1 requirements are mapped exactly once.
+**Coverage:** All 6 v1.2 requirements map to exactly one phase.
 
 ---
-*Requirements defined: 2026-12-03*  
-*Last updated: 2026-12-04 after Phase 9 verification*
+*Requirements defined: 2026-12-04*\
+*Last updated: 2026-12-04 after mapping the approved requirements to Phase 10.*

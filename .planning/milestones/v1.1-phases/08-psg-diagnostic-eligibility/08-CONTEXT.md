@@ -43,8 +43,8 @@ Evaluate the existing `audio_tone_sel0` PSG-period diagnostic for E2 eligibility
 **Downstream agents MUST read these before planning or implementing.**
 
 ### Phase scope and requirements
-- `.planning/ROADMAP.md` - Phase 8 goal, requirements, exclusions, and success criteria.
-- `.planning/REQUIREMENTS.md` - DIAG-01 and FIX-01 acceptance requirements.
+- `.planning/ROADMAP-v1.1.md` - Phase 8 goal, requirements, exclusions, and success criteria.
+- `.planning/REQUIREMENTS-v1.1.md` - DIAG-01 and FIX-01 acceptance requirements.
 - `.planning/STATE.md` - Current milestone position and owner/project status.
 - `.planning/phases/07-source-review-and-claim-reconciliation/07-CONTEXT.md` - Selected claim set and inherited source, rights, and evidence boundaries.
 - `.planning/phases/07-source-review-and-claim-reconciliation/07-SOURCE-REVIEW.md` - Pinned manual identities, page mapping, and source reconciliation.

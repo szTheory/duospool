@@ -104,4 +104,4 @@
 - Generated and gated the 75-row `pce-hucard-2btn@r1` claim inventory, aligned README support language with the ledger, and checked profile values and open fields against the starting record.
 - Kept manual and scan redistribution rights unknown. The audit retains one non-blocking judgment-tier advisory; no redistribution or publication authority is implied.
 
-See [the v1.1 milestone audit](v1.1-MILESTONE-AUDIT.md) and [the rolling roadmap](ROLLING-ROADMAP.md) for evidence limits and the unapproved next-milestone proposal.
+See [the v1.1 milestone audit](v1.1-MILESTONE-AUDIT.md) and [the rolling roadmap](ROLLING-ROADMAP.md) for evidence limits and the owner-approved v1.2 primary scenario. The v1.1 requirements and phase roadmap are preserved in [REQUIREMENTS-v1.1.md](REQUIREMENTS-v1.1.md) and [ROADMAP-v1.1.md](ROADMAP-v1.1.md).

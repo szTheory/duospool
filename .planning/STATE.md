@@ -1,40 +1,35 @@
 ---
 gsd_state_version: "1.0"
-milestone: v1.1
-milestone_name: Base HuCard Profile Evidence and Qualification
-current_phase: 09
-current_phase_name: Profile Inventory and Support Verification
-status: complete
-stopped_at: v1.1 audit passed; rolling-roadmap proposal prepared; next milestone awaits owner start
-last_updated: "2026-12-04T09:00:02Z"
+milestone: v1.2
+milestone_name: Owner-first Host Workflow Discovery
+status: planning
+last_updated: "2026-12-04T14:45:00Z"
 last_activity: 2026-12-04
-last_activity_desc: v1.1 audit passed; rolling-roadmap proposal prepared
-state_head: e49855ac16908b4634f0fd5dc1df0240d6c1c3f3
 progress:
-  total_phases: 3
-  completed_phases: 3
-  total_plans: 3
-  completed_plans: 3
-  percent: 100
+  total_phases: 1
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-03)
+See: .planning/PROJECT.md (updated 2026-12-04)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** v1.1 is complete. The rolling roadmap proposes v1.2 for owner review; no next-milestone artifacts have been initialized.
+**Current focus:** Phase 10 documents the owner-approved local HuCard play scenario and recommends a host and content path for a later consumer of `pce-hucard-2btn@r1`. The target host and exact content path remain open for discovery.
 
 ## Current Position
 
-Phase: 09 (Profile Inventory and Support Verification) — VERIFIED
-Plan: 09-01 complete
-Status: Complete; milestone audit passed with one non-blocking rights advisory. See [v1.1-MILESTONE-AUDIT.md](v1.1-MILESTONE-AUDIT.md).
-Last activity: 2026-12-04 — v1.1 audit passed; rolling-roadmap proposal prepared
+Phase: 10 (Owner-first Host Workflow Discovery)
+Plan: Not yet planned
+Status: Roadmap approved; ready to discuss Phase 10
+Last activity: 2026-12-04 — Owner approved the v1.2 roadmap
 
-Progress: [██████████] 100%
+Progress: [░░░░░░░░░░] 0%
 
 
 ## Performance Metrics
@@ -186,8 +181,10 @@ Progress: [██████████] 100%
 
 ### Decisions
 
-- v1.1 evaluates evidence for `pce-hucard-2btn@r1`. The milestone keeps r1's selected values and open fields, with hardware capture and expansion deferred.
-- Decision 0008 limits E4 emulator agreement to triage. The PSG-period eligibility decision depends on an independent expectation and a wrong-result control, and `psg_tick_divisor` remains open.
+- The owner approved local play of a HuCard image they are entitled to use as the primary v1.2 scenario. The exact host, content source, and handling limits are Phase 10 discovery questions.
+- Phase 10 delivers a downstream consumer recommendation. Subsequent implementation and any owner-gated action require their own scope and authority.
+- v1.1 evaluated evidence for `pce-hucard-2btn@r1` within its selected values and open fields, with hardware capture and expansion deferred.
+- Decision 0008 limits E4 emulator agreement to triage. The v1.1 PSG-period eligibility decision used an independent expectation and a wrong-result control. The `psg_tick_divisor` remains open.
 
 Prior milestone decisions follow.
 
@@ -456,7 +453,7 @@ None yet.
 - v1.1 phases 7–9 are complete. Phase 9 verification passes with one non-authoritative, judgment-tier rights prohibition flagged for human review. The project policy keeps source rights unknown, treats links and hashes as references only, and no redistribution action is planned.
 - `LED-AUD-0006` remains assumed and `psg_tick_divisor` remains open. Phase 8 evidence is bounded to the named host-model test conditions; it is not hardware qualification.
 - Open timing fields and access to the current LibFuturo contract remain outside v1.1 scope. The [v1 archive](milestones/v1-ROADMAP.md) records the earlier decisions and gates.
-- The v1.2 proposal is in `.planning/ROLLING-ROADMAP.md` and remains unapproved. The owner starts any next milestone in a fresh context with `$gsd-new-milestone`; run `$gsd-autonomous` only after the approved requirements and phase roadmap exist.
+- No blocker to discussing Phase 10 is recorded. Discovery must surface any owner decision needed for the recommended host or content path. See [the rolling roadmap](ROLLING-ROADMAP.md) for the scope rationale and evidence limits.
 
 ## Deferred Items
 
@@ -468,13 +465,13 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T09:00:02Z
-Stopped at: v1.1 audit passed; rolling-roadmap proposal prepared; next milestone awaits owner start
+Last session: 2026-12-04 — v1.2 phase roadmap prepared
+Stopped at: Phase 10 roadmap approved; ready for phase discussion
 Resume file: None
 
 ## Operator Next Steps
 
-- Review the unapproved v1.2 proposal in `.planning/ROLLING-ROADMAP.md`. If approved, start in a fresh context with `$gsd-new-milestone`; run `$gsd-autonomous` after its requirements and phase roadmap exist.
+- Run `$gsd-discuss-phase 10` to plan the approved discovery phase.
 
 ## OpenGSD Model Profile
 
