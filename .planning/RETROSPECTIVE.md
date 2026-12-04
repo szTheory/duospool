@@ -28,3 +28,33 @@ A deterministic C11 PC Engine/TG-16 core for one named HuCard profile (`pce-huca
 
 ### Cost Observations
 - Model mix and session counts were not recorded.
+
+## Milestone: v1.2 — Owner-first Host Workflow Discovery
+
+**Shipped:** 2026-12-04 (locally; not pushed)
+**Phases:** 1 | **Plans:** 1 | **Tasks:** 1
+
+### What Was Built
+A source-linked local HuCard play scenario, host/core responsibility map, current installed-consumer gap analysis, and acceptance evidence handoff for `pce-hucard-2btn@r1`. The recommendation is native macOS for a later consumer; no host, API, package, CI workflow, or content session was implemented.
+
+### What Worked
+- The source and code review distinguished existing installed-consumer evidence from operations the current API cannot expose.
+- Semantic verification, review, integration checking, and milestone audit gave useful evidence for this documentation-only phase without human UAT.
+- Rights boundaries and owner-only acceptance prerequisites stayed explicit.
+
+### What Was Inefficient
+- Review found a proof-order gap: a consumer cannot verify live input or raw video through an API that exposes neither. The handoff needed a correction pass to make the minimal interface candidate part of a separately approved feasibility proof.
+- Quick-task folders have no milestone provenance, so they could not be safely grouped into this archive; they remain separate.
+
+### Patterns Established
+- When a required consumer operation is absent from the current API, include the smallest candidate interface as provisional proof material, then gather installed-consumer evidence before any stable API/ABI decision.
+- Record semantic verification separately from conventional behavior-test coverage; the latter remains partial for this docs-only phase.
+
+### Key Lessons
+- A documented host direction is planning input, not implementation approval.
+- Exact content identity, provenance, owner declarations, input action, expected response, and time bound remain prerequisites for any owner-content acceptance.
+- Keep hashes as identifiers or repeatability evidence unless an independent oracle supports the correctness claim.
+
+### Cost Observations
+- The full local `sh scripts/check` gate passed before the archive checkpoint. No hosted CI run or push occurred.
+- Model mix, session count, and token cost were not recorded, so no cost breakdown is available.
