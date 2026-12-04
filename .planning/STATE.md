@@ -2,9 +2,14 @@
 gsd_state_version: "1.0"
 milestone: v1.3
 milestone_name: Installed Consumer Input and Raw Video Feasibility
+current_phase: 11
+current_phase_name: Installed Consumer Input and Raw Video Proof
 status: planning
-last_updated: "2026-12-04T20:06:54Z"
+stopped_at: Phase 11 context gathered
+last_updated: "2026-12-04T21:17:10.175Z"
 last_activity: 2026-12-04
+last_activity_desc: Gathered Phase 11 context and locked provisional input/video proof recommendations
+state_head: d7d5eef5a2fde2a1443f09643388d2bdae0420e1
 progress:
   total_phases: 1
   completed_phases: 0
@@ -20,14 +25,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-04)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** Review the Phase 11 roadmap for the installed-consumer proof of provisional post-step logical input and raw video.
+**Current focus:** Plan Phase 11's installed-consumer proof for provisional post-step logical input and raw video.
 
 ## Current Position
 
 Phase: 11 (Installed Consumer Input and Raw Video Proof)
 Plan: TBD
-Status: Awaiting roadmap approval
-Last activity: 2026-12-04 — Drafted the v1.3 roadmap and mapped all eight requirements to Phase 11
+Status: Phase 11 context gathered; ready for planning
+Last activity: 2026-12-04 — Gathered Phase 11 context and recorded provisional input/video proof decisions
 
 Progress: [----------] 0%
 
@@ -459,7 +464,7 @@ None yet.
 - `LED-AUD-0006` remains assumed and `psg_tick_divisor` remains open. Phase 8 evidence is bounded to the named host-model test conditions; it is not hardware qualification.
 - Open timing fields and access to the current LibFuturo contract remain outside v1.1 scope. The [v1 archive](milestones/v1-ROADMAP.md) records the earlier decisions and gates.
 - v1.2 is complete. The exact owner image, provenance, declarations, named action, expected response, and time bound remain prerequisites for any later owner-content acceptance. See [the rolling roadmap](ROLLING-ROADMAP.md) for the recommended next candidate and evidence limits.
-- Roadmap approval is pending for v1.3. Phase 11 work waits at that gate.
+- The v1.3 roadmap is approved. Phase 11 context is gathered, with planning next; no implementation has started.
 
 ## Deferred Items
 
@@ -471,14 +476,14 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T20:06:54Z
-Stopped at: v1.3 roadmap drafted and requirements mapped. Awaiting roadmap approval.
-Resume file: None
+Last session: 2026-12-04T21:17:10.149Z
+Stopped at: Phase 11 context gathered
+Resume file: .planning/phases/11-installed-consumer-input-and-raw-video-proof/11-CONTEXT.md
 
 ## Operator Next Steps
 
 
-- The owner reviews the [v1.3 phase roadmap](ROADMAP.md). After approval, continue with Phase 11 discussion and planning.
+- Continue with `$gsd-plan-phase 11` to create the Phase 11 implementation plan. The provisional interface choices are recorded in `phases/11-installed-consumer-input-and-raw-video-proof/11-CONTEXT.md`.
 
 
 ## OpenGSD Model Profile
