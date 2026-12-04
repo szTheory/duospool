@@ -24,13 +24,18 @@ and evidenced is not supported, regardless of how it looks in a frontend.
 
 ## Current State
 
-v1 (First Vertical Slice), v1.1 (Base HuCard Profile Evidence and Qualification), and v1.2 (Owner-first Host Workflow Discovery) are complete. v1.2 passed all six requirements and its milestone audit. It delivered a source-linked local HuCard play scenario, a native macOS host recommendation, current consumer-gap analysis, and a bounded evidence handoff. It did not implement a host, alter the public API, run an owner-content session, or qualify hardware. The evidence supports deterministic repeatability and bounded documentary claims, not broad hardware accuracy or game compatibility. See `.planning/ROLLING-ROADMAP.md` for current direction and recheck volatile branch, remote, and CI state before external actions. v1.1 caveats are in `.planning/v1.1-MILESTONE-AUDIT.md`; the [v1.2 audit](.planning/milestones/v1.2-MILESTONE-AUDIT.md) and [Phase 10 handoff](.planning/milestones/v1.2-phases/10-owner-first-host-workflow-discovery/10-WORKFLOW-DISCOVERY.md) are archived under `.planning/milestones/`.
+v1 (First Vertical Slice), v1.1 (Base HuCard Profile Evidence and Qualification), and v1.2 (Owner-first Host Workflow Discovery) are complete. v1.2 passed all six requirements and its milestone audit. It delivered a source-linked local HuCard play scenario, a native macOS host recommendation, current consumer-gap analysis, and a bounded evidence handoff. It did not implement a host, alter the public API, run an owner-content session, or qualify hardware. v1.3 is being scoped around an installed-consumer proof for provisional post-step input and raw-video seams; its roadmap approval is pending. The evidence supports deterministic repeatability and bounded documentary claims, not broad hardware accuracy or game compatibility. See `.planning/ROLLING-ROADMAP.md` for current direction and recheck volatile branch, remote, and CI state before external actions. v1.1 caveats are in `.planning/v1.1-MILESTONE-AUDIT.md`; the [v1.2 audit](.planning/milestones/v1.2-MILESTONE-AUDIT.md) and [Phase 10 handoff](.planning/milestones/v1.2-phases/10-owner-first-host-workflow-discovery/10-WORKFLOW-DISCOVERY.md) are archived under `.planning/milestones/`.
 
-## Next Milestone Goals
+## Current Milestone: v1.3 Installed Consumer Input and Raw Video Feasibility
 
-**Agent recommendation under the owner's standing delegation:** Consider an installed-consumer feasibility proof for post-step live input and raw-video observation using a project-authored fixture. The current API exposes neither operation, so the separately approved proof scope would need to include a minimal candidate interface as provisional test material. Use installed-consumer evidence before making any stable public-contract or compatibility decision. This is not a new owner decision, API approval, or implementation authorization.
+**Goal:** Prove that an independent consumer of the installed C package can submit logical input after execution begins and inspect raw video through minimal, explicitly provisional candidate interfaces, with authored-fixture evidence.
 
-The next milestone has not been opened. `$gsd-new-milestone` must establish its requirements and approved scope before downstream implementation. Keep native UI, owner-content acceptance, stable API/ABI commitments, external content use, and hardware qualification behind their stated evidence and authority gates.
+**Target features:**
+- A bounded post-step input path with explicit machine-time ordering, input release, and refusal behavior.
+- A caller-owned raw-video output path with explicit byte capacity and observable loss/refusal behavior.
+- An installed-only independent C consumer and authored fixture evidence for guest response and selected raw-video fields.
+
+This is an agent recommendation carried forward under the owner's standing delegation, not a new owner decision or public API/ABI commitment. The proposed requirements and phase roadmap are pending final roadmap approval. Do not start implementation until that gate passes. Keep a native host, owner-content acceptance, stable compatibility promises, physical qualification, and external publication outside this milestone.
 
 <details>
 <summary>Completed milestone record: v1.2 Owner-first Host Workflow Discovery</summary>
@@ -117,9 +122,10 @@ The next milestone has not been opened. `$gsd-new-milestone` must establish its 
 
 ### Active
 
-No next-milestone requirements are approved. The agent-recommended candidate
-above is planning input; `$gsd-new-milestone` must produce the next requirements
-and scope before implementation. v1.2 requirements are archived under
+v1.3 requirements are listed in `.planning/REQUIREMENTS.md`; the phase roadmap
+still needs approval. This is a bounded installed-consumer proof for provisional
+post-step input and raw-video surfaces. Implementation does not begin until the
+roadmap approval gate passes. v1.2 requirements are archived under
 `.planning/milestones/`.
 
 ### Out of Scope
@@ -264,4 +270,4 @@ This document evolves at phase transitions and milestone boundaries.
    requirements and phase roadmap; a rolling-roadmap candidate is not approval
 
 ---
-*Last updated: 2026-12-04 after v1.2 Owner-first Host Workflow Discovery; verification, milestone audit, and next-candidate tradeoffs were reconciled against the source-linked handoff and rolling roadmap.*
+*Last updated: 2026-12-04 after refreshing the rolling roadmap and scoping v1.3 from the installed-consumer gaps and adversarial fan-out; the v1.3 phase roadmap is pending approval.*

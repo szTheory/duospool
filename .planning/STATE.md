@@ -1,20 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v1.2
-milestone_name: Owner-first Host Workflow Discovery
-status: Awaiting next milestone
-stopped_at: Phase 10 complete — all phases complete
-last_updated: "2026-12-04T19:10:19.540Z"
+milestone: v1.3
+milestone_name: Installed Consumer Input and Raw Video Feasibility
+status: planning
+last_updated: "2026-12-04T20:06:54Z"
 last_activity: 2026-12-04
-last_activity_desc: Milestone v1.2 completed and archived
-state_head: 6b2af0b797602a53cc53016ac56d109ae3635c51
 progress:
   total_phases: 1
-  completed_phases: 1
-  total_plans: 1
-  completed_plans: 1
-  percent: 100
-current_phase: 10
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -24,14 +20,16 @@ current_phase: 10
 See: .planning/PROJECT.md (updated 2026-12-04)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** Plan the next milestone from the agent recommendation in `.planning/ROLLING-ROADMAP.md`; no next milestone is open.
+**Current focus:** Review the Phase 11 roadmap for the installed-consumer proof of provisional post-step logical input and raw video.
 
 ## Current Position
 
-Phase: Milestone v1.2 complete
-Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-12-04 — Milestone v1.2 completed and archived
+Phase: 11 (Installed Consumer Input and Raw Video Proof)
+Plan: TBD
+Status: Awaiting roadmap approval
+Last activity: 2026-12-04 — Drafted the v1.3 roadmap and mapped all eight requirements to Phase 11
+
+Progress: [----------] 0%
 
 
 ## Performance Metrics
@@ -449,6 +447,7 @@ Recent decisions affecting current work:
 - [Phase 08]: LED-AUD-0006 remains assumed and psg_tick_divisor remains open; the E2 result is host-model evidence, not hardware qualification.
 - [Phase 10]: Native macOS remains a recommended direction for a later consumer; no implementation, package, or API details were authorized by Phase 10.
 - [Phase 10]: The exact owner-entitled image, declarations, input action, expected response, and bound remain owner-confirmation prerequisites for later acceptance.
+- [v1.3 recommendation under standing delegation]: Evaluate provisional input and raw-video calls together through one independent installed C consumer with project-authored fixture evidence. See the [rolling roadmap](ROLLING-ROADMAP.md) for the candidate and its claim limits.
 
 ### Pending Todos
 
@@ -460,6 +459,7 @@ None yet.
 - `LED-AUD-0006` remains assumed and `psg_tick_divisor` remains open. Phase 8 evidence is bounded to the named host-model test conditions; it is not hardware qualification.
 - Open timing fields and access to the current LibFuturo contract remain outside v1.1 scope. The [v1 archive](milestones/v1-ROADMAP.md) records the earlier decisions and gates.
 - v1.2 is complete. The exact owner image, provenance, declarations, named action, expected response, and time bound remain prerequisites for any later owner-content acceptance. See [the rolling roadmap](ROLLING-ROADMAP.md) for the recommended next candidate and evidence limits.
+- Roadmap approval is pending for v1.3. Phase 11 work waits at that gate.
 
 ## Deferred Items
 
@@ -471,14 +471,14 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T18:16:39.692Z
-Stopped at: Phase 10 complete — all phases complete
+Last session: 2026-12-04T20:06:54Z
+Stopped at: v1.3 roadmap drafted and requirements mapped. Awaiting roadmap approval.
 Resume file: None
 
 ## Operator Next Steps
 
 
-- The next milestone has not been opened. Use `$gsd-new-milestone` when ready to establish and approve its requirements and scope.
+- The owner reviews the [v1.3 phase roadmap](ROADMAP.md). After approval, continue with Phase 11 discussion and planning.
 
 
 ## OpenGSD Model Profile

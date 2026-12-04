@@ -1,12 +1,13 @@
 # DuoSpool Rolling Roadmap
 
 Updated: 2026-12-04
-Status: v1.2 Phase 10 verification and milestone audit passed; closeout is in progress. No host, API, package, or CI implementation has started. The next candidate below is an agent recommendation under the owner's standing delegation, not a new owner decision or implementation authorization.
+Status: v1.2 is complete and archived. v1.3 requirements and a one-phase roadmap draft are prepared; the roadmap awaits approval. No host or new public input/video API has been implemented. The candidate remains an agent recommendation under the owner's standing delegation, not a new owner decision or API/ABI commitment.
 
-This document tracks direction across milestones. .planning/ROADMAP.md tracks the
-phase plan for the active GSD milestone. A selected candidate remains an agent
-recommendation until the owner approves its bounded scope in the new-milestone
-workflow.
+This document tracks direction across milestones. `.planning/ROADMAP.md` tracks
+the phase plan for the active GSD milestone. Routine candidate selection and
+scope advance under the owner's standing delegation; the recommendation does
+not settle public compatibility, rights, hardware qualification, or publication
+authority.
 
 ## Current footing and evidence freshness
 
@@ -39,6 +40,14 @@ workflow.
   behavior tests. See the [v1.2 milestone audit](milestones/v1.2-MILESTONE-AUDIT.md),
   [Phase 10 verification](milestones/v1.2-phases/10-owner-first-host-workflow-discovery/10-VERIFICATION.md),
   and [Phase 10 handoff](milestones/v1.2-phases/10-owner-first-host-workflow-discovery/10-WORKFLOW-DISCOVERY.md).
+- **Current public-boundary observation:** `duospool_input_push` accepts a
+  complete schedule only before the first step. Public sinks expose PSG and
+  PCM, while the runner's DSVR video artifact remains private. The core already
+  has caller-owned internal video storage, and the installed C consumer proves
+  relocation and source/build separation for its existing fixture path. These
+  are code observations, not hardware facts; see
+  [the public header](../include/duospool/duospool.h),
+  [the consumer proof](../scripts/consumer-proof), and the Phase 10 handoff.
 - **Historical reports:** The Dec. 1 v1 audit and 2026-12-03 branch/CI notes
   are snapshots, not current remote status. No hosted CI run, push, or staged
   workflow dispatch occurred in v1.1 or v1.2. Recheck remote state before any
@@ -50,20 +59,21 @@ workflow.
   remain unknown. No hardware capture or physical qualification was performed;
   open profile values remain unresolved by design.
 
-## Immediate
+## v1.2 closeout
 
-1. **v1.2 is verified and audited.** Phase 10 documented the owner-approved
+1. **v1.2 is complete and archived.** Phase 10 documented the owner-approved
   local-play scenario, host/core responsibilities, content boundary, and
-  evidence handoff. No runtime host or interface was implemented.
-2. **Next candidate:** Under the owner's standing delegation, recommend a
+  evidence handoff. Verification and the milestone audit passed; no runtime
+  host or input/video API was implemented.
+2. **Recommended next milestone:** Under the owner's standing delegation,
+  recommend a
   bounded installed-consumer feasibility proof for post-step live input and raw
-  video using a project-authored fixture. Because today's public API exposes
-  neither operation, that proof must include the smallest candidate interface
-  explicitly as provisional test material. This recommendation does not freeze
-  the API/ABI or start implementation.
-3. **No external action is needed for v1.2 closeout.** Owner-content use,
-  hardware capture, external CI, redistribution, release, and publication remain
-  separate gates.
+  video using project-authored fixtures. Today's public API exposes neither
+  operation, so the proof must exercise a minimal candidate interface as
+  provisional test material. The user's request authorizes milestone scoping;
+  this recommendation does not freeze API/ABI or authorize a release.
+3. **No v1.2 closeout action remains.** The next milestone needs no owner ROM,
+  hardware capture, external CI, redistribution, release, or publication.
 
 ## Completed milestone record — v1.2
 
@@ -152,13 +162,14 @@ The rechecked source and code findings are in
 change, third-party content use, profile change, hardware qualification,
 external CI, or publication remains a separate gate.
 
-## Near term — recommended next candidate; milestone not opened
+## Immediate — recommended next milestone
 
 ### Installed-consumer feasibility proof for interactive seams
 
-**Status:** Agent recommendation under the owner's standing delegation. It is
-not a new owner decision, public API approval, or implementation authorization.
-The current v1.2 milestone is closing; no next milestone has been opened.
+**Status:** Agent recommendation under the owner's standing delegation. v1.2
+is complete. The v1.3 requirements and Phase 11 roadmap are drafted and await
+roadmap approval. This is not a new owner decision, public API approval, or
+implementation authorization beyond the requested milestone planning.
 
 **User outcome:** A maintainer can determine whether an interactive host can use
 DuoSpool through the installed C package for post-step input and raw-video
@@ -187,54 +198,72 @@ surfaces before they are proven.
 - **Architecture and API:** The proof must exercise a provisional input/video
   candidate. Keep the core independent of file systems, physical devices,
   wall clocks, UI, and device output. Do not promise stable ABI compatibility.
+- **Code and package:** The existing input schedule is immutable after the
+  first machine step, and the public package has no video sink. The core's
+  private video path already uses caller-owned, byte-capacity storage and
+  variable-length whole-line DSVR records. The installed consumer must be the
+  proof boundary; runner-private paths cannot stand in for the public API.
 - **CPU, video, and audio:** Verify raw video at the installed consumer boundary
   before host presentation. Keep the selected r1 profile and avoid new hardware
-  accuracy claims.
+  accuracy claims. Treat absolute input levels and their machine-time ordering
+  as candidate semantics; do not imply physical controller polling or response
+  timing.
 - **Security and rights:** Use project-authored diagnostic fixtures. No owner
   ROM, firmware, system card, private save, or third-party payload is needed.
 - **Testing and evidence:** Exercise input after stepping with correct-input,
-  no-input, and wrong-input controls; independently judge the guest response;
-  bound machine time; inspect raw video with an independent expectation; check
-  event/sink loss, refusal, fresh state, and package relocation.
+  no-input, and wrong-input controls; independently judge the guest response
+  and selected raw-video fields; bound machine time; make sink capacity/loss,
+  invalid updates, release-to-zero, fresh state, and package relocation
+  observable. A hash or a second read of the same model is not the oracle.
 - **Build, performance, and DevOps:** Reuse the package and local gate. Add no
   dependency or recurring CI job without measured need and a distinct failure
   class.
-- **Adversarial challenge:** A proof cannot show unsupported operations through
-  today's API. Include only a minimal provisional interface candidate in the
-  separately approved proof scope; use evidence before any stable contract
-  choice. This changes proof order, not the recommended candidate.
+- **Adversarial challenge:** Adding an interface solely for a test could make a
+  weak shape appear validated by construction. Keep input ordering, event
+  history, video capacity units, and loss/refusal behavior provisional; use an
+  independently judged fixture to retain, revise, or reject the candidate.
+  This narrows the evidence claim but does not change the candidate.
 
 | Candidate | Evidence and trade-off | Direction |
 |---|---|---|
-| Installed-consumer live-input/raw-video proof | Directly tests the documented package gaps; moderate C/package/fixture scope; requires a candidate interface | Recommended |
+| Installed-consumer live-input/raw-video proof | Directly tests both documented package gaps; moderate C/package/fixture scope; needs provisional input ordering and variable-record video capacity semantics | Recommended |
 | Full native macOS host | Closest to local play but depends on missing seams and increases UI/device/lifecycle/package risk | Defer until the seam proof passes |
 | HuC6270 SATB evidence | Narrow source-linked software-model evidence; no physical qualification and no direct consumer progress | Alternate if that claim becomes a support gate |
 
 **Proposed scope for downstream discussion:**
 
-- **Include:** A provisional input-update surface and raw-video sink; installed
-  package/export checks; an independent C consumer; authored fixture and
-  correct/no-input/wrong-input controls; machine-time, event-loss, refusal, and
-  fresh-state checks; source-linked decision record; measured local-gate result.
+- **Include:** Provisional post-step logical input and raw-video surfaces;
+  installed package/export and relocation checks; an independent C consumer;
+  authored fixture(s) with separately judged guest and raw-video expectations;
+  correct/no-input/wrong-input and release controls; machine-time bounds,
+  capacity/loss and refusal behavior, fresh-state checks; a source-linked
+  decision record and measured local-gate result.
 - **Exclude:** Native windowing or file selection, macOS device output, full
   player lifecycle, owner/commercial content, compatibility guarantees, API/ABI
   freeze, hardware capture, broad accuracy claims, and unmotivated CI expansion.
 - **Evidence path:** Consumer linked to the installed package with source/build
-  trees unavailable; independent guest oracle; raw video checked before host
-  presentation; explicit time, loss, refusal, and reset observations. Do not use
-  runner-private functions or hashes alone as correctness evidence.
-- **Cost:** Moderate C API/core, package, consumer, and fixture work. Run the
-  full local gate before commits. No new dependency or CI job is proposed by
-  default.
-- **Success / stop:** Pass only if post-step input and raw video both work via
-  the installed package and fixture controls distinguish correct, missing, and
-  wrong input. Stop if the proof needs private runner paths, lacks an independent
-  oracle, cannot bound sink memory/loss, or expands into a native player or
-  owner-content acceptance.
+  trees unavailable; independently judged guest response; selected raw DSVR
+  fields checked before host conversion; explicit time, capacity/loss, refusal,
+  release, and fresh-instance observations. Do not use runner-private functions
+  or hashes alone as correctness evidence. Label model-dependent video/timing
+  expectations as assumptions.
+- **Cost:** Moderate C API/core, package, consumer, and fixture work. Reuse the
+  existing package proof and authored-fixture tooling; run the full local gate
+  before commits and record the added stage cost. No new dependency or CI job is
+  proposed without measured need and a distinct failure class.
+- **Success / stop:** Pass only if a separate installed-package consumer can
+  submit input after stepping, judge the independent guest response across
+  correct/no/wrong controls, and read non-empty raw video matching narrow
+  authored expectations; run time and buffer loss/refusal are bounded and
+  visible. Stop if the proof needs private runner paths, lacks an independent
+  oracle for either result, cannot define update ordering or bounded loss, or
+  expands into a native player, game-compatibility claim, or owner-content
+  acceptance.
 - **Owner-only gates:** Keep candidate interfaces provisional. Stable
   compatibility/ABI commitments, publication, external content use, physical
-  capture, or qualification need their separate owner authority. Exact
-  owner-image acceptance values remain unresolved.
+  capture, or qualification need separate owner authority. Exact owner-image
+  acceptance values remain unresolved; no owner-content approval is needed for
+  this authored-fixture proof.
 
 **Strongest alternate — HuC6270 SATB transfer evidence:** The checked manual
 copy describes a 256-word transfer, DVSSR high-byte trigger, and following
@@ -243,7 +272,7 @@ Publisher, edition, scan provenance, and redistribution rights remain unknown.
 A bounded authored-fixture test could refine a software-model claim, not
 qualify hardware. See the [SATB source review](research/v1.2-satb-source-review.md).
 
-## Mid term
+## Near term
 
 - **Native macOS consumer:** After the installed seam proof passes and the
   owner resolves any required host/content gates, plan a bounded local-play
@@ -260,6 +289,21 @@ qualify hardware. See the [SATB source review](research/v1.2-satb-source-review.
 - **Claim evidence:** Continue only where a source-backed statement and an
   independent observation change the useful support boundary. The inventory
   itself is complete; do not repeat generic bookkeeping without a measured gap.
+
+## Mid term
+
+- **Base-profile evidence:** Revisit narrow CPU, input, video, and audio claims
+  only when an independently judged fixture or a better source can change a
+  user-facing support boundary. The SATB transfer is the clearest named
+  candidate if sprite loading becomes material; otherwise keep its claim
+  assumed and preserve the present scope.
+- **Consumer feedback:** After the local host path is usable, use actual
+  integration findings to decide whether further API evolution or a new
+  platform is warranted. Keep public compatibility policy open until a real
+  consumer demonstrates a need.
+- **Multitap:** Consider a separate input profile only for a concrete
+  multiplayer outcome and with an independent protocol oracle; do not extend
+  r1's two-button scope silently.
 
 ## Long term
 
@@ -287,6 +331,8 @@ qualify hardware. See the [SATB source review](research/v1.2-satb-source-review.
 | Hudson/HuC6270 VDC manual, H7-11/H7-12 | Primary manual, rechecked as page images from a SHA-pinned MiSTer repository object on 2026-12-04 | 256 words, DVSSR high-byte trigger, following-VBlank start; see [source review](research/v1.2-satb-source-review.md) | Page does not state transfer duration or DS timing; original publisher, scan provenance, and redistribution rights remain unknown |
 | MAME HuC6270 implementation | Third-party code observation at a pinned current source revision | Compare implementation details and identify questions for a test | Not a hardware specification or independent correctness oracle; see the pinned link in the source review |
 | Current branch, remote and hosted CI | Unknown until checked for a specific external action | Avoid stale integration claims | No remote fetch, push or hosted run was performed for this refresh |
+| Public header, core input/video code, install rules and consumer proof | Current code observations | Establish the pre-step-only input call, private raw-video route, caller-owned internal video buffer, and existing installed-consumer seam | Implementation behavior is not a hardware specification; candidate interface semantics remain undecided |
+| HuC6280, HuC6270 and HuC6260 manual scans hosted by MiSTer | Primary manual content in a third-party mirror, consulted for relevant hardware boundaries | CPU I/O port, digital video records and palette fields | Original publisher/edition/scan provenance is not verified; pages do not define DuoSpool's input API or DSVR serialization, and do not establish analog output or hardware qualification ([HuC6280](https://github.com/MiSTer-devel/TurboGrafx16_MiSTer/blob/master/docs/HuC6280%20-%20CMOS%208-bit%20Microprocessor%20Hardware%20Manual.pdf), [HuC6270](https://github.com/MiSTer-devel/TurboGrafx16_MiSTer/blob/master/docs/HuC6270%20-%20CMOS%20Video%20Display%20Controller%20Manual.pdf), [HuC6260](https://github.com/MiSTer-devel/TurboGrafx16_MiSTer/blob/master/docs/HuC6260%20-%20CMOS%20Video%20Color%20Encoder%20Manual.pdf)) |
 
 ## Milestone update rule
 
