@@ -1,0 +1,130 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# profile-inventory - render or check the current r1 claim inventory.
+# usage: profile-inventory --render|--check [--root DIR]
+set -eu
+LC_ALL=C; export LC_ALL
+
+here=$(cd "$(dirname "$0")" && pwd -P)
+default_root=$(cd "$here/.." && pwd -P)
+root=$default_root
+mode=
+
+usage() {
+  echo "usage: profile-inventory --render|--check [--root DIR]" >&2
+  exit 2
+}
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --render|--check)
+      [ -z "$mode" ] || usage
+      mode=$1
+      shift
+      ;;
+    --root)
+      [ $# -ge 2 ] || usage
+      root=$2
+      shift 2
+      ;;
+    *) usage ;;
+  esac
+done
+[ -n "$mode" ] || usage
+[ -d "$root" ] || { echo "HARNESS_NO_FILE $root" >&2; exit 2; }
+root=$(cd "$root" && pwd -P)
+
+for f in \
+  "$here/lib/toml-subset.awk" \
+  "$here/lib/profile-inventory.awk" \
+  "$here/ledger-check" \
+  "$root/ledger/entries" \
+  "$root/ledger/REQUIRED" \
+  "$root/profiles/pce-hucard-2btn/r1.toml" \
+  "$root/fixtures/lib/cites.txt" \
+  "$root/docs/decisions/0008-evidence-tier-policy.md"; do
+  [ -e "$f" ] || { echo "HARNESS_NO_FILE $f" >&2; exit 2; }
+done
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+records=$tmp/records.tsv
+: > "$records"
+
+if sh "$here/ledger-check" --required "$root/ledger/REQUIRED" --profiles "$root/profiles" "$root/ledger/entries" > "$tmp/ledger-check.log" 2>&1; then
+  if ! grep -Eq '^STATUS (open|assumed|supported|refuted|deferred|withdrawn)=' "$tmp/ledger-check.log"; then
+    echo "PROFILE_INVENTORY_INPUT ledger checker omitted clean marker" >&2
+    cat "$tmp/ledger-check.log" >&2
+    exit 1
+  fi
+else
+  rc=$?
+  if [ "$rc" -eq 2 ]; then
+    echo "HARNESS_ERROR ledger checker could not run" >&2
+    cat "$tmp/ledger-check.log" >&2
+    exit 2
+  fi
+  echo "PROFILE_INVENTORY_INPUT ledger validation failed" >&2
+  cat "$tmp/ledger-check.log" >&2
+  exit 1
+fi
+
+append_records() {
+  source=$1
+  label=$2
+  parsed=$3
+  if awk -f "$here/lib/toml-subset.awk" "$source" > "$parsed"; then :; else
+    echo "PROFILE_INVENTORY_INPUT parser failed for $label" >&2
+    return 1
+  fi
+  if ! awk -v prefix="$label" 'BEGIN { FS = OFS = "\t" } { print prefix, $0 } END { if (NR == 0) exit 1 }' "$parsed" >> "$records"; then
+    echo "PROFILE_INVENTORY_INPUT parser emitted no records for $label" >&2
+    return 1
+  fi
+}
+
+if ! append_records "$root/profiles/pce-hucard-2btn/r1.toml" @profile "$tmp/profile.tsv"; then exit 1; fi
+entry_count=0
+for f in "$root"/ledger/entries/*.toml; do
+  [ -f "$f" ] || continue
+  entry_count=$((entry_count + 1))
+  name=$(basename "$f" .toml)
+  if ! append_records "$f" "$name" "$tmp/$name.tsv"; then exit 1; fi
+done
+[ "$entry_count" -gt 0 ] || { echo "PROFILE_INVENTORY_INPUT no ledger entries" >&2; exit 1; }
+
+if (cd "$root" && find . -type f -print | sed 's#^\./##') > "$tmp/safe-paths"; then :; else
+  echo "HARNESS_ERROR cannot enumerate regular repository files" >&2
+  exit 2
+fi
+if awk 'BEGIN { FS = "\t" } $0 !~ /^[ \t]*#/ && NF >= 1 { print $1 "\t" NR }' "$root/fixtures/lib/cites.txt" > "$tmp/citations"; then :; else
+  echo "HARNESS_ERROR cannot read citation registry" >&2
+  exit 2
+fi
+
+if awk \
+  -v safe_file="$tmp/safe-paths" \
+  -v cite_file="$tmp/citations" \
+  -f "$here/lib/profile-inventory.awk" \
+  "$tmp/safe-paths" "$tmp/citations" "$records" > "$tmp/rendered"; then :; else
+  rc=$?
+  if [ "$rc" -eq 1 ]; then exit 1; fi
+  echo "HARNESS_ERROR profile inventory renderer failed" >&2
+  exit 2
+fi
+
+case $mode in
+  --render)
+    cat "$tmp/rendered"
+    ;;
+  --check)
+    snapshot=$root/docs/claim-inventory/pce-hucard-2btn-r1.md
+    if [ ! -f "$snapshot" ] || ! cmp -s "$tmp/rendered" "$snapshot"; then
+      echo "PROFILE_INVENTORY_DRIFT"
+      exit 1
+    fi
+    echo "STATUS profile inventory ok"
+    ;;
+esac

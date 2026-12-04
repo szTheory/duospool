@@ -1542,6 +1542,131 @@ stage_inventory_negatives() {
   return "$in_rc"
 }
 
+# profile-inventory (Phase 9): the checked-in Markdown view is a deterministic projection of all current ledger entries for pce-hucard-2btn.
+stage_profile_inventory() {
+  checker sh "$here/profile-inventory" --check
+}
+
+# profile-inventory-negatives (Phase 9): a two-entry control root proves the E2 reference and deferred reason render, then omission and stale-status
+# snapshot edits must each fail only with PROFILE_INVENTORY_DRIFT. Every fixture is copied into scripts/check's private temp directory.
+stage_profile_inventory_negatives() {
+  pi_root="$tmp/profile-inventory/root"
+  pi_snapshot="$pi_root/docs/claim-inventory/pce-hucard-2btn-r1.md"
+  pi_pos="$tmp/profile-inventory/positive.md"
+  pi_out="$tmp/profile-inventory/check.out"
+  pi_rc=0
+  if mkdir -p \
+    "$pi_root/ledger/entries" \
+    "$pi_root/profiles/pce-hucard-2btn" \
+    "$pi_root/fixtures/lib" \
+    "$pi_root/docs/decisions" \
+    "$pi_root/docs/claim-inventory" \
+    "$pi_root/.planning/phases/08-psg-diagnostic-eligibility"; then :; else
+    echo "HARNESS_ERROR cannot create profile inventory mini-root"
+    return 2
+  fi
+  for pi_file in \
+    ledger/entries/LED-AUD-0006.toml \
+    ledger/entries/LED-VID-0015.toml \
+    profiles/pce-hucard-2btn/r1.toml \
+    fixtures/lib/cites.txt \
+    docs/decisions/0008-evidence-tier-policy.md \
+    .planning/phases/08-psg-diagnostic-eligibility/08-ELIGIBILITY.md; do
+    if cp "$root/$pi_file" "$pi_root/$pi_file"; then :; else
+      echo "HARNESS_ERROR cannot copy profile inventory input $pi_file"
+      return 2
+    fi
+  done
+  if printf '%s\n' 'LED-AUD-0006 05-CONTEXT D-182' 'LED-VID-0015 04-CONTEXT D-135' > "$pi_root/ledger/REQUIRED"; then :; else
+    echo "HARNESS_ERROR cannot write profile inventory REQUIRED subset"
+    return 2
+  fi
+  if sh "$here/profile-inventory" --render --root "$pi_root" > "$pi_pos"; then :; else
+    echo "CONTROL BROKEN profile inventory positive render"
+    return 1
+  fi
+  pi_rows=$(awk '/^\| \[LED-(AUD-0006|VID-0015)\]\(/ { n++ } END { print n + 0 }' "$pi_pos") || {
+    echo "HARNESS_ERROR cannot count profile inventory positive rows"
+    return 2
+  }
+  pi_e2_ok=$(awk '
+    index($0, "| [LED-AUD-0006](") {
+      if (index($0, "E2 — [.planning/phases/08-psg-diagnostic-eligibility/08-ELIGIBILITY.md](../../.planning/phases/08-psg-diagnostic-eligibility/08-ELIGIBILITY.md)") > 0) matched++
+    }
+    END { print matched + 0 }
+  ' "$pi_pos") || {
+    echo "HARNESS_ERROR cannot inspect the PSG E2 reference"
+    return 2
+  }
+  if [ "$pi_rows" -ne 2 ] \
+    || [ "$pi_e2_ok" -ne 1 ] \
+    || ! grep -Fq '[P8-9](../../fixtures/lib/cites.txt#L' "$pi_pos" \
+    || ! grep -Fq '[H8-23](../../fixtures/lib/cites.txt#L' "$pi_pos" \
+    || ! grep -Fq 'Assumption: Deferred: a later phase that models access slots writes its own entries and pins' "$pi_pos"; then
+    echo "CONTROL BROKEN profile inventory positive expectations"
+    return 1
+  fi
+  if cp "$pi_pos" "$pi_snapshot" && sh "$here/profile-inventory" --check --root "$pi_root" > "$pi_out" 2>&1 && grep -qx 'STATUS profile inventory ok' "$pi_out"; then :; else
+    echo "CONTROL BROKEN profile inventory positive check"
+    sed 's/^/  /' "$pi_out"
+    return 1
+  fi
+  echo "PROFILE_INVENTORY_CONTROL positive PASS"
+
+  if awk '
+    index($0, "| [LED-AUD-0006](") { removed++; next }
+    { print }
+    END { if (removed != 1) exit 1 }
+  ' "$pi_snapshot" > "$tmp/profile-inventory/omitted.md" && ! cmp -s "$pi_snapshot" "$tmp/profile-inventory/omitted.md"; then :; else
+    echo "HARNESS_ERROR omission mutation did not remove exactly one row"
+    return 2
+  fi
+  if cp "$tmp/profile-inventory/omitted.md" "$pi_snapshot"; then :; else
+    echo "HARNESS_ERROR cannot install omission mutation"
+    return 2
+  fi
+  if sh "$here/profile-inventory" --check --root "$pi_root" > "$pi_out" 2>&1; then
+    echo "CONTROL BROKEN omitted row was accepted"
+    return 1
+  else
+    pi_rc=$?
+  fi
+  if [ "$pi_rc" -ne 1 ] || ! grep -qx 'PROFILE_INVENTORY_DRIFT' "$pi_out" || [ "$(wc -l < "$pi_out" | tr -d ' ')" -ne 1 ]; then
+    echo "CONTROL BROKEN omission wanted exactly PROFILE_INVENTORY_DRIFT (exit 1)"
+    sed 's/^/  /' "$pi_out"
+    return 1
+  fi
+  echo "PROFILE_INVENTORY_CONTROL omission PASS"
+
+  if cp "$pi_pos" "$pi_snapshot" && awk '
+    index($0, "| [LED-AUD-0006](") {
+      changed++
+      if (gsub(/\| assumed \|/, "| open |") != 1) bad = 1
+    }
+    { print }
+    END { if (changed != 1 || bad) exit 1 }
+  ' "$pi_snapshot" > "$tmp/profile-inventory/stale.md" && ! cmp -s "$pi_snapshot" "$tmp/profile-inventory/stale.md"; then :; else
+    echo "HARNESS_ERROR status mutation did not update exactly one row"
+    return 2
+  fi
+  if cp "$tmp/profile-inventory/stale.md" "$pi_snapshot"; then :; else
+    echo "HARNESS_ERROR cannot install stale-field mutation"
+    return 2
+  fi
+  if sh "$here/profile-inventory" --check --root "$pi_root" > "$pi_out" 2>&1; then
+    echo "CONTROL BROKEN stale status was accepted"
+    return 1
+  else
+    pi_rc=$?
+  fi
+  if [ "$pi_rc" -ne 1 ] || ! grep -qx 'PROFILE_INVENTORY_DRIFT' "$pi_out" || [ "$(wc -l < "$pi_out" | tr -d ' ')" -ne 1 ]; then
+    echo "CONTROL BROKEN stale status wanted exactly PROFILE_INVENTORY_DRIFT (exit 1)"
+    sed 's/^/  /' "$pi_out"
+    return 1
+  fi
+  echo "PROFILE_INVENTORY_CONTROL stale-status PASS"
+}
+
 # fixture-lint (FIX-03, CPU-06; D-125 with R-3, ER-1, ER-4, CR-01; plan 03-37): the authored fixture sources under fixtures/src against the expected-value class
 # rules and the cite registry fixtures/lib/cites.txt. Static, so it is registered before the build: one .checks row per CHECK and no orphan, a MAN:, GUEST: or
 # ASSUMED: tag per row, counts equal to checks=, .include only from fixtures/lib or build, a z:, a: or < size hint on every literal operand below $100, RAW
@@ -5062,6 +5187,8 @@ run_stage rights-negatives stage_rights_negatives
 run_stage audit-synthetic stage_audit_synthetic
 run_stage inventory stage_inventory
 run_stage inventory-negatives stage_inventory_negatives
+run_stage profile-inventory stage_profile_inventory
+run_stage profile-inventory-negatives stage_profile_inventory_negatives
 run_stage fixture-lint stage_fixture_lint
 run_stage fixture-lint-negatives stage_fixture_lint_negatives
 run_stage video-check stage_video_check
