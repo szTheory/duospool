@@ -3,7 +3,7 @@
 ## Milestones
 
 - ✅ **v1 First Vertical Slice** — Phases 1-6 incl. 04.1 and 05.1 (shipped 2026-12-01, audit: tech_debt, no blockers)
-- 🚧 **v1.1 Base HuCard Profile Evidence and Qualification** — Phases 7–9
+- ✅ **v1.1 Base HuCard Profile Evidence and Qualification** — Phases 7–9 (completed 2026-12-04; audit passed with one non-blocking rights advisory)
 
 ## v1.1 Base HuCard Profile Evidence and Qualification
 
@@ -18,14 +18,16 @@ helps a maintainer understand. Manual scan identity, edition and rights
 provenance, and the independent PSG-period verdict still need review.
 
 The milestone preserves the existing r1 values and open fields and stays within
-the base HuCard profile. Hardware captures, expansions, new dependencies, and
-frontend and public API changes are outside its scope.
+the base HuCard profile. The PSG-period evidence is limited to the named host
+model conditions; `psg_tick_divisor` remains open. Manual source rights remain
+unknown and no scans were copied. Hardware captures, expansions, new
+dependencies, and frontend and public API changes are outside its scope.
 
 ## Phases
 
 - [x] **Phase 7: Source Review and Claim Reconciliation** - Trace selected claims to reviewed manufacturer documentation and reconcile their wording and status (completed 2026-12-03)
 - [x] **Phase 8: PSG Diagnostic Eligibility** - Establish the evidence tier of the existing PSG-period diagnostic and the provenance of any new fixture used for support. (completed 2026-12-03)
-- [ ] **Phase 9: Profile Inventory and Support Verification** - Make the full claim status visible and verify the support wording and final local gate.
+- [x] **Phase 9: Profile Inventory and Support Verification** - Make the full claim status visible and verify the support wording and final local gate (completed 2026-12-04).
 
 ## Phase Details
 
@@ -64,6 +66,7 @@ frontend and public API changes are outside its scope.
 **Goal**: A maintainer can inspect exactly what DuoSpool claims for `pce-hucard-2btn@r1` and reproduce the checks behind that support boundary.
 **Depends on**: Phase 8
 **Requirements**: INV-01, DOC-01, GATE-01
+**Status**: Complete (verified 2026-12-04; one flagged judgment-tier prohibition is recorded in `09-VERIFICATION.md`)
 **Success Criteria** (what must be TRUE):
 
 1. The profile inventory accounts for every associated ledger claim exactly once, with its ID, narrow wording, supported/assumed/open status, tier, and linked source or fixture evidence or an explicit unresolved reason.
@@ -71,7 +74,8 @@ frontend and public API changes are outside its scope.
 3. `sh scripts/check` runs every new checker and required diagnostic case through the existing gate. Each has a negative control that produces the intended failure. The verification record gives the incremental gate cost and identifies the distinct recurring failure and measured justification for any added CI job.
 4. The final profile comparison confirms the r1 revision, selected values, and open fields match the starting milestone record.
 
-**Plans**: TBD
+**Plans**: 1/1 plans executed
+- [x] 09-01-PLAN.md — Generate the r1 inventory, enforce the support boundary and record gate evidence.
 
 ## Progress
 
@@ -79,4 +83,4 @@ frontend and public API changes are outside its scope.
 |-------|----------------|--------|-----------|
 | 7. Source Review and Claim Reconciliation | 1/1 | Complete | 2026-12-03 |
 | 8. PSG Diagnostic Eligibility | 1/1 | Complete    | 2026-12-03 |
-| 9. Profile Inventory and Support Verification | 0/TBD | Not started | - |
+| 9. Profile Inventory and Support Verification | 1/1 | Complete | 2026-12-04 |

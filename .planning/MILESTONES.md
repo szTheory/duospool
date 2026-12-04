@@ -91,3 +91,17 @@
 - A reproducible-case mismatch record (11 rows, LibFuturo side assumed, five INTG-01 areas each with a runnable DuoSpool-side reproducer) checked by docs-check, a scripted projection of the CI critical path (540 s, at the limit), the stage count and timing documents made true (65 stages), and 06-VALIDATION.md signed. Everything is E0; fit is not accuracy, compatibility or qualification.
 
 ---
+
+## v1.1 Base HuCard Profile Evidence and Qualification (Completed: 2026-12-04)
+
+**Phases completed:** 3 phases (7–9), 3 plans
+
+**Result:** All seven v1.1 requirements are satisfied. The milestone audit passed, and the full local `sh scripts/check --timing` gate passed all 67 stages. No hosted CI run, push or hardware capture was performed.
+
+**Key accomplishments:**
+- Reviewed selected PSG claims against the pinned source pages and recorded source identity and rights limits.
+- Reconciled the PSG-period eligibility evidence with positive and wrong-divisor controls. `LED-AUD-0006` remains assumed and `psg_tick_divisor` remains open; the result is bounded to the named host-model conditions.
+- Generated and gated the 75-row `pce-hucard-2btn@r1` claim inventory, aligned README support language with the ledger, and checked profile values and open fields against the starting record.
+- Kept manual and scan redistribution rights unknown. The audit retains one non-blocking judgment-tier advisory; no redistribution or publication authority is implied.
+
+See [the v1.1 milestone audit](v1.1-MILESTONE-AUDIT.md) and [the rolling roadmap](ROLLING-ROADMAP.md) for evidence limits and the unapproved next-milestone proposal.

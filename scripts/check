@@ -1577,12 +1577,41 @@ stage_profile_inventory_negatives() {
       return 2
     fi
   done
+  if awk '
+    /^sources = \[/ && !sources_done { sources_done = sub(/P8-12/, "https://example.invalid/source") }
+    /^evidence = \[/ && !evidence_done { sub(/\]$/, ", \"E0|https://example.invalid/evidence\", \"E0|u.md\", \"E0|build/local.md\"]"); evidence_done = 1 }
+    { print }
+    END { if (!sources_done || !evidence_done) exit 1 }
+  ' "$pi_root/ledger/entries/LED-AUD-0006.toml" > "$tmp/profile-inventory/url-refs.toml" \
+    && cp "$tmp/profile-inventory/url-refs.toml" "$pi_root/ledger/entries/LED-AUD-0006.toml"; then :; else
+    echo "HARNESS_ERROR cannot install URL reference profile inventory control"
+    return 2
+  fi
   if printf '%s\n' 'LED-AUD-0006 05-CONTEXT D-182' 'LED-VID-0015 04-CONTEXT D-135' > "$pi_root/ledger/REQUIRED"; then :; else
     echo "HARNESS_ERROR cannot write profile inventory REQUIRED subset"
     return 2
   fi
-  if sh "$here/profile-inventory" --render --root "$pi_root" > "$pi_pos"; then :; else
-    echo "CONTROL BROKEN profile inventory positive render"
+  if mkdir -p "$pi_root/build" \
+    && printf '%s\n' 'untracked reference target' > "$pi_root/u.md" \
+    && printf '%s\n' 'generated reference target' > "$pi_root/build/local.md" \
+    && git -C "$pi_root" init -q \
+    && git -C "$pi_root" add -- \
+      ledger/entries/LED-AUD-0006.toml \
+      ledger/entries/LED-VID-0015.toml \
+      ledger/REQUIRED \
+      profiles/pce-hucard-2btn/r1.toml \
+      fixtures/lib/cites.txt \
+      docs/decisions/0008-evidence-tier-policy.md \
+      .planning/phases/08-psg-diagnostic-eligibility/08-ELIGIBILITY.md; then :; else
+    echo "HARNESS_ERROR cannot prepare tracked-path profile inventory control"
+    return 2
+  fi
+  if sh "$here/profile-inventory" --render --root "$pi_root" > "$pi_pos"; then pi_rc=0; else pi_rc=$?; fi
+  if [ "$pi_rc" -eq 2 ]; then
+    echo "HARNESS_ERROR profile inventory positive render could not run"
+    return 2
+  elif [ "$pi_rc" -ne 0 ]; then
+    echo "CONTROL BROKEN profile inventory positive render (exit $pi_rc)"
     return 1
   fi
   pi_rows=$(awk '/^\| \[LED-(AUD-0006|VID-0015)\]\(/ { n++ } END { print n + 0 }' "$pi_pos") || {
@@ -1600,13 +1629,29 @@ stage_profile_inventory_negatives() {
   }
   if [ "$pi_rows" -ne 2 ] \
     || [ "$pi_e2_ok" -ne 1 ] \
+    || ! grep -Fq 'https&#58;//example.invalid/source' "$pi_pos" \
+    || ! grep -Fq 'https&#58;//example.invalid/evidence' "$pi_pos" \
+    || grep -Fq 'https://example.invalid/' "$pi_pos" \
+    || ! grep -Fq 'u.md' "$pi_pos" \
+    || grep -Fq '[u.md](' "$pi_pos" \
+    || ! grep -Fq 'build/local.md' "$pi_pos" \
+    || grep -Fq '[build/local.md](' "$pi_pos" \
     || ! grep -Fq '[P8-9](../../fixtures/lib/cites.txt#L' "$pi_pos" \
     || ! grep -Fq '[H8-23](../../fixtures/lib/cites.txt#L' "$pi_pos" \
     || ! grep -Fq 'Assumption: Deferred: a later phase that models access slots writes its own entries and pins' "$pi_pos"; then
     echo "CONTROL BROKEN profile inventory positive expectations"
     return 1
   fi
-  if cp "$pi_pos" "$pi_snapshot" && sh "$here/profile-inventory" --check --root "$pi_root" > "$pi_out" 2>&1 && grep -qx 'STATUS profile inventory ok' "$pi_out"; then :; else
+  if cp "$pi_pos" "$pi_snapshot"; then :; else
+    echo "HARNESS_ERROR cannot install profile inventory positive snapshot"
+    return 2
+  fi
+  if sh "$here/profile-inventory" --check --root "$pi_root" > "$pi_out" 2>&1; then pi_rc=0; else pi_rc=$?; fi
+  if [ "$pi_rc" -eq 0 ] && grep -qx 'STATUS profile inventory ok' "$pi_out"; then :; elif [ "$pi_rc" -eq 2 ]; then
+    echo "HARNESS_ERROR profile inventory positive check could not run"
+    sed 's/^/  /' "$pi_out"
+    return 2
+  else
     echo "CONTROL BROKEN profile inventory positive check"
     sed 's/^/  /' "$pi_out"
     return 1
@@ -2035,13 +2080,86 @@ stage_docs_claims_negatives() {
     echo "HARNESS_ERROR profile support fixture README did not change"
     return 2
   fi
-  if sh "$here/docs-check" --root "$dc_root" > "$dc_out" 2>&1 && grep -qx 'STATUS docs ok' "$dc_out"; then :; else
+  if sh "$here/docs-check" --root "$dc_root" > "$dc_out" 2>&1; then dc_positive_status=0; else dc_positive_status=$?; fi
+  if [ "$dc_positive_status" -eq 0 ] && grep -qx 'STATUS docs ok' "$dc_out"; then :; elif [ "$dc_positive_status" -eq 2 ]; then
+    echo "HARNESS_ERROR docs-check positive profile support fixture could not run"
+    sed 's/^/  /' "$dc_out"
+    return 2
+  else
     echo "CONTROL BROKEN profile support README positive fixture"
     sed 's/^/  /' "$dc_out"
     [ "$dc_rc" -eq 2 ] || dc_rc=1
     return "$dc_rc"
   fi
   echo "DOCS_PROFILE_SUPPORT_CONTROL positive PASS"
+
+  if awk '
+    /^## Status[[:space:]]*$/ { print "<!--"; hidden = 1 }
+    hidden && /^## / && $0 !~ /^## Status[[:space:]]*$/ { print "-->"; hidden = 0 }
+    { print }
+    END { if (hidden) print "-->" }
+  ' "$dc_readme" > "$tmp/docs-profile-support.hidden-status.README" && ! cmp -s "$dc_readme" "$tmp/docs-profile-support.hidden-status.README"; then :; else
+    echo "HARNESS_ERROR cannot create hidden Status section control"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if cp "$tmp/docs-profile-support.hidden-status.README" "$dc_readme"; then :; else
+    echo "HARNESS_ERROR cannot install hidden Status section control"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if sh "$here/docs-check" --root "$dc_root" --expect DOCS_PROFILE_SUPPORT > "$dc_out" 2>&1; then dc_status=0; else dc_status=$?; fi
+  if [ "$dc_status" -eq 0 ] && grep -qx 'EXPECT_OK' "$dc_out" && [ "$(wc -l < "$dc_out" | tr -d ' ')" -eq 1 ]; then
+    echo "DOCS_PROFILE_SUPPORT_CONTROL hidden-comments PASS"
+  elif [ "$dc_status" -eq 2 ]; then
+    echo "HARNESS_ERROR docs-check hidden-comment control could not run"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  else
+    echo "CONTROL BROKEN profile support hidden-comment rejection (exit $dc_status; wanted exactly DOCS_PROFILE_SUPPORT)"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=1
+    return "$dc_rc"
+  fi
+  if cp "$tmp/docs-profile-support.README" "$dc_readme"; then :; else
+    echo "HARNESS_ERROR cannot restore profile support README"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+
+  dc_outside="$tmp/docs-profile-support.outside.md"
+  if printf '%s\n' 'outside the mini-root' > "$dc_outside" \
+    && rm -f "$dc_root/docs/claim-inventory/pce-hucard-2btn-r1.md" \
+    && ln -s "$dc_outside" "$dc_root/docs/claim-inventory/pce-hucard-2btn-r1.md"; then :; else
+    echo "HARNESS_ERROR cannot create outside-root inventory symlink control"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if sh "$here/docs-check" --root "$dc_root" --expect DOCS_PROFILE_SUPPORT > "$dc_out" 2>&1; then dc_status=0; else dc_status=$?; fi
+  if [ "$dc_status" -eq 0 ] && grep -qx 'EXPECT_OK' "$dc_out" && [ "$(wc -l < "$dc_out" | tr -d ' ')" -eq 1 ]; then
+    echo "DOCS_PROFILE_SUPPORT_CONTROL outside-symlink PASS"
+  elif [ "$dc_status" -eq 2 ]; then
+    echo "HARNESS_ERROR docs-check outside-symlink control could not run"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  else
+    echo "CONTROL BROKEN profile support outside-symlink rejection (exit $dc_status; wanted exactly DOCS_PROFILE_SUPPORT)"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=1
+    return "$dc_rc"
+  fi
+  if rm -f "$dc_root/docs/claim-inventory/pce-hucard-2btn-r1.md"; then :; else
+    echo "HARNESS_ERROR cannot remove outside-root inventory symlink control"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if cp "$root/docs/claim-inventory/pce-hucard-2btn-r1.md" "$dc_root/docs/claim-inventory/pce-hucard-2btn-r1.md"; then :; else
+    echo "HARNESS_ERROR cannot restore profile support inventory target"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
 
   if awk '
     {

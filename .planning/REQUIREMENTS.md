@@ -15,7 +15,7 @@ evidence policy are owner-recorded in
 
 ### Evidence Inventory
 
-- [ ] **INV-01**: A maintainer can inspect a profile-bound inventory of every
+- [x] **INV-01**: A maintainer can inspect a profile-bound inventory of every
   claim ledger entry associated with `pce-hucard-2btn@r1`, including each
   claim ID, narrow wording, supported/assumed/open status, evidence tier, and
   linked source/fixture or explicit unresolved reason. E0 repeatability and E4
@@ -50,11 +50,11 @@ evidence policy are owner-recorded in
 
 ### Verification and Support Language
 
-- [ ] **GATE-01**: Any new checker or required diagnostic case runs through the
+- [x] **GATE-01**: Any new checker or required diagnostic case runs through the
   existing fail-closed `sh scripts/check` path and has a negative control.
   Its incremental gate cost is measured; v1.1 does not add a CI job unless it
   detects a distinct recurring failure that justifies the cost.
-- [ ] **DOC-01**: Project support language and the profile inventory agree with
+- [x] **DOC-01**: Project support language and the profile inventory agree with
   the claim ledger, name the applicable profile and evidence limits, and make
   no unqualified hardware-accuracy or broad game-compatibility claim.
 
@@ -87,16 +87,16 @@ Each v1.1 requirement maps to one phase in the [active roadmap](ROADMAP.md).
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| INV-01 | Phase 9 | Pending |
+| INV-01 | Phase 9 | Complete |
 | SRC-01 | Phase 7 | Complete |
 | CLM-01 | Phase 7 | Complete |
 | DIAG-01 | Phase 8 | Complete |
 | FIX-01 | Phase 8 | Complete |
-| GATE-01 | Phase 9 | Pending |
-| DOC-01 | Phase 9 | Pending |
+| GATE-01 | Phase 9 | Complete |
+| DOC-01 | Phase 9 | Complete |
 
 **Coverage:** All 7 v1.1 requirements are mapped exactly once.
 
 ---
 *Requirements defined: 2026-12-03*  
-*Last updated: 2026-12-03 after Phase 7 verification*
+*Last updated: 2026-12-04 after Phase 9 verification*

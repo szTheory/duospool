@@ -4,18 +4,18 @@ milestone: v1.1
 milestone_name: Base HuCard Profile Evidence and Qualification
 current_phase: 09
 current_phase_name: Profile Inventory and Support Verification
-status: executing
-stopped_at: Phase 08 complete, ready to plan Phase 9
-last_updated: "2026-12-04T04:43:06.098Z"
-last_activity: 2026-12-03
-last_activity_desc: Phase 08 complete, transitioned to Phase 9
-state_head: 16429b32a523414c8dd6943f8e28c526f8df9f05
+status: complete
+stopped_at: v1.1 audit passed; rolling-roadmap proposal prepared; next milestone awaits owner start
+last_updated: "2026-12-04T09:00:02Z"
+last_activity: 2026-12-04
+last_activity_desc: v1.1 audit passed; rolling-roadmap proposal prepared
+state_head: e49855ac16908b4634f0fd5dc1df0240d6c1c3f3
 progress:
   total_phases: 3
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 3
-  completed_plans: 2
-  percent: 67
+  completed_plans: 3
+  percent: 100
 ---
 
 # Project State
@@ -25,16 +25,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-03)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** Phase 9 — Profile Inventory and Support Verification (ready to plan)
+**Current focus:** v1.1 is complete. The rolling roadmap proposes v1.2 for owner review; no next-milestone artifacts have been initialized.
 
 ## Current Position
 
-Phase: 09 (Profile Inventory and Support Verification) — READY TO EXECUTE
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-03 — Phase 08 complete, transitioned to Phase 9
+Phase: 09 (Profile Inventory and Support Verification) — VERIFIED
+Plan: 09-01 complete
+Status: Complete; milestone audit passed with one non-blocking rights advisory. See [v1.1-MILESTONE-AUDIT.md](v1.1-MILESTONE-AUDIT.md).
+Last activity: 2026-12-04 — v1.1 audit passed; rolling-roadmap proposal prepared
 
-Progress: [███████░░░] 67%
+Progress: [██████████] 100%
 
 
 ## Performance Metrics
@@ -453,10 +453,10 @@ None yet.
 
 ### Blockers/Concerns
 
-- v1.1 phase work awaits roadmap approval. The approved requirements are mapped to Phases 7–9.
-- Phase 7 still needs to confirm source identity, provenance and the selected claim passages. Phase 8 still needs to establish whether the PSG expectation is independent.
+- v1.1 phases 7–9 are complete. Phase 9 verification passes with one non-authoritative, judgment-tier rights prohibition flagged for human review. The project policy keeps source rights unknown, treats links and hashes as references only, and no redistribution action is planned.
+- `LED-AUD-0006` remains assumed and `psg_tick_divisor` remains open. Phase 8 evidence is bounded to the named host-model test conditions; it is not hardware qualification.
 - Open timing fields and access to the current LibFuturo contract remain outside v1.1 scope. The [v1 archive](milestones/v1-ROADMAP.md) records the earlier decisions and gates.
-- GSD progress recalculation skipped for Phase 08: STATE.md names milestone v1.1, but ROADMAP.md has no parser-recognized milestone heading; progress field remains stale until the milestone scope is reconciled.
+- The v1.2 proposal is in `.planning/ROLLING-ROADMAP.md` and remains unapproved. The owner starts any next milestone in a fresh context with `$gsd-new-milestone`; run `$gsd-autonomous` only after the approved requirements and phase roadmap exist.
 
 ## Deferred Items
 
@@ -468,10 +468,18 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T02:04:39.195Z
-Stopped at: Phase 08 complete, ready to plan Phase 9
+Last session: 2026-12-04T09:00:02Z
+Stopped at: v1.1 audit passed; rolling-roadmap proposal prepared; next milestone awaits owner start
 Resume file: None
 
 ## Operator Next Steps
 
-- Continue the approved autonomous run at Phase 9: discuss, plan, execute, and verify. Phase 8 verification passed; no owner decision is currently open.
+- Review the unapproved v1.2 proposal in `.planning/ROLLING-ROADMAP.md`. If approved, start in a fresh context with `$gsd-new-milestone`; run `$gsd-autonomous` after its requirements and phase roadmap exist.
+
+## OpenGSD Model Profile
+
+| GSD tier | Model | Effort |
+|---|---|---|
+| light | gpt-6-luna | xhigh |
+| standard | gpt-6-luna | xhigh |
+| heavy | gpt-6.2-sol | high |
