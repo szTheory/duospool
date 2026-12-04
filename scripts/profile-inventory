@@ -95,9 +95,62 @@ for f in "$root"/ledger/entries/*.toml; do
 done
 [ "$entry_count" -gt 0 ] || { echo "PROFILE_INVENTORY_INPUT no ledger entries" >&2; exit 1; }
 
-if (cd "$root" && find . -type f -print | sed 's#^\./##') > "$tmp/safe-paths"; then :; else
-  echo "HARNESS_ERROR cannot enumerate regular repository files" >&2
+pi_is_safe_file() {
+  pi_rel=$1
+  case $pi_rel in
+    .git|.git/*|build|build/*|target|target/*|prefix|prefix/*|spikes/tool-01/out|spikes/tool-01/out/*) return 1 ;;
+  esac
+  pi_walk=$root
+  pi_rest=$pi_rel
+  while :; do
+    case $pi_rest in
+      */*) pi_part=${pi_rest%%/*}; pi_rest=${pi_rest#*/}; pi_more=1 ;;
+      *) pi_part=$pi_rest; pi_more=0 ;;
+    esac
+    [ -n "$pi_part" ] || return 1
+    pi_walk=$pi_walk/$pi_part
+    [ ! -L "$pi_walk" ] || return 1
+    [ "$pi_more" -eq 1 ] || break
+  done
+  [ -f "$pi_walk" ]
+}
+
+pi_git_root=
+if git -C "$root" rev-parse --show-toplevel > "$tmp/git-root" 2>/dev/null; then
+  pi_git_root=$(cd "$(cat "$tmp/git-root")" && pwd -P) || {
+    echo "HARNESS_ERROR cannot canonicalize Git root" >&2
+    exit 2
+  }
+fi
+if [ -z "$pi_git_root" ] && [ -e "$root/.git" ]; then
+  echo "HARNESS_ERROR cannot inspect repository Git root" >&2
   exit 2
+fi
+if [ "$pi_git_root" = "$root" ]; then
+  if git -C "$root" ls-files --cached > "$tmp/tracked-paths"; then :; else
+    echo "HARNESS_ERROR cannot enumerate tracked repository files" >&2
+    exit 2
+  fi
+  : > "$tmp/safe-paths"
+  while IFS= read -r pi_rel || [ -n "$pi_rel" ]; do
+    if pi_is_safe_file "$pi_rel"; then printf '%s\n' "$pi_rel" >> "$tmp/safe-paths"; fi
+  done < "$tmp/tracked-paths"
+else
+  if (cd "$root" && find . \
+    -type d \( -name .git -o -name build -o -name target -o -name prefix \) -prune -o \
+    -path './spikes/tool-01/out' -prune -o \
+    -type f -print) > "$tmp/raw-candidate-paths"; then :; else
+    echo "HARNESS_ERROR cannot enumerate regular mini-root files" >&2
+    exit 2
+  fi
+  if sed 's#^\./##' "$tmp/raw-candidate-paths" > "$tmp/candidate-paths"; then :; else
+    echo "HARNESS_ERROR cannot normalize mini-root file paths" >&2
+    exit 2
+  fi
+  : > "$tmp/safe-paths"
+  while IFS= read -r pi_rel || [ -n "$pi_rel" ]; do
+    if pi_is_safe_file "$pi_rel"; then printf '%s\n' "$pi_rel" >> "$tmp/safe-paths"; fi
+  done < "$tmp/candidate-paths"
 fi
 if awk 'BEGIN { FS = "\t" } $0 !~ /^[ \t]*#/ && NF >= 1 { print $1 "\t" NR }' "$root/fixtures/lib/cites.txt" > "$tmp/citations"; then :; else
   echo "HARNESS_ERROR cannot read citation registry" >&2

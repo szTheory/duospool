@@ -89,6 +89,22 @@ function esc(s,    i, c, out) {
   return out
 }
 
+function inert_ref(s,    escaped, i, c, out, lower, url_scheme, www_prefix) {
+  escaped = esc(s)
+  lower = tolower(s)
+  url_scheme = (lower ~ /^[a-z][a-z0-9+.-]*:\/\// || lower ~ /^mailto:/)
+  www_prefix = (substr(lower, 1, 4) == "www.")
+  out = ""
+  for (i = 1; i <= length(escaped); i++) {
+    c = substr(escaped, i, 1)
+    if (c == ":" && url_scheme) out = out "&#58;"
+    else if (c == "@") out = out "&#64;"
+    else if (c == "." && i == 4 && www_prefix) out = out "&#46;"
+    else out = out c
+  }
+  return out
+}
+
 function cite_link(token,    n, a, i, target, out, mapped) {
   out = ""
   n = split(token, a, "+")
@@ -105,7 +121,7 @@ function link_token(token,    linked, target) {
   if (linked != "") return linked
   target = safe_target(token)
   if (target != "") return "[" esc(token) "](../../" target ")"
-  return esc(token)
+  return inert_ref(token)
 }
 
 function linked_text(s,    i, c, token, out) {

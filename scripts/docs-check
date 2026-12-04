@@ -58,7 +58,7 @@ if [ ! -d "$root" ]; then
   echo "HARNESS_NO_FILE $root" >&2
   exit 2
 fi
-root=$(cd "$root" && pwd)
+root=$(cd "$root" && pwd -P)
 for f in README.md AGENTS.md scripts/check; do
   [ -f "$root/$f" ] || { echo "HARNESS_NO_FILE $f" >&2; exit 2; }
 done
@@ -181,17 +181,39 @@ profile_record="$root/profiles/pce-hucard-2btn/r1.toml"
 if [ -f "$profile_record" ]; then
   inventory_target=docs/claim-inventory/pce-hucard-2btn-r1.md
   status_file="$tmp/status-section"
+  status_visible="$tmp/status-visible"
   status_flat="$tmp/status-flat"
   status_count_file="$tmp/status-count"
+  awk '
+    {
+      line = $0
+      visible = ""
+      while (length(line) > 0) {
+        if (in_comment) {
+          end = index(line, "-->")
+          if (end == 0) line = ""
+          else { line = substr(line, end + 3); in_comment = 0 }
+        } else {
+          start = index(line, "<!--")
+          if (start == 0) { visible = visible line; line = "" }
+          else { visible = visible substr(line, 1, start - 1); line = substr(line, start + 4); in_comment = 1 }
+        }
+      }
+      print visible
+    }
+  ' "$readme" > "$status_visible" || { echo "HARNESS_AWK_FAILED docs-check (README Status comments)" >&2; exit 2; }
   awk -v count_file="$status_count_file" '
     /^## Status[[:space:]]*$/ { in_status = 1; seen_status++; next }
     in_status && /^## / { in_status = 0; next }
     in_status { print }
     END { print seen_status + 0 > count_file; close(count_file) }
-  ' "$readme" > "$status_file" || { echo "HARNESS_AWK_FAILED docs-check (README Status section)" >&2; exit 2; }
+  ' "$status_visible" > "$status_file" || { echo "HARNESS_AWK_FAILED docs-check (visible README Status section)" >&2; exit 2; }
   tr '\n' ' ' < "$status_file" | tr -s ' ' > "$status_flat"
   profile_support_ok=1
   [ "$(cat "$status_count_file")" -eq 1 ] || profile_support_ok=0
+  for inventory_component in docs docs/claim-inventory "$inventory_target"; do
+    [ ! -L "$root/$inventory_component" ] || profile_support_ok=0
+  done
   [ -f "$root/$inventory_target" ] && [ -r "$root/$inventory_target" ] || profile_support_ok=0
   for required_text in \
     'Scope profile: `pce-hucard-2btn@r1`.' \
