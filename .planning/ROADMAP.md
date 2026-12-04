@@ -24,7 +24,7 @@ frontend and public API changes are outside its scope.
 ## Phases
 
 - [x] **Phase 7: Source Review and Claim Reconciliation** - Trace selected claims to reviewed manufacturer documentation and reconcile their wording and status (completed 2026-12-03)
-- [ ] **Phase 8: PSG Diagnostic Eligibility** - Establish the evidence tier of the existing PSG-period diagnostic and the provenance of any new fixture used for support.
+- [x] **Phase 8: PSG Diagnostic Eligibility** - Establish the evidence tier of the existing PSG-period diagnostic and the provenance of any new fixture used for support. (completed 2026-12-03)
 - [ ] **Phase 9: Profile Inventory and Support Verification** - Make the full claim status visible and verify the support wording and final local gate.
 
 ## Phase Details
@@ -56,7 +56,7 @@ frontend and public API changes are outside its scope.
 3. The result is limited to its named test conditions. `psg_tick_divisor` remains open, with physical pitch and hardware qualification outside the claim.
 4. Any new fixture used for support is original or explicitly rights-cleared. Its record gives the source, build recipe, toolchain, hash, license, notices, redistribution terms, meaning, and verdict source.
 
-**Plans**: 1/1 plans executed
+**Plans**: 1/1 plans complete
 - [x] 08-01-PLAN.md — Evaluate the existing PSG period diagnostic and record the bounded eligibility decision.
 
 ### Phase 9: Profile Inventory and Support Verification
@@ -78,5 +78,5 @@ frontend and public API changes are outside its scope.
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 7. Source Review and Claim Reconciliation | 1/1 | Complete | 2026-12-03 |
-| 8. PSG Diagnostic Eligibility | 1/1 | In Progress | - |
+| 8. PSG Diagnostic Eligibility | 1/1 | Complete    | 2026-12-03 |
 | 9. Profile Inventory and Support Verification | 0/TBD | Not started | - |
