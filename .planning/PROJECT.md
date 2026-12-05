@@ -26,9 +26,17 @@ and evidenced is not supported, regardless of how it looks in a frontend.
 
 v1.3 (Installed Consumer Input and Raw Video Feasibility) is complete and archived. Its single phase passed verification and the milestone audit; all eight requirements passed, and the final `sh scripts/check` gate was green. It proved provisional post-step input and raw video through a relocated installed C package using only the project-authored 0BSD fixture. This remains fixture-bounded software evidence, not a stable API/ABI promise, broad compatibility claim, or hardware qualification. See the [v1.3 audit](.planning/milestones/v1.3-MILESTONE-AUDIT.md), [archived roadmap](.planning/milestones/v1.3-ROADMAP.md), and `.planning/ROLLING-ROADMAP.md` for current direction. Recheck volatile branch, remote, and CI state before external actions.
 
-## Next Milestone Goals
+## Current Milestone: v1.4 Native macOS Local Play
 
-**Agent recommendation under the owner's standing delegation: v1.4 Native macOS Local Play.** Build a bounded AppKit host in Objective-C against the installed C package. Open one user-selected local HuCard image transiently, run a fresh machine, display raw video, deliver audio, accept bounded keyboard input, release input on focus loss, and support reset and quit. Automate the end-to-end path with the project-authored 0BSD fixture. Keep owner-game acceptance, stable API/ABI policy, physical qualification, signing, notarization, publication, and release outside this scope. This is not a new owner decision or a compatibility commitment.
+**Goal:** A user can open one locally selected HuCard image in a small native macOS host using the installed C package, see the guest run, and control it with keyboard input, while automated acceptance remains limited to the project-authored fixture.
+
+**Target features:**
+- A small AppKit host in Objective-C that calls the installed C package directly, with no third-party UI or audio dependency.
+- Transient, read-only selection of one local image; start a fresh machine and keep file access limited to the current session.
+- Bounded keyboard input with zero-mask release on focus loss; raw-video presentation; bounded audio output; reset and quit.
+- Automated macOS fixture coverage for launch, guest progress, input/release, presentation, audio flow, reset/quit, and unsupported or malformed input.
+
+This is the next milestone selected by agent recommendation under the owner's standing delegation, not a new owner decision, API/ABI commitment, compatibility claim, or release authorization. Use only the project-owned 0BSD fixture for automated acceptance. Keep owner-game acceptance, stable API/ABI policy, physical qualification, signing, notarization, publication, and release outside this scope.
 
 <details>
 <summary>Completed milestone record: v1.2 Owner-first Host Workflow Discovery</summary>
@@ -129,8 +137,11 @@ v1.3 (Installed Consumer Input and Raw Video Feasibility) is complete and archiv
 
 ### Active
 
-The next milestone has not yet been opened in GSD. Its agent-recommended goal
-and boundaries are recorded above and in `.planning/ROLLING-ROADMAP.md`.
+v1.4 requirements are being defined in `.planning/REQUIREMENTS.md`; the
+roadmapper will map them to Phase 12 before implementation planning. They are
+limited to the native macOS fixture-first local-play scope above. Hardware
+qualification, owner-game acceptance, stable API/ABI policy, and publication
+remain separate gates.
 
 ### Out of Scope
 
@@ -274,4 +285,4 @@ This document evolves at phase transitions and milestone boundaries.
    requirements and phase roadmap; a rolling-roadmap candidate is not approval
 
 ---
-*Last updated: 2026-12-05 after v1.3 verification and audit; v1.4 Native macOS Local Play is an agent recommendation under the standing delegation.*
+*Last updated: 2026-12-05 after opening v1.4 Native macOS Local Play under the standing delegation; Phase 12 planning defines the implementation boundary.*
