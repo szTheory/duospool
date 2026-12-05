@@ -789,6 +789,8 @@ static void check_withheld_rows(struct ctx *c, const struct recrow *rows, size_t
  *   controls on the printer, the refusal of a double quote, a backslash, a non-ASCII byte, an unknown enumeration and a buffer
  *   that is one byte short.
  */
+static int print_rows(struct ctx *c, const struct ds_instance *inst, const struct ds_text_run *tr, char *text, char *work, struct recrow *rows, size_t *nrows);
+
 void kind_record_lines(const struct kase *k, struct ctx *c, char *got, size_t gotcap)
 {
     static char text[REC_CAP];
@@ -1038,7 +1040,28 @@ void kind_record_lines(const struct kase *k, struct ctx *c, char *got, size_t go
         tmp->irq_stim_at[1] = UINT64_C(0);
         tmp->irq_stim_at[5] = UINT64_C(1);
         check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "a nonzero time in an unused stimulus slot was not refused");
-        /* The [input] table reports the caller's declaration, even when a scratch machine queue differs. */
+        /* The declared identity survives actual compaction, with the machine queue measurably shorter. */
+        if (strcmp(k->val[K_ID], "record_input_shown") == 0) {
+            struct ds_run_request rq;
+            struct ds_run_result res;
+            uint32_t run_rc;
+
+            memcpy(tmp, inst, sizeof *tmp);
+            memset(&rq, 0, sizeof rq);
+            memset(&res, 0, sizeof res);
+            rq.struct_size = (uint32_t)sizeof rq;
+            rq.until_mclk = UINT64_C(200000);
+            run_rc = ds_run(tmp, &rq, &res);
+            check(c, run_rc == (uint32_t)DS_RUN_REASON_UNTIL && res.steps > 0u && tmp->machine_time >= rq.until_mclk,
+                  "the bounded record identity run did not reach its returned machine time");
+            check(c, tmp->input_count < input_count && tmp->input_held[0] == 0x21u,
+                  "the bounded record identity run did not consume scheduled input and reduce the pending count");
+            if (print_rows(c, tmp, &run, scratch, work, rows, &nrows) == 0) {
+                check_input_rows(c, rows, nrows, k);
+            }
+        }
+
+        /* The [input] table reports the caller's declaration, even when a scratch machine queue is empty. */
         memcpy(tmp, inst, sizeof *tmp);
         memset(tmp->input_ev, 0, sizeof tmp->input_ev);
         tmp->input_count = 0u;
