@@ -18,6 +18,7 @@
     uint16_t _imageHeight;
     uint64_t _presentationCount;
     uint32_t _heldMask;
+    BOOL _showsIdleMessage;
 }
 @end
 
@@ -49,6 +50,9 @@
 {
     if ((event.modifierFlags & NSEventModifierFlagCommand) != 0u) {
         [super keyDown:event];
+        return;
+    }
+    if (event.isARepeat || (event.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagFunction)) != 0u) {
         return;
     }
     uint32_t bit = 0u;
@@ -87,10 +91,10 @@
             break;
         }
     }
-    if (bit != 0u) {
+    if (bit != 0u && (_heldMask & bit) != 0u) {
         _heldMask &= ~bit;
         if (self.inputMaskHandler != nil) self.inputMaskHandler(_heldMask);
-    } else {
+    } else if (bit == 0u) {
         [super keyUp:event];
     }
 }
@@ -108,6 +112,7 @@
 
 - (void)setFrameRGBA:(NSData *)pixels width:(uint16_t)width height:(uint16_t)height
 {
+    _showsIdleMessage = NO;
     if (_guestImage != NULL) {
         CGImageRelease(_guestImage);
         _guestImage = NULL;
@@ -136,7 +141,22 @@
 
 - (void)clearGuestImage
 {
-    [self setFrameRGBA:nil width:0u height:0u];
+    _showsIdleMessage = NO;
+    if (_guestImage != NULL) {
+        CGImageRelease(_guestImage);
+        _guestImage = NULL;
+    }
+    _frameBytes = nil;
+    _imageWidth = 0u;
+    _imageHeight = 0u;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)showIdleMessage
+{
+    [self clearGuestImage];
+    _showsIdleMessage = YES;
+    [self setNeedsDisplay:YES];
 }
 
 - (void)drawRect:(NSRect)dirtyRect
@@ -144,15 +164,26 @@
     (void)dirtyRect;
     NSRect bounds = self.bounds;
     if (_guestImage == NULL) {
+        if (!_showsIdleMessage) {
+            [NSColor.blackColor setFill];
+            NSRectFill(bounds);
+            return;
+        }
         [NSColor.windowBackgroundColor setFill];
         NSRectFill(bounds);
+        NSMutableParagraphStyle *headingParagraph = [[NSMutableParagraphStyle alloc] init];
+        headingParagraph.lineHeightMultiple = 1.2;
         NSDictionary<NSAttributedStringKey, id> *headingAttrs = @{
             NSFontAttributeName: [NSFont systemFontOfSize:18.0 weight:NSFontWeightSemibold],
             NSForegroundColorAttributeName: NSColor.labelColor,
+            NSParagraphStyleAttributeName: headingParagraph,
         };
+        NSMutableParagraphStyle *bodyParagraph = [[NSMutableParagraphStyle alloc] init];
+        bodyParagraph.lineHeightMultiple = 1.5;
         NSDictionary<NSAttributedStringKey, id> *bodyAttrs = @{
             NSFontAttributeName: [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular],
             NSForegroundColorAttributeName: NSColor.secondaryLabelColor,
+            NSParagraphStyleAttributeName: bodyParagraph,
         };
         NSSize headingSize = [@"Ready to play" sizeWithAttributes:headingAttrs];
         NSSize bodySize = [@"Open a HuCard image to begin." sizeWithAttributes:bodyAttrs];
@@ -197,6 +228,7 @@
     NSButton *_resetButton;
     NSTextField *_statusField;
     NSProgressIndicator *_progress;
+    NSOpenPanel *_openPanel;
     DSAudioOutput *_audioOutput;
     DSMachineSession *_session;
     NSURL *_traceURL;
@@ -205,7 +237,14 @@
     BOOL _traceFinished;
     BOOL _terminationRequested;
     BOOL _sessionStopped;
+    BOOL _panelOpen;
+    BOOL _operationInFlight;
+    BOOL _terminating;
+    BOOL _resetInProgress;
+    id _deactivationObserver;
+    DSHostObservation *_latestObservation;
     uint64_t _lastGeneration;
+    uint64_t _panelGeneration;
     int _exitCode;
 }
 @end
@@ -244,6 +283,13 @@
 #endif
     [self buildWindow];
     [_window orderFrontRegardless];
+    _window.restorable = NO;
+    _deactivationObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification
+                                                                               object:NSApp queue:NSOperationQueue.mainQueue
+                                                                          usingBlock:^(NSNotification *note) {
+        (void)note;
+        [self->_guestView releaseHeldInput];
+    }];
     _audioOutput = [[DSAudioOutput alloc] init];
     if (_audioOutput == nil) {
 #if defined(DS_HOST_PROOF)
@@ -289,6 +335,8 @@
     _window.delegate = self;
     _window.minSize = NSMakeSize(560.0, 420.0);
     _window.releasedWhenClosed = NO;
+    _window.restorable = NO;
+    _window.identifier = @"duospool-player-window";
 
     NSView *root = [[NSView alloc] initWithFrame:frame];
     root.translatesAutoresizingMaskIntoConstraints = NO;
@@ -298,15 +346,24 @@
     _openButton.bezelStyle = NSBezelStyleRounded;
     _openButton.keyEquivalent = @"o";
     _openButton.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    _openButton.identifier = @"open-hucard";
+    _openButton.accessibilityIdentifier = @"open-hucard";
+    _openButton.accessibilityLabel = @"Open HuCard";
     _resetButton = [NSButton buttonWithTitle:@"Reset Guest" target:self action:@selector(resetGuest:)];
     _resetButton.bezelStyle = NSBezelStyleRounded;
     _resetButton.keyEquivalent = @"r";
     _resetButton.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    _resetButton.identifier = @"reset-guest";
+    _resetButton.accessibilityIdentifier = @"reset-guest";
+    _resetButton.accessibilityLabel = @"Reset Guest";
     _resetButton.enabled = NO;
     _progress = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
     _progress.style = NSProgressIndicatorStyleSpinning;
     _progress.controlSize = NSControlSizeSmall;
+    _progress.indeterminate = YES;
     _progress.hidden = YES;
+    _progress.accessibilityLabel = @"Loading image";
+    _progress.accessibilityIdentifier = @"host-progress";
     NSStackView *commands = [[NSStackView alloc] initWithFrame:NSZeroRect];
     [commands addArrangedSubview:_openButton];
     [commands addArrangedSubview:_resetButton];
@@ -314,12 +371,17 @@
     commands.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     commands.alignment = NSLayoutAttributeCenterY;
     commands.spacing = 8.0;
+    commands.edgeInsets = NSEdgeInsetsMake(4.0, 8.0, 4.0, 8.0);
+    commands.wantsLayer = YES;
+    commands.layer.backgroundColor = NSColor.controlBackgroundColor.CGColor;
     commands.translatesAutoresizingMaskIntoConstraints = NO;
 
     _guestView = [[DSGuestView alloc] initWithFrame:NSZeroRect];
     _guestView.translatesAutoresizingMaskIntoConstraints = NO;
     _guestView.wantsLayer = YES;
     _guestView.accessibilityLabel = @"Guest screen";
+    _guestView.accessibilityIdentifier = @"guest-screen";
+    [_guestView showIdleMessage];
     __weak DSAppDelegate *weakSelf = self;
     _guestView.inputMaskHandler = ^(uint32_t mask) {
         DSAppDelegate *strongSelf = weakSelf;
@@ -334,12 +396,17 @@
     _statusField.drawsBackground = NO;
     _statusField.selectable = NO;
     _statusField.translatesAutoresizingMaskIntoConstraints = NO;
-    _statusField.maximumNumberOfLines = 3;
+    _statusField.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightRegular];
+    _statusField.maximumNumberOfLines = 4;
     _statusField.lineBreakMode = NSLineBreakByWordWrapping;
     _statusField.preferredMaxLayoutWidth = 720.0;
     _statusField.accessibilityRole = NSAccessibilityStaticTextRole;
+    _statusField.accessibilityLabel = @"Host status";
+    _statusField.accessibilityIdentifier = @"host-status";
     NSView *footer = [[NSView alloc] initWithFrame:NSZeroRect];
     footer.translatesAutoresizingMaskIntoConstraints = NO;
+    footer.wantsLayer = YES;
+    footer.layer.backgroundColor = NSColor.controlBackgroundColor.CGColor;
     [footer addSubview:_statusField];
 
     [root addSubview:commands];
@@ -358,10 +425,10 @@
         [footer.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-16.0],
         [footer.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-16.0],
         [footer.heightAnchor constraintGreaterThanOrEqualToConstant:28.0],
-        [_statusField.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor],
-        [_statusField.trailingAnchor constraintEqualToAnchor:footer.trailingAnchor],
-        [_statusField.topAnchor constraintEqualToAnchor:footer.topAnchor],
-        [_statusField.bottomAnchor constraintEqualToAnchor:footer.bottomAnchor],
+        [_statusField.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor constant:8.0],
+        [_statusField.trailingAnchor constraintEqualToAnchor:footer.trailingAnchor constant:-8.0],
+        [_statusField.topAnchor constraintEqualToAnchor:footer.topAnchor constant:4.0],
+        [_statusField.bottomAnchor constraintEqualToAnchor:footer.bottomAnchor constant:-4.0],
         [_guestView.heightAnchor constraintGreaterThanOrEqualToConstant:100.0],
     ]];
     [_window center];
@@ -383,6 +450,9 @@
 - (void)openImage:(id)sender
 {
     (void)sender;
+    if (_terminating || _panelOpen || _operationInFlight) {
+        return;
+    }
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.canChooseFiles = YES;
     panel.canChooseDirectories = NO;
@@ -390,39 +460,59 @@
     panel.canCreateDirectories = NO;
     panel.title = @"Open HuCard Image";
     panel.prompt = @"Open";
+    _panelOpen = YES;
+    _openPanel = panel;
+    uint64_t panelGeneration = ++_panelGeneration;
+    [self setOperationStatus:@"Opening image…"];
     [panel beginWithCompletionHandler:^(NSModalResponse response) {
+        if (panelGeneration != self->_panelGeneration || self->_terminating) {
+            return;
+        }
+        self->_panelOpen = NO;
+        self->_openPanel = nil;
         if (response == NSModalResponseOK && panel.URL != nil) {
             [self acceptSelectedURL:panel.URL];
+        } else {
+            self->_operationInFlight = NO;
+            self->_resetInProgress = NO;
+            if (self->_latestObservation != nil) {
+                [self applyObservation:self->_latestObservation];
+            } else {
+                [self->_guestView showIdleMessage];
+                [self setStatusText:@"Ready to play" refusal:NO announce:NO];
+                [self updateControlsForIdle];
+            }
         }
     }];
 }
 
 - (void)acceptSelectedURL:(NSURL *)url
 {
+    _operationInFlight = YES;
+    _resetInProgress = NO;
     [_guestView clearGuestImage];
     [_guestView releaseHeldInput];
-    [_guestView releaseHeldInput];
+    [_audioOutput stopAndClear];
     _openButton.enabled = NO;
     _resetButton.enabled = NO;
-    _progress.hidden = NO;
-    [_progress startAnimation:nil];
-    _statusField.stringValue = @"Opening image…";
-    _statusField.textColor = NSColor.labelColor;
+    [self setOperationStatus:@"Opening image…"];
     [_session openURL:url];
 }
 
 - (void)resetGuest:(id)sender
 {
     (void)sender;
+    if (_terminating || _panelOpen || _operationInFlight || !_resetButton.enabled) {
+        return;
+    }
+    _operationInFlight = YES;
+    _resetInProgress = YES;
     [_guestView clearGuestImage];
     [_guestView releaseHeldInput];
-    [_guestView clearGuestImage];
-    [_guestView releaseHeldInput];
+    [_audioOutput stopAndClear];
     _openButton.enabled = NO;
     _resetButton.enabled = NO;
-    _progress.hidden = NO;
-    [_progress startAnimation:nil];
-    _statusField.stringValue = @"Restarting guest…";
+    [self setOperationStatus:@"Restarting guest…"];
     [_session reset];
 }
 
@@ -432,10 +522,15 @@
         return;
     }
     _lastGeneration = observation.generation;
+    _latestObservation = observation;
+    if (_panelOpen || _terminating) {
+        return;
+    }
     if (observation.refusal.length != 0u) {
+        _operationInFlight = NO;
+        _resetInProgress = NO;
         [_guestView clearGuestImage];
-        _statusField.stringValue = observation.refusal;
-        _statusField.textColor = NSColor.systemRedColor;
+        [self setStatusText:@"This image cannot be opened. Choose a supported HuCard image." refusal:YES announce:YES];
 #if defined(DS_HOST_PROOF)
         if (_traceMode && !_traceFinished) {
             [self failTrace:@"load_refused" refusal:YES];
@@ -450,8 +545,13 @@
         if (observation.frameRGBA != nil) {
             [_guestView setFrameRGBA:observation.frameRGBA width:observation.frameWidth height:observation.frameHeight];
         }
-        _statusField.stringValue = observation.status;
-        _statusField.textColor = NSColor.labelColor;
+        if (observation.frameRGBA == nil && _operationInFlight) {
+            [self setOperationStatus:_resetInProgress ? @"Restarting guest…" : @"Opening image…"];
+            return;
+        }
+        _operationInFlight = NO;
+        _resetInProgress = NO;
+        [self setStatusText:@"Running" refusal:NO announce:YES];
         _openButton.enabled = YES;
         _resetButton.enabled = YES;
         _progress.hidden = YES;
@@ -468,13 +568,59 @@
         }
 #endif
     } else {
-        _statusField.stringValue = observation.status;
-        _statusField.textColor = NSColor.labelColor;
+        if (_operationInFlight && ([observation.status isEqualToString:@"Opening image…"] ||
+                                   [observation.status isEqualToString:@"Restarting guest…"])) {
+            [self setOperationStatus:observation.status];
+            return;
+        }
+        _operationInFlight = NO;
+        _resetInProgress = NO;
+        if ([observation.status isEqualToString:@"Ready to play"]) {
+            [_guestView showIdleMessage];
+        }
+        [self setStatusText:observation.status refusal:NO announce:YES];
         _openButton.enabled = YES;
         _resetButton.enabled = NO;
         _progress.hidden = YES;
         [_progress stopAnimation:nil];
     }
+}
+
+- (void)setStatusText:(NSString *)text refusal:(BOOL)refusal announce:(BOOL)announce
+{
+    BOOL changed = ![_statusField.stringValue isEqualToString:text];
+    NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
+    paragraph.lineBreakMode = NSLineBreakByWordWrapping;
+    paragraph.lineHeightMultiple = 1.4;
+    _statusField.attributedStringValue = [[NSAttributedString alloc] initWithString:text attributes:@{
+        NSFontAttributeName: [NSFont systemFontOfSize:11.0 weight:NSFontWeightRegular],
+        NSForegroundColorAttributeName: refusal ? NSColor.systemRedColor : NSColor.labelColor,
+        NSParagraphStyleAttributeName: paragraph,
+    }];
+    if (announce && changed) {
+        NSAccessibilityPostNotificationWithUserInfo(_statusField, NSAccessibilityAnnouncementRequestedNotification, @{
+            NSAccessibilityAnnouncementKey: text,
+            NSAccessibilityPriorityKey: @(NSAccessibilityPriorityHigh),
+        });
+    }
+}
+
+- (void)setOperationStatus:(NSString *)status
+{
+    _operationInFlight = YES;
+    _openButton.enabled = NO;
+    _resetButton.enabled = NO;
+    _progress.hidden = NO;
+    [_progress startAnimation:nil];
+    [self setStatusText:status refusal:NO announce:YES];
+}
+
+- (void)updateControlsForIdle
+{
+    _openButton.enabled = YES;
+    _resetButton.enabled = NO;
+    _progress.hidden = YES;
+    [_progress stopAnimation:nil];
 }
 
 #if defined(DS_HOST_PROOF)
@@ -537,6 +683,17 @@
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender
 {
     (void)sender;
+    _terminating = YES;
+    _panelGeneration++;
+    if (_panelOpen) {
+        [_openPanel cancel:nil];
+        _panelOpen = NO;
+        _openPanel = nil;
+    }
+    if (_deactivationObserver != nil) {
+        [NSNotificationCenter.defaultCenter removeObserver:_deactivationObserver];
+        _deactivationObserver = nil;
+    }
     if (_sessionStopped || _session == nil) {
         return NSTerminateNow;
     }
@@ -555,6 +712,21 @@
 {
     (void)sender;
     return YES;
+}
+
+- (void)applicationWillTerminate:(NSNotification *)notification
+{
+    (void)notification;
+    _terminating = YES;
+    _panelGeneration++;
+    if (_openPanel != nil) {
+        [_openPanel cancel:nil];
+        _openPanel = nil;
+    }
+    if (_deactivationObserver != nil) {
+        [NSNotificationCenter.defaultCenter removeObserver:_deactivationObserver];
+        _deactivationObserver = nil;
+    }
 }
 
 - (void)windowDidResignKey:(NSNotification *)notification

@@ -436,6 +436,18 @@ static OSStatus ds_audio_render(DSAudioRing *ring, BOOL *isSilence, AVAudioFrame
     return _ring == NULL ? 0u : atomic_load_explicit(&_ring->overflowFrames, memory_order_relaxed);
 }
 
+- (uint32_t)queuedFrameCount
+{
+    uint32_t readCursor;
+    uint32_t writeCursor;
+    if (_ring == NULL) {
+        return 0u;
+    }
+    readCursor = atomic_load_explicit(&_ring->readCursor, memory_order_acquire);
+    writeCursor = atomic_load_explicit(&_ring->writeCursor, memory_order_acquire);
+    return writeCursor - readCursor;
+}
+
 - (void)dealloc
 {
     if (NSThread.isMainThread) {
