@@ -16,7 +16,7 @@
  *   --pcm       attaches the PSG and PCM sinks and prints a second line  pcm structure=ok|bad grid_mclk=N : the first PCM frame index is 0 and the frame count is within
  *               one of the machine time divided by the grid
  *   --video     attaches a bounded video sink and independently checks DSVR record framing and per-run counters; mutually exclusive with --pcm
- *   --io-proof  runs a fresh post-step input or source-literal video proof (correct, none, wrong, video); bounded to one fixture
+ *   --io-proof  runs a fresh input or raw-video proof (correct, none, wrong, video, queue, video-small, video-invalid, video-bad-literal)
  * stdout: outcome=NAME fixture=NAME id=N checks=N pass=N fail=N stop=until|none [reason=TEXT] evidence=E0-repeatability-only
  * exit  : the outcome ordinal: 0 pass | 1 guest_failure | 2 timeout | 3 harness_failure (a refused call, a bad request, an unreadable image, an ABI mismatch with reason=abi_mismatch)
  *         A bad PCM structure is a guest failure; a bad video structure is a harness failure. No path is ever printed.
@@ -59,6 +59,8 @@
 #define IO_POLL_WINDOW_MCLK UINT64_C(4096)
 #define IO_VIDEO_WINDOW_MCLK UINT64_C(720000)
 #define IO_VIDEO_CAPACITY (2u * 1024u * 1024u)
+#define IO_EVENT_BATCH 1024u
+#define IO_CANARY_BYTES 8u
 #define FIXTURE_MAX 40u
 #define LABEL "evidence=E0-repeatability-only"
 
@@ -282,7 +284,8 @@ static int name_ok(const char *s)
 
 static int io_proof_name_ok(const char *s)
 {
-    return s != NULL && (strcmp(s, "correct") == 0 || strcmp(s, "none") == 0 || strcmp(s, "wrong") == 0 || strcmp(s, "video") == 0);
+    return s != NULL && (strcmp(s, "correct") == 0 || strcmp(s, "none") == 0 || strcmp(s, "wrong") == 0 || strcmp(s, "video") == 0 || strcmp(s, "queue") == 0 ||
+                         strcmp(s, "video-small") == 0 || strcmp(s, "video-invalid") == 0 || strcmp(s, "video-bad-literal") == 0);
 }
 
 static int parse_options(int argc, char **argv, struct options *o)
@@ -540,6 +543,455 @@ static int io_failure(const char *mode, int outcome, const char *reason)
     return outcome;
 }
 
+static const char *io_reboot_ready(void *memory, size_t memory_size, const duospool_boot_request *request, duospool_boot_result *boot, uint64_t ready_bound,
+                                  duospool_run_result *ready_run)
+{
+    duospool_run_result first_run;
+    struct verdict verdict;
+    uint8_t block[BLOCK_SIZE];
+    uint8_t neutral;
+    uint32_t status;
+    const char *why;
+
+    memset(boot, 0, sizeof *boot);
+    status = duospool_boot(memory, memory_size, request, boot);
+    if (status != DUOSPOOL_OK || boot->machine == NULL) {
+        return status != DUOSPOOL_OK ? status_text(status) : "no_machine";
+    }
+    status = duospool_peek_ram(boot->machine, BLOCK_OFFSET, block, BLOCK_SIZE);
+    if (status != DUOSPOOL_OK) {
+        return status_text(status);
+    }
+    if (memcmp(block, "DSV1", 4u) == 0 && block[4] == 0xA5u && block[5] == 0x5Au) {
+        return "pre_step_done";
+    }
+    why = io_run_until(boot->machine, UINT64_C(1), NULL, &first_run);
+    if (why != NULL) {
+        return why;
+    }
+    if (first_run.machine_time <= UINT64_C(1) || first_run.overshoot == 0u || first_run.steps == 0u || ready_bound <= first_run.machine_time) {
+        return "whole_step_overshoot";
+    }
+    why = io_run_until(boot->machine, ready_bound, NULL, ready_run);
+    if (why != NULL) {
+        return why;
+    }
+    status = duospool_peek_ram(boot->machine, BLOCK_OFFSET, block, BLOCK_SIZE);
+    if (status != DUOSPOOL_OK) {
+        return status_text(status);
+    }
+    memset(&verdict, 0, sizeof verdict);
+    judge(block, 30u, 1u, &verdict);
+    if (verdict.outcome != OUT_PASS) {
+        return verdict.reason != NULL ? verdict.reason : "fixture_readiness";
+    }
+    status = duospool_peek_ram(boot->machine, IO_PAD_OFFSET, &neutral, 1u);
+    if (status != DUOSPOOL_OK) {
+        return status_text(status);
+    }
+    return neutral == 0xFFu ? NULL : "neutral_pad";
+}
+
+static const char *io_digest(duospool_machine *machine, uint8_t digest[DUOSPOOL_DIGEST_BYTES])
+{
+    uint32_t status = duospool_digest(machine, digest);
+
+    return status == DUOSPOOL_OK ? NULL : status_text(status);
+}
+
+static int io_queue_proof(const char *mode, duospool_machine *machine, uint64_t ready_time)
+{
+    duospool_input_event events[IO_EVENT_BATCH];
+    duospool_input_event event;
+    duospool_input_event duplicate_batch[2];
+    duospool_run_result batch_run;
+    duospool_run_result release_run;
+    duospool_run_result press_run;
+    uint8_t raw_batch = 0u;
+    uint8_t raw_release = 0u;
+    uint8_t raw_press = 0u;
+    uint8_t digest_before[DUOSPOOL_DIGEST_BYTES];
+    uint8_t digest_after[DUOSPOOL_DIGEST_BYTES];
+    uint8_t pending_digest[DUOSPOOL_DIGEST_BYTES];
+    uint8_t check_digest[DUOSPOOL_DIGEST_BYTES];
+    char digest_before_hex[65];
+    char digest_after_hex[65];
+    uint64_t batch_last;
+    uint64_t batch_request;
+    uint64_t release_request;
+    uint64_t press_request;
+    uint64_t pending_at;
+    uint32_t status;
+    uint32_t i;
+    const char *why;
+    const char *late_name;
+    const char *bits_name;
+    const char *duplicate_name;
+    const char *full_name;
+
+    if ((uint64_t)IO_EVENT_BATCH + IO_POLL_WINDOW_MCLK > UINT64_MAX - ready_time) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, "queue_time_overflow");
+    }
+    batch_last = ready_time + (uint64_t)IO_EVENT_BATCH;
+    batch_request = batch_last + IO_POLL_WINDOW_MCLK;
+    for (i = 0u; i < IO_EVENT_BATCH; i++) {
+        events[i].at = ready_time + (uint64_t)i + UINT64_C(1);
+        events[i].port = 1u;
+        events[i].mask = (i & 1u) == 0u ? 0u : 1u;
+    }
+    status = duospool_input_push(machine, events, IO_EVENT_BATCH);
+    if (status != DUOSPOOL_OK) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, status_text(status));
+    }
+    why = io_run_until(machine, batch_request, NULL, &batch_run);
+    if (why != NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why);
+    }
+    status = duospool_peek_ram(machine, IO_PAD_OFFSET, &raw_batch, 1u);
+    if (status != DUOSPOOL_OK) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, status_text(status));
+    }
+    if (IO_POLL_WINDOW_MCLK > UINT64_MAX - batch_run.machine_time) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, "queue_time_overflow");
+    }
+    event.at = batch_run.machine_time;
+    event.port = 1u;
+    event.mask = 0u;
+    status = duospool_input_push(machine, &event, 1u);
+    if (status != DUOSPOOL_OK) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, status_text(status));
+    }
+    release_request = batch_run.machine_time + IO_POLL_WINDOW_MCLK;
+    why = io_run_until(machine, release_request, NULL, &release_run);
+    if (why != NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why);
+    }
+    status = duospool_peek_ram(machine, IO_PAD_OFFSET, &raw_release, 1u);
+    if (status != DUOSPOOL_OK) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, status_text(status));
+    }
+    if (IO_POLL_WINDOW_MCLK > UINT64_MAX - release_run.machine_time) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, "queue_time_overflow");
+    }
+    event.at = release_run.machine_time;
+    event.mask = 1u;
+    status = duospool_input_push(machine, &event, 1u);
+    if (status != DUOSPOOL_OK) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, status_text(status));
+    }
+    press_request = release_run.machine_time + IO_POLL_WINDOW_MCLK;
+    why = io_run_until(machine, press_request, NULL, &press_run);
+    if (why != NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why);
+    }
+    status = duospool_peek_ram(machine, IO_PAD_OFFSET, &raw_press, 1u);
+    if (status != DUOSPOOL_OK) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, status_text(status));
+    }
+
+    event.at = press_run.machine_time > 0u ? press_run.machine_time - UINT64_C(1) : UINT64_C(0);
+    event.mask = 1u;
+    why = io_digest(machine, digest_before);
+    if (why != NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why);
+    }
+    status = duospool_input_push(machine, &event, 1u);
+    late_name = status_text(status);
+    why = io_digest(machine, digest_after);
+    if (why != NULL || late_name == NULL || strcmp(late_name, "input.late") != 0 || memcmp(digest_before, digest_after, sizeof digest_before) != 0) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why != NULL ? why : "late_refusal_mutated");
+    }
+    event.at = press_run.machine_time;
+    event.mask = 0x100u;
+    why = io_digest(machine, digest_before);
+    if (why != NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why);
+    }
+    status = duospool_input_push(machine, &event, 1u);
+    bits_name = status_text(status);
+    why = io_digest(machine, digest_after);
+    if (why != NULL || bits_name == NULL || strcmp(bits_name, "input.bits") != 0 || memcmp(digest_before, digest_after, sizeof digest_before) != 0) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why != NULL ? why : "bits_refusal_mutated");
+    }
+    if (UINT64_C(1000) + (uint64_t)IO_EVENT_BATCH > UINT64_MAX - press_run.machine_time) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, "queue_time_overflow");
+    }
+    pending_at = press_run.machine_time + UINT64_C(1000);
+    event.at = pending_at;
+    event.mask = 0u;
+    status = duospool_input_push(machine, &event, 1u);
+    if (status != DUOSPOOL_OK) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, status_text(status));
+    }
+    duplicate_batch[0].at = pending_at - UINT64_C(1);
+    duplicate_batch[0].port = 1u;
+    duplicate_batch[0].mask = 1u;
+    duplicate_batch[1].at = pending_at;
+    duplicate_batch[1].port = 1u;
+    duplicate_batch[1].mask = 0u;
+    why = io_digest(machine, pending_digest);
+    if (why != NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why);
+    }
+    status = duospool_input_push(machine, duplicate_batch, 2u);
+    duplicate_name = status_text(status);
+    why = io_digest(machine, check_digest);
+    if (why != NULL || duplicate_name == NULL || strcmp(duplicate_name, "input.order") != 0 || memcmp(pending_digest, check_digest, sizeof pending_digest) != 0) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why != NULL ? why : "duplicate_refusal_mutated");
+    }
+
+    for (i = 0u; i < IO_EVENT_BATCH - 1u; i++) {
+        events[i].at = pending_at + (uint64_t)i + UINT64_C(1);
+        events[i].port = 1u;
+        events[i].mask = (i & 1u) == 0u ? 1u : 0u;
+    }
+    status = duospool_input_push(machine, events, IO_EVENT_BATCH - 1u);
+    if (status != DUOSPOOL_OK) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, status_text(status));
+    }
+    event.at = pending_at + (uint64_t)IO_EVENT_BATCH;
+    event.port = 1u;
+    event.mask = 0u;
+    why = io_digest(machine, digest_before);
+    if (why != NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why);
+    }
+    status = duospool_input_push(machine, &event, 1u);
+    full_name = status_text(status);
+    why = io_digest(machine, digest_after);
+    if (why != NULL || full_name == NULL || strcmp(full_name, "input.queue_full") != 0 || memcmp(digest_before, digest_after, sizeof digest_before) != 0) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why != NULL ? why : "queue_full_refusal_mutated");
+    }
+    hex32(digest_before, digest_before_hex);
+    hex32(digest_after, digest_after_hex);
+    printf("io-queue accepted=1024 ready_mclk=%llu first_at=%llu last_at=%llu batch_request=%llu batch_returned=%llu batch_raw=%02X consumed_1025_at=%llu release_request=%llu release_returned=%llu release_raw=%02X consumed_1026_at=%llu press_request=%llu press_returned=%llu press_raw=%02X late=%s bits=%s duplicate=%s queue_full=%s atomic_refusals=ok refusal_digest_equal=1 digest_before=%s digest_after=%s evidence=E0-repeatability-only\n",
+           (unsigned long long)ready_time, (unsigned long long)(ready_time + UINT64_C(1)), (unsigned long long)batch_last, (unsigned long long)batch_request, (unsigned long long)batch_run.machine_time,
+           (unsigned)raw_batch, (unsigned long long)batch_run.machine_time, (unsigned long long)release_request, (unsigned long long)release_run.machine_time, (unsigned)raw_release,
+           (unsigned long long)release_run.machine_time, (unsigned long long)press_request, (unsigned long long)press_run.machine_time, (unsigned)raw_press, late_name, bits_name,
+           duplicate_name, full_name, digest_before_hex, digest_after_hex);
+    if (raw_batch != 0xFEu || raw_release != 0xFFu || raw_press != 0xFEu) {
+        return io_failure(mode, OUT_GUEST_FAILURE, "queue_guest_value");
+    }
+    printf("io-proof mode=queue outcome=pass events=1026 " LABEL "\n");
+    return OUT_PASS;
+}
+
+static uint32_t io_last_record_bytes(const uint8_t *bytes, uint64_t length, uint32_t count)
+{
+    uint64_t offset = 0u;
+    uint32_t last = 0u;
+    uint32_t seen;
+
+    for (seen = 0u; seen < count; seen++) {
+        uint32_t record_bytes = (uint32_t)video_u16(bytes + (size_t)offset + 16u);
+
+        last = record_bytes;
+        offset += (uint64_t)record_bytes;
+    }
+    return offset == length ? last : 0u;
+}
+
+static int io_video_literal_matches(uint32_t active_x, uint32_t active_w, uint16_t first_index, uint16_t first_color, uint16_t expected_index)
+{
+    return active_x == 24u && active_w == 256u && first_index == expected_index && first_color == 0x0166u;
+}
+
+static int io_video_small_proof(const char *mode, struct host *h, size_t rounded, const duospool_boot_request *boot_request,
+                                duospool_boot_result *boot_result, const duospool_run_result *ready_run)
+{
+    duospool_sink adequate_sink;
+    duospool_sink limited_sink;
+    duospool_run_result adequate_run;
+    duospool_run_result limited_run;
+    duospool_boot_result second_boot;
+    duospool_run_result second_ready;
+    uint8_t *guarded = NULL;
+    uint8_t *limited_bytes = NULL;
+    uint64_t run_request;
+    uint64_t capacity64;
+    uint64_t prefix_bytes;
+    uint64_t tail_capacity;
+    size_t allocation_bytes;
+    size_t capacity;
+    uint32_t last_record;
+    uint32_t i;
+    int guards_ok = 1;
+    int suffix_ok = 1;
+    int prefix_equal;
+    const char *why;
+    const char *failure = NULL;
+
+    if (IO_VIDEO_WINDOW_MCLK > UINT64_MAX - ready_run->machine_time) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, "video_time_overflow");
+    }
+    run_request = ready_run->machine_time + IO_VIDEO_WINDOW_MCLK;
+    h->video = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, IO_VIDEO_CAPACITY);
+    if (h->video == NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, "out_of_memory");
+    }
+    memset(h->video, 0, IO_VIDEO_CAPACITY);
+    memset(&adequate_sink, 0, sizeof adequate_sink);
+    adequate_sink.struct_size = (uint32_t)sizeof adequate_sink;
+    adequate_sink.kind = DUOSPOOL_SINK_VIDEO;
+    adequate_sink.capacity = (uint32_t)IO_VIDEO_CAPACITY;
+    adequate_sink.data = h->video;
+    why = io_run_until(boot_result->machine, run_request, &adequate_sink, &adequate_run);
+    if (why != NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why);
+    }
+    if (adequate_sink.bytes > IO_VIDEO_CAPACITY || adequate_sink.count == 0u || adequate_sink.lost != 0u || adequate_sink.first != 0u ||
+        adequate_sink.seq != adequate_sink.count || !video_records(h->video, adequate_sink.bytes, adequate_sink.count)) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, "adequate_video_structure");
+    }
+    last_record = io_last_record_bytes(h->video, adequate_sink.bytes, adequate_sink.count);
+    if (last_record == 0u || adequate_sink.bytes <= 1u || adequate_sink.bytes < (uint64_t)last_record) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, "adequate_video_extent");
+    }
+    capacity64 = adequate_sink.bytes - UINT64_C(1);
+    prefix_bytes = adequate_sink.bytes - (uint64_t)last_record;
+    tail_capacity = capacity64 - prefix_bytes;
+    if (tail_capacity >= (uint64_t)last_record || capacity64 > UINT32_MAX || capacity64 > (uint64_t)(SIZE_MAX - 2u * IO_CANARY_BYTES - 7u)) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, "limited_capacity");
+    }
+    capacity = (size_t)capacity64;
+    allocation_bytes = (capacity + 2u * IO_CANARY_BYTES + 7u) & ~(size_t)7u;
+    guarded = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, allocation_bytes);
+    if (guarded == NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, "out_of_memory");
+    }
+    memset(guarded, 0xCC, allocation_bytes);
+    memset(guarded, 0xA5, IO_CANARY_BYTES);
+    limited_bytes = guarded + IO_CANARY_BYTES;
+    memset(limited_bytes + capacity, 0x5A, IO_CANARY_BYTES);
+
+    why = io_reboot_ready(h->machine_memory, rounded, boot_request, &second_boot, ready_run->machine_time, &second_ready);
+    if (why != NULL) {
+        failure = why;
+        goto fail;
+    }
+    if (second_ready.machine_time != ready_run->machine_time) {
+        failure = "fresh_ready_time_mismatch";
+        goto fail;
+    }
+    memset(&limited_sink, 0, sizeof limited_sink);
+    limited_sink.struct_size = (uint32_t)sizeof limited_sink;
+    limited_sink.kind = DUOSPOOL_SINK_VIDEO;
+    limited_sink.capacity = (uint32_t)capacity64;
+    limited_sink.data = limited_bytes;
+    why = io_run_until(second_boot.machine, run_request, &limited_sink, &limited_run);
+    if (why != NULL) {
+        failure = why;
+        goto fail;
+    }
+    prefix_equal = limited_sink.bytes <= adequate_sink.bytes && memcmp(h->video, limited_bytes, (size_t)limited_sink.bytes) == 0;
+    if (limited_sink.first != 0u || limited_sink.bytes != prefix_bytes || limited_sink.bytes > capacity64 || limited_sink.count != adequate_sink.count - 1u ||
+        limited_sink.lost == 0u || limited_sink.seq != (uint64_t)limited_sink.count + (uint64_t)limited_sink.lost || !video_records(limited_bytes, limited_sink.bytes, limited_sink.count) ||
+        !prefix_equal || tail_capacity >= (uint64_t)last_record) {
+        failure = "limited_video_prefix";
+        goto fail;
+    }
+    for (i = 0u; i < IO_CANARY_BYTES; i++) {
+        if (guarded[i] != 0xA5u || limited_bytes[capacity + (size_t)i] != 0x5Au) {
+            guards_ok = 0;
+        }
+    }
+    for (i = (uint32_t)limited_sink.bytes; i < (uint32_t)capacity64; i++) {
+        if (limited_bytes[i] != 0xCCu) {
+            suffix_ok = 0;
+        }
+    }
+    if (!guards_ok || !suffix_ok) {
+        failure = "limited_video_guard";
+        goto fail;
+    }
+    printf("io-video-small fresh_machines=2 ready_mclk=%llu run_request=%llu adequate_returned=%llu adequate_count=%u adequate_bytes=%llu capacity=%u next_record_bytes=%u tail_capacity=%llu limited_returned=%llu limited_count=%u limited_lost=%u limited_seq=%llu limited_bytes=%llu prefix_bytes=%llu structure=ok prefix_equal=1 canaries=ok suffix=untouched verdict=ok evidence=E0-repeatability-only\n",
+           (unsigned long long)ready_run->machine_time, (unsigned long long)run_request, (unsigned long long)adequate_run.machine_time, adequate_sink.count,
+           (unsigned long long)adequate_sink.bytes, (unsigned)capacity64, last_record, (unsigned long long)tail_capacity,
+           (unsigned long long)limited_run.machine_time, limited_sink.count, limited_sink.lost, (unsigned long long)limited_sink.seq,
+           (unsigned long long)limited_sink.bytes, (unsigned long long)prefix_bytes);
+    free(guarded);
+    printf("io-proof mode=video-small outcome=pass " LABEL "\n");
+    return OUT_PASS;
+
+fail:
+    free(guarded);
+    return io_failure(mode, OUT_HARNESS_FAILURE, failure != NULL ? failure : "video_small_failure");
+}
+
+static int io_video_invalid_proof(const char *mode, duospool_machine *machine, void *machine_memory, uint64_t ready_time)
+{
+    duospool_run_request request;
+    duospool_sink sink;
+    duospool_sink sink_before;
+    duospool_run_result result;
+    duospool_run_result result_before;
+    uint8_t before[DUOSPOOL_DIGEST_BYTES];
+    uint8_t after[DUOSPOOL_DIGEST_BYTES];
+    uint8_t overlap_before[64];
+    const char *null_name;
+    const char *overlap_name;
+    const char *why;
+    uint32_t status;
+    int null_unchanged;
+    int overlap_unchanged;
+
+    if (IO_POLL_WINDOW_MCLK > UINT64_MAX - ready_time) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, "invalid_video_time_overflow");
+    }
+    memset(&request, 0, sizeof request);
+    request.struct_size = (uint32_t)sizeof request;
+    request.until_mclk = ready_time + IO_POLL_WINDOW_MCLK;
+    request.sink_count = 1u;
+    request.sinks = &sink;
+    memset(&sink, 0x5Au, sizeof sink);
+    sink.struct_size = (uint32_t)sizeof sink;
+    sink.reserved = 0u;
+    sink.kind = DUOSPOOL_SINK_VIDEO;
+    sink.capacity = 64u;
+    sink.data = NULL;
+    sink_before = sink;
+    memset(&result, 0xA5, sizeof result);
+    result_before = result;
+    why = io_digest(machine, before);
+    if (why != NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why);
+    }
+    status = duospool_run(machine, &request, &result);
+    null_name = status_text(status);
+    why = io_digest(machine, after);
+    null_unchanged = why == NULL && null_name != NULL && strcmp(null_name, "run.memory_invalid") == 0 && memcmp(&sink, &sink_before, sizeof sink) == 0 &&
+                     memcmp(&result, &result_before, sizeof result) == 0 && memcmp(before, after, sizeof before) == 0;
+    if (!null_unchanged) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why != NULL ? why : "null_storage_refusal_mutated");
+    }
+
+    memset(&sink, 0x5Au, sizeof sink);
+    sink.struct_size = (uint32_t)sizeof sink;
+    sink.reserved = 0u;
+    sink.kind = DUOSPOOL_SINK_VIDEO;
+    sink.capacity = (uint32_t)sizeof overlap_before;
+    sink.data = machine_memory;
+    sink_before = sink;
+    memcpy(overlap_before, machine_memory, sizeof overlap_before);
+    memset(&result, 0xA5, sizeof result);
+    result_before = result;
+    why = io_digest(machine, before);
+    if (why != NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why);
+    }
+    status = duospool_run(machine, &request, &result);
+    overlap_name = status_text(status);
+    why = io_digest(machine, after);
+    overlap_unchanged = why == NULL && overlap_name != NULL && strcmp(overlap_name, "run.memory_invalid") == 0 && memcmp(&sink, &sink_before, sizeof sink) == 0 &&
+                        memcmp(&result, &result_before, sizeof result) == 0 && memcmp(before, after, sizeof before) == 0 && memcmp(machine_memory, overlap_before, sizeof overlap_before) == 0;
+    if (!overlap_unchanged) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why != NULL ? why : "overlap_refusal_mutated");
+    }
+    printf("io-video-invalid null_reason=%s null_unchanged=1 overlap_reason=%s overlap_unchanged=1 digest_equal=1 caller_bytes_equal=1 evidence=E0-repeatability-only\n", null_name, overlap_name);
+    printf("io-proof mode=video-invalid outcome=pass " LABEL "\n");
+    return OUT_PASS;
+}
+
 static int io_proof(const struct options *o, struct host *h)
 {
     duospool_boot_request boot_request;
@@ -645,12 +1097,32 @@ static int io_proof(const struct options *o, struct host *h)
         return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "neutral_peek");
     }
 
-    if (strcmp(o->io_proof, "video") == 0) {
+    if (strcmp(o->io_proof, "queue") == 0) {
+        if (neutral != 0xFFu) {
+            return io_failure(o->io_proof, OUT_GUEST_FAILURE, "neutral_pad");
+        }
+        return io_queue_proof(o->io_proof, boot_result.machine, ready_run.machine_time);
+    }
+    if (strcmp(o->io_proof, "video-small") == 0) {
+        if (neutral != 0xFFu) {
+            return io_failure(o->io_proof, OUT_GUEST_FAILURE, "neutral_pad");
+        }
+        return io_video_small_proof(o->io_proof, h, rounded, &boot_request, &boot_result, &ready_run);
+    }
+    if (strcmp(o->io_proof, "video-invalid") == 0) {
+        if (neutral != 0xFFu) {
+            return io_failure(o->io_proof, OUT_GUEST_FAILURE, "neutral_pad");
+        }
+        return io_video_invalid_proof(o->io_proof, boot_result.machine, h->machine_memory, ready_run.machine_time);
+    }
+
+    if (strcmp(o->io_proof, "video") == 0 || strcmp(o->io_proof, "video-bad-literal") == 0) {
         const uint8_t *background;
         uint32_t active_w;
         uint32_t active_x;
         uint16_t first_index;
         uint16_t first_color;
+        uint16_t expected_index;
         const char *video_why = NULL;
         uint64_t video_end;
         uint64_t frame_start = 0u;
@@ -693,13 +1165,14 @@ static int io_proof(const struct options *o, struct host *h)
         active_w = (uint32_t)video_u16(background + 24u);
         first_index = video_u16(background + VIDEO_HEADER_BYTES);
         first_color = video_u16(background + VIDEO_HEADER_BYTES + 2u * active_w);
-        video_ok = active_x == 24u && active_w == 256u && first_index == 15u && first_color == 0x0166u;
-        printf("io-video fixture=consumer_io ready_mclk=%llu run_request=%llu run_returned=%llu overshoot=%llu frame_start=%llu frame=%u line=%u active_x=%u active_w=%u first_index=%u first_color=0x%04X count=%u lost=%u seq=%llu bytes=%llu capacity=%u structure=ok verdict=%s model=LED-VID-0010,LED-VID-0001,LED-VID-0003,LED-VID-0004 " LABEL "\n",
+        expected_index = strcmp(o->io_proof, "video-bad-literal") == 0 ? 14u : 15u;
+        video_ok = io_video_literal_matches(active_x, active_w, first_index, first_color, expected_index);
+        printf("io-video fixture=consumer_io ready_mclk=%llu run_request=%llu run_returned=%llu overshoot=%llu frame_start=%llu frame=%u line=%u active_x=%u active_w=%u first_index=%u first_color=0x%04X count=%u lost=%u seq=%llu bytes=%llu capacity=%u structure=ok verdict=%s model=LED-VID-0010,LED-VID-0001,LED-VID-0003,LED-VID-0004 expected_index=%u expected_color=0x0166 " LABEL "\n",
                (unsigned long long)ready_run.machine_time, (unsigned long long)video_end, (unsigned long long)proof_run.machine_time, (unsigned long long)proof_run.overshoot,
                (unsigned long long)frame_start, video_u32(background + 8u), (unsigned)video_u16(background + 12u), active_x, active_w, (unsigned)first_index, (unsigned)first_color,
-               sink.count, sink.lost, (unsigned long long)sink.seq, (unsigned long long)sink.bytes, (unsigned)IO_VIDEO_CAPACITY, video_ok ? "ok" : "wrong_literal");
+               sink.count, sink.lost, (unsigned long long)sink.seq, (unsigned long long)sink.bytes, (unsigned)IO_VIDEO_CAPACITY, video_ok ? "ok" : "wrong_literal", (unsigned)expected_index);
         if (video_ok) {
-            printf("io-proof mode=video outcome=pass " LABEL "\n");
+            printf("io-proof mode=%s outcome=pass " LABEL "\n", o->io_proof);
             return OUT_PASS;
         }
         return io_failure(o->io_proof, OUT_GUEST_FAILURE, "video_literal");

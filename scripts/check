@@ -1779,7 +1779,7 @@ stage_video_check() {
 }
 
 # audio-check (AUD-03; D-206..D-210, D-224, D-230, D-232, D-233, ER-15..ER-20, F-51, F-52, F-72, F-73, PR-15, PR-18; plan 05-05): the audio literal files fixtures/src/*.aexp against the grammar (closed keys, limits), the class ceilings of tests/audio/KINDCLASS, the disputed points of tests/audio/DISPUTED, the arithmetic lint,
-# the rule map tests/audio/RULES, the kill, vacuity and hash rules, the silence pairing, the toy registry and the inventory link. Static, so it is registered right after video-check, before the build: ONE stage (F-51; 58 stages through Phase 5.1, PR-18). Phase 6 added seven stages (public-api, public-api-negatives, headless, consumer-proof, consumer-negatives, fuzz-replay and bench-check), so the gate now has 65 stages; the CONTEXT estimate of about 63 (D-275) counted each stage and its negatives as one group. The stage runs the checker on this repository, then the negative
+# the rule map tests/audio/RULES, the kill, vacuity and hash rules, the silence pairing, the toy registry and the inventory link. Static, so it is registered right after video-check, before the build: ONE stage (F-51; 58 stages through Phase 5.1, PR-18). Phase 6 added seven stages (public-api, public-api-negatives, headless, consumer-proof, consumer-negatives, fuzz-replay and bench-check); its close-out counted 65 total stages. Subsequent phase work brings the current gate to 67 stages, as measured in docs/ci-timings.md. The CONTEXT estimate of about 63 (D-275) counted each stage and its negatives as one group. The stage runs the checker on this repository, then the negative
 # mini-roots of tests/audio (every tests/audio/<case>/ is a mini-root with fixtures/src/t.aexp; ok-<case> must pass and every other case must fail with exactly the codes in its EXPECT; the data files KINDCLASS, DISPUTED and RULES beside them are plain files, which run_controls skips), then the generated lex controls, then the exit-2 size control.
 # ac_gen_limits DIR: one mini-root per stage 1 limit of scripts/lib/aexp-lex.awk under DIR, built on the body of tests/audio/ok-audio (lex-line-too-long, lex-non-ascii, lex-no-spdx, lex-too-many-rows with 513 rows under the byte cap), and ok-size-cap, a valid file of exactly 49,152 bytes (the cap of D-233) that must pass
 # (D-230: the cap is inclusive). Generated, not committed: no committed file may hold a line over 400 characters, a byte outside ASCII or 513 rows.
@@ -2515,7 +2515,7 @@ stage_headless() {
 
 # consumer-proof (plan 11-06; PKG-01, D-259, D-260, D-278, T-06-19 to T-06-22): the independent consumer (consumer/main.c) built and run against the INSTALLED package alone, with the scratch source and build trees deleted, under env -i with PATH, a scratch HOME and
 # PKG_CONFIG_LIBDIR for the prefix only. The stage builds the fixtures and the gate preset runner (the in-tree duospool-run whose machine time and digest the consumer's must equal, computed in this run), makes or reuses the one scratch install of the run (pkg_build_once) and runs
-# scripts/consumer-proof run: sources-absent, deps-under-prefix, pass-line, repeat, evidence-equal, pcm-structure, relocation, cli, leak, io-input and io-video. Its lines go to build/gate/consumer-proof.out. A run that does not print all eleven step lines is a dead proof and a harness error, never a pass.
+# scripts/consumer-proof run: sources-absent, deps-under-prefix, pass-line, repeat, evidence-equal, pcm-structure, relocation, cli, leak, io-input, io-video, io-queue, io-video-small and io-video-invalid. Its lines go to build/gate/consumer-proof.out. A run that does not print all fourteen step lines is a dead proof and a harness error, never a pass.
 # Evidence tier E0: repeatability and packaging hygiene; no accuracy, hardware or game-support claim.
 stage_consumer_proof() {
   fixture_build_run || return $?
@@ -2533,10 +2533,10 @@ stage_consumer_proof() {
   cat build/gate/consumer-proof.out
   if [ "$cp_r" -eq 0 ]; then
     cp_bad=""
-    for cp_name in sources-absent deps-under-prefix pass-line repeat evidence-equal pcm-structure relocation cli leak io-input io-video; do
+    for cp_name in sources-absent deps-under-prefix pass-line repeat evidence-equal pcm-structure relocation cli leak io-input io-video io-queue io-video-small io-video-invalid; do
       if ! grep -qx "CONSUMER_PROOF $cp_name ok" build/gate/consumer-proof.out; then cp_bad="$cp_bad $cp_name"; fi
     done
-    if ! grep -q '^CONSUMER_PROOF_RESULT ok steps=11 evidence=E0-repeatability-only ' build/gate/consumer-proof.out; then cp_bad="$cp_bad result-count=11"; fi
+    if ! grep -q '^CONSUMER_PROOF_RESULT ok steps=14 evidence=E0-repeatability-only ' build/gate/consumer-proof.out; then cp_bad="$cp_bad result-count=14"; fi
     if [ -n "$cp_bad" ]; then
       echo "HARNESS_ERROR the consumer proof is dead: no ok line for$cp_bad"
       return 2
@@ -2545,9 +2545,9 @@ stage_consumer_proof() {
   return "$cp_r"
 }
 
-# consumer-negatives (plan 06-06; D-261, D-278): the controls of the proof, each on a scratch copy of the shared prefix: the header removed, a wrong exact version, a header whose ABI macro is edited (exit 3, reason=abi_mismatch), the four broken ROMs (never outcome=pass),
-# a suppressed artifact (missing_artifact, exit 6), a planted source path, a debug archive without the prefix map, an extra file in the prefix, a pc file with a baked prefix and a dependency path outside the prefix. The tenth item of D-261 (a header edit without a re-pin) is the control
-# header-edit-no-repin of public-api-negatives. A matrix of fewer than twelve CONSUMER_NEG lines, or without the abi-mismatch line, is dead and a harness error, never a pass. Output: build/gate/consumer-neg.out.
+# consumer-negatives (plan 11-06; D-261, D-278): the controls of the proof, each on a scratch copy of the shared prefix: the header removed, a wrong exact version, a header whose ABI macro is edited (exit 3, reason=abi_mismatch), the four broken ROMs (never outcome=pass),
+# a suppressed artifact (missing_artifact, exit 6), a planted source path, a debug archive without the prefix map, an extra file in the prefix, a pc file with a baked prefix, a dependency path outside the prefix and a wrong expected video literal. The tenth item of D-261 (a header edit without a re-pin) is the control
+# header-edit-no-repin of public-api-negatives. A matrix of fewer than thirteen CONSUMER_NEG lines, or without the abi-mismatch and io-video-bad-literal lines, is dead and a harness error, never a pass. Output: build/gate/consumer-neg.out.
 stage_consumer_negatives() {
   fixture_build_run || return $?
   pkg_build_once || return $?
@@ -2556,8 +2556,8 @@ stage_consumer_negatives() {
   cat build/gate/consumer-neg.out
   if [ "$cn_r" -eq 0 ]; then
     cn_n=$(awk '$1 == "CONSUMER_NEG" { n++ } END { print n + 0 }' build/gate/consumer-neg.out)
-    if [ "$cn_n" -lt 12 ] || ! grep -qx 'CONSUMER_NEG abi-mismatch ok exit=3 reason=abi_mismatch' build/gate/consumer-neg.out; then
-      echo "HARNESS_ERROR the consumer-negatives matrix is dead: $cn_n CONSUMER_NEG lines (wanted 12 or more, with the abi-mismatch line)"
+    if [ "$cn_n" -lt 13 ] || ! grep -qx 'CONSUMER_NEG abi-mismatch ok exit=3 reason=abi_mismatch' build/gate/consumer-neg.out || ! grep -qx 'CONSUMER_NEG io-video-bad-literal ok exit=1 reason=video_literal' build/gate/consumer-neg.out; then
+      echo "HARNESS_ERROR the consumer-negatives matrix is dead: $cn_n CONSUMER_NEG lines (wanted 13 or more, with abi-mismatch and io-video-bad-literal)"
       return 2
     fi
   fi

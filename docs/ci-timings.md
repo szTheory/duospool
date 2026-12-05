@@ -1692,3 +1692,20 @@ The first CI run is the real measurement and is a hand-off: the CI critical path
 - The first run of `staged.yml` (weekly, or dispatched from the default branch): the fuzz-loader and fuzz-script job seconds and whether each reports its liveness plants, and the bench job's first record.
 - The `@clang-build` and `@gcc-build` seconds on CI, which now compile `duospool`, `ds_headless`, `ds_bench`, `ds_api_test` and the fuzz replay driver as well.
 - Whether the stage seconds of the seven new stages on CI match the local figures above (49 s together), and whether the 84 percent ratio holds for them.
+
+## Phase 11 plan 11-06 timing (local, not CI)
+
+The pre-phase and pre-fixture readings were both warm, local `consumer-proof` stage runs. The final focused readings use the same command with the plan's added input and video controls. Stage seconds are whole-second gate measurements; differences within one second are measurement resolution, not a demonstrated speed change.
+
+| Reading | Tree | `consumer-proof` | `consumer-negatives` | Context |
+|---------|------|-----------------|----------------------|---------|
+| Pre-phase | `6679e7a2157c1d3a01fe82aca5188fc8ff3f4484` | 5 s | — | Phase 11 plan 11-01 baseline |
+| Pre-fixture | `8e96bab612db99c2ea69d3eb9e87eaee0bd2628d` | 5 s | — | Plan 11-06 task 1, before the authored input fixture |
+| Final focused | Local tree based on `118c6b7`, with plan 11-06 task 3 changes | 5 s | 5 s | `sh scripts/check --stage NAME --timing`; both stages passed |
+| Full gate | Same final tree | 3 s | 3 s | Shared install from `headless`; `CHECK RESULT PASS`, 67 stages, 504 summed stage seconds and 505 s wall |
+
+The final focused `consumer-proof` reading matches both baselines at whole-second resolution. The focused consumer-negatives run is also 5 s. In the full gate, each stage takes 3 s because the package install is reused; the input and video proofs add little to the critical path. The full timed gate passed `conformance` (80 s), `sanitizers` (203 s) and `determinism` (82 s); those three account for 365 of 504 summed stage seconds and emitted the existing timing advisories.
+
+Measurements ran on the shared Darwin arm64 development host: macOS 26.6.2, Apple clang 21.0.0, CMake 4.4.3, Ninja 1.13.2 and pkgconf 3.0.9. The build tree was warm. The load average was sampled after the timed full gate at 7.78 / 8.67 / 7.37, not at its start, so it describes the host but cannot normalize the run. `sh scripts/check --stage consumer-proof --timing` is the reproduction command. Reusing the existing install is the measured low-cost path; no cache, dependency or CI job is justified by two 3-second in-gate stages.
+
+**Hosted CI projection (estimate only):** this phase has no hosted CI run. The Phase 6 projection of 540 s is historical and is not a measurement of the Phase 11 changes; no new hosted projection is claimed from these local timings.
