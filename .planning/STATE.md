@@ -5,16 +5,16 @@ milestone_name: Installed Consumer Input and Raw Video Feasibility
 current_phase: 11
 current_phase_name: Installed Consumer Input and Raw Video Proof
 status: executing
-stopped_at: Completed 11-03-PLAN.md
-last_updated: "2026-12-05T01:50:53.549Z"
+stopped_at: Completed 11-04-PLAN.md
+last_updated: "2026-12-05T02:49:57.614Z"
 last_activity: 2026-12-04
 last_activity_desc: Phase 11 execution started
-state_head: 723426e1a63988721c57557ee2a84eaff8647b1b
+state_head: b42e4ea8a67911571b4e7abdb1eca7def6e626f0
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 6
-  completed_plans: 3
+  completed_plans: 4
   percent: 0
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-04)
 ## Current Position
 
 Phase: 11 (Installed Consumer Input and Raw Video Proof) — EXECUTING
-Plan: 4 of 6
+Plan: 5 of 6
 Status: Ready to execute
 Last activity: 2026-12-04 — Phase 11 execution started
 
@@ -186,6 +186,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 11 P01 | 36m 29s | 2 tasks | 7 files |
 | Phase 11 P02 | 35 min 26 sec | 2 tasks | 7 files |
 | Phase 11 P03 | 52min | 2 tasks | 16 files |
+| Phase 11 P04 | 42m34s | 2 tasks | 13 files |
 
 ## Accumulated Context
 
@@ -463,6 +464,10 @@ Recent decisions affecting current work:
 - [Phase 11]: SCHD version 10 appends five held-level bytes and three explicit reserved zeros after the pending queue.
 - [Phase 11]: Only benchmark final-state digests directly affected by the canonical format changed; timing and sink pins remain unchanged.
 - [Phase 11]: Event folding and run-boundary semantics remain assigned to plan 11-04.
+- [Phase 11]: Use returned machine_time as the input boundary: equality is accepted and an earlier timestamp is refused.
+- [Phase 11]: Compact all events through machine_time on every accepted run return, including accepted zero-step runs.
+- [Phase 11]: Reject a pending snapshot timestamp earlier than TIME while allowing equality at TIME.
+- [Phase 11]: Classify stale timestamps before batch ordering so input.late remains precise for stale members in a malformed batch.
 
 ### Pending Todos
 
@@ -486,8 +491,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T01:50:53.527Z
-Stopped at: Completed 11-03-PLAN.md
+Last session: 2026-12-05T02:49:57.591Z
+Stopped at: Completed 11-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
