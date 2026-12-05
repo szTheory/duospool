@@ -5,16 +5,16 @@ milestone_name: Installed Consumer Input and Raw Video Feasibility
 current_phase: 11
 current_phase_name: Installed Consumer Input and Raw Video Proof
 status: executing
-stopped_at: Completed 11-02-PLAN.md
-last_updated: "2026-12-05T00:35:58.044Z"
+stopped_at: Completed 11-03-PLAN.md
+last_updated: "2026-12-05T01:50:53.549Z"
 last_activity: 2026-12-04
 last_activity_desc: Phase 11 execution started
-state_head: 2fe298d85c228535f78ddddfa93894a76cb5e7ab
+state_head: 723426e1a63988721c57557ee2a84eaff8647b1b
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 6
-  completed_plans: 2
+  completed_plans: 3
   percent: 0
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-04)
 ## Current Position
 
 Phase: 11 (Installed Consumer Input and Raw Video Proof) — EXECUTING
-Plan: 3 of 6
+Plan: 4 of 6
 Status: Ready to execute
 Last activity: 2026-12-04 — Phase 11 execution started
 
@@ -185,6 +185,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 10 P01 | 21min | 1 tasks | 1 files |
 | Phase 11 P01 | 36m 29s | 2 tasks | 7 files |
 | Phase 11 P02 | 35 min 26 sec | 2 tasks | 7 files |
+| Phase 11 P03 | 52min | 2 tasks | 16 files |
 
 ## Accumulated Context
 
@@ -459,6 +460,9 @@ Recent decisions affecting current work:
 - [Phase 11]: The installed consumer validates provisional DSVR v1 framing from caller-owned storage; production and counters remain in the existing observer.
 - [Phase 11]: Run identity hashes the caller-owned declared input schedule, independently of the machine's changing pending queue.
 - [Phase 11]: Hand-maintained digest and snapshot frame checks remain authoritative; TOML descriptions label duplicated historical sizes as historical.
+- [Phase 11]: SCHD version 10 appends five held-level bytes and three explicit reserved zeros after the pending queue.
+- [Phase 11]: Only benchmark final-state digests directly affected by the canonical format changed; timing and sink pins remain unchanged.
+- [Phase 11]: Event folding and run-boundary semantics remain assigned to plan 11-04.
 
 ### Pending Todos
 
@@ -482,8 +486,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T00:35:58.024Z
-Stopped at: Completed 11-02-PLAN.md
+Last session: 2026-12-05T01:50:53.527Z
+Stopped at: Completed 11-03-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

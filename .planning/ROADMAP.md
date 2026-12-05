@@ -62,7 +62,7 @@ qualification, and publication require separate scope and authority.
 4. The authored fixture and independent consumer distinguish correct-input, no-input, and wrong-input guest outcomes and check selected raw-video fields against expectations authored outside the core. Machine-time bounds, fresh-instance behavior, release, capacity and loss, and refusals can be reproduced through the installed C package using direct observations. Model-dependent timing and video expectations are labeled as assumptions.
 5. The local `sh scripts/check` gate exercises the installed-consumer proof and detects failed negative controls. Timing reports show the added stage cost. Any new dependency or CI job has measured justification and catches a distinct failure class.
 
-**Plans:** 2/6 plans executed
+**Plans:** 3/6 plans executed
 **Wave 1**
 - [x] 11-01-PLAN.md — Prove raw video through the relocated package and enforce buffer bounds.
 
@@ -70,7 +70,7 @@ qualification, and publication require separate scope and authority.
 - [x] 11-02-PLAN.md — Preserve caller input provenance and keep independent stream checks authoritative.
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 11-03-PLAN.md — Version the canonical held and pending state and exercise the decoder.
+- [x] 11-03-PLAN.md — Version the canonical held and pending state and exercise the decoder.
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 11-04-PLAN.md — Deliver post-step input, compaction, and atomic refusals.
@@ -85,4 +85,4 @@ qualification, and publication require separate scope and authority.
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 11. Installed Consumer Input and Raw Video Proof | 2/6 | Ready to execute | - |
+| 11. Installed Consumer Input and Raw Video Proof | 3/6 | Ready to execute | - |
