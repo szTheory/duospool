@@ -12,7 +12,7 @@ kind = "snapshot_restore"
 fixture = "authored:pad-2btn"
 request = "bind.powerup_policy=seeded-prng-v2;seed=3"
 expect = "stops=first,last,pad-write;window=32;finish;perturb"
-meaning = "Snapshots of the pad_2btn run taken between a SEL write and the next read of $1000 restore into a fresh instance with an empty schedule, which then reads the pad bytes of the uninterrupted run"
+meaning = "Snapshots of the pad_2btn run restore into a fresh poisoned instance; one checkpoint carries held mask 33 and both later events, and continued raw pad reads match masks 33 then 146 while the 510000 event remains pending"
 required = true
 control = false
 expect_outcome = "pass"
