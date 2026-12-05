@@ -115,11 +115,6 @@ uint32_t ds_input_push(struct ds_instance *inst, const struct ds_input_event *ev
             return (uint32_t)DS_INPUTREF_bits;
         }
     }
-    for (i = 1u; i < count; i++) {
-        if (events[i].at < events[i - 1u].at || (events[i].at == events[i - 1u].at && events[i].port <= events[i - 1u].port)) {
-            return (uint32_t)DS_INPUTREF_order;
-        }
-    }
     if (inst == NULL) {
         return (uint32_t)DS_INPUTREF_state;
     }
@@ -129,6 +124,11 @@ uint32_t ds_input_push(struct ds_instance *inst, const struct ds_input_event *ev
     for (i = 0u; i < count; i++) {
         if (events[i].at < inst->machine_time) {
             return (uint32_t)DS_INPUTREF_late;
+        }
+    }
+    for (i = 1u; i < count; i++) {
+        if (events[i].at < events[i - 1u].at || (events[i].at == events[i - 1u].at && events[i].port <= events[i - 1u].port)) {
+            return (uint32_t)DS_INPUTREF_order;
         }
     }
     pending = inst->input_count;
