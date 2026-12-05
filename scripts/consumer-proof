@@ -20,10 +20,13 @@
 #                relocation-video   the moved consumer produces a separate DSVR structure verdict from a complete record prefix
 #                io-input          the moved consumer observes correct I, no-input and wrong-button guest results at actual returned machine times
 #                io-video          the moved consumer checks authored raw-video literals from a complete post-readiness frame
+#                io-queue          the moved consumer crosses the 1,024 pending-event ceiling and exercises typed refusals
+#                io-video-small    the moved consumer verifies whole-record loss, intact canaries and unchanged suffix bytes
+#                io-video-invalid  the moved consumer proves null and overlapping buffers are refused without mutation
 #                relocation         the prefix is moved to another name, the consumer is rebuilt and run again, and the prefix is moved back (also when a step fails)
 #                cli                consumer/run-cli.sh over the installed bin/duospool-run passes, and its machine state equals the consumer's
 #                leak               the leak scan of scripts/pkg-install over the archive, the pc file, the runner and both consumer binaries finds no build path
-#              then  CONSUMER_PROOF_RESULT ok steps=11 with the E0 label. scripts/check requires each counted proof marker; the headless stage extension prints HEADLESS_XOPT elsewhere.
+#              then  CONSUMER_PROOF_RESULT ok steps=14 with the E0 label. scripts/check requires each counted proof marker; the headless stage extension prints HEADLESS_XOPT elsewhere.
 #   negatives  the controls, each on a scratch copy of the prefix, printing  CONSUMER_NEG NAME ok exit=N reason=TEXT  (the exit code observed and the reason the consumer printed, empty when none) when the control behaves, and
 #              CONTROL BROKEN NAME  when it does not. Controls: header-removed, wrong-exact-version, abi-mismatch (exit 3, reason=abi_mismatch), ds_proto_badsum, ds_proto_nodone, ds_proto_predone, ds_proto_wrongid,
 #              cli-suppressed-artifact, leak-planted, leak-no-prefix-map, allowlist-extra-file, reloc-baked-prefix, deps-outside-prefix. The tenth item of D-261, a header edit without a re-pin, is the control
@@ -382,7 +385,7 @@ if [ "$mode" = run ]; then
 
   # io-video: the moved consumer checks bounded DSVR records against independent source literals.
   run_bin "$bin2" --rom "$proj/roms/$io_rom" --fixture consumer_io --id "$io_id" --checks "$io_checks" --until "$io_until" --io-proof video
-  if [ "$run_rc" -ne 0 ] || ! grep -Eq '^io-video fixture=consumer_io .* active_x=24 active_w=256 first_index=15 first_color=0x0166 count=[1-9][0-9]* lost=[0-9]+ seq=[1-9][0-9]* bytes=[1-9][0-9]* capacity=2097152 structure=ok verdict=ok model=LED-VID-0010,LED-VID-0001,LED-VID-0003,LED-VID-0004 evidence=E0-repeatability-only$' "$tmp/run.out" || ! grep -qx 'io-proof mode=video outcome=pass evidence=E0-repeatability-only' "$tmp/run.out"; then
+  if [ "$run_rc" -ne 0 ] || ! grep -Eq '^io-video fixture=consumer_io .* active_x=24 active_w=256 first_index=15 first_color=0x0166 count=[1-9][0-9]* lost=[0-9]+ seq=[1-9][0-9]* bytes=[1-9][0-9]* capacity=2097152 structure=ok verdict=ok model=LED-VID-0010,LED-VID-0001,LED-VID-0003,LED-VID-0004 expected_index=15 expected_color=0x0166 evidence=E0-repeatability-only$' "$tmp/run.out" || ! grep -qx 'io-proof mode=video outcome=pass evidence=E0-repeatability-only' "$tmp/run.out"; then
     cat "$tmp/run.out" "$tmp/run.err"
     step_fail io-video "the moved consumer did not match the complete-frame raw-video literals"
   fi
@@ -401,6 +404,60 @@ if [ "$mode" = run ]; then
   cat "$tmp/run.out"
   step_ok io-video
 
+  # io-queue: consume a full batch, then prove queue-slot reuse and refusal atomicity.
+  run_bin "$bin2" --rom "$proj/roms/$io_rom" --fixture consumer_io --id "$io_id" --checks "$io_checks" --until "$io_until" --io-proof queue
+  if [ "$run_rc" -ne 0 ] || ! grep -qx 'io-proof mode=queue outcome=pass events=1026 evidence=E0-repeatability-only' "$tmp/run.out"; then
+    cat "$tmp/run.out" "$tmp/run.err"
+    step_fail io-queue "the moved consumer did not accept and consume 1,026 scheduled events"
+  fi
+  iq_ready=$(io_field "$tmp/run.out" ready_mclk)
+  iq_first=$(io_field "$tmp/run.out" first_at)
+  iq_last=$(io_field "$tmp/run.out" last_at)
+  iq_batch_request=$(io_field "$tmp/run.out" batch_request)
+  iq_batch_returned=$(io_field "$tmp/run.out" batch_returned)
+  iq_release_at=$(io_field "$tmp/run.out" consumed_1025_at)
+  iq_release_request=$(io_field "$tmp/run.out" release_request)
+  iq_release_returned=$(io_field "$tmp/run.out" release_returned)
+  iq_press_at=$(io_field "$tmp/run.out" consumed_1026_at)
+  iq_press_request=$(io_field "$tmp/run.out" press_request)
+  iq_press_returned=$(io_field "$tmp/run.out" press_returned)
+  iq_digest_before=$(io_field "$tmp/run.out" digest_before)
+  iq_digest_after=$(io_field "$tmp/run.out" digest_after)
+  if [ -z "$iq_ready" ] || [ "$iq_first" -ne $((iq_ready + 1)) ] || [ "$iq_last" -ne $((iq_ready + 1024)) ] || [ "$iq_batch_request" -ne $((iq_last + 4096)) ] || [ "$iq_batch_returned" -lt "$iq_batch_request" ] || [ "$(io_field "$tmp/run.out" batch_raw)" != FE ] || [ "$iq_release_at" -ne "$iq_batch_returned" ] || [ "$iq_release_request" -ne $((iq_release_at + 4096)) ] || [ "$iq_release_returned" -lt "$iq_release_request" ] || [ "$(io_field "$tmp/run.out" release_raw)" != FF ] || [ "$iq_press_at" -ne "$iq_release_returned" ] || [ "$iq_press_request" -ne $((iq_press_at + 4096)) ] || [ "$iq_press_returned" -lt "$iq_press_request" ] || [ "$(io_field "$tmp/run.out" press_raw)" != FE ] || [ "$(io_field "$tmp/run.out" late)" != input.late ] || [ "$(io_field "$tmp/run.out" bits)" != input.bits ] || [ "$(io_field "$tmp/run.out" duplicate)" != input.order ] || [ "$(io_field "$tmp/run.out" queue_full)" != input.queue_full ] || [ "$(io_field "$tmp/run.out" atomic_refusals)" != ok ] || [ "$(io_field "$tmp/run.out" refusal_digest_equal)" != 1 ] || [ "$iq_digest_before" != "$iq_digest_after" ]; then
+    step_fail io-queue "event counts, returned-time scheduling, guest bytes or typed refusal checks differed"
+  fi
+  cat "$tmp/run.out"
+  step_ok io-queue
+
+  # io-video-small: the constrained buffer ends one byte before the adequate stream's final record.
+  run_bin "$bin2" --rom "$proj/roms/$io_rom" --fixture consumer_io --id "$io_id" --checks "$io_checks" --until "$io_until" --io-proof video-small
+  if [ "$run_rc" -ne 0 ] || ! grep -qx 'io-proof mode=video-small outcome=pass evidence=E0-repeatability-only' "$tmp/run.out"; then
+    cat "$tmp/run.out" "$tmp/run.err"
+    step_fail io-video-small "the moved consumer did not prove safe whole-record loss"
+  fi
+  is_capacity=$(io_field "$tmp/run.out" capacity)
+  is_next=$(io_field "$tmp/run.out" next_record_bytes)
+  is_tail=$(io_field "$tmp/run.out" tail_capacity)
+  is_count=$(io_field "$tmp/run.out" limited_count)
+  is_lost=$(io_field "$tmp/run.out" limited_lost)
+  is_seq=$(io_field "$tmp/run.out" limited_seq)
+  is_bytes=$(io_field "$tmp/run.out" limited_bytes)
+  is_prefix=$(io_field "$tmp/run.out" prefix_bytes)
+  if [ "$(io_field "$tmp/run.out" fresh_machines)" -ne 2 ] || [ -z "$is_capacity" ] || [ "$is_tail" -ge "$is_next" ] || [ "$is_lost" -le 0 ] || [ "$is_seq" -ne $((is_count + is_lost)) ] || [ "$is_bytes" -ne "$is_prefix" ] || [ "$(io_field "$tmp/run.out" structure)" != ok ] || [ "$(io_field "$tmp/run.out" prefix_equal)" != 1 ] || [ "$(io_field "$tmp/run.out" canaries)" != ok ] || [ "$(io_field "$tmp/run.out" suffix)" != untouched ] || ! grep -q '^io-video-small .* verdict=ok evidence=E0-repeatability-only$' "$tmp/run.out"; then
+    step_fail io-video-small "the limited prefix, record boundary, canaries or untouched suffix differed"
+  fi
+  cat "$tmp/run.out"
+  step_ok io-video-small
+
+  # io-video-invalid: each invalid descriptor must be refused before the result, sink, state or overlapping bytes change.
+  run_bin "$bin2" --rom "$proj/roms/$io_rom" --fixture consumer_io --id "$io_id" --checks "$io_checks" --until "$io_until" --io-proof video-invalid
+  if [ "$run_rc" -ne 0 ] || ! grep -qx 'io-video-invalid null_reason=run.memory_invalid null_unchanged=1 overlap_reason=run.memory_invalid overlap_unchanged=1 digest_equal=1 caller_bytes_equal=1 evidence=E0-repeatability-only' "$tmp/run.out" || ! grep -qx 'io-proof mode=video-invalid outcome=pass evidence=E0-repeatability-only' "$tmp/run.out"; then
+    cat "$tmp/run.out" "$tmp/run.err"
+    step_fail io-video-invalid "null or overlapping video storage was not refused atomically"
+  fi
+  cat "$tmp/run.out"
+  step_ok io-video-invalid
+
   mv "$moved" "$prefix" || harness "cannot move the prefix back"
   reloc_moved=""
   step_ok relocation
@@ -415,7 +472,7 @@ if [ "$mode" = run ]; then
   # leak: the same scan as the install, over the archive, the pc file, the runner and both consumer binaries
   if ! sh "$here/pkg-install" check-leak "$prefix" --src "$src_path" --file "$bin1" --file "$bin2" > "$tmp/leak.out" 2>&1; then cat "$tmp/leak.out"; step_fail leak "a build path is present in an installed file or in a consumer binary"; fi # rule-leak
   step_ok leak
-  echo "CONSUMER_PROOF_RESULT ok steps=11 $label (E0 repeatability of the packaging and the consumer; no accuracy, hardware or game-support claim)"
+  echo "CONSUMER_PROOF_RESULT ok steps=14 $label (E0 repeatability of the packaging and the consumer; no accuracy, hardware or game-support claim)"
   exit 0
 fi
 
@@ -593,6 +650,18 @@ if ctl deps-outside-prefix; then
   if deps_check "$neg/deps-repo.d" "$prefix" "$src_path" "$main_src" > /dev/null; then dp_why="a dependency under the repository was accepted"; fi
   if deps_check "$neg/deps-escape.d" "$prefix" "$src_path" "$main_src" > /dev/null; then dp_why="a dot-dot path that leaves the prefix was accepted"; fi
   if [ -z "$dp_why" ]; then neg_ok deps-outside-prefix 1 ""; else neg_broken deps-outside-prefix "$dp_why"; fi
+fi
+
+if ctl io-video-bad-literal; then
+  neg_ran=1
+  need_good_bin
+  run_bin "$good_bin" --rom "$proj/roms/$io_rom" --fixture consumer_io --id "$io_id" --checks "$io_checks" --until "$io_until" --io-proof video-bad-literal
+  if [ "$run_rc" -eq 1 ] && grep -q '^io-video fixture=consumer_io .* first_index=15 first_color=0x0166 .* structure=ok verdict=wrong_literal .* expected_index=14 expected_color=0x0166 evidence=E0-repeatability-only$' "$tmp/run.out" && grep -qx 'io-proof mode=video-bad-literal outcome=guest_failure reason=video_literal evidence=E0-repeatability-only' "$tmp/run.out"; then
+    cat "$tmp/run.out"
+    neg_ok io-video-bad-literal "$run_rc" video_literal
+  else
+    neg_broken io-video-bad-literal "wanted exit 1 with framed video verdict=wrong_literal and reason=video_literal, got exit $run_rc: $(sed -n '1p' "$tmp/run.out")"
+  fi
 fi
 
 [ "$neg_ran" -eq 1 ] || usage
