@@ -10,10 +10,10 @@
 #   --timing     prints TIMING <stage> <seconds> after each CHECK line, and TIMING_WARN <stage> for a stage over 20 s (D-60, D-63);
 #                combinable with --stage, off by default. Time is a record and a warning, never a failure.
 #   every run (not --selftest) truncates and writes build/gate/results.tsv: stage, verdict, seconds, one TAB-separated line each
-# stdout: one line per stage  CHECK <stage> PASS|FAIL|ERROR , then  CHECK RESULT PASS|FAIL
+# stdout: one line per stage  CHECK <stage> PASS|FAIL|ERROR|SKIP , then  CHECK RESULT PASS|FAIL
 #   a full run also prints CHECK_STAGE_NOT_RUN <function> for every stage_* function defined in this file that no run_stage line ran,
 #   and fails (v1 audit WARNING 1: a deleted run_stage line must not leave the verdict at PASS)
-# exit  : 0 all stages pass | 1 a stage failed (violation or broken control) | 2 harness error in a stage
+# exit  : 0 all stages pass or a named platform skip is recorded | 1 a stage failed (violation or broken control) | 2 harness error in a stage
 set -eu
 LC_ALL=C; export LC_ALL
 here=$(cd "$(dirname "$0")" && pwd)
@@ -1779,7 +1779,7 @@ stage_video_check() {
 }
 
 # audio-check (AUD-03; D-206..D-210, D-224, D-230, D-232, D-233, ER-15..ER-20, F-51, F-52, F-72, F-73, PR-15, PR-18; plan 05-05): the audio literal files fixtures/src/*.aexp against the grammar (closed keys, limits), the class ceilings of tests/audio/KINDCLASS, the disputed points of tests/audio/DISPUTED, the arithmetic lint,
-# the rule map tests/audio/RULES, the kill, vacuity and hash rules, the silence pairing, the toy registry and the inventory link. Static, so it is registered right after video-check, before the build: ONE stage (F-51; 58 stages through Phase 5.1, PR-18). Phase 6 added seven stages (public-api, public-api-negatives, headless, consumer-proof, consumer-negatives, fuzz-replay and bench-check); its close-out counted 65 total stages. Subsequent phase work brings the current gate to 67 stages, as measured in docs/ci-timings.md. The CONTEXT estimate of about 63 (D-275) counted each stage and its negatives as one group. The stage runs the checker on this repository, then the negative
+# the rule map tests/audio/RULES, the kill, vacuity and hash rules, the silence pairing, the toy registry and the inventory link. Static, so it is registered right after video-check, before the build: ONE stage (F-51; 58 stages through Phase 5.1, PR-18). Phase 6 added seven stages (public-api, public-api-negatives, headless, consumer-proof, consumer-negatives, fuzz-replay and bench-check); its close-out counted 65 total stages. Subsequent phase work brought the gate to 67 stages before native-host; this task registers stage 68. The CONTEXT estimate of about 63 (D-275) counted each stage and its negatives as one group. The stage runs the checker on this repository, then the negative
 # mini-roots of tests/audio (every tests/audio/<case>/ is a mini-root with fixtures/src/t.aexp; ok-<case> must pass and every other case must fail with exactly the codes in its EXPECT; the data files KINDCLASS, DISPUTED and RULES beside them are plain files, which run_controls skips), then the generated lex controls, then the exit-2 size control.
 # ac_gen_limits DIR: one mini-root per stage 1 limit of scripts/lib/aexp-lex.awk under DIR, built on the body of tests/audio/ok-audio (lex-line-too-long, lex-non-ascii, lex-no-spdx, lex-too-many-rows with 513 rows under the byte cap), and ok-size-cap, a valid file of exactly 49,152 bytes (the cap of D-233) that must pass
 # (D-230: the cap is inclusive). Generated, not committed: no committed file may hold a line over 400 characters, a byte outside ASCII or 513 rows.
@@ -2562,6 +2562,72 @@ stage_consumer_negatives() {
     fi
   fi
   return "$cn_r"
+}
+
+# native-host (HOST-02, FILE-01, HOST-03, VIDEO-02, AUD-04, HOST-04, HOST-05, EVID-03, RIGHTS-02, GATE-02; plan 12-01): the relocated Objective-C/AppKit tracer proves the owned consumer fixture reaches guest readiness, a complete view frame, PCM submission, a device callback, and ordered teardown. This stage reuses the gate's verified installed package, builds and checks its own fixture set under gate scratch, then delegates package relocation and the copied-source build to consumer-proof. Non-macOS runs record an explicit SKIP (exit 77 is reserved for this named platform gap); a Darwin build, LaunchServices or audio callback problem is an ERROR, while failed guest evidence is a FAIL.
+stage_native_host() {
+  if [ "$(uname -s)" != Darwin ]; then
+    echo "NATIVE_HOST_SKIP platform=non-macOS coverage=not-exercised"
+    return 77
+  fi
+  pkg_build_once || return $?
+  nh_fixture_dir=$tmp/native-fixtures
+  if ! sh "$here/fixture-build" --out "$nh_fixture_dir" > "$tmp/native-fixture-build.out" 2>&1; then
+    sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$tmp/native-fixture-build.out" | tail -n 30
+    echo "HARNESS_ERROR native fixture build failed"
+    return 2
+  fi
+  if ! sh "$here/fixture-check" --partial --root "$root" --used "$nh_fixture_dir/fixtures-authored.used" > "$tmp/native-fixture-check.out" 2>&1; then
+    sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$tmp/native-fixture-check.out" | tail -n 30
+    return 1
+  fi
+  rm -f build/gate/native-host.out
+  if sh "$here/consumer-proof" native "$pkg_dir/prefix" "$nh_fixture_dir/fixtures" tracer > build/gate/native-host.out 2>&1; then nh_r=0; else nh_r=$?; fi
+  cat build/gate/native-host.out
+  if [ "$nh_r" -ne 0 ]; then return "$nh_r"; fi
+  for nh_step in native-relocated-package native-sources-absent native-fixture-identity native-dependencies-contained native-payload-free native-source-isolation native-tracer; do
+    if ! grep -qx "CONSUMER_PROOF $nh_step ok" build/gate/native-host.out; then
+      echo "HARNESS_ERROR native proof omitted $nh_step"
+      return 2
+    fi
+  done
+  for nh_marker in NATIVE_GUEST_READY NATIVE_RAW_VIDEO NATIVE_FRAME_PRESENTED NATIVE_RAW_PCM NATIVE_AUDIO_CALLBACK NATIVE_TEARDOWN NATIVE_TRACER; do
+    nh_count=$(grep -c "^$nh_marker " build/gate/native-host.out || true)
+    if [ "$nh_count" -ne 1 ]; then
+      echo "HARNESS_ERROR native marker $nh_marker is missing or duplicated"
+      return 2
+    fi
+  done
+  nh_mode_tmp=$tmp/native-mode-tmp
+  mkdir -p "$nh_mode_tmp" || { echo "HARNESS_ERROR cannot create native mode scratch"; return 2; }
+  for nh_mode in fixture media-video media ui-shell ui all; do
+    if TMPDIR="$nh_mode_tmp" sh "$here/consumer-proof" native "$pkg_dir/prefix" "$nh_fixture_dir/fixtures" "$nh_mode" > "$tmp/native-mode.out" 2>&1; then nh_mode_rc=0; else nh_mode_rc=$?; fi
+    case $nh_mode in
+      fixture) nh_expected='HARNESS_ERROR native mode fixture is unavailable until FixtureTests.m exists' ;;
+      media-video) nh_expected='HARNESS_ERROR native mode media-video is unavailable until MediaTests.m exists' ;;
+      media) nh_expected='HARNESS_ERROR native mode media is unavailable until MediaTests.m exists' ;;
+      ui-shell) nh_expected='HARNESS_ERROR native mode ui-shell is unavailable until the UI runner is registered' ;;
+      ui) nh_expected='HARNESS_ERROR native mode ui is unavailable until the UI runner is registered' ;;
+      all) nh_expected='HARNESS_ERROR native mode all is unavailable until the complete suite is registered' ;;
+    esac
+    if [ "$nh_mode_rc" -ne 2 ] || ! grep -qx "$nh_expected" "$tmp/native-mode.out"; then
+      echo "HARNESS_ERROR native mode $nh_mode did not fail closed"
+      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$tmp/native-mode.out" | tail -n 10
+      return 2
+    fi
+  done
+  if [ "$(grep -Ec '^NATIVE_FIXTURE size=[0-9]+ sha256=[0-9a-f]{64} evidence=E0-repeatability-only$' build/gate/native-host.out || true)" -ne 1 ] || \
+      ! grep -qx 'NATIVE_TEARDOWN worker=joined audio=stopped guest=cleared' build/gate/native-host.out || \
+      ! grep -qx 'NATIVE_TRACER outcome=pass' build/gate/native-host.out || \
+      ! grep -qx 'CONSUMER_PROOF_NATIVE_RESULT ok mode=tracer steps=7 evidence=E0-repeatability-only' build/gate/native-host.out; then
+    echo "HARNESS_ERROR native proof summary or fixture identity is missing"
+    return 2
+  fi
+  if grep -F -e "$root" -e "$tmp" -e "$pkg_dir" build/gate/native-host.out >/dev/null 2>&1; then
+    echo "HARNESS_ERROR native proof output contains a repository or scratch path"
+    return 2
+  fi
+  return 0
 }
 
 # ---- self-test: prove the gate is alive (not vacuous). Mutates a COPY of scripts/ only ----
@@ -5320,6 +5386,7 @@ run_stage() {
   case $rc in
     0) verdict=PASS ;;
     1) verdict=FAIL; fails=$((fails + 1)) ;;
+    77) verdict=SKIP ;;
     *) verdict=ERROR; errs=$((errs + 1)) ;;
   esac
   echo "CHECK $name $verdict"
@@ -5440,6 +5507,7 @@ run_stage named-controls stage_named_controls
 run_stage headless stage_headless
 run_stage consumer-proof stage_consumer_proof
 run_stage consumer-negatives stage_consumer_negatives
+run_stage native-host stage_native_host
 
 if [ -n "$only_stage" ]; then
   # one stage: its own CHECK line is the whole output; the exit status is that stage's verdict

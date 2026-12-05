@@ -6,6 +6,7 @@
 # Everything here is E0 repeatability and packaging hygiene: it shows that a separate C program, built against the INSTALLED package alone, reproduces the verdict of an authored fixture through the
 # public header, and that the proof procedure can fail; it says nothing about hardware, game support or the quality of the emulation. No API or ABI is declared frozen (record 0003).
 # usage: consumer-proof run PREFIX ROMDIR EXPECTDIR --gate-bin PATH
+#        consumer-proof native PREFIX ROMDIR MODE
 #        consumer-proof negatives PREFIX ROMDIR [--leaky ARCHIVE] [--only NAME]
 #   PREFIX     an install prefix made by scripts/pkg-install --out DIR --leaky-archive (PREFIX is DIR/prefix; DIR/src.path names the scratch source tree, which pkg-install deleted; DIR/leaky/libduospool.a is the control archive)
 #   ROMDIR     the directory of the assembled fixtures (build/gate/fixtures)      EXPECTDIR  consumer/expect
@@ -48,6 +49,7 @@ label="evidence=E0-repeatability-only"
 
 usage() {
   echo "usage: consumer-proof run PREFIX ROMDIR EXPECTDIR --gate-bin PATH" >&2
+  echo "       consumer-proof native PREFIX ROMDIR MODE" >&2
   echo "       consumer-proof negatives PREFIX ROMDIR [--leaky ARCHIVE] [--only NAME]" >&2
   exit 2
 }
@@ -62,11 +64,44 @@ tmpbase=${tmpbase%/}
 tmp=$(mktemp -d "$tmpbase/consumer-proof.XXXXXX") || harness "cannot create a scratch directory"
 reloc_moved=""
 reloc_home=""
+native_open_pid=""
+native_pidfile=""
+native_command_prefix=""
 
 # the trap restores a prefix that a relocation step moved (the prefix is shared by later stages of one gate run), then removes the scratch directory this script made
 cleanup() {
   cl_rc=$?
   trap - EXIT
+  if [ -n "$native_pidfile" ] && [ -f "$native_pidfile" ]; then
+    cl_app_pid=$(sed -n '1p' "$native_pidfile" 2>/dev/null || true)
+    case $cl_app_pid in
+      '' | *[!0-9]*) ;;
+      *)
+        cl_app_command=$(ps -ww -p "$cl_app_pid" -o command= 2>/dev/null || true)
+        case $cl_app_command in
+          "$native_command_prefix"*)
+            kill -TERM "$cl_app_pid" 2>/dev/null || true
+            cl_ticks=0
+            while kill -0 "$cl_app_pid" 2>/dev/null && [ "$cl_ticks" -lt 20 ]; do
+              sleep 0.1
+              cl_ticks=$((cl_ticks + 1))
+            done
+            if kill -0 "$cl_app_pid" 2>/dev/null; then kill -KILL "$cl_app_pid" 2>/dev/null || true; fi
+            ;;
+        esac
+        ;;
+    esac
+  fi
+  if [ -n "$native_open_pid" ] && kill -0 "$native_open_pid" 2>/dev/null; then
+    kill -TERM "$native_open_pid" 2>/dev/null || true
+    cl_ticks=0
+    while kill -0 "$native_open_pid" 2>/dev/null && [ "$cl_ticks" -lt 20 ]; do
+      sleep 0.1
+      cl_ticks=$((cl_ticks + 1))
+    done
+    if kill -0 "$native_open_pid" 2>/dev/null; then kill -KILL "$native_open_pid" 2>/dev/null || true; fi
+    wait "$native_open_pid" 2>/dev/null || true
+  fi
   if [ -n "$reloc_moved" ] && [ -d "$reloc_moved" ] && [ ! -e "$reloc_home" ]; then
     mv "$reloc_moved" "$reloc_home" || echo "HARNESS_ERROR the moved prefix could not be moved back: $reloc_moved" >&2
   fi
@@ -126,7 +161,7 @@ io_until=1000000
 [ $# -ge 1 ] || usage
 mode=$1
 shift
-case $mode in run | negatives) ;; *) usage ;; esac
+case $mode in run | native | negatives) ;; *) usage ;; esac
 [ $# -ge 2 ] || usage
 prefix_arg=$1
 romdir_arg=$2
@@ -139,7 +174,7 @@ src_path_file=$scratch_out/src.path
 # prefix_libdir PREFIX: the library directory of the layout, read by the allow-list step of pkg-install (never assumed to be lib)
 libdir=""
 prefix_libdir() {
-  pl_out=$(sh "$here/pkg-install" check-files "$1" 2> /dev/null) || harness "the prefix $1 does not pass the allow-list of pkg-install check-files: $pl_out"
+  pl_out=$(sh "$here/pkg-install" check-files "$1" 2> /dev/null) || harness "the supplied prefix does not pass the allow-list of pkg-install check-files: $pl_out"
   libdir=$(printf '%s\n' "$pl_out" | sed -n 's/^PKG_CHECK files ok libdir=\([^ ]*\) .*$/\1/p' | sed -n '1p')
   [ -n "$libdir" ] || harness "check-files printed no libdir for $1"
 }
@@ -160,6 +195,166 @@ run_bin() {
   if env -i "PATH=$PATH" "HOME=$home" "$@" > "$tmp/run.out" 2> "$tmp/run.err"; then run_rc=0; else run_rc=$?; fi
 }
 
+native_test_dispatch() {
+  nt_selector=$1
+  nt_source=$2
+  if [ ! -f "$root/consumer/macos/$nt_source" ]; then
+    harness "native mode $nt_selector is unavailable until $nt_source exists"
+  fi
+  harness "native mode $nt_selector has no isolated test runner yet"
+}
+
+native_proof() {
+  native_mode=$1
+  case $native_mode in
+    tracer) ;;
+    fixture) native_test_dispatch fixture FixtureTests.m ;;
+    media-video) native_test_dispatch media-video MediaTests.m ;;
+    media) native_test_dispatch media MediaTests.m ;;
+    ui-shell | ui) harness "native mode $native_mode is unavailable until the UI runner is registered" ;;
+    all) harness "native mode all is unavailable until the complete suite is registered" ;;
+    *) usage ;;
+  esac
+  [ "$(uname -s)" = Darwin ] || harness "native proof requires macOS"
+  command -v xcrun >/dev/null 2>&1 || harness "native proof requires Xcode command-line tools"
+  [ -n "$dev_dir" ] && [ -n "$sdk_root" ] || harness "native proof cannot locate the active Xcode SDK"
+  [ -n "$src_path" ] || harness "native proof package has no source-path record"
+  [ ! -e "$src_path" ] && [ ! -e "$src_path/build/release" ] || step_fail native-sources-absent "the package build source tree still exists"
+
+  native_root=$tmp/native
+  native_prefix=$native_root/relocated/prefix
+  native_project=$native_root/project
+  native_output=$native_root/output
+  native_bundle=$native_output/DuoSpool.app
+  native_app=$native_bundle/Contents/MacOS/DuoSpool
+  native_fixture=$romdir/consumer-io.pce
+  native_used=$(dirname "$romdir")/fixtures-authored.used
+  native_pidfile=$native_root/native.pid
+  native_trace=$native_root/native-trace.log
+  native_launch=$native_root/native-launch.log
+  native_home=$native_root/home
+  native_tmp=$native_root/tmp
+  mkdir -p "$native_prefix" "$native_project/consumer/macos" "$native_home" "$native_tmp" || harness "cannot create native proof scratch"
+  cp -R "$prefix"/. "$native_prefix"/ || harness "cannot copy the installed package"
+  prefix_libdir "$native_prefix"
+  native_libdir=$libdir
+  if ! sh "$here/pkg-install" check-reloc "$native_prefix" > "$native_root/package-reloc.log" 2>&1; then
+    step_fail native-relocated-package "the copied installed package failed its relocation check"
+  fi
+  step_ok native-relocated-package
+
+  [ -f "$native_used" ] && [ -f "$native_fixture" ] || harness "native proof fixture inputs are missing"
+  if ! sh "$here/fixture-check" --partial --root "$root" --used "$native_used" > "$native_root/fixture-check.log" 2>&1; then
+    harness "native proof fixture manifest check failed"
+  fi
+  if native_record=$(awk '$1 == "consumer-io" { count++; value = $2 " " $3 } END { if (count != 1) exit 1; print value }' "$native_used"); then :; else
+    harness "native proof fixture identity is not unique"
+  fi
+  set -- $native_record
+  [ $# -eq 2 ] || harness "native proof fixture identity is malformed"
+  native_expected_size=$1
+  native_expected_hash=$2
+  case $native_expected_hash in '' | *[!0-9a-f]*) harness "native proof fixture hash is malformed" ;; esac
+  [ "${#native_expected_hash}" -eq 64 ] || harness "native proof fixture hash is malformed"
+  native_actual_size=$(wc -c < "$native_fixture" | tr -d ' ')
+  if command -v shasum >/dev/null 2>&1; then
+    native_actual_hash=$(shasum -a 256 "$native_fixture" | awk '{ print $1 }')
+  elif command -v sha256sum >/dev/null 2>&1; then
+    native_actual_hash=$(sha256sum "$native_fixture" | awk '{ print $1 }')
+  else
+    harness "native proof requires a SHA-256 tool"
+  fi
+  [ "$native_actual_size" = "$native_expected_size" ] && [ "$native_actual_hash" = "$native_expected_hash" ] || step_fail native-fixture-identity "the built fixture differs from its checked manifest identity"
+
+  cp "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || harness "cannot copy the native build script"
+  for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m; do
+    cp "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || harness "cannot copy a native source file"
+    cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || harness "native source copy differs"
+  done
+  native_source_count=$(find "$native_project" -type f | wc -l | tr -d ' ')
+  [ "$native_source_count" -eq 5 ] && [ ! -e "$native_project/src" ] && [ ! -e "$native_project/include" ] && [ ! -e "$native_project/build" ] || step_fail native-source-isolation "the native build copy contains unexpected source or build files"
+  step_ok native-sources-absent
+  step_ok native-fixture-identity
+
+  native_pkgconf=$(command -v "$PKGCONF") || harness "native proof cannot locate pkg-config"
+  native_path=${native_pkgconf%/*}:/usr/bin:/bin:/usr/sbin:/sbin
+  if (cd "$native_project" && env -i PATH="$native_path" HOME="$native_home" TMPDIR="$native_tmp" \
+      PKG_CONFIG_LIBDIR="$native_prefix/$native_libdir/pkgconfig" DEVELOPER_DIR="$dev_dir" SDKROOT="$sdk_root" DS_HOST_PROOF=1 \
+      sh "$native_project/consumer/build-macos.sh" --build "$native_output") > "$native_root/build.log" 2>&1; then
+    :
+  else
+    sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" -e "s|$src_path|<removed-source>|g" "$native_root/build.log" | tail -n 30 >&2
+    harness "relocated native build failed"
+  fi
+  [ -x "$native_app" ] || harness "relocated native app executable is missing"
+  for native_source in HostMedia MachineSession PlayerApp; do
+    if ! deps_check "$native_output/objects/$native_source.d" "$native_prefix" "$src_path" \
+        "$native_project/consumer/macos/$native_source.m" "$native_project" > "$native_root/dependencies.out"; then
+      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" -e "s|$src_path|<removed-source>|g" "$native_root/dependencies.out" >&2
+      step_fail native-dependencies-contained "a native compiler dependency escaped the copied project, relocated prefix and system SDK"
+    fi
+  done
+  step_ok native-dependencies-contained
+  if ! sh "$here/pkg-install" check-leak "$native_prefix" --src "$src_path" --file "$native_app" > "$native_root/package-leak.log" 2>&1; then
+    harness "native binary or installed package contains a build path"
+  fi
+  native_bundle_files=$(find "$native_bundle" -type f | wc -l | tr -d ' ')
+  [ "$native_bundle_files" -eq 3 ] || step_fail native-payload-free "the app bundle contains unexpected files"
+  if find "$native_bundle" -type f \( -name '*.pce' -o -name '*.rom' -o -name '*.bin' \) -print | grep -q .; then
+    step_fail native-payload-free "the app bundle contains a payload file"
+  fi
+  step_ok native-payload-free
+
+  native_command_prefix="$native_app --trace $native_fixture --trace-pidfile $native_pidfile --trace-output $native_trace"
+  /usr/bin/open -W -g -n -a "$native_bundle" --args --trace "$native_fixture" \
+    --trace-pidfile "$native_pidfile" --trace-output "$native_trace" > "$native_launch" 2>&1 &
+  native_open_pid=$!
+  native_ticks=0
+  while kill -0 "$native_open_pid" 2>/dev/null && [ "$native_ticks" -lt 350 ]; do
+    sleep 0.1
+    native_ticks=$((native_ticks + 1))
+  done
+  if kill -0 "$native_open_pid" 2>/dev/null; then harness "native AppKit tracer exceeded its 35-second bound"; fi
+  if wait "$native_open_pid"; then native_open_rc=0; else native_open_rc=$?; fi
+  native_open_pid=""
+  if [ "$native_open_rc" -ne 0 ]; then
+    if [ -f "$native_trace" ] && grep -q '^HARNESS_ERROR ' "$native_trace"; then harness "native AppKit tracer reported a harness error"; fi
+    harness "native AppKit LaunchServices session failed"
+  fi
+  [ -f "$native_pidfile" ] || harness "native AppKit session did not initialize its proof process"
+  [ -f "$native_trace" ] || harness "native AppKit session produced no observation log"
+  if grep -q '^HARNESS_ERROR ' "$native_trace"; then harness "native AppKit tracer reported a harness error"; fi
+  if grep -F -e "$root" -e "$tmp" -e "$prefix" -e "$native_fixture" "$native_trace" >/dev/null 2>&1; then
+    step_fail native-output-sanitized "native proof output contains a source or scratch path"
+  fi
+  if ! grep -q '^NATIVE_AUDIO_CALLBACK ' "$native_trace"; then harness "native device audio callback was not observed"; fi
+  if grep -q '^NATIVE_GUEST_READY ' "$native_trace" && ! grep -q '^NATIVE_FRAME_PRESENTED ' "$native_trace"; then
+    harness "native AppKit window did not present a frame"
+  fi
+  for native_marker in NATIVE_GUEST_READY NATIVE_RAW_VIDEO NATIVE_FRAME_PRESENTED NATIVE_RAW_PCM NATIVE_AUDIO_CALLBACK NATIVE_TEARDOWN NATIVE_TRACER; do
+    native_matches=$(grep -c "^$native_marker " "$native_trace" || true)
+    [ "$native_matches" -eq 1 ] || step_fail native-tracer "a required native observation was missing or duplicated"
+  done
+  grep -Eq '^NATIVE_GUEST_READY mclk=[0-9]+ check=pass evidence=E0-repeatability-only$' "$native_trace" || step_fail native-tracer "guest readiness was not observed"
+  native_ready_mclk=$(sed -n 's/^NATIVE_GUEST_READY mclk=\([0-9][0-9]*\) .*/\1/p' "$native_trace")
+  [ "$native_ready_mclk" -le 1000000 ] || step_fail native-tracer "guest readiness exceeded the clock bound"
+  grep -Eq '^NATIVE_RAW_VIDEO records=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_trace" || step_fail native-tracer "raw guest video was not observed"
+  grep -Eq '^NATIVE_FRAME_PRESENTED frame=[0-9]+ width=[1-9][0-9]* height=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_trace" || step_fail native-tracer "a complete frame was not presented"
+  grep -Eq '^NATIVE_RAW_PCM frames=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_trace" || step_fail native-tracer "raw guest PCM was not observed"
+  grep -Eq '^NATIVE_AUDIO_CALLBACK count=[1-9][0-9]* underflow=[0-9]+ overflow=[0-9]+ evidence=E0-repeatability-only$' "$native_trace" || harness "native device callback had no rendered frames"
+  grep -qx 'NATIVE_TEARDOWN worker=joined audio=stopped guest=cleared' "$native_trace" || step_fail native-tracer "native teardown was not observed"
+  grep -qx 'NATIVE_TRACER outcome=pass' "$native_trace" || step_fail native-tracer "native tracer did not report a pass"
+  for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m; do
+    cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || step_fail native-source-isolation "the proof changed a copied native source"
+  done
+  cmp -s "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || step_fail native-source-isolation "the proof changed the copied native build script"
+  step_ok native-source-isolation
+  printf 'NATIVE_FIXTURE size=%s sha256=%s evidence=E0-repeatability-only\n' "$native_actual_size" "$native_actual_hash"
+  cat "$native_trace"
+  step_ok native-tracer
+  echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=tracer steps=7 evidence=E0-repeatability-only"
+}
+
 # the lexical normalisation of a path: . and the component before .. are dropped (text only, no link is followed)
 norm_path() {
   np_out=""
@@ -178,10 +373,12 @@ norm_path() {
   printf '%s\n' "${np_out:-/}"
 }
 
-# dep_ok PATH PREFIX SRC MAIN: 0 when the normalised path is the consumer's own main.c, under the prefix (either spelling) or under a system root, and is neither under the repository nor under the scratch source
+# dep_ok PATH PREFIX SRC MAIN PROJECT: 0 when the normalised path is the consumer's own main source, under the isolated project, the prefix (either spelling) or a system root, and is neither under the repository nor under the scratch source
 dep_ok() {
   do_n=$(norm_path "$1")
   do_pp=$(cd "$2" 2> /dev/null && pwd -P || true)
+  do_project=""
+  if [ -n "$5" ]; then do_project=$(cd "$5" 2> /dev/null && pwd -P || true); fi
   case $do_n in "$root" | "$root"/*) return 1 ;; esac # rule-deps-repo
   if [ -n "$3" ]; then case $do_n in "$3" | "$3"/*) return 1 ;; esac; fi # rule-deps-src
   case $do_n in
@@ -189,13 +386,15 @@ dep_ok() {
     "$2" | "$2"/*) return 0 ;;
     /usr/* | /Library/Developer/* | /Applications/Xcode* | /System/*) return 0 ;;
   esac
+  if [ -n "$5" ]; then case $do_n in "$5" | "$5"/*) return 0 ;; esac; fi
+  if [ -n "$do_project" ]; then case $do_n in "$do_project" | "$do_project"/*) return 0 ;; esac; fi
   if [ -n "$do_pp" ]; then case $do_n in "$do_pp" | "$do_pp"/*) return 0 ;; esac; fi
   if [ -n "$dev_dir" ]; then case $do_n in "$dev_dir"/*) return 0 ;; esac; fi
   if [ -n "$sdk_root" ]; then case $do_n in "$sdk_root"/*) return 0 ;; esac; fi
   return 1 # rule-deps-outside
 }
 
-# deps_check DEPFILE PREFIX SRC MAIN: every dependency path of the -MD file passes dep_ok; the offenders are printed, one per line, and the return is 1
+# deps_check DEPFILE PREFIX SRC MAIN PROJECT: every dependency path of the -MD file passes dep_ok; the offenders are printed, one per line, and the return is 1
 deps_check() {
   dc_bad=0
   sed -e 's/\\$//' "$1" | tr ' ' '\n' | sed -e '/^$/d' -e '/:$/d' > "$tmp/deps.list"
@@ -206,7 +405,7 @@ deps_check() {
       /*) ;;
       *) echo "a relative dependency path: $dc_p"; dc_bad=1; continue ;;
     esac
-    if ! dep_ok "$dc_p" "$2" "$3" "$4"; then echo "$dc_p"; dc_bad=1; fi
+    if ! dep_ok "$dc_p" "$2" "$3" "$4" "${5:-}"; then echo "$dc_p"; dc_bad=1; fi
   done < "$tmp/deps.list"
   return "$dc_bad"
 }
@@ -214,8 +413,10 @@ deps_check() {
 # the work directory: only consumer/ and the seven ROMs, the only things the consumer needs besides the installed package (the controls that need no ROM do not require the fixture build)
 work=$tmp/work
 proj=$work/proj
-mkdir -p "$proj/roms" "$work/out" || harness "cannot create $work"
-cp -R "$root/consumer" "$proj/consumer" || harness "cannot copy consumer/"
+if [ "$mode" != native ]; then
+  mkdir -p "$proj/roms" "$work/out" || harness "cannot create consumer proof work directory"
+  cp -R "$root/consumer" "$proj/consumer" || harness "cannot copy consumer/"
+fi
 roms_copied=0
 need_roms() {
   [ "$roms_copied" -eq 0 ] || return 0
@@ -235,6 +436,12 @@ main_src=$proj/consumer/main.c
 build_consumer() {
   if (cd "$proj" && clean_run "$1/$libdir/pkgconfig" sh "$proj/consumer/build-cc.sh" "$2") > "$tmp/build.log" 2>&1; then return 0; else return $?; fi
 }
+
+if [ "$mode" = native ]; then
+  [ $# -eq 1 ] || usage
+  native_proof "$1"
+  exit 0
+fi
 
 # request the consumer: consumer_args ROM ID CHECKS UNTIL NAME [FLAGS...]  prints the argument words for run_bin
 if [ "$mode" = run ]; then

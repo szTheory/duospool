@@ -116,47 +116,31 @@ PLIST
   printf 'NATIVE_BUILD ok product=org.duospool.localplay proof=%s\n' "${DS_HOST_PROOF:-0}"
 }
 
-trace_run() {
+proof_run() {
+  mode=$1
   [ "$(uname -s)" = Darwin ] || fail platform_not_darwin
   command -v xcrun >/dev/null 2>&1 || fail xcode_toolchain_missing
+  case $mode in tracer | fixture | media-video | media | ui-shell | ui | all) ;; *) fail 'unknown proof mode' ;; esac
   tmpbase=/private/tmp
   [ -d "$tmpbase" ] && [ -w "$tmpbase" ] || fail task_tmpdir_unavailable
-  scratch=$(mktemp -d "$tmpbase/duospool-macos-trace.XXXXXX") || fail scratch_create_failed
-  : > "$scratch/.duospool-macos-trace-owned"
-  trace_pid=
+  scratch=$(mktemp -d "$tmpbase/duospool-macos-proof.XXXXXX") || fail scratch_create_failed
+  : > "$scratch/.duospool-macos-proof-owned"
+  proof_pid=""
   cleanup() {
     rc=$?
     trap - EXIT INT TERM HUP
-    if [ -f "$scratch/native.pid" ]; then
-      trace_app_pid=$(cat "$scratch/native.pid" 2>/dev/null || true)
-      case $trace_app_pid in
-        '' | *[!0-9]*) ;;
-        *)
-          trace_app_command=$(ps -ww -p "$trace_app_pid" -o command= 2>/dev/null || true)
-          case $trace_app_command in
-            "$scratch/output/DuoSpool.app/Contents/MacOS/DuoSpool --trace $scratch/fixture/fixtures/consumer-io.pce --trace-pidfile $scratch/native.pid --trace-output $scratch/native-trace.log"*)
-              kill -TERM "$trace_app_pid" 2>/dev/null || true
-              app_ticks=0
-              while kill -0 "$trace_app_pid" 2>/dev/null && [ "$app_ticks" -lt 20 ]; do
-                sleep 0.1
-                app_ticks=$((app_ticks + 1))
-              done
-              if kill -0 "$trace_app_pid" 2>/dev/null; then kill -KILL "$trace_app_pid" 2>/dev/null || true; fi
-              ;;
-          esac
-          ;;
-      esac
+    if [ -n "$proof_pid" ] && kill -0 "$proof_pid" 2>/dev/null; then
+      kill -TERM "$proof_pid" 2>/dev/null || true
+      proof_ticks=0
+      while kill -0 "$proof_pid" 2>/dev/null && [ "$proof_ticks" -lt 20 ]; do
+        sleep 0.1
+        proof_ticks=$((proof_ticks + 1))
+      done
+      if kill -0 "$proof_pid" 2>/dev/null; then kill -KILL "$proof_pid" 2>/dev/null || true; fi
+      wait "$proof_pid" 2>/dev/null || true
     fi
-    if [ -n "$trace_pid" ] && kill -0 "$trace_pid" 2>/dev/null; then
-      kill -TERM "$trace_pid" 2>/dev/null || true
-      wait "$trace_pid" 2>/dev/null || true
-      if kill -0 "$trace_pid" 2>/dev/null; then
-        kill -KILL "$trace_pid" 2>/dev/null || true
-        wait "$trace_pid" 2>/dev/null || true
-      fi
-    fi
-    case $scratch in "$tmpbase"/duospool-macos-trace.?*)
-      if [ -f "$scratch/.duospool-macos-trace-owned" ] && [ ! -L "$scratch" ]; then rm -rf "$scratch"; fi
+    case $scratch in "$tmpbase"/duospool-macos-proof.?*)
+      if [ -f "$scratch/.duospool-macos-proof-owned" ] && [ ! -L "$scratch" ]; then rm -rf "$scratch"; fi
       ;;
     esac
     exit "$rc"
@@ -164,96 +148,35 @@ trace_run() {
   trap cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
-  mkdir -p "$scratch/home" "$scratch/tmp" "$scratch/relocated" "$scratch/project/consumer/macos"
-
-  if ! sh "$repo_root/scripts/pkg-install" --out "$scratch/package" >"$scratch/package.log" 2>&1; then
+  mkdir -p "$scratch/tmp"
+  if ! sh "$repo_root/scripts/pkg-install" --out "$scratch/package" > "$scratch/package.log" 2>&1; then
     fail package_install_failed
   fi
-  pkg_libdir=$(sed -n 's/^PKG_INSTALL ok libdir=//p' "$scratch/package.log" | tail -n 1)
-  case $pkg_libdir in lib | lib64) ;; *) fail package_libdir_invalid ;; esac
-  prefix=$scratch/package/prefix
-  [ -f "$prefix/$pkg_libdir/libduospool.a" ] || fail installed_archive_missing
-  sh "$repo_root/scripts/pkg-install" check-files "$prefix" >"$scratch/package-files.log" 2>&1 || fail package_allowlist_failed
-  mv "$prefix" "$scratch/relocated/prefix"
-  prefix=$scratch/relocated/prefix
-  sh "$repo_root/scripts/pkg-install" check-reloc "$prefix" >"$scratch/package-reloc.log" 2>&1 || fail package_relocation_failed
-
-  if ! sh "$repo_root/scripts/fixture-build" --out "$scratch/fixture" >"$scratch/fixture-build.log" 2>&1; then
+  if ! sh "$repo_root/scripts/fixture-build" --out "$scratch/fixture" > "$scratch/fixture-build.log" 2>&1; then
     fail fixture_build_failed
   fi
-  sh "$repo_root/scripts/fixture-check" --partial --root "$repo_root" --used "$scratch/fixture/fixtures-authored.used" >"$scratch/fixture-check.log" 2>&1 || fail fixture_identity_failed
-  fixture=$scratch/fixture/fixtures/consumer-io.pce
-  [ -f "$fixture" ] || fail owned_fixture_missing
-  fixture_identity=$(awk '$1 == "consumer-io" { print $2 " " $3 }' "$scratch/fixture/fixtures-authored.used")
-  set -- $fixture_identity
-  [ $# -eq 2 ] || fail fixture_manifest_entry_missing
-  fixture_size=$1
-  fixture_hash=$2
-
-  cp "$repo_root/consumer/build-macos.sh" "$scratch/project/consumer/build-macos.sh"
-  cp "$repo_root/consumer/macos/PlayerApp.m" "$repo_root/consumer/macos/MachineSession.m" \
-     "$repo_root/consumer/macos/HostMedia.m" "$repo_root/consumer/macos/PlayerHost.h" "$scratch/project/consumer/macos/"
-  [ ! -e "$scratch/project/src" ] && [ ! -e "$scratch/project/include" ] && [ ! -e "$scratch/project/build" ] || fail copied_project_contains_source_tree
-  copied_count=$(find "$scratch/project" -type f | wc -l | tr -d ' ')
-  [ "$copied_count" -eq 5 ] || fail copied_project_file_inventory
-  pkgconf_bin=$(find_pkgconf) || fail pkgconf_missing
-  pkgconf_path=${pkgconf_bin%/*}
-  path="$pkgconf_path:/usr/bin:/bin:/usr/sbin:/sbin"
-  export path
-  if ! env -i PATH="$path" HOME="$scratch/home" TMPDIR="$scratch/tmp" \
-      PKG_CONFIG_LIBDIR="$prefix/$pkg_libdir/pkgconfig" DS_HOST_PROOF=1 \
-      sh "$scratch/project/consumer/build-macos.sh" --build "$scratch/output" >"$scratch/build.log" 2>&1; then
-    sed -e "s|$scratch|<scratch>|g" -e "s|$repo_root|<project>|g" "$scratch/build.log" | tail -n 40 >&2
-    fail relocated_native_build_failed
+  if ! sh "$repo_root/scripts/fixture-check" --partial --root "$repo_root" --used "$scratch/fixture/fixtures-authored.used" > "$scratch/fixture-check.log" 2>&1; then
+    fail fixture_identity_failed
   fi
-  app=$scratch/output/DuoSpool.app/Contents/MacOS/DuoSpool
-  [ -x "$app" ] || fail app_executable_missing
-  if ! sh "$repo_root/scripts/pkg-install" check-leak "$prefix" --src "$(cat "$scratch/package/src.path")" --file "$app" >"$scratch/package-leak.log" 2>&1; then
-    fail package_or_binary_path_leak
-  fi
-
-  /usr/bin/open -W -g -n -a "$scratch/output/DuoSpool.app" --args --trace "$fixture" \
-    --trace-pidfile "$scratch/native.pid" --trace-output "$scratch/native-trace.log" >"$scratch/native-launch.log" 2>&1 &
-  trace_pid=$!
-  ticks=0
-  while kill -0 "$trace_pid" 2>/dev/null && [ "$ticks" -lt 350 ]; do
+  TMPDIR="$scratch/tmp" sh "$repo_root/scripts/consumer-proof" native "$scratch/package/prefix" "$scratch/fixture/fixtures" "$mode" > "$scratch/proof.log" 2>&1 &
+  proof_pid=$!
+  proof_ticks=0
+  while kill -0 "$proof_pid" 2>/dev/null && [ "$proof_ticks" -lt 600 ]; do
     sleep 0.1
-    ticks=$((ticks + 1))
+    proof_ticks=$((proof_ticks + 1))
   done
-  if kill -0 "$trace_pid" 2>/dev/null; then
-    fail native_trace_timeout
+  if kill -0 "$proof_pid" 2>/dev/null; then fail native_proof_timeout; fi
+  if wait "$proof_pid"; then proof_rc=0; else proof_rc=$?; fi
+  proof_pid=""
+  if [ "$proof_rc" -ne 0 ]; then
+    sed -e "s|$scratch|<scratch>|g" -e "s|$repo_root|<project>|g" "$scratch/proof.log" | tail -n 40 >&2
+    fail native_proof_failed
   fi
-  trace_rc=0
-  if wait "$trace_pid"; then trace_rc=0; else trace_rc=$?; fi
-  trace_pid=
-  if [ "$trace_rc" -ne 0 ]; then
-    if [ -f "$scratch/native-trace.log" ]; then
-      sed -e "s|$scratch|<scratch>|g" -e "s|$repo_root|<project>|g" "$scratch/native-trace.log" | tail -n 40 >&2
-    fi
-    if [ -f "$scratch/native-launch.log" ]; then sed -e "s|$scratch|<scratch>|g" "$scratch/native-launch.log" | tail -n 10 >&2; fi
-    fail native_trace_failed
-  fi
-  [ -f "$scratch/native-trace.log" ] || fail trace_output_missing
-  if grep -F -e "$repo_root" -e "$scratch" "$scratch/native-trace.log" >/dev/null 2>&1; then
-    fail trace_output_contains_path
-  fi
-  if grep -q '^HARNESS_ERROR ' "$scratch/native-trace.log"; then fail native_trace_reported_error; fi
-  for marker in NATIVE_GUEST_READY NATIVE_RAW_VIDEO NATIVE_FRAME_PRESENTED NATIVE_RAW_PCM NATIVE_AUDIO_CALLBACK NATIVE_TEARDOWN NATIVE_TRACER; do
-    matches=$(grep -c "^$marker " "$scratch/native-trace.log" || true)
-    [ "$matches" -eq 1 ] || fail trace_marker_missing_or_duplicate
-  done
-  grep -Eq '^NATIVE_GUEST_READY mclk=[0-9]+ check=pass evidence=E0-repeatability-only$' "$scratch/native-trace.log" || fail guest_ready_marker_invalid
-  ready_mclk=$(sed -n 's/^NATIVE_GUEST_READY mclk=\([0-9][0-9]*\) .*/\1/p' "$scratch/native-trace.log")
-  [ "$ready_mclk" -le 1000000 ] || fail guest_ready_late
-  grep -Eq '^NATIVE_RAW_VIDEO records=[1-9][0-9]* evidence=E0-repeatability-only$' "$scratch/native-trace.log" || fail raw_video_marker_invalid
-  grep -Eq '^NATIVE_FRAME_PRESENTED frame=[0-9]+ width=[1-9][0-9]* height=[1-9][0-9]* evidence=E0-repeatability-only$' "$scratch/native-trace.log" || fail frame_marker_invalid
-  grep -Eq '^NATIVE_RAW_PCM frames=[1-9][0-9]* evidence=E0-repeatability-only$' "$scratch/native-trace.log" || fail raw_pcm_marker_invalid
-  grep -Eq '^NATIVE_AUDIO_CALLBACK count=[1-9][0-9]* underflow=[0-9]+ overflow=[0-9]+ evidence=E0-repeatability-only$' "$scratch/native-trace.log" || fail audio_callback_marker_invalid
-  grep -qx 'NATIVE_TEARDOWN worker=joined audio=stopped guest=cleared' "$scratch/native-trace.log" || fail teardown_marker_invalid
-  grep -qx 'NATIVE_TRACER outcome=pass' "$scratch/native-trace.log" || fail tracer_marker_invalid
-  printf 'NATIVE_FIXTURE size=%s sha256=%s evidence=E0-repeatability-only\n' "$fixture_size" "$fixture_hash"
-  cat "$scratch/native-trace.log"
-  printf 'NATIVE_TRACE ok relocated=yes sources_absent=yes dependencies=contained\n'
+  cat "$scratch/proof.log"
+}
+
+trace_run() {
+  proof_run tracer
 }
 
 case ${1:-} in
@@ -265,7 +188,11 @@ case ${1:-} in
     [ $# -eq 1 ] || fail 'usage: sh consumer/build-macos.sh --trace'
     trace_run
     ;;
+  --proof-local)
+    [ $# -eq 2 ] || fail 'usage: sh consumer/build-macos.sh --proof-local MODE'
+    proof_run "$2"
+    ;;
   *)
-    fail 'usage: sh consumer/build-macos.sh --build OUTPUT | --trace'
+    fail 'usage: sh consumer/build-macos.sh --build OUTPUT | --trace | --proof-local MODE'
     ;;
 esac
