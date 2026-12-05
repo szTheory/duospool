@@ -1169,6 +1169,11 @@ done:
 static int t_input_push_late_and_state(char *why, size_t cap)
 {
     struct mach ka = mach_zero;
+    struct mach kv = mach_zero;
+    struct video_buffer video = {0};
+    duospool_sink video_sink;
+    duospool_run_request video_request;
+    duospool_run_result video_result;
     duospool_input_event ev[2] = {{1000u, 1u, 0x01u}, {5000u, 1u, 0x08u}};
     duospool_input_event *big = (duospool_input_event *)calloc(1025u, sizeof big[0]);
     duospool_run_result r;
@@ -1208,10 +1213,33 @@ static int t_input_push_late_and_state(char *why, size_t cap)
     if (!status_is(duospool_input_push(ka.m, ev, 1u), "input.port")) {
         FAIL("an event on an empty port was not refused as input.port");
     }
+    if (!video_buffer_new(&video, VIDEO_LIMITED_CAPACITY) || mach_boot(&kv, g_proto, g_proto_len) != DUOSPOOL_OK) {
+        FAIL("out of memory or a fresh video-input machine was refused");
+    }
+    set_video_sink(&video_sink, video.data, (uint32_t)video.capacity);
+    set_video_request(&video_request, &video_sink, 1u);
+    video_request.until_mclk = RUN_PROTO;
+    if (run_to(kv.m, video_request.until_mclk, &video_sink, 1u, &video_result) != DUOSPOOL_OK || video_result.machine_time < video_request.until_mclk ||
+        video_sink.count == 0u || video_sink.bytes > (uint64_t)video.capacity || !video_guards_ok(&video, video_sink.bytes)) {
+        FAIL("a bounded run with a video sink did not return past its requested bound safely");
+    }
+    ev[0].at = video_result.machine_time;
+    ev[0].port = 1u;
+    ev[0].mask = 0x02u;
+    if (duospool_input_push(kv.m, ev, 1u) != DUOSPOOL_OK) {
+        FAIL("a video-observed run's returned machine_time was not accepted for input");
+    }
+    ev[0].at = video_result.machine_time - 1u;
+    if (duospool_digest(kv.m, before) != DUOSPOOL_OK || !status_is(duospool_input_push(kv.m, ev, 1u), "input.late") ||
+        duospool_digest(kv.m, after) != DUOSPOOL_OK || memcmp(before, after, sizeof before) != 0) {
+        FAIL("one-clock-earlier input after a video run was not refused without changing state");
+    }
     ok = 1;
 done:
     free(big);
     mach_free(&ka);
+    mach_free(&kv);
+    video_buffer_free(&video);
     return ok;
 }
 
