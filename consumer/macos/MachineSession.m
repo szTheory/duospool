@@ -44,6 +44,10 @@ static const duospool_binding DSHostProfileBindings[7] = {
 @property(nonatomic, readwrite) uint16_t frameHeight;
 @property(nonatomic, readwrite) NSString *status;
 @property(nonatomic, readwrite) NSString *refusal;
+@property(nonatomic, readwrite, nullable) NSString *proofRefusalCode;
+@property(nonatomic, readwrite) BOOL proofMachineActive;
+@property(nonatomic, readwrite) BOOL proofFramePublished;
+@property(nonatomic, readwrite) uint32_t proofQueuedPCMFrames;
 @end
 
 @implementation DSHostObservation
@@ -115,6 +119,100 @@ static void ds_wait_until_ns(uint64_t deadline)
     while (nanosleep(&waitTime, &waitTime) != 0 && errno == EINTR) {
     }
 }
+
+#if defined(DS_HOST_PROOF)
+static BOOL ds_resolve_proof_channel(char resolved[PATH_MAX])
+{
+    const char *channel = getenv("DUOSPOOL_UI_PROOF_CHANNEL");
+    char ownerMarker[PATH_MAX];
+    struct stat info;
+    const char *scratchPrefix = "/private/tmp/duospool-macos-proof.";
+    size_t prefixLength = strlen(scratchPrefix);
+
+    if (channel == NULL || channel[0] == '\0' || realpath(channel, resolved) == NULL ||
+        strncmp(resolved, scratchPrefix, prefixLength) != 0) {
+        return NO;
+    }
+    int markerLength = snprintf(ownerMarker, sizeof(ownerMarker), "%s/../.duospool-macos-proof-owned", resolved);
+    if (markerLength < 0 || (size_t)markerLength >= sizeof(ownerMarker) || lstat(ownerMarker, &info) != 0 ||
+        !S_ISREG(info.st_mode)) {
+        return NO;
+    }
+    return YES;
+}
+
+static BOOL ds_wait_before_completion(uint64_t generation, const _Atomic uint64_t *currentGeneration)
+{
+    char resolved[PATH_MAX];
+    char holdPath[PATH_MAX];
+    char releasePath[PATH_MAX];
+    char enteredPath[PATH_MAX];
+    int descriptor;
+    uint64_t deadline;
+
+    if (!ds_resolve_proof_channel(resolved)) {
+        return YES;
+    }
+    int holdLength = snprintf(holdPath, sizeof(holdPath), "%s/completion.hold", resolved);
+    int releaseLength = snprintf(releasePath, sizeof(releasePath), "%s/completion.release", resolved);
+    int enteredLength = snprintf(enteredPath, sizeof(enteredPath), "%s/completion.entered", resolved);
+    if (holdLength < 0 || (size_t)holdLength >= sizeof(holdPath) || releaseLength < 0 ||
+        (size_t)releaseLength >= sizeof(releasePath) || enteredLength < 0 ||
+        (size_t)enteredLength >= sizeof(enteredPath) || access(holdPath, F_OK) != 0) {
+        return YES;
+    }
+    descriptor = open(enteredPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (descriptor < 0) {
+        return YES;
+    }
+    (void)write(descriptor, "entered\n", 8u);
+    (void)close(descriptor);
+    deadline = ds_monotonic_ns();
+    if (deadline == 0u || deadline > UINT64_MAX - UINT64_C(3000000000)) {
+        return YES;
+    }
+    deadline += UINT64_C(3000000000);
+    while (atomic_load_explicit(currentGeneration, memory_order_acquire) == generation &&
+           access(holdPath, F_OK) == 0 && access(releasePath, F_OK) != 0 && ds_monotonic_ns() < deadline) {
+        struct timespec pause = {.tv_sec = 0, .tv_nsec = 20000000L};
+        while (nanosleep(&pause, &pause) != 0 && errno == EINTR) {
+        }
+    }
+    return atomic_load_explicit(currentGeneration, memory_order_acquire) == generation ? YES : NO;
+}
+
+static void ds_write_proof_refusal_observation(uint64_t generation, const char *refusalCode, BOOL machineActive,
+                                               BOOL framePublished, uint32_t queuedPCMFrames)
+{
+    char resolved[PATH_MAX];
+    char observationPath[PATH_MAX];
+    char record[160];
+    const char *fixedCode = refusalCode != NULL && strcmp(refusalCode, "load.size_unsupported") == 0
+                                ? "load.size_unsupported" : "other";
+    int pathLength;
+    int recordLength;
+    int descriptor;
+    if (!ds_resolve_proof_channel(resolved)) {
+        return;
+    }
+    pathLength = snprintf(observationPath, sizeof(observationPath), "%s/native-ui-observation", resolved);
+    if (pathLength < 0 || (size_t)pathLength >= sizeof(observationPath)) {
+        return;
+    }
+    descriptor = open(observationPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (descriptor < 0) {
+        return;
+    }
+    recordLength = snprintf(record, sizeof(record),
+                            "generation=%llu refusal=%s machine_active=%u frame_published=%u pcm_queued=%u\n",
+                            (unsigned long long)generation, fixedCode, machineActive ? 1u : 0u,
+                            framePublished ? 1u : 0u, queuedPCMFrames);
+    if (recordLength > 0 && (size_t)recordLength < sizeof(record)) {
+        (void)write(descriptor, record, (size_t)recordLength);
+    }
+    (void)close(descriptor);
+}
+#endif
 
 static BOOL ds_guest_ready(const uint8_t *block)
 {
@@ -234,7 +332,7 @@ static BOOL ds_alloc_aligned(void **out, size_t alignment, size_t bytes)
 }
 
 static const char *ds_boot_machine(NSURL *url, void **machineMemory, size_t *machineMemorySize,
-                                  duospool_machine **machine, BOOL *scopedAccess)
+                                  duospool_machine **machine, BOOL *scopedAccess, const char **publicRefusal)
 {
     size_t contentLength = 0u;
     size_t machineSize;
@@ -249,6 +347,7 @@ static const char *ds_boot_machine(NSURL *url, void **machineMemory, size_t *mac
     *machineMemorySize = 0u;
     *machine = NULL;
     *scopedAccess = NO;
+    *publicRefusal = NULL;
     if (duospool_abi_version() != DUOSPOOL_ABI_VERSION) {
         return "abi_mismatch";
     }
@@ -284,6 +383,7 @@ static const char *ds_boot_machine(NSURL *url, void **machineMemory, size_t *mac
     if (status != DUOSPOOL_OK || result.machine == NULL) {
         const char *name = duospool_refusal_name(status);
         failure = name != NULL ? name : "boot_refused";
+        *publicRefusal = name;
         goto done;
     }
     *machine = result.machine;
@@ -336,7 +436,7 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
 
 - (void)publishGeneration:(uint64_t)generation machineTime:(uint64_t)machineTime running:(BOOL)running
                refusalCode:(const char *)refusalCode frame:(NSData *)frame frameWidth:(uint16_t)frameWidth
-               frameHeight:(uint16_t)frameHeight
+               frameHeight:(uint16_t)frameHeight proofRefusalCode:(const char *)proofRefusalCode machineActive:(BOOL)machineActive
 {
     BOOL guestReady = _guestReady;
     uint64_t rawVideoRecords = _rawVideoRecords;
@@ -349,6 +449,16 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
                                                                        frameNumber:frameNumber guestReady:guestReady running:running
                                                                           frameRGBA:frame frameWidth:frameWidth frameHeight:frameHeight
                                                                             status:status refusal:refusal];
+#if defined(DS_HOST_PROOF)
+    observation.proofRefusalCode = proofRefusalCode == NULL ? nil : [NSString stringWithUTF8String:proofRefusalCode];
+    observation.proofMachineActive = machineActive;
+    observation.proofFramePublished = frame != nil;
+    observation.proofQueuedPCMFrames = [_audioOutput queuedFrameCount];
+    if (proofRefusalCode != NULL) {
+        ds_write_proof_refusal_observation(generation, proofRefusalCode, machineActive, frame != nil,
+                                            observation.proofQueuedPCMFrames);
+    }
+#endif
     [_deliveryLock lock];
     _pendingObservation = observation;
     if (!_deliveryScheduled) {
@@ -420,7 +530,8 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     dispatch_async(_worker, ^{
         NSURL *selectedURL = self->_activeURL;
         if (selectedURL == nil) {
-            [self publishGeneration:generation machineTime:0u running:NO refusalCode:"reset_without_url" frame:nil frameWidth:0u frameHeight:0u];
+            [self publishGeneration:generation machineTime:0u running:NO refusalCode:"reset_without_url" frame:nil frameWidth:0u frameHeight:0u
+                    proofRefusalCode:NULL machineActive:NO];
             return;
         }
         [self runSelectedURL:selectedURL generation:generation reset:YES];
@@ -446,7 +557,8 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
         dispatch_sync(dispatch_get_main_queue(), ^{
             [self->_audioOutput stopAndClear];
         });
-        [self publishGeneration:generation machineTime:0u running:NO refusalCode:NULL frame:nil frameWidth:0u frameHeight:0u];
+        [self publishGeneration:generation machineTime:0u running:NO refusalCode:NULL frame:nil frameWidth:0u frameHeight:0u
+                proofRefusalCode:NULL machineActive:NO];
         dispatch_async(dispatch_get_main_queue(), completion);
     });
 }
@@ -458,11 +570,13 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     duospool_machine *machine = NULL;
     BOOL scopedAccess = NO;
     const char *failure;
+    const char *publicBootRefusal = NULL;
     __block BOOL audioStarted = NO;
     uint8_t *videoBytes = NULL;
     uint8_t *pcmBytes = NULL;
     DSFrameAssembler assembler;
     BOOL assemblerReady = NO;
+    BOOL completionBarrierPassed = NO;
     NSData *newFrame = nil;
     uint16_t newWidth = 0u;
     uint16_t newHeight = 0u;
@@ -484,7 +598,7 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     self->_machineTime = 0u;
     self->_frameNumber = 0u;
 
-    failure = ds_boot_machine(url, &machineMemory, &machineMemorySize, &machine, &scopedAccess);
+    failure = ds_boot_machine(url, &machineMemory, &machineMemorySize, &machine, &scopedAccess, &publicBootRefusal);
     ds_stop_scoped_access(url, scopedAccess);
     scopedAccess = NO;
     if (failure != NULL || machine == NULL) {
@@ -603,8 +717,17 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
             }
             lastInputMask = currentMask;
         }
+#if defined(DS_HOST_PROOF)
+        if (!completionBarrierPassed && self->_guestReady && self->_latestFrame != nil) {
+            completionBarrierPassed = YES;
+            if (!ds_wait_before_completion(generation, &self->_generation)) {
+                failure = "session_stopped";
+                break;
+            }
+        }
+#endif
         [self publishGeneration:generation machineTime:self->_machineTime running:YES refusalCode:NULL frame:self->_latestFrame
-                     frameWidth:self->_frameWidth frameHeight:self->_frameHeight];
+                     frameWidth:self->_frameWidth frameHeight:self->_frameHeight proofRefusalCode:NULL machineActive:YES];
         if (runDeadline != 0u && runDeadline <= UINT64_MAX - runPeriodNs) {
             runDeadline += runPeriodNs;
             ds_wait_until_ns(runDeadline);
@@ -632,6 +755,14 @@ done:
     });
     if (machineMemory != NULL) {
         free(machineMemory);
+        machine = NULL;
+    }
+    if (failure != NULL && strcmp(failure, "session_stopped") != 0) {
+#if defined(DS_HOST_PROOF)
+        if (!completionBarrierPassed && !ds_wait_before_completion(generation, &self->_generation)) {
+            failure = "session_stopped";
+        }
+#endif
     }
     if (failure != NULL && strcmp(failure, "session_stopped") != 0) {
         self->_activeURL = nil;
@@ -641,7 +772,8 @@ done:
         self->_rawPCMFrames = 0u;
         self->_machineTime = 0u;
         self->_frameNumber = 0u;
-        [self publishGeneration:generation machineTime:0u running:NO refusalCode:failure frame:nil frameWidth:0u frameHeight:0u];
+        [self publishGeneration:generation machineTime:0u running:NO refusalCode:failure frame:nil frameWidth:0u frameHeight:0u
+                proofRefusalCode:publicBootRefusal machineActive:machine != NULL];
     }
 }
 

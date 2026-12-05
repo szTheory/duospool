@@ -62,6 +62,7 @@ typedef struct DSAudioRing {
 - (uint64_t)callbackCount;
 - (uint64_t)underflowFrameCount;
 - (uint64_t)overflowFrameCount;
+- (uint32_t)queuedFrameCount;
 @end
 
 @interface DSHostObservation : NSObject
@@ -77,6 +78,11 @@ typedef struct DSAudioRing {
 @property(nonatomic, readonly) uint16_t frameHeight;
 @property(nonatomic, readonly) NSString *status;
 @property(nonatomic, readonly) NSString *refusal;
+/* Populated only by the fixture proof build; never shown in the player UI. */
+@property(nonatomic, readonly, nullable) NSString *proofRefusalCode;
+@property(nonatomic, readonly) BOOL proofMachineActive;
+@property(nonatomic, readonly) BOOL proofFramePublished;
+@property(nonatomic, readonly) uint32_t proofQueuedPCMFrames;
 - (instancetype)initWithGeneration:(uint64_t)generation machineTime:(uint64_t)machineTime
                   rawVideoRecords:(uint64_t)rawVideoRecords rawPCMFrames:(uint64_t)rawPCMFrames
                        frameNumber:(uint64_t)frameNumber guestReady:(BOOL)guestReady running:(BOOL)running
@@ -87,8 +93,9 @@ typedef struct DSAudioRing {
 @interface DSGuestView : NSView
 @property(nonatomic, readonly) uint64_t presentationCount;
 @property(nonatomic, copy, nullable) void (^inputMaskHandler)(uint32_t mask);
-- (void)setFrameRGBA:(nullable NSData *)pixels width:(uint16_t)width height:(uint16_t)height;
+- (void)showIdleMessage;
 - (void)clearGuestImage;
+- (void)setFrameRGBA:(nullable NSData *)pixels width:(uint16_t)width height:(uint16_t)height;
 @end
 
 typedef void (^DSHostUpdateHandler)(DSHostObservation *observation);
