@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v1.4
 milestone_name: Native macOS Local Play
 status: planning
-last_updated: "2026-12-05T15:31:11.520Z"
+last_updated: "2026-12-05T15:49:49Z"
 last_activity: 2026-12-05
 progress:
-  total_phases: 0
+  total_phases: 1
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -20,15 +20,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-05)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** Plan v1.4 Native macOS Local Play from the agent recommendation in `.planning/PROJECT.md` and `.planning/ROLLING-ROADMAP.md`.
+**Current focus:** Phase 12, Native macOS Local Play. Exercise the installed C package in a native host with the owned 0BSD fixture and automated verification.
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 12 (Native macOS Local Play)
 Plan: -
-Status: Defining requirements
-Last activity: 2026-12-05 — Milestone v1.4 started
+Status: Ready to plan
+Last activity: 2026-12-05 — Phase 12 roadmap and requirements traceability written
 
+Progress: [░░░░░░░░░░] 0%
 
 ## Performance Metrics
 
@@ -468,6 +469,7 @@ Recent decisions affecting current work:
 - [Phase 11]: The proof treats fixture source writes as independent input/video expectations and labels model-dependent observations as assumptions.
 - [Phase 11]: Input and video use distinct verdicts; the wrong-literal control exercises the same video judge, and digests are limited to refusal atomicity or repeatability.
 - [Phase 11]: The existing fixture build and package install are reused; measured local cost does not justify a dependency, cache, CI job, or hosted timing projection.
+- [v1.4 recommendation under standing delegation]: Deliver the native local-play workflow as one phase, with acceptance limited to the owned fixture. Keep the installed input and video semantics provisional and verify host behavior by automation.
 
 ### Pending Todos
 
@@ -479,7 +481,8 @@ None yet.
 - `LED-AUD-0006` remains assumed and `psg_tick_divisor` remains open. Phase 8 evidence is bounded to the named host-model test conditions; it is not hardware qualification.
 - Open timing fields and access to the current LibFuturo contract remain outside v1.1 scope. The [v1 archive](milestones/v1-ROADMAP.md) records the earlier decisions and gates.
 - v1.2 is complete. The exact owner image, provenance, declarations, named action, expected response, and time bound remain prerequisites for any later owner-content acceptance. See [the rolling roadmap](ROLLING-ROADMAP.md) for the recommended next candidate and evidence limits.
-- The v1.3 roadmap is approved. Phase 11 context is gathered, with planning next; no implementation has started.
+- v1.3 verification and audit are complete. Phase 12 uses the installed consumer seam proven in Phase 11.
+- Phase 12 has no owner-input blocker. Owner-content acceptance, external content use, physical capture and qualification, signing, notarization, distribution packaging, publication, and release require separate authority.
 
 ## Deferred Items
 
@@ -491,16 +494,13 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T05:34:09.618Z
-Stopped at: Completed 11-06-PLAN.md
+Last session: 2026-12-05T15:49:49Z
+Stopped at: Phase 12 roadmap created
 Resume file: None
 
 ## Operator Next Steps
 
-
-
-- Start v1.4 Native macOS Local Play with `$gsd-new-milestone`; the candidate and bounded scope are recorded in `.planning/PROJECT.md` and `.planning/ROLLING-ROADMAP.md`.
-
+- Develop Phase 12 context and plans from the [roadmap](ROADMAP.md). Carry automated acceptance through the local gate, with no human UAT.
 
 ## OpenGSD Model Profile
 

@@ -97,17 +97,17 @@ authorized by this milestone.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| HOST-02 | Pending | Planned |
-| FILE-01 | Pending | Planned |
-| HOST-03 | Pending | Planned |
-| INPUT-03 | Pending | Planned |
-| VIDEO-02 | Pending | Planned |
-| AUD-04 | Pending | Planned |
-| HOST-04 | Pending | Planned |
-| HOST-05 | Pending | Planned |
-| EVID-03 | Pending | Planned |
-| RIGHTS-02 | Pending | Planned |
-| GATE-02 | Pending | Planned |
+| HOST-02 | Phase 12 | Planned |
+| FILE-01 | Phase 12 | Planned |
+| HOST-03 | Phase 12 | Planned |
+| INPUT-03 | Phase 12 | Planned |
+| VIDEO-02 | Phase 12 | Planned |
+| AUD-04 | Phase 12 | Planned |
+| HOST-04 | Phase 12 | Planned |
+| HOST-05 | Phase 12 | Planned |
+| EVID-03 | Phase 12 | Planned |
+| RIGHTS-02 | Phase 12 | Planned |
+| GATE-02 | Phase 12 | Planned |
 
 ## Primary host references
 
