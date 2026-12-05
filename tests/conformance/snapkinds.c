@@ -246,15 +246,18 @@ static uint64_t sk_get64(const uint8_t *p)
 
 /*
  * snapshot_hash: the snapshot of a mid-run stop of the fixture. Checked here: the size is the hand-kept 92561 bytes and equals ds_snapshot_size(); the call writes exactly that many bytes and not one more (a canary after the buffer); the prefix, the version, every tag and every length are the hand-kept ones;
- * the TIME, CPU0 and RAM8 payloads equal the instance's own members read raw; the SHA-256 of the snapshot equals ds_digest of the instance; the snapshot has the same bytes after a byte of the ROM is flipped (the ROM is not in it); and the guest has not finished at the stop (it is mid-run).
+ * the TIME, CPU0, RAM8 and held-input payloads equal the instance's own members read raw; the SHA-256 of the snapshot equals ds_digest of the instance; a nonzero held level restores into a fresh twin with member-for-member equality; the snapshot has the same bytes after a byte of the ROM is flipped (the ROM is not in it); and the guest has not finished at the stop (it is mid-run).
  * host-file: the snapshot bytes are written to ID.snapshot beside the evidence text, and the evidence text gets the lines digest=HEX (the core's digest), snapshot_bytes=N and snapshot_file=ID.snapshot. scripts/conformance-run then hashes the file with sha256sum or shasum -a 256 and fails the stage with SNAPSHOT_HOST_HASH_MISMATCH when that differs from the digest line:
  * the host tool shares no code, language or author with the core (D-121). The snapshot of an authored fixture only is written (D-120: the state of a commercial image is not for the evidence directory).
  */
 void kind_snapshot_hash(const struct kase *k, struct ctx *c, char *got, size_t gotcap)
 {
     struct booted b;
+    struct booted bt;
     struct ds_instance *w;
+    struct ds_instance *t = NULL;
     char rom[48];
+    char twin[PK_LIST_MAX];
     uint64_t until = 0u;
     int host_file = 0;
     int have_equals = 0;
@@ -275,7 +278,8 @@ void kind_snapshot_hash(const struct kase *k, struct ctx *c, char *got, size_t g
     char hex[2u * DS_DIGEST_BYTES + 1u];
     char detail[256];
 
-    if (authored_name(k->val[K_FIXTURE], rom, sizeof rom) != 0 || !k->has[K_UNTIL_MCLK] || parse_u64(k->val[K_UNTIL_MCLK], &until) != 0 || until == 0u || pk_copy_text(k->val[K_EXPECT], list, sizeof list) != 0) {
+    memset(&bt, 0, sizeof bt);
+    if (authored_name(k->val[K_FIXTURE], rom, sizeof rom) != 0 || !k->has[K_UNTIL_MCLK] || parse_u64(k->val[K_UNTIL_MCLK], &until) != 0 || until == 0u || sk_twin_request(k->val[K_REQUEST], twin, sizeof twin) != 0 || pk_copy_text(k->val[K_EXPECT], list, sizeof list) != 0) {
         harness_error(c, "a snapshot_hash case needs fixture = authored:NAME, until_mclk and expect = equals-digest[;host-file]");
         return;
     }
@@ -299,6 +303,11 @@ void kind_snapshot_hash(const struct kase *k, struct ctx *c, char *got, size_t g
     if (w == NULL) {
         return;
     }
+    t = sk_boot(c, k, rom, twin, 0, &bt);
+    if (t == NULL) {
+        release_boot(&b);
+        return;
+    }
     memset(&rq, 0, sizeof rq);
     memset(&res, 0, sizeof res);
     rq.struct_size = (uint32_t)sizeof rq;
@@ -307,6 +316,8 @@ void kind_snapshot_hash(const struct kase *k, struct ctx *c, char *got, size_t g
     note_run(c, w->machine_time, rc);
     check(c, rc == (uint32_t)DS_RUN_REASON_UNTIL && res.steps > 4u, "the run to the snapshot stop took four steps or fewer");
     check(c, !dsv1_done(w, NULL), "the guest is already in its done state at the snapshot stop: the stop is not mid-run");
+    check(c, w->input_held[0] == 0u, "the authored fixture began with a held input level");
+    w->input_held[0] = 1u;
     size = ds_snapshot_size();
     check(c, size == (size_t)SK_EXPECTED_SIZE && size == sk_stream_size(), "ds_snapshot_size() is not the hand-kept size of the stream");
     buf = (uint8_t *)malloc(size + 16u);
@@ -315,6 +326,7 @@ void kind_snapshot_hash(const struct kase *k, struct ctx *c, char *got, size_t g
         free(buf);
         free(aux);
         release_boot(&b);
+        release_boot(&bt);
         harness_error(c, "out of memory for the snapshot buffers");
         return;
     }
@@ -335,6 +347,8 @@ void kind_snapshot_hash(const struct kase *k, struct ctx *c, char *got, size_t g
     }
     /* the payloads that name instance members read raw */
     check(c, sk_get64(buf + sk_payload_off(RG_TIME)) == w->machine_time, "the TIME payload is not the machine time of the instance");
+    check(c, buf[sk_payload_off(RG_SCHD) + 16392u] == 1u && buf[sk_payload_off(RG_SCHD) + 16393u] == 0u && buf[sk_payload_off(RG_SCHD) + 16394u] == 0u && buf[sk_payload_off(RG_SCHD) + 16395u] == 0u && buf[sk_payload_off(RG_SCHD) + 16396u] == 0u, "the held-input payload is not at its hand-kept port offsets");
+    check(c, buf[sk_payload_off(RG_SCHD) + 16397u] == 0u && buf[sk_payload_off(RG_SCHD) + 16398u] == 0u && buf[sk_payload_off(RG_SCHD) + 16399u] == 0u, "the SCHD trailing reserved bytes are not zero");
     {
         const uint8_t *p = buf + sk_payload_off(RG_CPU0);
 
@@ -344,6 +358,13 @@ void kind_snapshot_hash(const struct kase *k, struct ctx *c, char *got, size_t g
     /* the digest is the SHA-256 of the snapshot */
     ds_sha256(buf, size, d1);
     check(c, ds_digest(w, d2) == (uint32_t)DS_OK && memcmp(d1, d2, DS_DIGEST_BYTES) == 0, "the SHA-256 of the snapshot is not the digest of the instance");
+    snap_poison(t, 0x5Au);
+    rc = ds_restore(t, buf, size);
+    check(c, rc == (uint32_t)DS_SNAPREF_NONE, "a valid nonzero held-input snapshot was refused by a fresh target");
+    if (rc == (uint32_t)DS_SNAPREF_NONE) {
+        check(c, t->input_held[0] == 1u, "restoring the snapshot did not restore its nonzero held level");
+        check(c, snap_first_diff(t, w) == NULL, "restoring the snapshot did not give the held-level source state member by member");
+    }
     /* the ROM is not in the snapshot */
     w->rom[100] ^= 0xFFu;
     rc = ds_snapshot(w, aux, size, &written);
@@ -376,6 +397,7 @@ void kind_snapshot_hash(const struct kase *k, struct ctx *c, char *got, size_t g
     free(buf);
     free(aux);
     release_boot(&b);
+    release_boot(&bt);
 }
 
 /* ---- the step observer ---- */
@@ -1468,6 +1490,18 @@ static void ed_schd_opposite(uint8_t *b)
     sk_slot(b, 0u, 0u, 1u, 0x50u);
     sk_put32(b + sk_payload_off(RG_SCHD) + 16384u, 1u);
 }
+static void ed_schd_held_empty_slot(uint8_t *b)
+{
+    b[sk_payload_off(RG_SCHD) + 16393u] = 1u;
+}
+static void ed_schd_held_bits(uint8_t *b)
+{
+    b[sk_payload_off(RG_SCHD) + 16392u] = 0x50u;
+}
+static void ed_schd_held_reserved(uint8_t *b)
+{
+    b[sk_payload_off(RG_SCHD) + 16397u] = 1u;
+}
 static void ed_schd_order(uint8_t *b)
 {
     sk_schd_clear(b);
@@ -1914,6 +1948,9 @@ static const struct {
     {"schd-port-0", M_EDIT, ed_schd_port0},
     {"schd-bit-8", M_EDIT, ed_schd_bit8},
     {"schd-opposite", M_EDIT, ed_schd_opposite},
+    {"schd-held-empty-slot", M_EDIT, ed_schd_held_empty_slot},
+    {"schd-held-bits", M_EDIT, ed_schd_held_bits},
+    {"schd-held-reserved", M_EDIT, ed_schd_held_reserved},
     {"schd-order", M_EDIT, ed_schd_order},
     {"schd-equal-port", M_EDIT, ed_schd_equal_port},
     {"schd-unused-slot", M_EDIT, ed_schd_unused},
