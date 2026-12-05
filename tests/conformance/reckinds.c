@@ -38,6 +38,8 @@ static struct ds_text_run run_of(const struct spec *s, const struct ds_run_resul
 
     run.result = result;
     run.model_bound = 0u;
+    run.input_events = NULL;
+    run.input_event_count = 0u;
     for (i = 0u; i < s->nmodel; i++) {
         for (row = 0u; row < (uint32_t)DS_MODEL_COUNT; row++) {
             if (strcmp(s->model_name[i], ds_model_name(row)) == 0) {
@@ -798,6 +800,7 @@ void kind_record_lines(const struct kase *k, struct ctx *c, char *got, size_t go
     struct booted b;
     struct spec s;
     struct ds_text_run run;
+    struct ds_input_event input_ev[INPUT_PARSE_MAX];
     const struct ds_instance *inst = NULL;
     const struct ds_profile *builtin;
     struct ds_instance *tmp;
@@ -807,6 +810,8 @@ void kind_record_lines(const struct kase *k, struct ctx *c, char *got, size_t go
     size_t i;
     uint32_t f;
     unsigned nids;
+    unsigned input_count = 0u;
+    int input_declared = 0;
     const char *err;
     enum ds_text_status st;
 
@@ -833,6 +838,13 @@ void kind_record_lines(const struct kase *k, struct ctx *c, char *got, size_t go
         exp_events = nev;
     }
     {
+        err = input_events(k, input_ev, INPUT_PARSE_MAX, &input_count, &input_declared);
+        (void)input_declared;
+        if (err != NULL) {
+            harness_error(c, err);
+            release_boot(&b);
+            return;
+        }
         uint32_t input_refusal = 0u;
 
         err = apply_input((struct ds_instance *)(void *)b.mem, k, &input_refusal); /* the case's declared input script, before the first step: the record names it (plan 03-28) */
@@ -852,6 +864,8 @@ void kind_record_lines(const struct kase *k, struct ctx *c, char *got, size_t go
         return;
     }
     run = run_of(&s, NULL);
+    run.input_events = input_count != 0u ? input_ev : NULL;
+    run.input_event_count = input_count;
     st = ds_text_record(inst, &run, text, sizeof text, &len);
     check(c, st == DS_TEXT_OK, "ds_text_record failed on an accepted instance");
     if (st != DS_TEXT_OK) {
@@ -1024,43 +1038,60 @@ void kind_record_lines(const struct kase *k, struct ctx *c, char *got, size_t go
         tmp->irq_stim_at[1] = UINT64_C(0);
         tmp->irq_stim_at[5] = UINT64_C(1);
         check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "a nonzero time in an unused stimulus slot was not refused");
-        /* the input slots (plan 03-28): a schedule that ds_input_push could not have produced is a state error, never printed; each control starts from a valid two-event schedule */
+        /* The [input] table reports the caller's declaration, even when a scratch machine queue differs. */
         memcpy(tmp, inst, sizeof *tmp);
         memset(tmp->input_ev, 0, sizeof tmp->input_ev);
-        tmp->input_count = 2u;
-        tmp->input_ev[0].at = UINT64_C(10);
-        tmp->input_ev[0].port = 1u;
-        tmp->input_ev[0].mask = 0x08u;
-        tmp->input_ev[1].at = UINT64_C(10);
-        tmp->input_ev[1].port = 2u;
-        tmp->input_ev[1].mask = 0x00u;
-        check(c, !refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "a valid input schedule was refused");
-        tmp->input_ev[1].port = 1u;
-        check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "an equal input time with a port that does not increase was not refused");
-        tmp->input_ev[1].port = 2u;
-        tmp->input_ev[1].at = UINT64_C(9);
-        check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "input times that go back were not refused");
-        tmp->input_ev[1].at = UINT64_C(11);
-        tmp->input_ev[1].port = 6u;
-        check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "an input port above 5 was not refused");
-        tmp->input_ev[1].port = 0u;
-        check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "an input port of 0 in a used slot was not refused");
-        tmp->input_ev[1].port = 2u;
-        tmp->input_ev[1].mask = 0x100u;
-        check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "an input mask with a bit above bit 7 was not refused");
-        tmp->input_ev[1].mask = 0x50u;
-        check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "UP and DOWN held together were not refused");
-        tmp->input_ev[1].mask = 0xa0u;
-        check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "LEFT and RIGHT held together were not refused");
-        tmp->input_ev[1].mask = 0x00u;
-        tmp->input_ev[5].at = UINT64_C(1);
-        check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "a nonzero time in an unused input slot was not refused");
-        tmp->input_ev[5].at = UINT64_C(0);
-        tmp->input_reserved = 1u;
-        check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "a nonzero reserved word of the input schedule was not refused");
+        tmp->input_count = 0u;
         tmp->input_reserved = 0u;
-        tmp->input_count = (uint32_t)DS_INPUT_MAX + 1u;
-        check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "an input count above the cap was not refused");
+        st = ds_text_record(tmp, &run, again, sizeof again, &plen);
+        check(c, st == DS_TEXT_OK, "a caller schedule was rejected when the machine queue was empty");
+        if (st == DS_TEXT_OK) {
+            memcpy(work, again, plen + 1u);
+            err = parse_record(work, rows, &nrows);
+            check(c, err == NULL, err != NULL ? err : "layout of caller schedule with an empty machine queue");
+            if (err == NULL) {
+                check_input_rows(c, rows, nrows, k);
+            }
+        }
+
+        /* The caller-owned input list rejects schedules that ds_input_push could not have produced. */
+        {
+            struct ds_input_event bad_input[2];
+
+            bad_input[0].at = UINT64_C(10);
+            bad_input[0].port = 1u;
+            bad_input[0].mask = 0x08u;
+            bad_input[1].at = UINT64_C(10);
+            bad_input[1].port = 2u;
+            bad_input[1].mask = 0x00u;
+            run.input_events = bad_input;
+            run.input_event_count = 2u;
+            check(c, !refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "a valid declared input schedule was refused");
+            bad_input[1].port = 1u;
+            check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "an equal input time with a port that does not increase was not refused");
+            bad_input[1].port = 2u;
+            bad_input[1].at = UINT64_C(9);
+            check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "input times that go back were not refused");
+            bad_input[1].at = UINT64_C(11);
+            bad_input[1].port = 6u;
+            check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "an input port above 5 was not refused");
+            bad_input[1].port = 0u;
+            check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "an input port of 0 in a used slot was not refused");
+            bad_input[1].port = 2u;
+            bad_input[1].mask = 0x100u;
+            check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "an input mask with a bit above bit 7 was not refused");
+            bad_input[1].mask = 0x50u;
+            check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "UP and DOWN held together were not refused");
+            bad_input[1].mask = 0xa0u;
+            check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "LEFT and RIGHT held together were not refused");
+
+            run.input_events = NULL;
+            run.input_event_count = 1u;
+            check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "a nonzero input count with a NULL list was not refused");
+            run.input_events = bad_input;
+            run.input_event_count = (uint32_t)DS_INPUT_MAX + 1u;
+            check(c, refuses_with(tmp, &run, DS_TEXT_ERR_STATE, scratch, sizeof scratch), "an input count above the cap was not refused");
+        }
         free(tmp);
     }
     snprintf(got, gotcap, "rows=%u", (unsigned)nrows);

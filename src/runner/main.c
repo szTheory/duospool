@@ -649,7 +649,7 @@ static void finish_time(struct run *r)
     }
 }
 
-static void finish_identity(struct run *r)
+static void finish_identity(struct run *r, const struct ds_input_event *input_events, uint32_t input_event_count)
 {
     struct ds_text_run trun;
     char *text = (char *)malloc(TEXT_CAP);
@@ -659,6 +659,8 @@ static void finish_identity(struct run *r)
 
     trun.result = NULL;
     trun.model_bound = 0u;
+    trun.input_events = input_event_count != 0u ? input_events : NULL;
+    trun.input_event_count = input_event_count;
     for (k = 0u; k < r->o->nmodel; k++) {
         for (row = 0u; row < (uint32_t)DS_MODEL_COUNT; row++) {
             if (strcmp(r->o->model_name[k], ds_model_name(row)) == 0) {
@@ -929,7 +931,7 @@ int main(int argc, char **argv)
     if ((o.expect & DSR_EXP_TIME) != 0u) {
         finish_time(&r);
     }
-    finish_identity(&r);
+    finish_identity(&r, nev != 0u ? iev : NULL, nev);
 
     {
         struct dsr_dsv1_verdict v;

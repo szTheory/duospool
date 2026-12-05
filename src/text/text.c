@@ -510,45 +510,40 @@ static unsigned dec_u64(char *dst, uint64_t v)
 }
 
 /*
- * The [input] table (plan 03-28; D-117, D-53 amended, T-03-79, ER-5): which input schedule the run was given. events is the number of declared events and schedule_sha256 the sha256 of the canonical encoding of the schedule: one line per event, in slot order,
+ * The [input] table (plan 03-28; D-117, D-53 amended, T-03-79, ER-5): which input schedule the caller declared for the run. events is the number of declared events and schedule_sha256 the sha256 of the canonical encoding of the schedule: one line per event, in caller order,
  * AT,PORT,MASK in plain decimal (the machine time in master clocks, the port from 1, the logical button mask in the CD BIOS layout) with no padding, each line closed by one LF (0x0A) and nothing else in the stream. A run with no input hashes the empty stream, so a no-input run is
  * an explicit empty script with its own identity (the sha256 of zero bytes, e3b0c442...), not a missing key. The identity says which declared events were given to the core and says nothing about any pad (a script is a test input declared by the case, E2 at most). A schedule that
- * ds_input_push could not have produced (a count above DS_INPUT_MAX, a nonzero reserved word, a used slot with a port outside 1 to 5, a mask above bit 7 or with opposite directions, times that go back, an equal time whose port does not increase, a nonzero unused slot) is a state error:
+ * ds_input_push could not have produced (a count above DS_INPUT_MAX, a nonzero count with a NULL list, a used slot with a port outside 1 to 5, a mask above bit 7 or with opposite directions, times that go back, or an equal time whose port does not increase) is a state error:
  * the printer never guesses. The table prints no ledger id, so it adds nothing to the [withheld] table (which holds one row per id since format version 6, up to WH_MAX).
  */
-static void emit_input(struct out *o, const struct ds_instance *inst)
+static void emit_input(struct out *o, const struct ds_text_run *run)
 {
     struct ds_sha256 h;
     uint8_t digest[DS_SHA256_BYTES];
-    uint32_t n = inst->input_count;
+    const struct ds_input_event *events = run != NULL ? run->input_events : NULL;
+    uint32_t n = run != NULL ? run->input_event_count : 0u;
     uint32_t i;
 
-    if (n > (uint32_t)DS_INPUT_MAX || inst->input_reserved != 0u) {
+    if (n > (uint32_t)DS_INPUT_MAX || (n != 0u && events == NULL)) {
         fail(o, DS_TEXT_ERR_STATE);
         return;
     }
-    for (i = 0u; i < (uint32_t)DS_INPUT_MAX; i++) {
-        const struct ds_input_event *e = &inst->input_ev[i];
+    for (i = 0u; i < n; i++) {
+        const struct ds_input_event *e = &events[i];
+        int bad = e->port < 1u || e->port > (uint32_t)DS_PORT_COUNT || e->mask > 0xffu || ((e->mask & 0x50u) == 0x50u) || ((e->mask & 0xa0u) == 0xa0u);
 
-        if (i < n) {
-            int bad = e->port < 1u || e->port > (uint32_t)DS_PORT_COUNT || e->mask > 0xffu || ((e->mask & 0x50u) == 0x50u) || ((e->mask & 0xa0u) == 0xa0u);
-
-            if (!bad && i > 0u) {
-                const struct ds_input_event *p = &inst->input_ev[i - 1u];
-                bad = e->at < p->at || (e->at == p->at && e->port <= p->port);
-            }
-            if (bad) {
-                fail(o, DS_TEXT_ERR_STATE);
-                return;
-            }
-        } else if (e->at != UINT64_C(0) || e->port != 0u || e->mask != 0u) {
+        if (!bad && i > 0u) {
+            const struct ds_input_event *p = &events[i - 1u];
+            bad = e->at < p->at || (e->at == p->at && e->port <= p->port);
+        }
+        if (bad) {
             fail(o, DS_TEXT_ERR_STATE);
             return;
         }
     }
     ds_sha256_init(&h);
     for (i = 0u; i < n; i++) {
-        const struct ds_input_event *e = &inst->input_ev[i];
+        const struct ds_input_event *e = &events[i];
         char line[48];
         unsigned len = dec_u64(line, e->at);
 
@@ -705,7 +700,7 @@ enum ds_text_status ds_text_record(const struct ds_instance *inst, const struct 
     emit_power_on(&o, inst);
     emit_model(&o, inst, run);
     emit_stimulus(&o, inst);
-    emit_input(&o, inst);
+    emit_input(&o, run);
     emit_constants(&o);
     emit_run(&o, run);
     table(&o, "", "limits");
