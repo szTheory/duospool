@@ -29,16 +29,16 @@
 /* ---- the hand-kept stream layout (independent of serial.c): the prefix and its NUL, the version, then 24 frames of tag, u32 length and payload ---- */
 
 #define SK_PREFIX_BYTES 15u
-#define SK_VERSION 9u
+#define SK_VERSION 10u
 #define SK_FRAMES 24u
-#define SK_EXPECTED_SIZE 92553u /* 15 + 4 + 24 * 8 + 92342 payload bytes: the 24890 of serial version 7, the 67178 of the seven Phase 4 regions (3 + 1024 + 45 + 33 + 25 + 65536 + 512, plan 04-03) and the 274 of PSG0, PSGW and PSGT (42 + 192 + 40, plan 05-03), derived by hand */
+#define SK_EXPECTED_SIZE 92561u /* 15 + 4 + 24 * 8 + 92350 payload bytes: the 24898 through SCHD in version 10, the 67178 of the seven Phase 4 regions (3 + 1024 + 45 + 33 + 25 + 65536 + 512, plan 04-03) and the 274 of PSG0, PSGW and PSGT (42 + 192 + 40, plan 05-03), derived by hand */
 
 static const struct {
     const char *tag;
     uint32_t len;
 } sk_frames[SK_FRAMES] = {
     {"PROF", 32u}, {"CONT", 40u}, {"POWR", 16u}, {"TIME", 8u}, {"RAM8", 8192u}, {"MPRS", 8u}, {"CPU0", 8u},
-    {"BUS0", 3u},  {"TIMR", 11u}, {"IRQC", 3u},  {"IRQS", 160u}, {"BLKT", 11u}, {"IOPT", 6u}, {"SCHD", 16392u},
+    {"BUS0", 3u},  {"TIMR", 11u}, {"IRQC", 3u},  {"IRQS", 160u}, {"BLKT", 11u}, {"IOPT", 6u}, {"SCHD", 16400u},
     {"VCE0", 3u},  {"PALT", 1024u}, {"VDC0", 45u}, {"BEAM", 33u},  {"VDMA", 25u}, {"VRAM", 65536u}, {"SATB", 512u},
     {"PSG0", 42u}, {"PSGW", 192u}, {"PSGT", 40u},
 };
@@ -245,7 +245,7 @@ static uint64_t sk_get64(const uint8_t *p)
 /* ---- snapshot_hash ---- */
 
 /*
- * snapshot_hash: the snapshot of a mid-run stop of the fixture. Checked here: the size is the hand-kept 92255 bytes and equals ds_snapshot_size(); the call writes exactly that many bytes and not one more (a canary after the buffer); the prefix, the version, every tag and every length are the hand-kept ones;
+ * snapshot_hash: the snapshot of a mid-run stop of the fixture. Checked here: the size is the hand-kept 92561 bytes and equals ds_snapshot_size(); the call writes exactly that many bytes and not one more (a canary after the buffer); the prefix, the version, every tag and every length are the hand-kept ones;
  * the TIME, CPU0 and RAM8 payloads equal the instance's own members read raw; the SHA-256 of the snapshot equals ds_digest of the instance; the snapshot has the same bytes after a byte of the ROM is flipped (the ROM is not in it); and the guest has not finished at the stop (it is mid-run).
  * host-file: the snapshot bytes are written to ID.snapshot beside the evidence text, and the evidence text gets the lines digest=HEX (the core's digest), snapshot_bytes=N and snapshot_file=ID.snapshot. scripts/conformance-run then hashes the file with sha256sum or shasum -a 256 and fails the stage with SNAPSHOT_HOST_HASH_MISMATCH when that differs from the digest line:
  * the host tool shares no code, language or author with the core (D-121). The snapshot of an authored fixture only is written (D-120: the state of a commercial image is not for the evidence directory).
@@ -294,7 +294,7 @@ void kind_snapshot_hash(const struct kase *k, struct ctx *c, char *got, size_t g
         return;
     }
     check(c, sk_tiling_ok(), "the tiling list of ds_core.h does not tile struct ds_instance member by member");
-    check(c, sk_stream_size() == (size_t)SK_EXPECTED_SIZE, "the hand-kept frames of this file do not add up to the 92255 bytes of the stream");
+    check(c, sk_stream_size() == (size_t)SK_EXPECTED_SIZE, "the hand-kept frames of this file do not add up to the 92561 bytes of the stream");
     w = sk_boot(c, k, rom, k->val[K_REQUEST], 1, &b);
     if (w == NULL) {
         return;
@@ -326,7 +326,7 @@ void kind_snapshot_hash(const struct kase *k, struct ctx *c, char *got, size_t g
     }
     /* the hand-kept frames */
     check(c, memcmp(buf, "duospool-state", 15u) == 0, "the snapshot does not start with the prefix and its NUL");
-    check(c, buf[15] == (uint8_t)SK_VERSION && buf[16] == 0u && buf[17] == 0u && buf[18] == 0u, "the serializer version of the snapshot is not the hand-kept version 8 (a layout change needs this file's table and version updated)");
+    check(c, buf[15] == (uint8_t)SK_VERSION && buf[16] == 0u && buf[17] == 0u && buf[18] == 0u, "the serializer version of the snapshot is not the hand-kept version 10 (a layout change needs this file's table and version updated)");
     for (r = 0u; r < SK_FRAMES; r++) {
         const uint8_t *f = buf + sk_frame_off((unsigned)r);
         uint32_t len = (uint32_t)f[4] | ((uint32_t)f[5] << 8) | ((uint32_t)f[6] << 16) | ((uint32_t)f[7] << 24);
@@ -1442,7 +1442,7 @@ static void sk_slot(uint8_t *b, unsigned i, uint64_t at, uint32_t port, uint32_t
 }
 static void sk_schd_clear(uint8_t *b)
 {
-    memset(b + sk_payload_off(RG_SCHD), 0, 16392u);
+    memset(b + sk_payload_off(RG_SCHD), 0, 16400u);
 }
 static void ed_schd_port2(uint8_t *b)
 {
@@ -2529,7 +2529,7 @@ static const struct {
     size_t to;
 } hs_ctl[] = {
     {RG_PROF, 0u, 32u},   {RG_CONT, 0u, 40u},   {RG_POWR, 0u, 16u},  {RG_TIME, 0u, 8u},     {RG_CPU0, 4u, 5u},      {RG_CPU0, 7u, 8u},     {RG_BUS0, 2u, 3u},
-    {RG_TIMR, 0u, 11u},   {RG_IRQC, 0u, 3u},    {RG_IRQS, 0u, 30u},  {RG_BLKT, 0u, 11u},    {RG_IOPT, 0u, 6u},      {RG_SCHD, 0u, 48u},    {RG_SCHD, 16384u, 16392u},
+    {RG_TIMR, 0u, 11u},   {RG_IRQC, 0u, 3u},    {RG_IRQS, 0u, 30u},  {RG_BLKT, 0u, 11u},    {RG_IOPT, 0u, 6u},      {RG_SCHD, 0u, 48u},    {RG_SCHD, 16384u, 16400u},
     /* plan 04-18 (D-166): every control byte of the four Phase 4 control regions, VCE0 3, VDC0 45, BEAM 33 and VDMA 25 bytes */
     {RG_VCE0, 0u, 3u},    {RG_VDC0, 0u, 45u},   {RG_BEAM, 0u, 33u},  {RG_VDMA, 0u, 25u},
 };

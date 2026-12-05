@@ -11,12 +11,13 @@
 # the ledger, never copied from printer output. The epoch and the constants are not in the digest stream.
 # The digest line (current regeneration method, the P15 method of plan 04-03, used for every serial bump): a scratch copy of the OLD tree dumps the OLD digest stream of this boot, and its shasum -a 256 must equal the committed OLD digest before anything
 # else is done; a throwaway script outside the repository, which never calls the new core, sets the new serial version and appends the new frames written by hand from the documented layout; shasum -a 256 of the stream it wrote is the new digest.
-# The digest now in the file is the serial version 9 stream (24 regions, 92553 bytes; plan 05-03, D-202): the version 8 stream of this boot (92255 bytes, the 21 regions PROF .. SATB) was dumped by a scratch copy of the version 8 tree and its shasum -a 256
+# Before plan 11-03, the digest in the file was the serial version 9 stream (24 regions, 92553 bytes; plan 05-03, D-202): the version 8 stream of this boot (92255 bytes, the 21 regions PROF .. SATB) was dumped by a scratch copy of the version 8 tree and its shasum -a 256
 # equalled the committed version 8 digest (bff30afe...) first; the script set the version to 9 and appended PSG0 (42 zero bytes), PSGW (192 zero bytes: the zero policy draws no wave) and PSGT (24 zero bytes for the six frozen channel counters,
 # then 01 00 00 00 four times: both noise distances 1 and both LFSRs psg_lfsr_reset 1 at machine time 0). The version 8 frames were derived in plan 04-03 the same way from version 7 (VCE0 3, PALT 1024, VDC0 45, BEAM 33, VDMA 25, VRAM 65536, SATB 512 bytes,
 # zero except BEAM: rcr_counter 16384, frame_lines 262 and display_k 0xFFFF, F-11).
 # Plan 05-03 also moved format_version 7 to 8 and behaviour_epoch 5 to 6, added the 15 psg_ rows of src/core/constants.def to [constants] (49 rows) and LED-AUD-0004, -0007, -0008, -0009 (the volume table, PR-8), -0010, -0012 and -0014 to [withheld]
 # (42 ids), all written by hand from the defs; epoch 6 is unreleased (D-202, R11).
+# Plan 11-03: host hash matched the prior v9 boot digest first. A host-only script set version 10, changed SCHD 16392 to 16400, and inserted eight zero held/reserved bytes. The 92561-byte transformed stream hash is the digest below; E0 repeatability only.
 # Evidence tier E0 throughout.
 [record]
 format_version = 8
@@ -249,4 +250,4 @@ size_cap = 1048576
 time = 0
 time_unit = "master-clocks"
 digest_algorithm = "sha256"
-digest = "50ad8746bbe272d13ebea964c3d4702f358b29deb44edb55d6e4589b708b0f83"
+digest = "9fb281dd23fcad3fc9761e78c0b4276e8d52b853fff4b1a80dc2f7a5689accb8"
