@@ -40,10 +40,10 @@
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | PKG-01 | Phase 11 | Pending |
-| INPUT-01 | Phase 11 | Pending |
-| INPUT-02 | Phase 11 | Pending |
+| INPUT-01 | Phase 11 | Complete |
+| INPUT-02 | Phase 11 | Complete |
 | VIDEO-01 | Phase 11 | Pending |
 | EVID-01 | Phase 11 | Pending |
-| EVID-02 | Phase 11 | Pending |
+| EVID-02 | Phase 11 | Complete |
 | RIGHTS-01 | Phase 11 | Pending |
 | GATE-01 | Phase 11 | Pending |

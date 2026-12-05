@@ -5,16 +5,16 @@ milestone_name: Installed Consumer Input and Raw Video Feasibility
 current_phase: 11
 current_phase_name: Installed Consumer Input and Raw Video Proof
 status: executing
-stopped_at: Completed 11-01-PLAN.md
-last_updated: "2026-12-04T23:48:50.524Z"
+stopped_at: Completed 11-02-PLAN.md
+last_updated: "2026-12-05T00:35:58.044Z"
 last_activity: 2026-12-04
 last_activity_desc: Phase 11 execution started
-state_head: f0dc1b779ccae022ec8ea4d23779b57bad5de352
+state_head: 2fe298d85c228535f78ddddfa93894a76cb5e7ab
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 6
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-04)
 ## Current Position
 
 Phase: 11 (Installed Consumer Input and Raw Video Proof) — EXECUTING
-Plan: 2 of 6
+Plan: 3 of 6
 Status: Ready to execute
 Last activity: 2026-12-04 — Phase 11 execution started
 
@@ -184,6 +184,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 08 P01 | 54m | 2 tasks | 3 files |
 | Phase 10 P01 | 21min | 1 tasks | 1 files |
 | Phase 11 P01 | 36m 29s | 2 tasks | 7 files |
+| Phase 11 P02 | 29 min 22 sec | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -456,6 +457,8 @@ Recent decisions affecting current work:
 - [v1.3 recommendation under standing delegation]: Evaluate provisional input and raw-video calls together through one independent installed C consumer with project-authored fixture evidence. See the [rolling roadmap](ROLLING-ROADMAP.md) for the candidate and its claim limits.
 - [Phase 11]: Video uses the existing tagged sink array and two-descriptor limit, with capacity measured in bytes.
 - [Phase 11]: The installed consumer validates provisional DSVR v1 framing from caller-owned storage; production and counters remain in the existing observer.
+- [Phase 11]: Run identity hashes the caller-owned declared input schedule, independently of the machine's changing pending queue.
+- [Phase 11]: Hand-maintained digest and snapshot frame checks remain authoritative; TOML descriptions label duplicated historical sizes as historical.
 
 ### Pending Todos
 
@@ -479,8 +482,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T23:48:50.498Z
-Stopped at: Completed 11-01-PLAN.md
+Last session: 2026-12-05T00:35:58.024Z
+Stopped at: Completed 11-02-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
