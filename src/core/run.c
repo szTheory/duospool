@@ -109,9 +109,11 @@ uint32_t ds_run(struct ds_instance *inst, const struct ds_run_request *request, 
         ds_obs_begin(obs, request, inst->machine_time);
     }
     if (request->until_mclk <= inst->machine_time) {
+        ds_input_compact(inst);
         return finish(result, inst, reason, (uint32_t)DS_RUNREF_NONE, request->until_mclk, steps);
     }
     if (request->stop != NULL && request->stop(inst, request->stop_ctx) != 0) {
+        ds_input_compact(inst);
         return finish(result, inst, (uint32_t)DS_RUN_REASON_CALLBACK, (uint32_t)DS_RUNREF_NONE, request->until_mclk, steps);
     }
     for (;;) {
@@ -126,5 +128,6 @@ uint32_t ds_run(struct ds_instance *inst, const struct ds_run_request *request, 
         }
     }
     ds_obs_end(obs);
+    ds_input_compact(inst);
     return finish(result, inst, reason, (uint32_t)DS_RUNREF_NONE, request->until_mclk, steps);
 }

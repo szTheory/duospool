@@ -38,7 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define ABI_PIN 2u /* the ABI number this source was written against: compared with the library and with the header macro before anything else (D-259) */
+#define ABI_PIN 3u /* the ABI number this source was written against: compared with the library and with the header macro before anything else (D-259) */
 
 #define ROM_CAP 1048576u /* the largest image the profile accepts; a host-side bound for the read, the library refuses more as well */
 #define ROM_READ_CAP (ROM_CAP + 513u) /* a copier-prefixed image is refused by the library, never stripped; the read is bounded so that it can name the refusal */

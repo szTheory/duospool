@@ -9,8 +9,7 @@
  * d6 and d7 come from the run request (the profile fields io_1000_d6_value and io_1000_d7_value, ASSUMED LED-IO-0001, open). There is no settling-time model: the level a read sees is the level at its own access stamp, and a fixture that reads without the
  * nine-cycle wait after its write is not labelled hardware-valid (D-115).
  * The logical button mask of an event is in the CD BIOS layout, the one fact of the pad that a manual page states (CDBIOS-p28, the EX_JOYSNS output byte: I 0, II 1, SELECT 2, RUN 3, UP 4, RIGHT 5, DOWN 6, LEFT 7, 1 = pressed).
- * The schedule is an immutable copy of a declared list inside the instance (D-117): the level of a port at a stamp is the mask of the last event of that port at or before the stamp (ties inclusive, a port with no event yet holds nothing pressed), a pure function of the
- * instance members, so no chunking of a run, no observer and no restore can make two reads at one stamp differ. The core never reads a file, a clock or the environment; the host supplies the list.
+ * The bounded pending queue and held levels are instance state: reads start from input_held and apply pending values through their stamp. Accepted run returns fold events through machine_time into the held levels and compact the remaining future queue. The core never reads a file, a clock or the environment; the host supplies the events.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -61,10 +60,10 @@ void ds_io_write(struct ds_instance *inst, uint8_t value)
     inst->o_latch = value;
 }
 
-/* the buttons held on port (1-based) at the stamp: the mask of the last event of that port whose time is at or before the stamp, 0 before the first; the events are in non-decreasing time order, so the scan ends at the first event after the stamp */
+/* the buttons held on port (1-based) at the stamp, starting from the folded level and applying pending events through the stamp */
 static uint32_t level_at(const struct ds_instance *inst, uint32_t port, uint64_t stamp)
 {
-    uint32_t held = 0u;
+    uint32_t held = inst->input_held[port - 1u];
     uint32_t i;
 
     for (i = 0u; i < inst->input_count && i < DS_INPUT_MAX && inst->input_ev[i].at <= stamp; i++) {
@@ -95,6 +94,11 @@ uint8_t ds_io_read(const struct ds_instance *inst, uint64_t stamp)
 uint32_t ds_input_push(struct ds_instance *inst, const struct ds_input_event *events, uint32_t count)
 {
     uint32_t i;
+    uint32_t pending;
+    uint32_t merged;
+    uint32_t p;
+    uint32_t n;
+    uint32_t dst;
 
     if (count > DS_INPUT_MAX || (events == NULL && count != 0u)) {
         return (uint32_t)DS_INPUTREF_queue_full;
@@ -119,17 +123,92 @@ uint32_t ds_input_push(struct ds_instance *inst, const struct ds_input_event *ev
     if (inst == NULL) {
         return (uint32_t)DS_INPUTREF_state;
     }
-    if (inst->machine_time != UINT64_C(0)) {
-        return (uint32_t)DS_INPUTREF_late;
+    if (count == 0u) {
+        return (uint32_t)DS_INPUTREF_NONE;
     }
-    if (inst->input_count != 0u) {
-        return (uint32_t)DS_INPUTREF_state;
+    for (i = 0u; i < count; i++) {
+        if (events[i].at < inst->machine_time) {
+            return (uint32_t)DS_INPUTREF_late;
+        }
     }
-    for (i = 0u; i < DS_INPUT_MAX; i++) { /* every slot is written: the unused ones are zero, so the schedule is a function of the declared list alone */
-        inst->input_ev[i].at = i < count ? events[i].at : UINT64_C(0);
-        inst->input_ev[i].port = i < count ? events[i].port : 0u;
-        inst->input_ev[i].mask = i < count ? events[i].mask : 0u;
+    pending = inst->input_count;
+    /* Preflight the merge without changing any instance byte. The existing pending queue is already strictly ordered. */
+    p = 0u;
+    n = 0u;
+    merged = 0u;
+    while (p < pending || n < count) {
+        if (p == pending) {
+            merged += count - n;
+            break;
+        }
+        if (n == count) {
+            merged += pending - p;
+            break;
+        }
+        if (inst->input_ev[p].at == events[n].at && inst->input_ev[p].port == events[n].port) {
+            return (uint32_t)DS_INPUTREF_order;
+        }
+        if (inst->input_ev[p].at < events[n].at ||
+            (inst->input_ev[p].at == events[n].at && inst->input_ev[p].port < events[n].port)) {
+            p++;
+        } else {
+            n++;
+        }
+        merged++;
+        if (merged > DS_INPUT_MAX) {
+            return (uint32_t)DS_INPUTREF_queue_full;
+        }
     }
-    inst->input_count = count;
+    if (merged > DS_INPUT_MAX) {
+        return (uint32_t)DS_INPUTREF_queue_full;
+    }
+    /* Commit backwards into the fixed array. Each source is traversed once and no allocator or second machine-sized buffer is needed. */
+    p = pending;
+    n = count;
+    dst = merged;
+    while (p != 0u && n != 0u) {
+        const struct ds_input_event *old = &inst->input_ev[p - 1u];
+        const struct ds_input_event *add = &events[n - 1u];
+
+        if (old->at > add->at || (old->at == add->at && old->port > add->port)) {
+            inst->input_ev[--dst] = *old;
+            p--;
+        } else {
+            inst->input_ev[--dst] = *add;
+            n--;
+        }
+    }
+    while (p != 0u) {
+        inst->input_ev[--dst] = inst->input_ev[--p];
+    }
+    while (n != 0u) {
+        inst->input_ev[--dst] = events[--n];
+    }
+    inst->input_count = merged;
     return (uint32_t)DS_INPUTREF_NONE;
+}
+
+void ds_input_compact(struct ds_instance *inst)
+{
+    uint32_t consumed = 0u;
+    uint32_t remaining;
+    uint32_t i;
+
+    while (consumed < inst->input_count && inst->input_ev[consumed].at <= inst->machine_time) {
+        inst->input_held[inst->input_ev[consumed].port - 1u] = (uint8_t)inst->input_ev[consumed].mask;
+        consumed++;
+    }
+    if (consumed == 0u) {
+        return;
+    }
+    remaining = inst->input_count - consumed;
+    for (i = 0u; i < remaining; i++) {
+        inst->input_ev[i] = inst->input_ev[consumed + i];
+    }
+    for (i = remaining; i < DS_INPUT_MAX; i++) {
+        inst->input_ev[i].at = UINT64_C(0);
+        inst->input_ev[i].port = 0u;
+        inst->input_ev[i].mask = 0u;
+    }
+    inst->input_count = remaining;
 }

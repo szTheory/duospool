@@ -9,7 +9,7 @@ id = "snapshot_refusal_schedule"
 kind = "snapshot_refuse"
 fixture = "authored:ds-proto"
 request = "bind.powerup_policy=seeded-prng-v2;seed=3"
-expect = "stim-order=field|stim-gap=field|stim-line-3=field|schd-count-1025=field|schd-reserved=reserved|schd-port-2=field|schd-port-0=field|schd-bit-8=field|schd-opposite=field|schd-held-empty-slot=field|schd-held-bits=field|schd-held-reserved=reserved|schd-order=field|schd-equal-port=field|schd-unused-slot=field|iopt-port-2=field|iopt-port-1=field|iopt-kind-2=field"
+expect = "stim-order=field|stim-gap=field|stim-line-3=field|schd-count-1025=field|schd-reserved=reserved|schd-port-2=field|schd-port-0=field|schd-bit-8=field|schd-opposite=field|schd-held-empty-slot=field|schd-held-bits=field|schd-held-reserved=reserved|schd-order=field|schd-equal-port=field|schd-unused-slot=field|schd-past=field|iopt-port-2=field|iopt-port-1=field|iopt-kind-2=field"
 meaning = "An invalid stimulus, queue, held input level or port kind is refused without changing the target instance"
 required = true
 control = false
