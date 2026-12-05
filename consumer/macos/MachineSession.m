@@ -1,0 +1,648 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
+#import "PlayerHost.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+enum {
+    DSHostROMCap = 1024 * 1024,
+    DSHostRunChunkMclk = 32768,
+    DSHostReadyBlockOffset = 0x1F00,
+    DSHostReadyBlockBytes = 256,
+    DSHostPadOffset = 0x0410
+};
+
+static const char DSHostRefusalCopy[] = "This image cannot be opened. Choose a supported HuCard image.";
+
+static const duospool_binding DSHostProfileBindings[7] = {
+    {"io_1000_d6_value", "1"},
+    {"io_1000_d7_value", "1"},
+    {"lines_per_frame", "262"},
+    {"psg_tick_divisor", "6"},
+    {"content_byte_order", "pce"},
+    {"content_copier_header", "refuse"},
+    {"powerup_policy", "zero"},
+};
+
+@interface DSHostObservation ()
+@property(nonatomic, readwrite) uint64_t generation;
+@property(nonatomic, readwrite) uint64_t machineTime;
+@property(nonatomic, readwrite) uint64_t rawVideoRecords;
+@property(nonatomic, readwrite) uint64_t rawPCMFrames;
+@property(nonatomic, readwrite) uint64_t frameNumber;
+@property(nonatomic, readwrite) BOOL guestReady;
+@property(nonatomic, readwrite) BOOL running;
+@property(nonatomic, readwrite, nullable) NSData *frameRGBA;
+@property(nonatomic, readwrite) uint16_t frameWidth;
+@property(nonatomic, readwrite) uint16_t frameHeight;
+@property(nonatomic, readwrite) NSString *status;
+@property(nonatomic, readwrite) NSString *refusal;
+@end
+
+@implementation DSHostObservation
+- (instancetype)initWithGeneration:(uint64_t)generation machineTime:(uint64_t)machineTime
+                  rawVideoRecords:(uint64_t)rawVideoRecords rawPCMFrames:(uint64_t)rawPCMFrames
+                       frameNumber:(uint64_t)frameNumber guestReady:(BOOL)guestReady running:(BOOL)running
+                          frameRGBA:(NSData *)frameRGBA frameWidth:(uint16_t)frameWidth
+                        frameHeight:(uint16_t)frameHeight status:(NSString *)status refusal:(NSString *)refusal
+{
+    self = [super init];
+    if (self != nil) {
+        _generation = generation;
+        _machineTime = machineTime;
+        _rawVideoRecords = rawVideoRecords;
+        _rawPCMFrames = rawPCMFrames;
+        _frameNumber = frameNumber;
+        _guestReady = guestReady;
+        _running = running;
+        _frameRGBA = frameRGBA;
+        _frameWidth = frameWidth;
+        _frameHeight = frameHeight;
+        _status = [status copy];
+        _refusal = [refusal copy];
+    }
+    return self;
+}
+@end
+
+@interface DSMachineSession () {
+    dispatch_queue_t _worker;
+    DSAudioOutput *_audioOutput;
+    DSHostUpdateHandler _updateHandler;
+    _Atomic uint64_t _generation;
+    _Atomic uint32_t _pendingInputMask;
+    NSLock *_deliveryLock;
+    DSHostObservation *_pendingObservation;
+    BOOL _deliveryScheduled;
+    NSURL *_activeURL;
+    uint64_t _rawVideoRecords;
+    uint64_t _rawPCMFrames;
+    uint64_t _machineTime;
+    uint64_t _frameNumber;
+    NSData *_latestFrame;
+    uint16_t _frameWidth;
+    uint16_t _frameHeight;
+    BOOL _guestReady;
+}
+@end
+
+static uint64_t ds_monotonic_ns(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0 || now.tv_sec < 0) {
+        return 0u;
+    }
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
+}
+
+static void ds_wait_until_ns(uint64_t deadline)
+{
+    uint64_t now = ds_monotonic_ns();
+    struct timespec waitTime;
+
+    if (now == 0u || deadline <= now) {
+        return;
+    }
+    waitTime.tv_sec = (time_t)((deadline - now) / UINT64_C(1000000000));
+    waitTime.tv_nsec = (long)((deadline - now) % UINT64_C(1000000000));
+    while (nanosleep(&waitTime, &waitTime) != 0 && errno == EINTR) {
+    }
+}
+
+static BOOL ds_guest_ready(const uint8_t *block)
+{
+    uint32_t sum = 0u;
+    uint32_t i;
+    uint16_t recorded;
+
+    if (block[0] != 'D' || block[1] != 'S' || block[2] != 'V' || block[3] != '1' || block[4] != 0xA5u || block[5] != 0x5Au ||
+        block[6] != 1u || block[7] != 1u || block[8] != 30u || block[9] != 1u || block[10] != 0u || block[11] != 0u ||
+        block[12] != 1u || block[13] != 0u || block[14] != 0u || block[15] != 0u || block[0x10] != 0x50u || block[0x11] != 0u ||
+        block[0x80] == 0u || block[0xFE] != 0x5Au || block[0xFF] != 0xA5u) {
+        return NO;
+    }
+    for (i = 0u; i < 0xDAu; i++) {
+        sum += block[6u + i];
+    }
+    recorded = (uint16_t)((uint16_t)block[0xE0] | ((uint16_t)block[0xE1] << 8u));
+    return (uint16_t)sum == recorded ? YES : NO;
+}
+
+static uint8_t *ds_read_url(NSURL *url, size_t *outLength, BOOL *scopedAccess, const char **failure)
+{
+    struct stat info;
+    uint8_t *bytes = NULL;
+    size_t expected;
+    size_t offset = 0u;
+    int fd = -1;
+    const char *path;
+
+    *outLength = 0u;
+    *scopedAccess = NO;
+    *failure = "file_invalid";
+    if (![url isFileURL]) {
+        return NULL;
+    }
+    *scopedAccess = [url startAccessingSecurityScopedResource];
+    path = [url fileSystemRepresentation];
+    if (path == NULL) {
+        *failure = "file_path_invalid";
+        goto done;
+    }
+    fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) {
+        *failure = "file_open_failed";
+        goto done;
+    }
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0) {
+        *failure = "file_type_invalid";
+        goto done;
+    }
+    if ((uint64_t)info.st_size == 0u) {
+        *failure = "load.empty";
+        goto done;
+    }
+    if ((uint64_t)info.st_size > (uint64_t)DSHostROMCap + 513u || (uint64_t)info.st_size > (uint64_t)SIZE_MAX - 1u) {
+        *failure = "load.too_large";
+        goto done;
+    }
+    expected = (size_t)info.st_size;
+    bytes = malloc(expected + 1u);
+    if (bytes == NULL) {
+        *failure = "out_of_memory";
+        goto done;
+    }
+    while (offset < expected) {
+        ssize_t received = read(fd, bytes + offset, expected - offset);
+        if (received > 0) {
+            offset += (size_t)received;
+            continue;
+        }
+        if (received < 0 && errno == EINTR) {
+            continue;
+        }
+        *failure = "file_short_read";
+        free(bytes);
+        bytes = NULL;
+        goto done;
+    }
+    {
+        uint8_t sentinel;
+        ssize_t received;
+        do {
+            received = read(fd, &sentinel, 1u);
+        } while (received < 0 && errno == EINTR);
+        if (received != 0) {
+            *failure = "file_grew";
+            free(bytes);
+            bytes = NULL;
+            goto done;
+        }
+    }
+    bytes[expected] = 0u;
+    *outLength = expected;
+    *failure = NULL;
+
+done:
+    if (fd >= 0) {
+        (void)close(fd);
+    }
+    return bytes;
+}
+
+static void ds_stop_scoped_access(NSURL *url, BOOL scopedAccess)
+{
+    if (scopedAccess) {
+        [url stopAccessingSecurityScopedResource];
+    }
+}
+
+static BOOL ds_alloc_aligned(void **out, size_t alignment, size_t bytes)
+{
+    if (out == NULL || alignment == 0u || (alignment & (alignment - 1u)) != 0u || bytes == 0u || alignment < sizeof(void *)) {
+        return NO;
+    }
+    *out = NULL;
+    return posix_memalign(out, alignment, bytes) == 0 && *out != NULL ? YES : NO;
+}
+
+static const char *ds_boot_machine(NSURL *url, void **machineMemory, size_t *machineMemorySize,
+                                  duospool_machine **machine, BOOL *scopedAccess)
+{
+    size_t contentLength = 0u;
+    size_t machineSize;
+    size_t machineAlign;
+    uint8_t *content = NULL;
+    const char *failure = NULL;
+    duospool_boot_request request;
+    duospool_boot_result result;
+    uint32_t status;
+
+    *machineMemory = NULL;
+    *machineMemorySize = 0u;
+    *machine = NULL;
+    *scopedAccess = NO;
+    if (duospool_abi_version() != DUOSPOOL_ABI_VERSION) {
+        return "abi_mismatch";
+    }
+    content = ds_read_url(url, &contentLength, scopedAccess, &failure);
+    if (content == NULL) {
+        return failure != NULL ? failure : "file_invalid";
+    }
+    machineSize = duospool_machine_size();
+    machineAlign = duospool_machine_align();
+    if (machineSize == 0u || machineAlign == 0u || machineAlign < sizeof(void *) ||
+        (machineAlign & (machineAlign - 1u)) != 0u) {
+        failure = "machine_layout_invalid";
+        goto done;
+    }
+    if (!ds_alloc_aligned(machineMemory, machineAlign, machineSize)) {
+        failure = "machine_memory_failed";
+        goto done;
+    }
+    *machineMemorySize = machineSize;
+    memset(&request, 0, sizeof(request));
+    request.struct_size = (uint32_t)sizeof(request);
+    request.profile_id = "pce-hucard-2btn";
+    request.profile_rev = 1u;
+    request.binding_count = (uint32_t)(sizeof(DSHostProfileBindings) / sizeof(DSHostProfileBindings[0]));
+    request.bindings = DSHostProfileBindings;
+    request.mapper = "plain";
+    request.byte_order = DUOSPOOL_BYTE_ORDER_PCE;
+    request.header = DUOSPOOL_HEADER_NONE;
+    request.content = content;
+    request.length = contentLength;
+    memset(&result, 0, sizeof(result));
+    status = duospool_boot(*machineMemory, *machineMemorySize, &request, &result);
+    if (status != DUOSPOOL_OK || result.machine == NULL) {
+        const char *name = duospool_refusal_name(status);
+        failure = name != NULL ? name : "boot_refused";
+        goto done;
+    }
+    *machine = result.machine;
+    failure = NULL;
+
+done:
+    free(content);
+    return failure;
+}
+
+static BOOL ds_validate_sink(const duospool_sink *video, const duospool_sink *pcm)
+{
+    if (video->bytes > (uint64_t)DSHostVideoBytes ||
+        video->seq != (uint64_t)video->count + (uint64_t)video->lost ||
+        (video->count == 0u && video->bytes != 0u) || (video->count != 0u && video->bytes == 0u)) {
+        return NO;
+    }
+    if (pcm->count > DSHostPCMFrames || pcm->bytes != (uint64_t)pcm->count * (uint64_t)DUOSPOOL_PCM_FRAME_BYTES ||
+        pcm->seq != (uint64_t)pcm->count + (uint64_t)pcm->lost) {
+        return NO;
+    }
+    return YES;
+}
+
+static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
+{
+    size_t byteCount = (size_t)snapshot->width * (size_t)snapshot->height * 4u;
+    void *pixels = snapshot->pixels;
+    snapshot->pixels = NULL;
+    return [NSData dataWithBytesNoCopy:pixels length:byteCount freeWhenDone:YES];
+}
+
+@implementation DSMachineSession
+
+- (instancetype)initWithAudioOutput:(DSAudioOutput *)audioOutput updateHandler:(DSHostUpdateHandler)updateHandler
+{
+    self = [super init];
+    if (self != nil) {
+        dispatch_queue_attr_t attributes = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
+        _worker = dispatch_queue_create("org.duospool.localplay.machine", attributes);
+        _audioOutput = audioOutput;
+        _updateHandler = [updateHandler copy];
+        _deliveryLock = [[NSLock alloc] init];
+        _deliveryScheduled = NO;
+        atomic_init(&_generation, 0u);
+        atomic_init(&_pendingInputMask, 0u);
+    }
+    return self;
+}
+
+- (void)publishGeneration:(uint64_t)generation machineTime:(uint64_t)machineTime running:(BOOL)running
+               refusalCode:(const char *)refusalCode frame:(NSData *)frame frameWidth:(uint16_t)frameWidth
+               frameHeight:(uint16_t)frameHeight
+{
+    BOOL guestReady = _guestReady;
+    uint64_t rawVideoRecords = _rawVideoRecords;
+    uint64_t rawPCMFrames = _rawPCMFrames;
+    uint64_t frameNumber = _frameNumber;
+    NSString *status = running ? @"Running" : @"Ready to play";
+    NSString *refusal = refusalCode == NULL ? @"" : [NSString stringWithUTF8String:DSHostRefusalCopy];
+    DSHostObservation *observation = [[DSHostObservation alloc] initWithGeneration:generation machineTime:machineTime
+                                                                  rawVideoRecords:rawVideoRecords rawPCMFrames:rawPCMFrames
+                                                                       frameNumber:frameNumber guestReady:guestReady running:running
+                                                                          frameRGBA:frame frameWidth:frameWidth frameHeight:frameHeight
+                                                                            status:status refusal:refusal];
+    [_deliveryLock lock];
+    _pendingObservation = observation;
+    if (!_deliveryScheduled) {
+        _deliveryScheduled = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self drainObservationMailbox];
+        });
+    }
+    [_deliveryLock unlock];
+}
+
+- (void)drainObservationMailbox
+{
+    DSHostObservation *observation;
+
+    [_deliveryLock lock];
+    observation = _pendingObservation;
+    _pendingObservation = nil;
+    [_deliveryLock unlock];
+
+    if (observation != nil && atomic_load_explicit(&_generation, memory_order_acquire) == observation.generation) {
+        _updateHandler(observation);
+    }
+
+    [_deliveryLock lock];
+    if (_pendingObservation != nil) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self drainObservationMailbox];
+        });
+    } else {
+        _deliveryScheduled = NO;
+    }
+    [_deliveryLock unlock];
+}
+
+- (void)openURL:(NSURL *)url
+{
+    uint64_t generation = atomic_fetch_add_explicit(&_generation, 1u, memory_order_acq_rel) + 1u;
+    atomic_store_explicit(&_pendingInputMask, 0u, memory_order_release);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (atomic_load_explicit(&self->_generation, memory_order_acquire) == generation) {
+            DSHostObservation *observation = [[DSHostObservation alloc] initWithGeneration:generation machineTime:0u
+                                                                          rawVideoRecords:0u rawPCMFrames:0u frameNumber:0u
+                                                                                 guestReady:NO running:NO frameRGBA:nil
+                                                                                  frameWidth:0u frameHeight:0u status:@"Opening image…"
+                                                                                    refusal:@""];
+            self->_updateHandler(observation);
+        }
+    });
+    dispatch_async(_worker, ^{
+        [self runSelectedURL:url generation:generation reset:NO];
+    });
+}
+
+- (void)reset
+{
+    uint64_t generation = atomic_fetch_add_explicit(&_generation, 1u, memory_order_acq_rel) + 1u;
+    atomic_store_explicit(&_pendingInputMask, 0u, memory_order_release);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (atomic_load_explicit(&self->_generation, memory_order_acquire) == generation) {
+            DSHostObservation *observation = [[DSHostObservation alloc] initWithGeneration:generation machineTime:0u
+                                                                          rawVideoRecords:0u rawPCMFrames:0u frameNumber:0u
+                                                                                 guestReady:NO running:NO frameRGBA:nil
+                                                                                  frameWidth:0u frameHeight:0u status:@"Restarting guest…"
+                                                                                    refusal:@""];
+            self->_updateHandler(observation);
+        }
+    });
+    dispatch_async(_worker, ^{
+        NSURL *selectedURL = self->_activeURL;
+        if (selectedURL == nil) {
+            [self publishGeneration:generation machineTime:0u running:NO refusalCode:"reset_without_url" frame:nil frameWidth:0u frameHeight:0u];
+            return;
+        }
+        [self runSelectedURL:selectedURL generation:generation reset:YES];
+    });
+}
+
+- (void)enqueueInputMask:(uint32_t)mask
+{
+    atomic_store_explicit(&_pendingInputMask, mask, memory_order_release);
+}
+
+- (void)stopWithCompletion:(dispatch_block_t)completion
+{
+    uint64_t generation = atomic_fetch_add_explicit(&_generation, 1u, memory_order_acq_rel) + 1u;
+    dispatch_async(_worker, ^{
+        self->_activeURL = nil;
+        self->_guestReady = NO;
+        self->_latestFrame = nil;
+        self->_rawVideoRecords = 0u;
+        self->_rawPCMFrames = 0u;
+        self->_machineTime = 0u;
+        self->_frameNumber = 0u;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            [self->_audioOutput stopAndClear];
+        });
+        [self publishGeneration:generation machineTime:0u running:NO refusalCode:NULL frame:nil frameWidth:0u frameHeight:0u];
+        dispatch_async(dispatch_get_main_queue(), completion);
+    });
+}
+
+- (void)runSelectedURL:(NSURL *)url generation:(uint64_t)generation reset:(BOOL)reset
+{
+    void *machineMemory = NULL;
+    size_t machineMemorySize = 0u;
+    duospool_machine *machine = NULL;
+    BOOL scopedAccess = NO;
+    const char *failure;
+    __block BOOL audioStarted = NO;
+    uint8_t *videoBytes = NULL;
+    uint8_t *pcmBytes = NULL;
+    DSFrameAssembler assembler;
+    BOOL assemblerReady = NO;
+    NSData *newFrame = nil;
+    uint16_t newWidth = 0u;
+    uint16_t newHeight = 0u;
+    uint32_t lastInputMask = UINT32_MAX;
+    uint64_t runDeadline = ds_monotonic_ns();
+    const uint64_t runPeriodNs = (uint64_t)DSHostRunChunkMclk * UINT64_C(1000000000) / UINT64_C(21477270);
+    dispatch_block_t startAudio = ^{
+        NSString *audioError = nil;
+        audioStarted = [self->_audioOutput start:&audioError];
+    };
+
+    (void)reset;
+    memset(&assembler, 0, sizeof(assembler));
+    self->_activeURL = nil;
+    self->_guestReady = NO;
+    self->_latestFrame = nil;
+    self->_rawVideoRecords = 0u;
+    self->_rawPCMFrames = 0u;
+    self->_machineTime = 0u;
+    self->_frameNumber = 0u;
+
+    failure = ds_boot_machine(url, &machineMemory, &machineMemorySize, &machine, &scopedAccess);
+    ds_stop_scoped_access(url, scopedAccess);
+    scopedAccess = NO;
+    if (failure != NULL || machine == NULL) {
+        goto done;
+    }
+    if (!ds_alloc_aligned((void **)&videoBytes, DUOSPOOL_SINK_ALIGN, (size_t)DSHostVideoBytes) ||
+        !ds_alloc_aligned((void **)&pcmBytes, DUOSPOOL_SINK_ALIGN,
+                          (size_t)DSHostPCMFrames * (size_t)DUOSPOOL_PCM_FRAME_BYTES) || !DSFrameAssemblerInit(&assembler)) {
+        failure = "host_buffers_invalid";
+        goto done;
+    }
+    assemblerReady = YES;
+    self->_activeURL = url;
+    dispatch_sync(dispatch_get_main_queue(), startAudio);
+    if (!audioStarted) {
+        failure = "audio_start_failed";
+        goto done;
+    }
+
+    while (atomic_load_explicit(&self->_generation, memory_order_acquire) == generation) {
+        duospool_sink sinks[2];
+        duospool_run_request request;
+        duospool_run_result result;
+        uint8_t readyBlock[DSHostReadyBlockBytes];
+        uint8_t rawPad = 0u;
+        uint64_t nextBound;
+        uint32_t currentMask;
+        uint32_t status;
+        int frameResult;
+        DSFrameSnapshot snapshot;
+
+        memset(videoBytes, 0, (size_t)DSHostVideoBytes);
+        memset(pcmBytes, 0, (size_t)DSHostPCMFrames * (size_t)DUOSPOOL_PCM_FRAME_BYTES);
+        memset(sinks, 0, sizeof(sinks));
+        sinks[0].struct_size = (uint32_t)sizeof(sinks[0]);
+        sinks[0].kind = DUOSPOOL_SINK_VIDEO;
+        sinks[0].capacity = (uint32_t)DSHostVideoBytes;
+        sinks[0].data = videoBytes;
+        sinks[1].struct_size = (uint32_t)sizeof(sinks[1]);
+        sinks[1].kind = DUOSPOOL_SINK_PCM;
+        sinks[1].capacity = (uint32_t)DSHostPCMFrames;
+        sinks[1].data = pcmBytes;
+        if (self->_machineTime > UINT64_MAX - (uint64_t)DSHostRunChunkMclk) {
+            failure = "machine_time_overflow";
+            break;
+        }
+        nextBound = self->_machineTime + (uint64_t)DSHostRunChunkMclk;
+        memset(&request, 0, sizeof(request));
+        request.struct_size = (uint32_t)sizeof(request);
+        request.until_mclk = nextBound;
+        request.sink_count = 2u;
+        request.sinks = sinks;
+        memset(&result, 0, sizeof(result));
+        status = duospool_run(machine, &request, &result);
+        if (status != DUOSPOOL_OK || result.reason != DUOSPOOL_RUN_UNTIL || result.machine_time <= self->_machineTime || result.steps == 0u ||
+            result.machine_time < nextBound) {
+            failure = "machine_run_failed";
+            break;
+        }
+        self->_machineTime = result.machine_time;
+        if (!ds_validate_sink(&sinks[0], &sinks[1])) {
+            failure = "sink_counters_invalid";
+            break;
+        }
+        if (sinks[0].lost != 0u || sinks[1].lost != 0u) {
+            failure = "sink_records_lost";
+            break;
+        }
+        self->_rawVideoRecords += sinks[0].count;
+        self->_rawPCMFrames += sinks[1].count;
+        if (duospool_peek_ram(machine, DSHostReadyBlockOffset, readyBlock, DSHostReadyBlockBytes) != DUOSPOOL_OK) {
+            failure = "fixture_readiness_failed";
+            break;
+        }
+        if (ds_guest_ready(readyBlock)) {
+            self->_guestReady = YES;
+            if (self->_machineTime > UINT64_C(1000000)) {
+                failure = "fixture_readiness_too_late";
+                break;
+            }
+            if (duospool_peek_ram(machine, DSHostPadOffset, &rawPad, 1u) != DUOSPOOL_OK || rawPad != 0xFFu) {
+                failure = "fixture_neutral_pad_wrong";
+                break;
+            }
+        }
+        [self->_audioOutput pushPCMBytes:pcmBytes frameCount:sinks[1].count];
+        memset(&snapshot, 0, sizeof(snapshot));
+        frameResult = DSFrameAssemblerAppend(&assembler, videoBytes, (size_t)sinks[0].bytes, sinks[0].count, &snapshot);
+        if (frameResult < 0) {
+            failure = "video_record_invalid";
+            break;
+        }
+        if (frameResult > 0) {
+            newFrame = ds_take_snapshot(&snapshot);
+            newWidth = snapshot.width;
+            newHeight = snapshot.height;
+            self->_frameNumber = snapshot.frameNumber;
+            DSFrameSnapshotDestroy(&snapshot);
+            if (newFrame == nil) {
+                failure = "frame_allocation_failed";
+                break;
+            }
+            self->_latestFrame = newFrame;
+            self->_frameWidth = newWidth;
+            self->_frameHeight = newHeight;
+        }
+        currentMask = atomic_load_explicit(&self->_pendingInputMask, memory_order_acquire);
+        if (currentMask != lastInputMask) {
+            duospool_input_event event;
+            event.at = self->_machineTime;
+            event.port = 1u;
+            event.mask = currentMask;
+            if (duospool_input_push(machine, &event, 1u) != DUOSPOOL_OK) {
+                failure = "input_push_failed";
+                break;
+            }
+            lastInputMask = currentMask;
+        }
+        [self publishGeneration:generation machineTime:self->_machineTime running:YES refusalCode:NULL frame:self->_latestFrame
+                     frameWidth:self->_frameWidth frameHeight:self->_frameHeight];
+        if (runDeadline != 0u && runDeadline <= UINT64_MAX - runPeriodNs) {
+            runDeadline += runPeriodNs;
+            ds_wait_until_ns(runDeadline);
+        }
+        if (ds_monotonic_ns() > runDeadline && runDeadline != 0u) {
+            runDeadline = ds_monotonic_ns();
+        }
+    }
+    if (failure == NULL) {
+        failure = "session_stopped";
+    }
+
+done:
+    if (scopedAccess) {
+        ds_stop_scoped_access(url, scopedAccess);
+        scopedAccess = NO;
+    }
+    if (assemblerReady) {
+        DSFrameAssemblerDestroy(&assembler);
+    }
+    free(videoBytes);
+    free(pcmBytes);
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [self->_audioOutput stopAndClear];
+    });
+    if (machineMemory != NULL) {
+        free(machineMemory);
+    }
+    if (failure != NULL && strcmp(failure, "session_stopped") != 0) {
+        self->_activeURL = nil;
+        self->_guestReady = NO;
+        self->_latestFrame = nil;
+        self->_rawVideoRecords = 0u;
+        self->_rawPCMFrames = 0u;
+        self->_machineTime = 0u;
+        self->_frameNumber = 0u;
+        [self publishGeneration:generation machineTime:0u running:NO refusalCode:failure frame:nil frameWidth:0u frameHeight:0u];
+    }
+}
+
+@end
