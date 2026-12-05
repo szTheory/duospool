@@ -544,6 +544,9 @@ static uint32_t dec_schd(struct ds_instance *inst, struct vctx *v, struct rd *r,
         if ((mask & ~(uint32_t)SNAP_PAD_BITS) != 0u || (mask & SNAP_UP_DOWN) == SNAP_UP_DOWN || (mask & SNAP_LEFT_RIGHT) == SNAP_LEFT_RIGHT) {
             return (uint32_t)DS_SNAPREF_field;
         }
+        if (at < v->time) {
+            return (uint32_t)DS_SNAPREF_field;
+        }
         if (slot > 0u && (at < prev_at || (at == prev_at && port <= prev_port))) {
             return (uint32_t)DS_SNAPREF_field;
         }

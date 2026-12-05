@@ -274,7 +274,7 @@ static int load_file(const char *dir, const char *name, unsigned char **buf, siz
 static int t_abi_version_matches_macro(char *why, size_t cap)
 {
     REQUIRE(duospool_abi_version() == DUOSPOOL_ABI_VERSION, "duospool_abi_version differs from the header macro");
-    REQUIRE(DUOSPOOL_ABI_VERSION == 2u, "the pinned manifest says abi 2");
+    REQUIRE(DUOSPOOL_ABI_VERSION == 3u, "the pinned manifest says abi 3");
     return 1;
 }
 
@@ -1169,35 +1169,49 @@ done:
 static int t_input_push_late_and_state(char *why, size_t cap)
 {
     struct mach ka = mach_zero;
-    struct mach kb = mach_zero;
     duospool_input_event ev[2] = {{1000u, 1u, 0x01u}, {5000u, 1u, 0x08u}};
     duospool_input_event *big = (duospool_input_event *)calloc(1025u, sizeof big[0]);
     duospool_run_result r;
+    uint8_t before[DUOSPOOL_DIGEST_BYTES];
+    uint8_t after[DUOSPOOL_DIGEST_BYTES];
     int ok = 0;
 
     REQUIRE(big != NULL, "out of memory");
-    if (mach_boot(&ka, g_proto, g_proto_len) != DUOSPOOL_OK || mach_boot(&kb, g_proto, g_proto_len) != DUOSPOOL_OK || duospool_input_push(ka.m, ev, 2u) != DUOSPOOL_OK) {
+    if (mach_boot(&ka, g_proto, g_proto_len) != DUOSPOOL_OK || duospool_input_push(ka.m, ev, 2u) != DUOSPOOL_OK) {
         FAIL("a boot was refused, or a valid schedule was refused");
     }
-    if (!status_is(duospool_input_push(ka.m, ev, 2u), "input.state")) {
-        FAIL("a second push was not refused as input.state");
+    if (run_to(ka.m, RUN_SHORT, NULL, 0u, &r) != DUOSPOOL_OK || r.machine_time < RUN_SHORT || r.machine_time == 0u) {
+        FAIL("the run did not return its actual nonzero machine time");
     }
-    if (run_to(kb.m, RUN_SHORT, NULL, 0u, &r) != DUOSPOOL_OK || !status_is(duospool_input_push(kb.m, ev, 2u), "input.late")) {
-        FAIL("a push after the first step was not refused as input.late");
+    ev[0].at = r.machine_time;
+    ev[0].mask = 0x08u;
+    if (duospool_input_push(ka.m, ev, 1u) != DUOSPOOL_OK) {
+        FAIL("an event at the returned machine_time was refused");
     }
+    ev[0].at = r.machine_time - 1u;
+    if (duospool_digest(ka.m, before) != DUOSPOOL_OK || !status_is(duospool_input_push(ka.m, ev, 1u), "input.late") ||
+        duospool_digest(ka.m, after) != DUOSPOOL_OK || memcmp(before, after, sizeof before) != 0) {
+        FAIL("an event one clock before returned machine_time was not refused without changing state");
+    }
+    ev[0].at = 1000u;
+    ev[0].port = 1u;
+    ev[0].mask = 0x01u;
+    ev[1].at = 5000u;
+    ev[1].port = 1u;
+    ev[1].mask = 0x08u;
     if (!status_is(duospool_input_push(NULL, ev, 2u), "input.state") || !status_is(duospool_input_push(ka.m, big, 1025u), "input.queue_full") ||
         !status_is(duospool_input_push(ka.m, NULL, 1u), "input.queue_full")) {
         FAIL("a NULL machine or an oversized list was not refused with the core's code");
     }
-    ev[1].port = 2u; /* the profile populates port 1 only */
-    if (!status_is(duospool_input_push(ka.m, ev, 2u), "input.port")) {
+    ev[0].at = r.machine_time;
+    ev[0].port = 2u; /* the profile populates port 1 only */
+    if (!status_is(duospool_input_push(ka.m, ev, 1u), "input.port")) {
         FAIL("an event on an empty port was not refused as input.port");
     }
     ok = 1;
 done:
     free(big);
     mach_free(&ka);
-    mach_free(&kb);
     return ok;
 }
 

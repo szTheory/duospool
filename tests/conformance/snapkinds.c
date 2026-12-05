@@ -1200,8 +1200,14 @@ void kind_snapshot_restore(const struct kase *k, struct ctx *c, char *got, size_
         check(c, e.finished > 0u, "finish was requested but no stop could be run to the deadline");
     }
     if ((it.cls & CL_PAD) != 0u) {
+        uint32_t port;
+        int has_input_state = s->input_count != 0u;
+
+        for (port = 0u; port < DS_PORT_COUNT; port++) {
+            has_input_state = has_input_state || s->input_held[port] != 0u;
+        }
         check(c, e.padlooks > 0u, "no pad-write stop ran through a read of the pad window");
-        check(c, input_applied(k, s) && s->input_count > 0u, "the pad case's source holds no input events: the schedule would not be carried by the snapshot");
+        check(c, has_input_state, "the pad case's source has neither a held level nor a pending event after its input script");
     }
     snprintf(got, gotcap, "stops=%u restores=%u steps=%lu fin=%u win=%u", nstops, e.restores, (unsigned long)tr.steps_end, e.finished, (unsigned)it.window);
 done:
@@ -1469,25 +1475,25 @@ static void sk_schd_clear(uint8_t *b)
 static void ed_schd_port2(uint8_t *b)
 {
     sk_schd_clear(b);
-    sk_slot(b, 0u, 0u, 2u, 1u);
+    sk_slot(b, 0u, sk_get64(b + sk_payload_off(RG_TIME)), 2u, 1u);
     sk_put32(b + sk_payload_off(RG_SCHD) + 16384u, 1u);
 }
 static void ed_schd_port0(uint8_t *b)
 {
     sk_schd_clear(b);
-    sk_slot(b, 0u, 0u, 0u, 1u);
+    sk_slot(b, 0u, sk_get64(b + sk_payload_off(RG_TIME)), 0u, 1u);
     sk_put32(b + sk_payload_off(RG_SCHD) + 16384u, 1u);
 }
 static void ed_schd_bit8(uint8_t *b)
 {
     sk_schd_clear(b);
-    sk_slot(b, 0u, 0u, 1u, 0x100u);
+    sk_slot(b, 0u, sk_get64(b + sk_payload_off(RG_TIME)), 1u, 0x100u);
     sk_put32(b + sk_payload_off(RG_SCHD) + 16384u, 1u);
 }
 static void ed_schd_opposite(uint8_t *b)
 {
     sk_schd_clear(b);
-    sk_slot(b, 0u, 0u, 1u, 0x50u);
+    sk_slot(b, 0u, sk_get64(b + sk_payload_off(RG_TIME)), 1u, 0x50u);
     sk_put32(b + sk_payload_off(RG_SCHD) + 16384u, 1u);
 }
 static void ed_schd_held_empty_slot(uint8_t *b)
@@ -1504,16 +1510,20 @@ static void ed_schd_held_reserved(uint8_t *b)
 }
 static void ed_schd_order(uint8_t *b)
 {
+    uint64_t now = sk_get64(b + sk_payload_off(RG_TIME));
+
     sk_schd_clear(b);
-    sk_slot(b, 0u, 10u, 1u, 1u);
-    sk_slot(b, 1u, 5u, 1u, 2u);
+    sk_slot(b, 0u, now + 10u, 1u, 1u);
+    sk_slot(b, 1u, now + 5u, 1u, 2u);
     sk_put32(b + sk_payload_off(RG_SCHD) + 16384u, 2u);
 }
 static void ed_schd_equal_port(uint8_t *b)
 {
+    uint64_t now = sk_get64(b + sk_payload_off(RG_TIME));
+
     sk_schd_clear(b);
-    sk_slot(b, 0u, 10u, 1u, 1u);
-    sk_slot(b, 1u, 10u, 1u, 2u);
+    sk_slot(b, 0u, now + 10u, 1u, 1u);
+    sk_slot(b, 1u, now + 10u, 1u, 2u);
     sk_put32(b + sk_payload_off(RG_SCHD) + 16384u, 2u);
 }
 static void ed_schd_unused(uint8_t *b)
@@ -1524,7 +1534,15 @@ static void ed_schd_unused(uint8_t *b)
 static void ed_schd_valid(uint8_t *b)
 {
     sk_schd_clear(b);
-    sk_slot(b, 0u, 100u, 1u, 0x11u);
+    sk_slot(b, 0u, sk_get64(b + sk_payload_off(RG_TIME)), 1u, 0x11u);
+    sk_put32(b + sk_payload_off(RG_SCHD) + 16384u, 1u);
+}
+static void ed_schd_past(uint8_t *b)
+{
+    uint64_t now = sk_get64(b + sk_payload_off(RG_TIME));
+
+    sk_schd_clear(b);
+    sk_slot(b, 0u, now - UINT64_C(1), 1u, 1u);
     sk_put32(b + sk_payload_off(RG_SCHD) + 16384u, 1u);
 }
 static void ed_iopt_port2(uint8_t *b)
@@ -1955,6 +1973,7 @@ static const struct {
     {"schd-equal-port", M_EDIT, ed_schd_equal_port},
     {"schd-unused-slot", M_EDIT, ed_schd_unused},
     {"schd-valid", M_EDIT, ed_schd_valid},
+    {"schd-past", M_EDIT, ed_schd_past},
     {"iopt-port-2", M_EDIT, ed_iopt_port2},
     {"iopt-port-1", M_EDIT, ed_iopt_port1},
     {"iopt-kind-2", M_EDIT, ed_iopt_kind2},

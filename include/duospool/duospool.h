@@ -35,7 +35,7 @@
 extern "C" {
 #endif
 
-#define DUOSPOOL_ABI_VERSION 2u
+#define DUOSPOOL_ABI_VERSION 3u
 
 #if defined(__GNUC__) || defined(__clang__)
 #define DUOSPOOL_API extern __attribute__((visibility("default")))
@@ -127,7 +127,7 @@ typedef struct duospool_boot_result {
     duospool_machine *machine;
 } duospool_boot_result;
 
-/* one change of the pad on a port (1-based; the profile populates port 1) from machine time at, in master clocks, on: mask is an absolute level, bit 0 I, 1 II, 2 SELECT, 3 RUN, 4 UP, 5 RIGHT, 6 DOWN, 7 LEFT, 1 = pressed */
+/* one change of the pad on a port (1-based; the profile populates port 1) from machine time at, in master clocks. mask is an absolute level; zero releases the pad. Bits are I, II, SELECT, RUN, UP, RIGHT, DOWN, LEFT from bit 0 to 7, 1 = pressed. */
 typedef struct duospool_input_event {
     uint64_t at;
     uint32_t port;
@@ -176,9 +176,9 @@ DUOSPOOL_API size_t duospool_machine_size(void);
 DUOSPOOL_API size_t duospool_machine_align(void);
 /* boot a machine in the host memory (memory, memory_size), or refuse: a short, misaligned, NULL or overlapping block, or a request that does not declare everything. A refusal never writes the block */
 DUOSPOOL_API uint32_t duospool_boot(void *memory, size_t memory_size, const duospool_boot_request *request, duospool_boot_result *result);
-/* declare the whole input schedule before the first run: at most 1024 events, once, never after the machine has taken a step */
+/* merge up to 1024 pending events, ordered by (at, port), at or after the latest returned machine_time. A zero mask releases a pad; duplicate pending keys and earlier times are refused. Empty batches are no-ops. Each accepted run folds events at or before its returned machine_time into held levels and frees their slots. */
 DUOSPOOL_API uint32_t duospool_input_push(duospool_machine *machine, const duospool_input_event *events, uint32_t count);
-/* run in whole instructions to the absolute bound until_mclk, filling the sinks of the request; run(N) and then run(M) equals run(M) from the start */
+/* run in whole instructions to the absolute bound until_mclk, filling the sinks of the request; result.machine_time is authoritative for subsequent input timestamps. run(N) and then run(M) equals run(M) from the start */
 DUOSPOOL_API uint32_t duospool_run(duospool_machine *machine, const duospool_run_request *request, duospool_run_result *result);
 /* read length bytes of the 8 KiB work RAM from offset into out, with no bus side effect: how a host reads a guest-progress block */
 DUOSPOOL_API uint32_t duospool_peek_ram(const duospool_machine *machine, uint32_t offset, uint8_t *out, uint32_t length);

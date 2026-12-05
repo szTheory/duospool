@@ -521,9 +521,9 @@ uint32_t ds_irq_stim_set(struct ds_instance *inst, const struct ds_irq_event *ev
  * The I/O port and the input schedule (io.c, plan 03-27; D-115, D-116, D-117; ASSUMED LED-IO-0002 to LED-IO-0005, E2 self-consistency only, ER-5): the $1000 window of the hardware page. A write stores its byte in o_latch (bit 0 SEL, bit 1 CLR). A read is a pure function of o_latch,
  * the schedule and the stamp: $30 | d6 << 6 | d7 << 7 | nibble, d6 and d7 the values the run request bound to io_1000_d6_value and io_1000_d7_value (LED-IO-0001), the nibble 0 while CLR is 1, else the inverted directions while SEL is 1 (D0 UP, D1 RIGHT, D2 DOWN, D3 LEFT) or the
  * inverted buttons while SEL is 0 (D0 I, D1 II, D2 SELECT, D3 RUN), a pressed button reading 0, of the pad on port 1 at the stamp. A read changes nothing here (the bus latch is the bus's, bus.c). There is no settling time: the level a read sees is the level at its own stamp.
- * ds_input_push copies a declared schedule into the instance before the first step. It refuses with a code of input_refusals.def and then writes nothing (the instance is byte-identical): count above DS_INPUT_MAX (or a NULL list with a nonzero count), an event whose port is 0, above
- * DS_PORT_COUNT or an empty port (port), an event whose mask has a bit above bit 7 or presses opposite directions (bits), times that decrease or an equal time whose port does not increase (order), and, last, a NULL instance or an instance that already holds a schedule (state)
- * and a machine that has taken a step (late). A count of 0 is accepted and declares no input. The schedule is immutable once it holds an event: it is never edited in place.
+ * ds_input_push merges a bounded batch of absolute levels into the pending queue at or after machine_time. Events are sorted by (time, port); duplicate keys are refused. A zero mask releases the pad. Consumed events are folded into input_held at each accepted run boundary.
+ * It refuses with a code of input_refusals.def and then writes nothing (the instance is byte-identical): count above DS_INPUT_MAX (or a NULL list with a nonzero count), an event whose port is 0, above DS_PORT_COUNT or an empty port (port), an event whose mask has
+ * a bit above bit 7 or presses opposite directions (bits), times that decrease or an equal time whose port does not increase within the batch or duplicates a pending key (order), an event earlier than machine_time (late), a merged queue above DS_INPUT_MAX (queue_full), or a NULL instance (state). A count of 0 is accepted as a no-op on a valid instance.
  */
 enum ds_slot_type { DS_SLOT_NONE = 0, DS_SLOT_PAD2 = 1 };
 
@@ -538,6 +538,7 @@ enum ds_input_refusal {
 /* "input.NAME" for an input refusal number, "ok" for DS_INPUTREF_NONE, NULL for a number that is not a member */
 const char *ds_input_refusal_name(uint32_t number);
 uint32_t ds_input_push(struct ds_instance *inst, const struct ds_input_event *events, uint32_t count);
+void ds_input_compact(struct ds_instance *inst);
 void ds_io_poweron(struct ds_instance *inst);
 uint8_t ds_io_read(const struct ds_instance *inst, uint64_t stamp);
 void ds_io_write(struct ds_instance *inst, uint8_t value);
