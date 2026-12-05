@@ -443,6 +443,8 @@ struct sk_obs {
     uint16_t opcode;
     uint8_t padw;
     uint8_t padr;
+    uint8_t pad_input_ok;
+    uint8_t pad_input_masks;
 };
 
 static uint32_t sk_get32(const uint8_t *p)
@@ -455,8 +457,47 @@ static void sk_fold(uint64_t *f, uint8_t b)
     *f = (*f ^ (uint64_t)b) * SK_FNV_PRIME;
 }
 
-/* one step of the machine through ds_run (a deadline one master clock ahead takes exactly one step) with both sinks attached; 0 on success, -1 when the call did not take exactly one step */
-static int sk_step(struct ds_instance *w, struct sk_sinks *s, struct sk_obs *o)
+struct sk_input_view {
+    uint8_t held[DS_PORT_COUNT];
+    struct ds_input_event pending[DS_INPUT_MAX];
+    uint32_t pending_count;
+    uint8_t latch;
+};
+
+/* the logical level the independent read oracle derives from the saved held value and pending events */
+static uint8_t sk_input_level(const struct sk_input_view *v, uint64_t stamp)
+{
+    uint8_t mask = v->held[0];
+    uint32_t i;
+
+    for (i = 0u; i < v->pending_count; i++) {
+        if (v->pending[i].at > stamp) {
+            break;
+        }
+        if (v->pending[i].port == 1u) {
+            mask = (uint8_t)v->pending[i].mask;
+        }
+    }
+    return mask;
+}
+
+/* derive the fixture's raw two-button byte independently of ds_io_read */
+static uint8_t sk_pad_read_expected(const struct ds_instance *w, uint8_t latch, uint8_t mask)
+{
+    uint32_t d6 = w->profile.field[DS_FIELD_io_1000_d6_value].value[0] == '1' ? 1u : 0u;
+    uint32_t d7 = w->profile.field[DS_FIELD_io_1000_d7_value].value[0] == '1' ? 1u : 0u;
+    uint32_t nibble = (uint32_t)DS_CONST_pad_clr_high_nibble & 0x0Fu;
+
+    if ((latch & 0x02u) == 0u) {
+        uint32_t selected = (latch & 0x01u) != 0u ? ((uint32_t)mask >> 4u) & 0x0Fu : (uint32_t)mask & 0x0Fu;
+
+        nibble = ~selected & 0x0Fu;
+    }
+    return (uint8_t)(0x30u | (d6 << 6u) | (d7 << 7u) | nibble);
+}
+
+/* one step through ds_run; when input is non-NULL, check every raw pad read using a saved, independent view of the input state */
+static int sk_step_view(struct ds_instance *w, struct sk_sinks *s, struct sk_obs *o, const struct sk_input_view *input)
 {
     struct ds_run_request rq;
     struct ds_run_result res;
@@ -464,7 +505,9 @@ static int sk_step(struct ds_instance *w, struct sk_sinks *s, struct sk_obs *o)
     uint32_t nd;
     uint32_t i;
     size_t j;
+    uint8_t latch = input != NULL ? input->latch : 0u;
 
+    memset(o, 0, sizeof *o);
     memset(&rq, 0, sizeof rq);
     memset(&res, 0, sizeof res);
     rq.struct_size = (uint32_t)sizeof rq;
@@ -484,6 +527,7 @@ static int sk_step(struct ds_instance *w, struct sk_sinks *s, struct sk_obs *o)
     o->opcode = ni >= 1u ? (uint16_t)s->ins.records[10] : 0x100u;
     o->padw = 0u;
     o->padr = 0u;
+    o->pad_input_ok = 1u;
     o->fold = SK_FNV_BASIS;
     sk_fold(&o->fold, (uint8_t)ni);
     sk_fold(&o->fold, (uint8_t)nd);
@@ -502,12 +546,50 @@ static int sk_step(struct ds_instance *w, struct sk_sinks *s, struct sk_obs *o)
         if (phys >= SK_PAD_LO && phys <= SK_PAD_HI) {
             if (r[13] == (uint8_t)DS_DEV_WRITE) {
                 o->padw = 1u;
+                latch = r[12];
             } else if (r[13] == (uint8_t)DS_DEV_READ) {
                 o->padr = 1u;
+                if (input != NULL) {
+                    uint64_t stamp = (uint64_t)sk_get32(r) | ((uint64_t)sk_get32(r + 4) << 32);
+                    uint8_t mask = sk_input_level(input, stamp);
+                    uint8_t expected = sk_pad_read_expected(w, latch, mask);
+
+                    if (r[12] != expected) {
+                        o->pad_input_ok = 0u;
+                    }
+                    if ((latch & 0x02u) == 0u && mask == 0x21u) {
+                        o->pad_input_masks |= 1u;
+                    } else if ((latch & 0x02u) == 0u && mask == 0x92u) {
+                        o->pad_input_masks |= 2u;
+                    }
+                }
             }
         }
     }
     return 0;
+}
+
+/* regular trace step: no per-step copy of the bounded input queue */
+static int sk_step(struct ds_instance *w, struct sk_sinks *s, struct sk_obs *o)
+{
+    return sk_step_view(w, s, o, NULL);
+}
+
+/* fixture-only step: preserve the pre-run schedule view because ds_run compacts it on return */
+static int sk_step_input(struct ds_instance *w, struct sk_sinks *s, struct sk_obs *o)
+{
+    struct sk_input_view input;
+
+    if (w->input_count > DS_INPUT_MAX) {
+        return -1;
+    }
+    memcpy(input.held, w->input_held, sizeof input.held);
+    input.pending_count = w->input_count;
+    if (input.pending_count != 0u) {
+        memcpy(input.pending, w->input_ev, (size_t)input.pending_count * sizeof input.pending[0]);
+    }
+    input.latch = w->o_latch;
+    return sk_step_view(w, s, o, &input);
 }
 
 /* one step of the source run without sinks (a deadline one master clock ahead): the machine time and pc after it are returned for the comparison with the reference trace; 0 on success */
@@ -607,7 +689,7 @@ static int sk_push(struct sk_trace *tr, const struct ds_instance *w, const struc
 
 /* ---- the case items of snapshot_restore ---- */
 
-enum { CL_FIRST = 1u, CL_LAST = 2u, CL_KTH = 4u, CL_BLOCK = 8u, CL_SET = 16u, CL_CLI = 32u, CL_SPEED = 64u, CL_PAD = 128u, CL_PLP = 256u, CL_RTI = 512u, CL_SEI = 1024u };
+enum { CL_FIRST = 1u, CL_LAST = 2u, CL_KTH = 4u, CL_BLOCK = 8u, CL_SET = 16u, CL_CLI = 32u, CL_SPEED = 64u, CL_PAD = 128u, CL_PLP = 256u, CL_RTI = 512u, CL_SEI = 1024u, CL_INPUT = 2048u };
 #define SK_STOP_MAX 1024u
 #define SK_WINDOW_DEFAULT 32u
 #define SK_WINDOW_MAX 256u
@@ -919,6 +1001,7 @@ struct sk_env {
     unsigned distinct;
     unsigned perturbed;
     unsigned finished;
+    unsigned input_checkpoints;
     unsigned long steps;
     unsigned padlooks;
 };
@@ -941,6 +1024,77 @@ static int sk_lockstep(struct sk_env *e, size_t i, size_t win)
         }
     }
     return 0;
+}
+
+/* continue independent source and restored copies through one pending input event; compare every observed pad byte and the resulting machine state */
+static int sk_input_continue(struct sk_env *e, const struct ds_instance *source)
+{
+    struct ds_instance *scopy = (struct ds_instance *)malloc(ds_instance_size());
+    struct ds_instance *tcopy = (struct ds_instance *)malloc(ds_instance_size());
+    unsigned saw_source_held = 0u;
+    unsigned saw_target_held = 0u;
+    unsigned saw_source_later = 0u;
+    unsigned saw_target_later = 0u;
+    unsigned future_survived = 0u;
+    size_t steps = 0u;
+    uint8_t sd[DS_DIGEST_BYTES];
+    uint8_t td[DS_DIGEST_BYTES];
+    int ok = 1;
+
+    check(e->c, source->input_held[0] == 0x21u && source->input_count == 2u
+                    && source->input_ev[0].at == UINT64_C(320000) && source->input_ev[0].port == 1u && source->input_ev[0].mask == 0x92u
+                    && source->input_ev[1].at == UINT64_C(510000) && source->input_ev[1].port == 1u && source->input_ev[1].mask == 0x64u,
+          "the restore checkpoint is not after held mask 33 and before the 320000/510000 pending events");
+    if (scopy == NULL || tcopy == NULL) {
+        free(scopy);
+        free(tcopy);
+        harness_error(e->c, "out of memory for the held-plus-pending continuation copies");
+        return -1;
+    }
+    memcpy(scopy, source, ds_instance_size());
+    memcpy(tcopy, e->t, ds_instance_size());
+    while (steps < 200000u && scopy->machine_time < UINT64_C(510000)
+           && !(saw_source_held != 0u && saw_target_held != 0u && saw_source_later != 0u && saw_target_later != 0u && future_survived != 0u)) {
+        struct sk_obs so;
+        struct sk_obs to;
+
+        if (sk_step_input(scopy, e->sinks, &so) != 0 || sk_step_input(tcopy, e->sinks, &to) != 0) {
+            check(e->c, 0, "the held-plus-pending source or restored target could not continue one step");
+            ok = 0;
+            break;
+        }
+        check(e->c, so.time == to.time && so.pc == to.pc && so.opcode == to.opcode && so.fold == to.fold,
+              "the source and restored target differ in an observed step after the held-plus-pending checkpoint");
+        check(e->c, so.pad_input_ok != 0u && to.pad_input_ok != 0u,
+              "a continued raw pad read differs from the independently derived scheduled mask");
+        saw_source_held |= (so.pad_input_masks & 1u) != 0u;
+        saw_target_held |= (to.pad_input_masks & 1u) != 0u;
+        saw_source_later |= (so.pad_input_masks & 2u) != 0u;
+        saw_target_later |= (to.pad_input_masks & 2u) != 0u;
+        if (scopy->input_held[0] == 0x92u && scopy->input_count == 1u && scopy->input_ev[0].at == UINT64_C(510000)
+            && scopy->input_ev[0].port == 1u && scopy->input_ev[0].mask == 0x64u
+            && tcopy->input_held[0] == 0x92u && tcopy->input_count == 1u && tcopy->input_ev[0].at == UINT64_C(510000)
+            && tcopy->input_ev[0].port == 1u && tcopy->input_ev[0].mask == 0x64u) {
+            future_survived = 1u;
+        }
+        steps++;
+    }
+    check(e->c, steps > 0u && steps < 200000u, "the held-plus-pending continuation did not reach the later scheduled event within its bound");
+    check(e->c, saw_source_held != 0u && saw_target_held != 0u,
+          "the restored continuation did not observe the held mask 33 in a guest-visible pad read");
+    check(e->c, saw_source_later != 0u && saw_target_later != 0u,
+          "the restored continuation did not observe the later mask 146 in a guest-visible pad read");
+    check(e->c, future_survived != 0u, "consuming the later input event did not preserve the unrelated future event");
+    check(e->c, scopy->machine_time == tcopy->machine_time && snap_first_diff(scopy, tcopy) == NULL,
+          "the source and restored machine states differ after consuming the later input event");
+    check(e->c, memcmp(scopy->ram8k + V_OFF, tcopy->ram8k + V_OFF, V_SIZE) == 0,
+          "the source and restored guest verdict bytes differ after consuming the later input event");
+    check(e->c, ds_digest(scopy, sd) == (uint32_t)DS_OK && ds_digest(tcopy, td) == (uint32_t)DS_OK
+                    && memcmp(sd, td, DS_DIGEST_BYTES) == 0,
+          "the source and restored canonical digests differ after consuming the later input event");
+    free(scopy);
+    free(tcopy);
+    return ok ? 0 : -1;
 }
 
 /* one stop: snapshot the source (which sits at boundary i), restore into the poisoned target (two poison bytes, or one alternating by boundary), compare raw, by digest and by re-serialising, then run the window and, at a lead stop, the rest of the run */
@@ -996,6 +1150,12 @@ static void sk_at_stop(struct sk_env *e, struct ds_instance *s, size_t i, unsign
     if (!alt) {
         rc = ds_snapshot(e->t, e->snap2, e->size, &written);
         check(c, rc == (uint32_t)DS_SNAPREF_NONE && written == e->size && memcmp(e->snap, e->snap2, e->size) == 0, "the restored instance does not re-serialise to the snapshot it was restored from");
+    }
+    if ((cls & CL_INPUT) != 0u) {
+        check(c, s->input_held[0] == 0x21u && s->input_count == 2u && e->t->input_held[0] == 0x21u && e->t->input_count == 2u,
+              "the poisoned restore did not carry both the nonzero held level and later pending events");
+        e->input_checkpoints++;
+        (void)sk_input_continue(e, s);
     }
     if (lead && e->it->perturb && !alt && i > 0u && e->perturbed == 0u) { /* once per case, at the first lead stop past the boot state (where A, X, Y and S differ and the block, timer and port state are live) */
         e->perturbed += sk_perturb(c, e->t);
@@ -1180,6 +1340,12 @@ void kind_snapshot_restore(const struct kase *k, struct ctx *c, char *got, size_
             stop_at++;
             nstops++;
         }
+        if (strcmp(k->val[K_ID], "snapshot_restore_pad") == 0 && e.input_checkpoints == 0u && s->input_count == 2u
+            && s->input_held[0] == 0x21u && s->input_ev[0].at == UINT64_C(320000) && s->input_ev[0].mask == 0x92u
+            && s->input_ev[1].at == UINT64_C(510000) && s->input_ev[1].mask == 0x64u) {
+            sk_at_stop(&e, s, i, CL_INPUT, 1, 0);
+            nstops++;
+        }
         if (i < tr.steps_end) {
             uint64_t st_time = 0u;
             uint16_t st_pc = 0u;
@@ -1193,6 +1359,9 @@ void kind_snapshot_restore(const struct kase *k, struct ctx *c, char *got, size_
     check(c, it.all || stop_at == plan->n, "a planned stop was not reached");
     check(c, e.distinct > 0u, "no restored stop had A, X, Y and S pairwise different: a swap of those registers by restore could not show");
     check(c, nstops > 0u && e.restores > 0u, "no snapshot was restored");
+    if (strcmp(k->val[K_ID], "snapshot_restore_pad") == 0) {
+        check(c, e.input_checkpoints == 1u, "the input fixture did not take exactly one restore checkpoint with a held level and future events");
+    }
     if (it.perturb) {
         check(c, e.perturbed > 0u, "the perturbation was requested but flipped no byte");
     }
