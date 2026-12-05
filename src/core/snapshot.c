@@ -7,7 +7,7 @@
  * ds_restore is validate-then-commit over the caller's buffer in place, with no allocation and no copy of the instance. Pass 1 refuses a bad argument, an overlap of the buffer with the instance, a length other than the fixed size (truncated, trailing), a wrong prefix or version, and then, region by
  * region in stream order, a wrong tag or frame length and every field outside its domain; it writes nothing. Pass 2 walks the same bytes and copies every field into the instance; it checks nothing and so cannot fail. Each region has ONE decoder that does both: it reads its fields in stream order, and
  * either (commit) stores them or (validate) judges them, so the two passes cannot disagree about where a field is. The decoders are the mirror of emit_payload in serial.c: the round trip (restore, then snapshot, equal bytes) and the poisoned-target comparison of the runner (snapkinds.c) are what catch a drift.
- * Field domains (the instance can reach all of them and only them): the tests of the decoders below. A power-on policy must be the one the instance's profile binds, a block transfer is all zero unless active, a stimulus or schedule list is a valid declared list followed by all-zero slots, and the machine time is below 2^63 so that
+ * Field domains (the instance can reach all of them and only them): the tests of the decoders below. A power-on policy must be the one the instance's profile binds, a block transfer is all zero unless active, a stimulus or pending-event list is a valid declared list followed by all-zero slots, held input levels match populated ports and button-mask rules, all reserved bytes are zero, and the machine time is below 2^63 so that
  * no step or deadline can wrap it (Pitfall 20; ds_run refuses a deadline within one step of 2^64 on top of that).
  */
 #include <stddef.h>
@@ -504,6 +504,8 @@ static uint32_t dec_schd(struct ds_instance *inst, struct vctx *v, struct rd *r,
     uint32_t count;
     uint32_t reserved;
     uint32_t slot;
+    uint32_t port_index;
+    uint32_t i;
     uint64_t prev_at = UINT64_C(0);
     uint32_t prev_port = 0u;
 
@@ -549,6 +551,29 @@ static uint32_t dec_schd(struct ds_instance *inst, struct vctx *v, struct rd *r,
         prev_port = port;
     }
     r->p += 8; /* the count and the reserved word, read above through the second reader */
+    for (port_index = 0u; port_index < DS_PORT_COUNT; port_index++) {
+        uint8_t held = r_u8(r);
+
+        if (!commit) {
+            if ((v->slot_type[port_index] == (uint8_t)DS_SLOT_NONE && held != 0u) ||
+                ((held & (uint8_t)SNAP_UP_DOWN) == (uint8_t)SNAP_UP_DOWN) ||
+                ((held & (uint8_t)SNAP_LEFT_RIGHT) == (uint8_t)SNAP_LEFT_RIGHT)) {
+                return (uint32_t)DS_SNAPREF_field;
+            }
+        } else {
+            inst->input_held[port_index] = held;
+        }
+    }
+    for (i = 0u; i < 3u; i++) {
+        uint8_t value = r_u8(r);
+
+        if (!commit && value != 0u) {
+            return (uint32_t)DS_SNAPREF_reserved;
+        }
+        if (commit) {
+            inst->input_held_reserved[i] = value;
+        }
+    }
     if (commit) {
         inst->input_count = count;
         inst->input_reserved = reserved;

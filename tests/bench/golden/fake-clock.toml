@@ -55,7 +55,7 @@ dsv1_outcome = "not applied"
 dsv1_reason = "not applied"
 sink_lost = 0
 sink_sha256 = "none"
-final_digest = "5559599865aff3ef918596444749cabe47c7589b9fb826f83ed83a645e0f5dca"
+final_digest = "7b01a103aea356913edf7b3e4ef472d8fe7ec7530300d876f0d00f1be220fe9d"
 
 [bare_spr_limit_result]
 timed = true

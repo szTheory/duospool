@@ -115,7 +115,7 @@ uint32_t ds_resolve(const char *id, uint32_t rev, const struct ds_bindings *bind
 /* the most events of the declared IRQ1 and IRQ2 stimulus (D-112) */
 #define DS_IRQ_STIM_MAX 16u
 
-/* the input schedule (plan 03-27, io.c; D-116, D-117): at most DS_INPUT_MAX events, one pad per port, ports numbered 1 to DS_PORT_COUNT (the five ports of the multitap-capable $1000 interface, of which r1 populates port 1 only) */
+/* the input schedule (plan 03-27, io.c; D-116, D-117): at most DS_INPUT_MAX pending events, one pad per port, ports numbered 1 to DS_PORT_COUNT (the five ports of the multitap-capable $1000 interface, of which r1 populates port 1 only) */
 #define DS_INPUT_MAX 1024u
 #define DS_PORT_COUNT 5u
 
@@ -149,12 +149,13 @@ struct ds_instance {
     uint64_t irq_stim_at[DS_IRQ_STIM_MAX];
     uint8_t irq_stim_line[DS_IRQ_STIM_MAX];
     uint8_t irq_stim_level[DS_IRQ_STIM_MAX];
-    /* the input schedule (plan 03-27, io.c; D-116, D-117): an immutable copy of the declared events, in non-decreasing time order (equal times in strictly increasing port order), copied in by ds_input_push before the first step.
-     * Slot i below input_count is a declared event and every other slot is zero, so the schedule is a function of the declared list alone. The level of a port at a stamp is the mask of its last event at or before the stamp,
-     * a pure function of these members: there is no cursor, so no chunking of a run can change what a read sees. input_reserved is always 0 and keeps the timer block on its 8-byte boundary */
+    /* the pending input queue and held levels (plans 03-27 and 11-03; D-116, D-117, D-04): pending events are in non-decreasing time order (equal times in strictly increasing port order), and every unused event slot is zero. input_count and input_reserved
+     * are followed by the current absolute level on each of the five ports and three reserved zero bytes. input_reserved and input_held_reserved are always 0; the eight level/reserved bytes keep the timer block on its 8-byte boundary. */
     struct ds_input_event input_ev[DS_INPUT_MAX];
     uint32_t input_count;
     uint32_t input_reserved;
+    uint8_t input_held[DS_PORT_COUNT];
+    uint8_t input_held_reserved[3];
     /* the timer (plan 03-21, timer.c; D-109): timer_origin is the master-clock stamp of the last prescaler step boundary the state was folded to, or of the start write; timer_counter is the 7-bit counter value at timer_origin, timer_reload the 7-bit reload register and timer_enabled the start bit. All four are region TIMR of the digest (plan 03-22); the counter and the reload
      * register are what the power-on policy made them, the start bit is 0 at reset (H8-18) */
     uint64_t timer_origin;
@@ -275,7 +276,9 @@ _Static_assert(offsetof(struct ds_instance, irq_stim_level) == offsetof(struct d
 _Static_assert(offsetof(struct ds_instance, input_ev) == offsetof(struct ds_instance, irq_stim_level) + DS_IRQ_STIM_MAX, "padding before the input schedule");
 _Static_assert(offsetof(struct ds_instance, input_count) == offsetof(struct ds_instance, input_ev) + DS_INPUT_MAX * sizeof(struct ds_input_event), "padding between the input events and their count");
 _Static_assert(offsetof(struct ds_instance, input_reserved) == offsetof(struct ds_instance, input_count) + sizeof(uint32_t), "padding between the input count and the reserved word");
-_Static_assert(offsetof(struct ds_instance, timer_origin) == offsetof(struct ds_instance, input_reserved) + sizeof(uint32_t), "padding before the timer origin");
+_Static_assert(offsetof(struct ds_instance, input_held) == offsetof(struct ds_instance, input_reserved) + sizeof(uint32_t), "padding before the held input levels");
+_Static_assert(offsetof(struct ds_instance, input_held_reserved) == offsetof(struct ds_instance, input_held) + DS_PORT_COUNT, "padding before the held input reserved bytes");
+_Static_assert(offsetof(struct ds_instance, timer_origin) == offsetof(struct ds_instance, input_held_reserved) + 3u && offsetof(struct ds_instance, timer_origin) % 8u == 0u, "padding before the timer origin");
 _Static_assert(offsetof(struct ds_instance, timer_counter) == offsetof(struct ds_instance, timer_origin) + sizeof(uint64_t), "padding after the timer origin");
 _Static_assert(offsetof(struct ds_instance, timer_reload) == offsetof(struct ds_instance, timer_counter) + 1u, "padding in the timer bytes");
 _Static_assert(offsetof(struct ds_instance, timer_enabled) == offsetof(struct ds_instance, timer_reload) + 1u, "padding in the timer bytes");
@@ -304,7 +307,7 @@ _Static_assert(offsetof(struct ds_instance, rom) == offsetof(struct ds_instance,
 #define DS_INSTANCE_TILING(X) \
     X(machine_time) X(profile) X(content_id) X(mapper) X(size_class) X(byte_order) X(header) X(ram8k) X(mpr) \
     X(powerup_policy) X(has_seed) X(powerup_seed) X(irq_stim_at) X(irq_stim_line) X(irq_stim_level) \
-    X(input_ev) X(input_count) X(input_reserved) X(timer_origin) X(timer_counter) X(timer_reload) X(timer_enabled) \
+    X(input_ev) X(input_count) X(input_reserved) X(input_held) X(input_held_reserved) X(timer_origin) X(timer_counter) X(timer_reload) X(timer_enabled) \
     X(irq_disable) X(tiq_latch) X(irq_i_sample) X(pc) X(a) X(x) X(y) X(s) X(p) X(speed) \
     X(io_buffer) X(mpr_latch) X(tma_zero) X(blk_active) X(blk_opcode) X(blk_toggle) X(blk_remaining) X(blk_src) X(blk_dst) \
     X(o_latch) X(slot_type) X(rom) X(tail_pad) \
