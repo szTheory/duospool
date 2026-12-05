@@ -1,9 +1,9 @@
 ---
 phase: "11"
 slug: "installed-consumer-input-and-raw-video-proof"
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: validated
+nyquist_compliant: true
+wave_0_complete: true
 created: "2026-12-04"
 ---
 
@@ -34,19 +34,19 @@ created: "2026-12-04"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 11-01-01 | 01 | 1 | PKG-01, VIDEO-01 | T-11-01, T-11-02 | A consumer rebuilt from the relocated install reads complete records under explicit byte capacity. | integration | `sh scripts/check --stage consumer-proof` | ✅ | ⬜ pending |
-| 11-01-02 | 01 | 1 | VIDEO-01 | T-11-01 | Byte capacity, whole-record loss, invalid storage, canaries and unchanged refused outputs. | API + sanitizer | `sh scripts/check --stage public-api` | ✅ | ⬜ pending |
-| 11-02-01 | 02 | 2 | EVID-02 | T-11-04 | Declared list identity survives when live machine slots differ. | conformance | `sh scripts/check --stage conformance` | ✅ | ⬜ pending |
-| 11-02-02 | 02 | 2 | EVID-02 | — | Host snapshot hash and per-region mutation checks retain independent layout authority. | conformance | `sh scripts/check --stage conformance` | ✅ | ⬜ pending |
-| 11-03-01 | 03 | 3 | INPUT-01, INPUT-02 | T-11-03 | Activate version 10 and independent layout and digest pins together. | conformance | `sh scripts/check --stage conformance` | ✅ | ⬜ pending |
-| 11-03-02 | 03 | 3 | INPUT-01, INPUT-02 | T-11-03 | Valid held levels round-trip and malformed levels and reserved bytes are refused before mutation. | conformance | `sh scripts/check --stage conformance` | ✅ | ⬜ pending |
-| 11-04-01 | 04 | 4 | INPUT-01, INPUT-02 | T-11-05, T-11-06, T-11-07 | Live queue and version pin change together with atomic snapshot timestamp refusal. | API + conformance | `sh scripts/check --stage public-api` and `sh scripts/check --stage conformance` | ✅ | ⬜ pending |
-| 11-04-02 | 04 | 4 | INPUT-01, INPUT-02 | T-11-05, T-11-06 | Insertion, actual time, release, capacity and refusal preserve queue invariants. | API + conformance | `sh scripts/check --stage public-api` and `sh scripts/check --stage conformance` | ✅ | ⬜ pending |
-| 11-05-01 | 05 | 5 | INPUT-01, EVID-02 | T-11-11 | Restored occupied levels and pending events affect guest reads and preserve chunk equivalence. | conformance | `sh scripts/check --stage conformance` | ✅ | ⬜ pending |
-| 11-05-02 | 05 | 5 | EVID-02 | T-11-12 | The declared list retains its identity when an actual run compacts the pending events. | conformance | `sh scripts/check --stage conformance` | ✅ | ⬜ pending |
-| 11-06-01 | 06 | 6 | RIGHTS-01, GATE-01 | T-11-08, T-11-10 | Build and pin the authored ROM in scratch and capture the local baseline. | fixture + rights | `sh scripts/check --stage fixture-build`, `sh scripts/check --stage fixtures` and full gate | ✅ | ⬜ pending |
-| 11-06-02 | 06 | 6 | PKG-01, INPUT-01, INPUT-02, VIDEO-01, EVID-01, EVID-02 | T-11-08, T-11-09 | Fresh guest controls and literal video have separate verdicts through the relocated package. | integration | `sh scripts/check --stage consumer-proof` | ✅ | ⬜ pending |
-| 11-06-03 | 06 | 6 | INPUT-02, VIDEO-01, EVID-01, EVID-02, GATE-01 | T-11-05, T-11-09, T-11-10 | Queue reuse, typed refusal, bounded sinks, wrong-literal control and measured stage cost. | integration | `sh scripts/check --stage consumer-proof --timing`, `sh scripts/check --stage consumer-negatives --timing` and full gate | ✅ | ⬜ pending |
+| 11-01-01 | 01 | 1 | PKG-01, VIDEO-01 | T-11-01, T-11-02 | A consumer rebuilt from the relocated install reads complete records under explicit byte capacity. | integration | `sh scripts/check --stage consumer-proof` | ✅ | ✅ PASS |
+| 11-01-02 | 01 | 1 | VIDEO-01 | T-11-01 | Byte capacity, whole-record loss, invalid storage, canaries and unchanged refused outputs. | API + sanitizer | `sh scripts/check --stage public-api` | ✅ | ✅ PASS |
+| 11-02-01 | 02 | 2 | EVID-02 | T-11-04 | Declared list identity survives when live machine slots differ. | conformance | `sh scripts/check --stage conformance` | ✅ | ✅ PASS |
+| 11-02-02 | 02 | 2 | EVID-02 | — | Host snapshot hash and per-region mutation checks retain independent layout authority. | conformance | `sh scripts/check --stage conformance` | ✅ | ✅ PASS |
+| 11-03-01 | 03 | 3 | INPUT-01, INPUT-02 | T-11-03 | Activate version 10 and independent layout and digest pins together. | conformance | `sh scripts/check --stage conformance` | ✅ | ✅ PASS |
+| 11-03-02 | 03 | 3 | INPUT-01, INPUT-02 | T-11-03 | Valid held levels round-trip and malformed levels and reserved bytes are refused before mutation. | conformance | `sh scripts/check --stage conformance` | ✅ | ✅ PASS |
+| 11-04-01 | 04 | 4 | INPUT-01, INPUT-02 | T-11-05, T-11-06, T-11-07 | Live queue and version pin change together with atomic snapshot timestamp refusal. | API + conformance | `sh scripts/check --stage public-api` and `sh scripts/check --stage conformance` | ✅ | ✅ PASS |
+| 11-04-02 | 04 | 4 | INPUT-01, INPUT-02 | T-11-05, T-11-06 | Insertion, actual time, release, capacity and refusal preserve queue invariants. | API + conformance | `sh scripts/check --stage public-api` and `sh scripts/check --stage conformance` | ✅ | ✅ PASS |
+| 11-05-01 | 05 | 5 | INPUT-01, EVID-02 | T-11-11 | Restored occupied levels and pending events affect guest reads and preserve chunk equivalence. | conformance | `sh scripts/check --stage conformance` | ✅ | ✅ PASS |
+| 11-05-02 | 05 | 5 | EVID-02 | T-11-12 | The declared list retains its identity when an actual run compacts the pending events. | conformance | `sh scripts/check --stage conformance` | ✅ | ✅ PASS |
+| 11-06-01 | 06 | 6 | RIGHTS-01, GATE-01 | T-11-08, T-11-10 | Build and pin the authored ROM in scratch and capture the local baseline. | fixture + rights | `sh scripts/check --stage fixture-build`, `sh scripts/check --stage fixtures` and full gate | ✅ | ✅ PASS |
+| 11-06-02 | 06 | 6 | PKG-01, INPUT-01, INPUT-02, VIDEO-01, EVID-01, EVID-02 | T-11-08, T-11-09 | Fresh guest controls and literal video have separate verdicts through the relocated package. | integration | `sh scripts/check --stage consumer-proof` | ✅ | ✅ PASS |
+| 11-06-03 | 06 | 6 | INPUT-02, VIDEO-01, EVID-01, EVID-02, GATE-01 | T-11-05, T-11-09, T-11-10 | Queue reuse, typed refusal, bounded sinks, wrong-literal control and measured stage cost. | integration | `sh scripts/check --stage consumer-proof --timing`, `sh scripts/check --stage consumer-negatives --timing` and full gate | ✅ | ✅ PASS |
 
 ## Wave 0 Requirements
 
@@ -58,11 +58,19 @@ All in-scope behavior is automatable through the installed consumer and existing
 
 ## Validation Sign-Off
 
-- [ ] Every planned task has an automated verify command or a Wave 0 dependency.
-- [ ] No three consecutive tasks lack automated verification.
-- [ ] Wave 0 covers all missing infrastructure references.
-- [ ] No watch-mode commands are used.
-- [ ] Focused feedback remains available before the full gate.
-- [ ] `nyquist_compliant: true` after the final plan and validation mapping is checked.
+- [x] Every planned task has an automated verify command or a Wave 0 dependency.
+- [x] No three consecutive tasks lack automated verification.
+- [x] Wave 0 covers all missing infrastructure references.
+- [x] No watch-mode commands are used.
+- [x] Focused feedback remains available before the full gate.
+- [x] `nyquist_compliant: true` after the final plan and validation mapping is checked.
 
-**Approval:** pending plan checker
+**Approval:** Validation coverage reconciled after execution on 2026-12-05; full local gate and all focused proof stages passed.
+
+## Validation Audit 2026-12-05
+
+| Metric | Count |
+|---|---|
+| Gaps found | 0 |
+| Resolved | 0 |
+| Escalated | 0 |
