@@ -1,5 +1,23 @@
 # Milestones
 
+## v1.3 Installed Consumer Input and Raw Video Feasibility (Shipped: 2026-12-05)
+
+**Phases completed:** 1 phases, 6 plans, 13 tasks
+
+**Key accomplishments:**
+- Raw video is now available through the installed C sink API, with a relocated consumer proof and bounded-buffer refusal coverage.
+- Run identity now hashes the caller's declared input schedule, while independent digest and snapshot layout checks remain current.
+- Version 10 SCHD now includes five held input levels, validates malformed values, and round-trips a nonzero level into a fresh instance.
+- Live input batches now merge transactionally at returned machine time, compact consumed events, release through zero masks, and restore only valid pending timestamps.
+- Poisoned snapshot restores now prove held and future input reads, while caller schedule identity survives real queue compaction.
+- A relocated C consumer now verifies authored input and raw-video expectations, queue reuse, bounded record loss, and refusal behavior through the existing local gate.
+
+**Known verification overrides:** 0 newly acknowledged; 1 acknowledged item from a prior close carried forward (see the [v1.2 closeout record](#v12-owner-first-host-workflow-discovery)).
+
+See the [v1.3 milestone audit](milestones/v1.3-MILESTONE-AUDIT.md), [archived roadmap](milestones/v1.3-ROADMAP.md), and [archived requirements](milestones/v1.3-REQUIREMENTS.md). Quick-task history remains in `.planning/quick/` because its folders do not record milestone provenance.
+
+---
+
 ## v1.2 Owner-first Host Workflow Discovery (Shipped: 2026-12-04)
 
 **Phases completed:** 1 phases, 1 plans, 1 tasks

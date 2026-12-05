@@ -1,7 +1,7 @@
 # DuoSpool Rolling Roadmap
 
-Updated: 2026-12-04
-Status: v1.2 is complete and archived. v1.3 requirements and a one-phase roadmap draft are prepared; the roadmap awaits approval. No host or new public input/video API has been implemented. The candidate remains an agent recommendation under the owner's standing delegation, not a new owner decision or API/ABI commitment.
+Updated: 2026-12-05
+Status: v1.3 is complete and archived. Phase 11 verification and the milestone audit passed: six plans, eight requirements, Nyquist-compliant validation, and a green final local gate. Owner resolutions are recorded for the evidence, content, and API/ABI boundaries. The next immediate candidate is a native macOS local-play slice using the provisional installed package and the project-authored fixture; it remains an agent recommendation under the standing delegation, not a release or compatibility decision.
 
 This document tracks direction across milestones. `.planning/ROADMAP.md` tracks
 the phase plan for the active GSD milestone. Routine candidate selection and
@@ -40,22 +40,34 @@ authority.
   behavior tests. See the [v1.2 milestone audit](milestones/v1.2-MILESTONE-AUDIT.md),
   [Phase 10 verification](milestones/v1.2-phases/10-owner-first-host-workflow-discovery/10-VERIFICATION.md),
   and [Phase 10 handoff](milestones/v1.2-phases/10-owner-first-host-workflow-discovery/10-WORKFLOW-DISCOVERY.md).
-- **Current public-boundary observation:** `duospool_input_push` accepts a
-  complete schedule only before the first step. Public sinks expose PSG and
-  PCM, while the runner's DSVR video artifact remains private. The core already
-  has caller-owned internal video storage, and the installed C consumer proves
-  relocation and source/build separation for its existing fixture path. These
-  are code observations, not hardware facts; see
+- **v1.3 code and test observations:** Phase 11 implemented post-step logical
+  input, held-plus-pending snapshot state, and a bounded raw-video sink through
+  the installed C package. Its authored 0BSD fixture and relocated consumer
+  distinguish correct/no/wrong guest input, selected raw-video fields, loss,
+  and refusals. The final local gate passed; the verification report covers
+  all eight requirements and 15/15 decisions, and the milestone audit found no
+  integration gaps. Recorded timings are local only; no hosted CI run or
+  hardware capture was performed. See the [Phase 11
+  verification](milestones/v1.3-phases/11-installed-consumer-input-and-raw-video-proof/11-VERIFICATION.md),
+  [milestone audit](milestones/v1.3-MILESTONE-AUDIT.md), and [timing
+  record](../docs/ci-timings.md).
+- **Current public-boundary observation:** The installed C package now exposes
+  provisional timestamped input and caller-owned, byte-capacity raw-video
+  storage. A separate consumer passes after install relocation with source and
+  build trees unavailable. This is a fixture-bounded software observation;
+  input/video semantics and API/ABI remain provisional, and it is not a
+  hardware or broad compatibility claim. See
   [the public header](../include/duospool/duospool.h),
-  [the consumer proof](../scripts/consumer-proof), and the Phase 10 handoff.
+  [the consumer proof](../scripts/consumer-proof), and [Phase 11
+  verification](milestones/v1.3-phases/11-installed-consumer-input-and-raw-video-proof/11-VERIFICATION.md).
 - **Historical reports:** The Dec. 1 v1 audit and 2026-12-03 branch/CI notes
   are snapshots, not current remote status. No hosted CI run, push, or staged
-  workflow dispatch occurred in v1.1 or v1.2. Recheck remote state before any
-  external action.
+  workflow dispatch occurred in v1.1, v1.2, or v1.3. Recheck remote state
+  before any external action.
 - **Unknowns:** The exact owner image, provenance, declarations, named action,
-  expected response, and machine-time bound remain unknown. Candidate input and
-  raw-video interfaces for a later consumer proof have not been designed or
-  approved. Manual publisher/edition/scan provenance and redistribution rights
+  expected response, and machine-time bound remain unknown. The provisional
+  input/video interface has fixture-level evidence but no stable compatibility
+  policy. Manual publisher/edition/scan provenance and redistribution rights
   remain unknown. No hardware capture or physical qualification was performed;
   open profile values remain unresolved by design.
 
@@ -162,14 +174,16 @@ The rechecked source and code findings are in
 change, third-party content use, profile change, hardware qualification,
 external CI, or publication remains a separate gate.
 
-## Immediate — recommended next milestone
+## Completed milestone record — v1.3
 
 ### Installed-consumer feasibility proof for interactive seams
 
-**Status:** Agent recommendation under the owner's standing delegation. v1.2
-is complete. The v1.3 requirements and Phase 11 roadmap are drafted and await
-roadmap approval. This is not a new owner decision, public API approval, or
-implementation authorization beyond the requested milestone planning.
+**Status:** Agent recommendation under the owner's standing delegation,
+approved for v1.3 planning and implemented in Phase 11. Verification and the
+milestone audit passed all eight requirements with no integration gaps. Owner
+resolutions preserve the fixture-only evidence claim, project-owned 0BSD
+content boundary, and provisional API/ABI status. This is not hardware
+qualification or a compatibility commitment.
 
 **User outcome:** A maintainer can determine whether an interactive host can use
 DuoSpool through the installed C package for post-step input and raw-video
@@ -230,7 +244,7 @@ surfaces before they are proven.
 | Full native macOS host | Closest to local play but depends on missing seams and increases UI/device/lifecycle/package risk | Defer until the seam proof passes |
 | HuC6270 SATB evidence | Narrow source-linked software-model evidence; no physical qualification and no direct consumer progress | Alternate if that claim becomes a support gate |
 
-**Proposed scope for downstream discussion:**
+**Approved and delivered scope:**
 
 - **Include:** Provisional post-step logical input and raw-video surfaces;
   installed package/export and relocation checks; an independent C consumer;
@@ -272,13 +286,87 @@ Publisher, edition, scan provenance, and redistribution rights remain unknown.
 A bounded authored-fixture test could refine a software-model claim, not
 qualify hardware. See the [SATB source review](research/v1.2-satb-source-review.md).
 
+## Immediate — recommended next milestone
+
+### Native macOS local-play slice
+
+**Status:** Agent recommendation under the owner's standing delegation after
+v1.3 passed verification and audit. This is a proposed next milestone, not an
+opened GSD milestone, release, or API/ABI commitment.
+
+**User outcome:** A user can open one locally selected HuCard image in a small
+native macOS app, see the running guest, and control it with keyboard input.
+The owned 0BSD fixture is the automated end-to-end example; this does not
+accept or qualify a specific owner game.
+
+**Bounded goal:** Build a single-window AppKit host in Objective-C against the
+installed C package. Exercise transient read-only file selection, fresh
+machine start, bounded input, focus-loss release, raw-video frame presentation,
+audio output, reset, and quit. Keep the C core independent of filesystems,
+windowing, host clocks, and physical device discovery; the host owns those
+edges. The candidate API and video format remain provisional.
+
+**Fan-out and adversarial synthesis:**
+
+- **Product and consumer:** Local-play was the owner-selected v1.2 scenario;
+  v1.3 proved the installed input/video seam. A fixture-only window without a
+  file-open path would not exercise the selected local-file workflow.
+- **Architecture and build:** AppKit with Objective-C calls the C API directly
+  and adds no third-party dependency or Swift bridge. Keep emulation in bounded
+  worker chunks; prepare immutable frame data before the view draws it.
+- **Security and rights:** Use a one-file, read-only open-panel path with
+  transient access. Do not persist security-scoped bookmarks or bundle owner
+  content. The existing authored 0BSD fixture remains the automated test
+  input; owner-game acceptance is a separate gate.
+- **Video and audio:** Assemble only complete, version-checked raw records for
+  display. Keep presentation separate from guest results. Feed audio through a
+  bounded buffer and keep the real-time callback nonblocking; make no hardware
+  sample-rate or analog-output claim.
+- **Testing and DevOps:** Automate fixture launch, input/release, raw-video,
+  reset/quit, and malformed/unsupported-file behavior. Measure the host stages
+  locally and add no recurring CI job until a distinct failure class and a
+  suitable macOS runner are demonstrated.
+- **Adversarial challenge:** A host smoke shell alone would repeat v1.3 and
+  overstate progress toward local play. A named owner-game acceptance test
+  would require image identity, provenance, declarations, action, response, and
+  machine-time bounds that are still unknown. The bounded middle path is a real
+  transient file-open flow tested only with the owned fixture.
+
+| Candidate | Evidence and trade-off | Direction |
+|---|---|---|
+| Native macOS host with transient file-open | Advances local play and exercises event loop, input, raw-video presentation, and audio; macOS-only UI work, but built-in AppKit/AVFAudio keeps dependencies flat. | Recommended |
+| Owner-game acceptance first | Enables a named game outcome, but needs the exact entitled image and expected behavior; it blocks reusable host integration on owner-only inputs. | Defer until the owner supplies a concrete acceptance case |
+| HuC6270 SATB model evidence | Improves one source-linked software-model claim, but does not advance local play or qualify physical timing. | Alternate if sprite-transfer support becomes a user priority |
+
+**Evidence path:** Build the host against the installed package, open the
+generated fixture from scratch storage, and keep source/build trees unavailable
+for the consumer run. Report guest progress, machine time, raw video/audio,
+and host presentation separately. Test event-loop responsiveness and
+nonblocking audio. A matching hash remains repeatability evidence only.
+
+**Cost:** Moderate host, package, and UI test work, with a macOS-specific
+target. Use system AppKit and AVFAudio; add no third-party framework. Integrate
+focused checks before the full local gate and record measured stage costs.
+No hosted-CI claim is made until a suitable runner is actually verified.
+
+**Success / stop:** Pass if the separate host opens the owned fixture through
+the public package, shows a moving guest image, applies keyboard input and
+focus-loss release, keeps the UI responsive, and delivers bounded audio/video
+without overrun. Stop if the host needs runner-private calls, changes the core's
+host boundary, blocks the event/audio thread, or requires a stable API promise
+or unapproved content.
+
+**Owner-only gates:** Specific owner-game acceptance still needs the exact
+image, provenance, declarations, action, response, and machine-time bound.
+Signing, notarization, publication, physical hardware capture, and release
+remain separate authority gates.
+
 ## Near term
 
-- **Native macOS consumer:** After the installed seam proof passes and the
-  owner resolves any required host/content gates, plan a bounded local-play
-  consumer using the recommended macOS direction. Require owner confirmation of
-  the actual image, declarations, action, response, and bound before owner
-  content can count as accepted. See decision 0003 and decision 0009.
+- **Owner-game acceptance:** After the native host path exists, accept a named
+  game only after the owner confirms the entitled image, provenance,
+  declarations, action, expected response, and machine-time bound. See
+  decision 0003 and decision 0009.
 - **Claim evidence:** Revisit the SATB transfer experiment if sprite loading or
   its support claim becomes a material user outcome. The checked manual copy
   supports a narrow source claim, not physical timing qualification; preserve

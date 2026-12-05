@@ -24,18 +24,11 @@ and evidenced is not supported, regardless of how it looks in a frontend.
 
 ## Current State
 
-v1 (First Vertical Slice), v1.1 (Base HuCard Profile Evidence and Qualification), and v1.2 (Owner-first Host Workflow Discovery) are complete. v1.2 passed all six requirements and its milestone audit. It delivered a source-linked local HuCard play scenario, a native macOS host recommendation, current consumer-gap analysis, and a bounded evidence handoff. It did not implement a host, alter the public API, run an owner-content session, or qualify hardware. v1.3 is being scoped around an installed-consumer proof for provisional post-step input and raw-video seams; its roadmap approval is pending. The evidence supports deterministic repeatability and bounded documentary claims, not broad hardware accuracy or game compatibility. See `.planning/ROLLING-ROADMAP.md` for current direction and recheck volatile branch, remote, and CI state before external actions. v1.1 caveats are in `.planning/v1.1-MILESTONE-AUDIT.md`; the [v1.2 audit](.planning/milestones/v1.2-MILESTONE-AUDIT.md) and [Phase 10 handoff](.planning/milestones/v1.2-phases/10-owner-first-host-workflow-discovery/10-WORKFLOW-DISCOVERY.md) are archived under `.planning/milestones/`.
+v1.3 (Installed Consumer Input and Raw Video Feasibility) is complete and archived. Its single phase passed verification and the milestone audit; all eight requirements passed, and the final `sh scripts/check` gate was green. It proved provisional post-step input and raw video through a relocated installed C package using only the project-authored 0BSD fixture. This remains fixture-bounded software evidence, not a stable API/ABI promise, broad compatibility claim, or hardware qualification. See the [v1.3 audit](.planning/milestones/v1.3-MILESTONE-AUDIT.md), [archived roadmap](.planning/milestones/v1.3-ROADMAP.md), and `.planning/ROLLING-ROADMAP.md` for current direction. Recheck volatile branch, remote, and CI state before external actions.
 
-## Current Milestone: v1.3 Installed Consumer Input and Raw Video Feasibility
+## Next Milestone Goals
 
-**Goal:** Prove that an independent consumer of the installed C package can submit logical input after execution begins and inspect raw video through minimal, explicitly provisional candidate interfaces, with authored-fixture evidence.
-
-**Target features:**
-- A bounded post-step input path with explicit machine-time ordering, input release, and refusal behavior.
-- A caller-owned raw-video output path with explicit byte capacity and observable loss/refusal behavior.
-- An installed-only independent C consumer and authored fixture evidence for guest response and selected raw-video fields.
-
-This is an agent recommendation carried forward under the owner's standing delegation, not a new owner decision or public API/ABI commitment. The proposed requirements and phase roadmap are pending final roadmap approval. Do not start implementation until that gate passes. Keep a native host, owner-content acceptance, stable compatibility promises, physical qualification, and external publication outside this milestone.
+**Agent recommendation under the owner's standing delegation: v1.4 Native macOS Local Play.** Build a bounded AppKit host in Objective-C against the installed C package. Open one user-selected local HuCard image transiently, run a fresh machine, display raw video, deliver audio, accept bounded keyboard input, release input on focus loss, and support reset and quit. Automate the end-to-end path with the project-authored 0BSD fixture. Keep owner-game acceptance, stable API/ABI policy, physical qualification, signing, notarization, publication, and release outside this scope. This is not a new owner decision or a compatibility commitment.
 
 <details>
 <summary>Completed milestone record: v1.2 Owner-first Host Workflow Discovery</summary>
@@ -45,6 +38,15 @@ This is an agent recommendation carried forward under the owner's standing deleg
 **Delivered:** A source-linked scenario and evidence handoff. The exact image, provenance, declarations, named input, expected response, and bound remain unresolved prerequisites for later owner-content acceptance.
 
 **Exclusions:** No host, platform, dependency, API/ABI change, game/firmware payload, hosted CI, hardware capture, physical qualification, or publication was implemented or authorized by this milestone.
+
+</details>
+
+<details>
+<summary>Completed milestone record: v1.3 Installed Consumer Input and Raw Video Feasibility</summary>
+
+**Goal:** Prove provisional post-step input and raw video through an independent consumer of the installed C package, using authored-fixture evidence.
+
+**Delivered:** A relocated C consumer can observe fixture input outcomes and selected raw-video fields, exercise bounded loss and refusals, and preserve schedule identity through compaction and snapshots. Verification and the milestone audit passed all eight requirements. Owner resolutions kept content fixture-only and the API/ABI provisional. No native host, owner-game session, hosted CI run, or hardware capture occurred.
 
 </details>
 
@@ -119,14 +121,16 @@ This is an agent recommendation carried forward under the owner's standing deleg
   separate evidence paths and claim limits — v1.2 Phase 10.
 - ✓ **HANDOFF-01:** The downstream consumer recommendation records outcome,
   proof order, costs, failure cases, and owner gates — v1.2 Phase 10.
+- ✓ **PKG-01, INPUT-01, INPUT-02, VIDEO-01, EVID-01, EVID-02, RIGHTS-01,
+  GATE-01:** The relocated installed C consumer proves fixture-bounded input,
+  raw-video, rights, and gate behavior — v1.3 Phase 11; see the archived
+  [requirements](.planning/milestones/v1.3-REQUIREMENTS.md) and
+  [verification](.planning/milestones/v1.3-phases/11-installed-consumer-input-and-raw-video-proof/11-VERIFICATION.md).
 
 ### Active
 
-v1.3 requirements are listed in `.planning/REQUIREMENTS.md`; the phase roadmap
-still needs approval. This is a bounded installed-consumer proof for provisional
-post-step input and raw-video surfaces. Implementation does not begin until the
-roadmap approval gate passes. v1.2 requirements are archived under
-`.planning/milestones/`.
+The next milestone has not yet been opened in GSD. Its agent-recommended goal
+and boundaries are recorded above and in `.planning/ROLLING-ROADMAP.md`.
 
 ### Out of Scope
 
@@ -141,13 +145,13 @@ before it gets a roadmap slot.
   title-screen screenshots, emulator-to-emulator hash agreement presented as
   correctness) — violates the core value; evidence must be tied to an
   independent oracle or labeled as repeatability only.
-- Stable API/ABI and compatibility commitments before an installed consumer
-  evaluates the provisional input/video candidate — premature commitments lock
-  in untested shapes.
+- Stable API/ABI and compatibility commitments before a native host exercises
+  the provisional input/video candidate — the v1.3 fixture consumer does not
+  establish general host needs or compatibility policy.
 - Adopting LibFuturo as a dependency or contract before a real DuoSpool
   core/consumer proof — it is an integration candidate only.
-- Native frontend implementation before the installed-consumer seam proof and
-  its own approved scope — it would build on unproven input/video interfaces.
+- Owner-game acceptance before the owner supplies the exact entitled image,
+  provenance, declarations, action, expected response, and machine-time bound.
 - Copying a sibling project's license, CI machinery, release policy, or field
   layouts — sibling projects are engineering evidence, not inherited policy.
 - Physical-hardware qualification claims without recorded setup and
@@ -193,7 +197,7 @@ raster-timed behavior, multitap/turbo input, single content span vs HuCard +
 system card + CD tracks, PC Engine palette/geometry/variable timing, audio
 cadence.
 
-**Project state.** v1, v1.1, and v1.2 are complete. The repository has a C11/CMake/Ninja core, the named base HuCard profile, HuC6280 execution and input, raw VCE/VDC video and PSG audio outputs, authored diagnostics, snapshot/restore, the headless runner, an installed-consumer proof, and staged fuzzing and benchmarking. v1.2 adds a documented local-play workflow and records the missing installed-consumer seams; it adds no runtime host. Claim evidence and fixture provenance live in `ledger/`, `profiles/`, `fixtures/`, and `docs/decisions/`; `sh scripts/check` is the local fail-closed gate. Treat profile and milestone records as the authority for exact support claims, and `.planning/ROLLING-ROADMAP.md` as the dated source for changing remote integration status.
+**Project state.** v1, v1.1, v1.2, and v1.3 are complete. The repository has a C11/CMake/Ninja core, the named base HuCard profile, HuC6280 execution and input, raw VCE/VDC video and PSG audio outputs, authored diagnostics, snapshot/restore, a headless runner, a relocated installed-consumer proof for provisional input/video, and staged fuzzing and benchmarking. No native runtime host exists yet. Claim evidence and fixture provenance live in `ledger/`, `profiles/`, `fixtures/`, and `docs/decisions/`; `sh scripts/check` is the local fail-closed gate. Treat profile and milestone records as the authority for exact support claims, and `.planning/ROLLING-ROADMAP.md` as the dated source for changing remote integration status.
 
 ## Constraints
 
@@ -235,9 +239,9 @@ cadence.
 | SuperGrafx, CD-ROM²/Super CD-ROM², Arcade Card, multitap/peripherals in product scope | Each changes architecture, timing, media, rights, and testing cost; must earn a roadmap slot via a named user outcome | — Open (not in v1; not excluded from the North Star) |
 | Language and build system | C11 with CMake and Ninja selected after the recorded spike | → docs/decisions/0001-language-build.md (owner-recorded) |
 | Owner-first local HuCard play as the primary workflow | The owner selected the scenario; exact content and acceptance values remain unresolved | ✓ Owner decision; documented in v1.2 |
-| Host/platform targets, package format | Phase 10 recommends native macOS for a later host; target remains unselected pending consumer evidence and scope | — Agent recommendation; owner decision open |
-| Core API/ABI shape and evolution policy | The current API has no post-step input or public raw-video sink; evaluate a minimal provisional candidate through an installed consumer before any stable contract choice | → docs/decisions/0003-api-abi.md; no ABI freeze |
-| Next consumer proof | Prove live input/raw video through the installed package with an authored fixture and provisional interface candidate | — Agent recommendation under standing delegation; milestone not opened |
+| Host/platform targets, package format | The fixture consumer proved the installed seam; the next bounded host recommendation uses native macOS AppKit and the installed C package | — Agent recommendation under standing delegation; no release or API/ABI commitment |
+| Core API/ABI shape and evolution policy | The provisional post-step input and raw-video calls passed a fixture-bounded installed-consumer proof; broader host use and compatibility policy remain unproven | → docs/decisions/0003-api-abi.md; no ABI freeze |
+| Installed consumer proof | Prove provisional live input/raw video through the installed package with an authored fixture | ✓ Delivered in v1.3; fixture-bounded, API/ABI remains provisional |
 | LibFuturo adoption | Candidate only; requires a prototype adapter or a named concrete mismatch | — Open |
 | License and repository visibility | Owner authority; do not copy a sibling's or LibFuturo's provisional license | → docs/decisions/0004-licence-visibility.md (owner-recorded) |
 | CPU/video/audio timing fidelity targets, performance budget | Requires research and measurement | — Open |
@@ -270,4 +274,4 @@ This document evolves at phase transitions and milestone boundaries.
    requirements and phase roadmap; a rolling-roadmap candidate is not approval
 
 ---
-*Last updated: 2026-12-04 after refreshing the rolling roadmap and scoping v1.3 from the installed-consumer gaps and adversarial fan-out; the v1.3 phase roadmap is pending approval.*
+*Last updated: 2026-12-05 after v1.3 verification and audit; v1.4 Native macOS Local Play is an agent recommendation under the standing delegation.*
