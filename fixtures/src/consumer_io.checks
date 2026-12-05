@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# One neutral-pad readiness byte from consumer_io.s. The logical mask 0 is
+# defined by CDBIOS-p28; raw port-K scan and latch behavior is assumed by
+# LED-IO-0002. d6 and d7 are fixed to 1 by the installed consumer request.
+id=30
+checks=1
+1	neutral-pad-before-poll	ASSUMED:LED-IO-0002	At readiness the fixture reads with SEL=CLR=0 and no buttons held; the assumed active-low model and d6=d7=1 binding yield raw byte $FF.
