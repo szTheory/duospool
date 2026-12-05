@@ -137,11 +137,11 @@ This is the next milestone selected by agent recommendation under the owner's st
 
 ### Active
 
-v1.4 requirements are being defined in `.planning/REQUIREMENTS.md`; the
-roadmapper will map them to Phase 12 before implementation planning. They are
-limited to the native macOS fixture-first local-play scope above. Hardware
-qualification, owner-game acceptance, stable API/ABI policy, and publication
-remain separate gates.
+v1.4 requirements are recorded in `.planning/REQUIREMENTS.md` and mapped to
+Phase 12 in `.planning/ROADMAP.md`. The native macOS fixture-first local-play
+scope is ready for phase context and implementation planning; implementation
+has not begun. Hardware qualification, owner-game acceptance, stable API/ABI
+policy, and publication remain separate gates.
 
 ### Out of Scope
 

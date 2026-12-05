@@ -1,7 +1,7 @@
 # DuoSpool Rolling Roadmap
 
 Updated: 2026-12-05
-Status: v1.3 is complete and archived. Phase 11 verification and the milestone audit passed: six plans, eight requirements, Nyquist-compliant validation, and a green final local gate. Owner resolutions are recorded for the evidence, content, and API/ABI boundaries. The agent-recommended native macOS local-play candidate has been carried into v1.4 planning under the standing delegation. Requirements and the Phase 12 roadmap are being defined; implementation has not begun. This is not a stable API/ABI or compatibility decision.
+Status: v1.3 is complete and archived. Phase 11 verification and the milestone audit passed: six plans, eight requirements, Nyquist-compliant validation, and a green final local gate. Owner resolutions are recorded for the evidence, content, and API/ABI boundaries. The agent-recommended native macOS local-play candidate has been carried into v1.4 under the standing delegation. Requirements and the Phase 12 roadmap are complete; implementation has not begun. This is not a stable API/ABI or compatibility decision.
 
 This document tracks direction across milestones. `.planning/ROADMAP.md` tracks
 the phase plan for the active GSD milestone. Routine candidate selection and
@@ -286,13 +286,15 @@ Publisher, edition, scan provenance, and redistribution rights remain unknown.
 A bounded authored-fixture test could refine a software-model claim, not
 qualify hardware. See the [SATB source review](research/v1.2-satb-source-review.md).
 
-## Immediate — v1.4 planning
+## Immediate — v1.4 Native macOS Local Play
 
 ### Native macOS local-play slice
 
 **Status:** Agent recommendation under the owner's standing delegation, opened
-as v1.4 planning after v1.3 passed verification and audit. Requirements and the
-Phase 12 roadmap are being defined. This is not a release or API/ABI commitment.
+as v1.4 after v1.3 passed verification and audit. Requirements and the Phase
+12 roadmap are complete in [the active roadmap](ROADMAP.md) and
+[requirements](REQUIREMENTS.md). Implementation has not begun. This is not a
+release or API/ABI commitment.
 
 **User outcome:** A user can open one locally selected HuCard image in a small
 native macOS app, see the running guest, and control it with keyboard input.
