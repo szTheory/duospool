@@ -4,17 +4,17 @@ milestone: v1.3
 milestone_name: Installed Consumer Input and Raw Video Feasibility
 current_phase: 11
 current_phase_name: Installed Consumer Input and Raw Video Proof
-status: executing
-stopped_at: Completed 11-05-PLAN.md
-last_updated: "2026-12-05T03:51:14.589Z"
+status: verifying
+stopped_at: Completed 11-06-PLAN.md
+last_updated: "2026-12-05T05:43:54.522Z"
 last_activity: 2026-12-04
 last_activity_desc: Phase 11 execution started
-state_head: b3f841f9a37fe86c4306a03a0ddd6ceea973c736
+state_head: 5d6c7b9635c3fbaada498a2bf5ce7ff4e9a144b9
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 6
-  completed_plans: 5
+  completed_plans: 6
   percent: 0
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-12-04)
 
 Phase: 11 (Installed Consumer Input and Raw Video Proof) — EXECUTING
 Plan: 6 of 6
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-04 — Phase 11 execution started
 
 Progress: [░░░░░░░░░░] 0%
@@ -188,6 +188,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 11 P03 | 52min | 2 tasks | 16 files |
 | Phase 11 P04 | 42m34s | 2 tasks | 13 files |
 | Phase 11 P05 | 42min | 2 tasks | 3 files |
+| Phase 11 P06 | 92min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -471,6 +472,9 @@ Recent decisions affecting current work:
 - [Phase 11]: Classify stale timestamps before batch ordering so input.late remains precise for stale members in a malformed batch.
 - [Phase 11]: Capture the restore checkpoint after mask 33 is held and before the 320000 and 510000 events.
 - [Phase 11]: Check caller schedule identity after a bounded run reduces the machine pending queue.
+- [Phase 11]: The proof treats fixture source writes as independent input/video expectations and labels model-dependent observations as assumptions.
+- [Phase 11]: Input and video use distinct verdicts; the wrong-literal control exercises the same video judge, and digests are limited to refusal atomicity or repeatability.
+- [Phase 11]: The existing fixture build and package install are reused; measured local cost does not justify a dependency, cache, CI job, or hosted timing projection.
 
 ### Pending Todos
 
@@ -494,8 +498,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T03:51:14.569Z
-Stopped at: Completed 11-05-PLAN.md
+Last session: 2026-12-05T05:34:09.618Z
+Stopped at: Completed 11-06-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

@@ -6,17 +6,17 @@
 
 ### Installed consumer boundary
 
-- [ ] **PKG-01:** A maintainer can build and run an independent C consumer against the installed package after the source/build trees are unavailable and the install prefix has been relocated.
-- [ ] **INPUT-01:** A consumer can submit a logical input level after the machine has stepped, with explicit machine-time ordering, and observe the fixture's independently judged guest response.
-- [ ] **INPUT-02:** A consumer can release held input with a zero mask and can distinguish invalid or late-update refusal from guest failure; a refused update leaves machine state unchanged.
-- [ ] **VIDEO-01:** A consumer can receive raw, pre-host-conversion video records through caller-owned bounded storage with explicit capacity units and visible loss/refusal behavior.
+- [x] **PKG-01:** A maintainer can build and run an independent C consumer against the installed package after the source/build trees are unavailable and the install prefix has been relocated.
+- [x] **INPUT-01:** A consumer can submit a logical input level after the machine has stepped, with explicit machine-time ordering, and observe the fixture's independently judged guest response.
+- [x] **INPUT-02:** A consumer can release held input with a zero mask and can distinguish invalid or late-update refusal from guest failure; a refused update leaves machine state unchanged.
+- [x] **VIDEO-01:** A consumer can receive raw, pre-host-conversion video records through caller-owned bounded storage with explicit capacity units and visible loss/refusal behavior.
 
 ### Evidence, rights, and repeatability
 
-- [ ] **EVID-01:** The authored fixture and independent consumer distinguish correct-input, no-input, and wrong-input outcomes, and check selected raw-video fields against expectations authored outside the core implementation.
-- [ ] **EVID-02:** A maintainer can reproduce machine-time bounds, fresh-instance behavior, input release, video capacity/loss, and refusal results without relying on hashes alone or runner-private code paths.
-- [ ] **RIGHTS-01:** Fixture source, generation recipe, identity, license, and use terms are recorded; generated ROM bytes stay in build scratch and no commercial content, firmware, private saves, or unapproved third-party payload enters the repository or package.
-- [ ] **GATE-01:** The local `sh scripts/check` gate covers the installed-consumer proof and its negative controls, and reports the added stage cost. No new dependency or CI job is added without measured need and a distinct failure class.
+- [x] **EVID-01:** The authored fixture and independent consumer distinguish correct-input, no-input, and wrong-input outcomes, and check selected raw-video fields against expectations authored outside the core implementation.
+- [x] **EVID-02:** A maintainer can reproduce machine-time bounds, fresh-instance behavior, input release, video capacity/loss, and refusal results without relying on hashes alone or runner-private code paths.
+- [x] **RIGHTS-01:** Fixture source, generation recipe, identity, license, and use terms are recorded; generated ROM bytes stay in build scratch and no commercial content, firmware, private saves, or unapproved third-party payload enters the repository or package.
+- [x] **GATE-01:** The local `sh scripts/check` gate covers the installed-consumer proof and its negative controls, and reports the added stage cost. No new dependency or CI job is added without measured need and a distinct failure class.
 
 ## Future requirements
 
@@ -39,11 +39,11 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| PKG-01 | Phase 11 | Pending |
+| PKG-01 | Phase 11 | Complete |
 | INPUT-01 | Phase 11 | Complete |
 | INPUT-02 | Phase 11 | Complete |
-| VIDEO-01 | Phase 11 | Pending |
-| EVID-01 | Phase 11 | Pending |
+| VIDEO-01 | Phase 11 | Complete |
+| EVID-01 | Phase 11 | Complete |
 | EVID-02 | Phase 11 | Complete |
-| RIGHTS-01 | Phase 11 | Pending |
-| GATE-01 | Phase 11 | Pending |
+| RIGHTS-01 | Phase 11 | Complete |
+| GATE-01 | Phase 11 | Complete |
