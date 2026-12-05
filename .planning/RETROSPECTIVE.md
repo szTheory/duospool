@@ -58,3 +58,37 @@ A source-linked local HuCard play scenario, host/core responsibility map, curren
 ### Cost Observations
 - The full local `sh scripts/check` gate passed before the archive checkpoint. No hosted CI run or push occurred.
 - Model mix, session count, and token cost were not recorded, so no cost breakdown is available.
+
+## Milestone: v1.3 — Installed Consumer Input and Raw Video Feasibility
+
+**Completed:** 2026-12-05 (local; no hosted CI run or push)
+**Phases:** 1 | **Plans:** 6 | **Tasks:** 13
+
+### What Was Built
+A relocated installed C consumer now exercises provisional timestamped input and bounded raw video using the project-authored 0BSD fixture. Correct, absent, wrong, and released input have distinct guest outcomes; queue refusals, snapshot continuation, caller schedule identity, and selected raw-video fields are covered. Verification, Nyquist validation, the integration audit, and the full local gate passed.
+
+### What Worked
+- The independent installed consumer kept package evidence separate from runner-private code paths and proved source/build relocation.
+- Direct guest observations and negative controls supported the fixture-specific claim without treating matching hashes as a correctness oracle.
+- Focused consumer stages gave quick feedback: 5 seconds each in isolation and 3 seconds each inside the full gate because the existing install was reused.
+- The gate timing record showed no distinct failure class that would justify another dependency or recurring CI job.
+
+### What Was Inefficient
+- The verifier initially surfaced three human-needed judgment items even though the project already specified fixture-only evidence, the 0BSD-only content boundary, and provisional API/ABI status. The owner resolved them; apply these standing decisions automatically in future verification.
+- The milestone state writer emitted an em-dash plan placeholder that failed the local rights-tree check on this Mac. Replacing that placeholder with an ASCII hyphen restored the check; use the ASCII placeholder after future milestone switches unless the checker is corrected.
+- The full gate took about 505 seconds wall-clock. Keep using focused stages for iteration, then run the full gate before each commit as required.
+
+### Patterns Established
+- A minimal provisional interface is evaluated through an installed consumer before any stable API/ABI policy is considered.
+- Keep fixture outcomes, guest machine time, raw output, host presentation, and hardware claims separate.
+- Use focused checks for feedback, retain one full gate before each commit, and record stage measurements before changing CI or dependencies.
+
+### Key Lessons
+- Fixture success proves only the named fixture behavior; it does not establish broad game compatibility, hardware timing, or host needs.
+- A real macOS host must exercise transient file selection and lifecycle behavior to advance the owner's local-play workflow; a fixture-only window is insufficient.
+- Keep owner-game acceptance behind an explicit gate for image identity, provenance, declarations, action, response, and machine-time bounds.
+
+### Cost Observations
+- Full local gate: 67 stages, 504 summed stage seconds, 505 seconds wall-clock on the warm shared Darwin arm64 host.
+- Conformance (80 s), sanitizers (203 s), and determinism (82 s) account for 365 summed stage seconds; no hosted-CI timing exists for v1.3.
+- Model mix, session count, and token cost were not recorded.
