@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
-# consumer-proof - the proof procedure of the independent consumer and its negative controls (plan 06-06; PKG-01, D-259, D-260, D-261, D-276, T-06-19 to T-06-22).
+# consumer-proof - the proof procedure of the independent consumer and its negative controls (plan 11-06; PKG-01, D-259, D-260, D-261, D-276, T-06-19 to T-06-22).
 # Everything here is E0 repeatability and packaging hygiene: it shows that a separate C program, built against the INSTALLED package alone, reproduces the verdict of an authored fixture through the
 # public header, and that the proof procedure can fail; it says nothing about hardware, game support or the quality of the emulation. No API or ABI is declared frozen (record 0003).
 # usage: consumer-proof run PREFIX ROMDIR EXPECTDIR --gate-bin PATH
 #        consumer-proof negatives PREFIX ROMDIR [--leaky ARCHIVE] [--only NAME]
 #   PREFIX     an install prefix made by scripts/pkg-install --out DIR --leaky-archive (PREFIX is DIR/prefix; DIR/src.path names the scratch source tree, which pkg-install deleted; DIR/leaky/libduospool.a is the control archive)
 #   ROMDIR     the directory of the assembled fixtures (build/gate/fixtures)      EXPECTDIR  consumer/expect
-#   run        steps 4 to 9 of D-260 on a fresh directory that holds only consumer/ and the six ROMs, under env -i with PATH, a scratch HOME, PKG_CONFIG_LIBDIR for the prefix only and, on macOS, DEVELOPER_DIR and
+#   run        the installed consumer proof on a fresh directory that holds only consumer/ and the seven ROMs, under env -i with PATH, a scratch HOME, PKG_CONFIG_LIBDIR for the prefix only and, on macOS, DEVELOPER_DIR and
 #              SDKROOT. Each step prints  CONSUMER_PROOF NAME ok , or  CONSUMER_PROOF NAME FAIL detail  and exits 1 at once. Names, in the order they run:
 #                sources-absent     the scratch source and build trees that pkg-install used are absent
 #                deps-under-prefix  every dependency path of the -MD file is under the prefix (dot-dot components that stay under it count as text) or a system root, and none is the repository or the scratch source
@@ -18,10 +18,12 @@
 #                evidence-equal     the machine time and the digest of --evidence equal the [machine] table of the identity.record that the in-tree duospool-run (--gate-bin) writes for the same ROM and profile in this run
 #                pcm-structure      psg_tone with --pcm prints the lines of consumer/expect/psg_tone.txt
 #                relocation-video   the moved consumer produces a separate DSVR structure verdict from a complete record prefix
+#                io-input          the moved consumer observes correct I, no-input and wrong-button guest results at actual returned machine times
+#                io-video          the moved consumer checks authored raw-video literals from a complete post-readiness frame
 #                relocation         the prefix is moved to another name, the consumer is rebuilt and run again, and the prefix is moved back (also when a step fails)
 #                cli                consumer/run-cli.sh over the installed bin/duospool-run passes, and its machine state equals the consumer's
 #                leak               the leak scan of scripts/pkg-install over the archive, the pc file, the runner and both consumer binaries finds no build path
-#              then  CONSUMER_PROOF_RESULT ok  with the E0 label. The first six names are the contract that scripts/check counts; the headless stage extension prints HEADLESS_XOPT elsewhere.
+#              then  CONSUMER_PROOF_RESULT ok steps=11 with the E0 label. scripts/check requires each counted proof marker; the headless stage extension prints HEADLESS_XOPT elsewhere.
 #   negatives  the controls, each on a scratch copy of the prefix, printing  CONSUMER_NEG NAME ok exit=N reason=TEXT  (the exit code observed and the reason the consumer printed, empty when none) when the control behaves, and
 #              CONTROL BROKEN NAME  when it does not. Controls: header-removed, wrong-exact-version, abi-mismatch (exit 3, reason=abi_mismatch), ds_proto_badsum, ds_proto_nodone, ds_proto_predone, ds_proto_wrongid,
 #              cli-suppressed-artifact, leak-planted, leak-no-prefix-map, allowlist-extra-file, reloc-baked-prefix, deps-outside-prefix. The tenth item of D-261, a header edit without a re-pin, is the control
@@ -113,6 +115,10 @@ tone_rom=psg-tone.pce
 tone_id=27
 tone_checks=10
 tone_until=12000000
+io_rom=consumer-io.pce
+io_id=30
+io_checks=1
+io_until=1000000
 
 [ $# -ge 1 ] || usage
 mode=$1
@@ -202,7 +208,7 @@ deps_check() {
   return "$dc_bad"
 }
 
-# the work directory: only consumer/ and the six ROMs, the only things the consumer needs besides the installed package (the controls that need no ROM do not require the fixture build)
+# the work directory: only consumer/ and the seven ROMs, the only things the consumer needs besides the installed package (the controls that need no ROM do not require the fixture build)
 work=$tmp/work
 proj=$work/proj
 mkdir -p "$proj/roms" "$work/out" || harness "cannot create $work"
@@ -210,7 +216,7 @@ cp -R "$root/consumer" "$proj/consumer" || harness "cannot copy consumer/"
 roms_copied=0
 need_roms() {
   [ "$roms_copied" -eq 0 ] || return 0
-  for nr_rom in ds-proto.pce ds-proto-badsum.pce ds-proto-nodone.pce ds-proto-predone.pce ds-proto-wrongid.pce psg-tone.pce; do
+  for nr_rom in ds-proto.pce ds-proto-badsum.pce ds-proto-nodone.pce ds-proto-predone.pce ds-proto-wrongid.pce psg-tone.pce consumer-io.pce; do
     [ -f "$romdir/$nr_rom" ] || harness "the fixture $nr_rom is missing from $romdir (run the fixture build first)"
     cp "$romdir/$nr_rom" "$proj/roms/$nr_rom" || harness "cannot copy $nr_rom"
   done
@@ -324,6 +330,77 @@ if [ "$mode" = run ]; then
     step_fail relocation-video "the moved consumer did not report a nonempty complete DSVR prefix with consistent framing"
   fi # rule-relocation-video
   echo "CONSUMER_PROOF relocation-video ok"
+
+  # io-input: each process starts a fresh fixture machine; only correct I reaches FE then FF.
+  io_field() {
+    awk -v key="$2" '{ for (i = 1; i <= NF; i++) if (index($i, key "=") == 1) { print substr($i, length(key) + 2); exit } }' "$1"
+  }
+  io_input_case() {
+    ii_mode=$1
+    ii_expected_rc=$2
+    ii_expected_byte=$3
+    run_bin "$bin2" --rom "$proj/roms/$io_rom" --fixture consumer_io --id "$io_id" --checks "$io_checks" --until "$io_until" --io-proof "$ii_mode"
+    if [ "$run_rc" -ne "$ii_expected_rc" ] || ! grep -q "^io-input mode=$ii_mode .*target=FE actual=$ii_expected_byte .*outcome=" "$tmp/run.out"; then
+      cat "$tmp/run.out" "$tmp/run.err"
+      step_fail io-input "$ii_mode expected exit $ii_expected_rc and guest byte $ii_expected_byte; got exit $run_rc"
+    fi
+    ii_ready=$(io_field "$tmp/run.out" ready_returned)
+    ii_event=$(io_field "$tmp/run.out" event_at)
+    ii_poll_request=$(io_field "$tmp/run.out" poll_request)
+    ii_poll_returned=$(io_field "$tmp/run.out" poll_returned)
+    ii_poll_overshoot=$(io_field "$tmp/run.out" poll_overshoot)
+    ii_event_submitted=$(io_field "$tmp/run.out" event_submitted)
+    if [ -z "$ii_ready" ] || [ -z "$ii_poll_request" ] || [ -z "$ii_poll_returned" ] || [ -z "$ii_poll_overshoot" ] || [ "$ii_poll_request" -ne $((ii_ready + 4096)) ] || [ "$ii_poll_returned" -lt "$ii_poll_request" ] || [ "$ii_poll_overshoot" -ne $((ii_poll_returned - ii_poll_request)) ]; then
+      step_fail io-input "$ii_mode did not report consistent actual run bounds"
+    fi
+    if [ "$ii_mode" = none ]; then
+      if [ "$ii_event_submitted" -ne 0 ] || [ "$(io_field "$tmp/run.out" outcome)" != guest_failure ] || [ "$(io_field "$tmp/run.out" reason)" != input_value ]; then
+        step_fail io-input "none did not fail the same FE guest judge without submitting an event"
+      fi
+    else
+      if [ "$ii_event_submitted" -ne 1 ] || [ "$ii_event" -ne "$ii_ready" ]; then
+        step_fail io-input "$ii_mode event was not stamped at the latest returned machine time"
+      fi
+      if [ "$ii_mode" = wrong ] && { [ "$(io_field "$tmp/run.out" outcome)" != guest_failure ] || [ "$(io_field "$tmp/run.out" reason)" != input_value ]; }; then
+        step_fail io-input "wrong input did not fail the same FE guest judge"
+      fi
+    fi
+    if [ "$ii_mode" = correct ]; then
+      ii_release_at=$(io_field "$tmp/run.out" release_at)
+      ii_release_request=$(io_field "$tmp/run.out" release_request)
+      ii_release_returned=$(io_field "$tmp/run.out" release_returned)
+      if [ "$(io_field "$tmp/run.out" outcome)" != pass ] || [ "$(io_field "$tmp/run.out" release_observed)" -ne 1 ] || [ "$(io_field "$tmp/run.out" released)" != FF ] || [ "$ii_release_at" -ne "$ii_poll_returned" ] || [ "$ii_release_request" -ne $((ii_release_at + 4096)) ] || [ "$ii_release_returned" -lt "$ii_release_request" ]; then
+        step_fail io-input "correct input did not show FE followed by released FF at returned times"
+      fi
+    fi
+    cat "$tmp/run.out"
+  }
+  io_input_case correct 0 FE
+  io_input_case none 1 FF
+  io_input_case wrong 1 FD
+  step_ok io-input
+
+  # io-video: the moved consumer checks bounded DSVR records against independent source literals.
+  run_bin "$bin2" --rom "$proj/roms/$io_rom" --fixture consumer_io --id "$io_id" --checks "$io_checks" --until "$io_until" --io-proof video
+  if [ "$run_rc" -ne 0 ] || ! grep -Eq '^io-video fixture=consumer_io .* active_x=24 active_w=256 first_index=15 first_color=0x0166 count=[1-9][0-9]* lost=[0-9]+ seq=[1-9][0-9]* bytes=[1-9][0-9]* capacity=2097152 structure=ok verdict=ok model=LED-VID-0010,LED-VID-0001,LED-VID-0003,LED-VID-0004 evidence=E0-repeatability-only$' "$tmp/run.out" || ! grep -qx 'io-proof mode=video outcome=pass evidence=E0-repeatability-only' "$tmp/run.out"; then
+    cat "$tmp/run.out" "$tmp/run.err"
+    step_fail io-video "the moved consumer did not match the complete-frame raw-video literals"
+  fi
+  iv_ready=$(io_field "$tmp/run.out" ready_mclk)
+  iv_start=$(io_field "$tmp/run.out" frame_start)
+  iv_request=$(io_field "$tmp/run.out" run_request)
+  iv_returned=$(io_field "$tmp/run.out" run_returned)
+  iv_overshoot=$(io_field "$tmp/run.out" overshoot)
+  iv_count=$(io_field "$tmp/run.out" count)
+  iv_lost=$(io_field "$tmp/run.out" lost)
+  iv_seq=$(io_field "$tmp/run.out" seq)
+  iv_bytes=$(io_field "$tmp/run.out" bytes)
+  if [ -z "$iv_ready" ] || [ "$iv_start" -le "$iv_ready" ] || [ "$iv_request" -ne $((iv_ready + 720000)) ] || [ "$iv_returned" -lt "$iv_request" ] || [ "$iv_overshoot" -ne $((iv_returned - iv_request)) ] || [ "$iv_count" -le 0 ] || [ "$iv_seq" -ne $((iv_count + iv_lost)) ] || [ "$iv_bytes" -le 0 ]; then
+    step_fail io-video "the selected frame or bounded video counters are inconsistent"
+  fi
+  cat "$tmp/run.out"
+  step_ok io-video
+
   mv "$moved" "$prefix" || harness "cannot move the prefix back"
   reloc_moved=""
   step_ok relocation
@@ -338,7 +415,7 @@ if [ "$mode" = run ]; then
   # leak: the same scan as the install, over the archive, the pc file, the runner and both consumer binaries
   if ! sh "$here/pkg-install" check-leak "$prefix" --src "$src_path" --file "$bin1" --file "$bin2" > "$tmp/leak.out" 2>&1; then cat "$tmp/leak.out"; step_fail leak "a build path is present in an installed file or in a consumer binary"; fi # rule-leak
   step_ok leak
-  echo "CONSUMER_PROOF_RESULT ok steps=9 $label (E0 repeatability of the packaging and the consumer; no accuracy, hardware or game-support claim)"
+  echo "CONSUMER_PROOF_RESULT ok steps=11 $label (E0 repeatability of the packaging and the consumer; no accuracy, hardware or game-support claim)"
   exit 0
 fi
 

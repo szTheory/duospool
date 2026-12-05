@@ -7,7 +7,7 @@
  * Evidence tier E0, repeatability: a pass line shows that this host, through the public boundary, saw the verdict block of one authored fixture; it says nothing about
  * hardware, game support or the quality of the emulation. Every printed line carries the label evidence=E0-repeatability-only.
  *
- * usage: consumer --rom FILE --fixture NAME --id N --checks N --until N [--evidence] [--pcm | --video]
+ * usage: consumer --rom FILE --fixture NAME --id N --checks N --until N [--evidence] [--pcm | --video | --io-proof MODE]
  *   --rom       the fixture image (a HuCard image, read with a bounded read and never a path from the image)
  *   --fixture   the fixture name as printed, lowercase letters, digits and underscores, at most 40 characters
  *   --id        the fixture id the guest must report in its DSV1 block (1 to 255)      --checks  the number of checks it must report (1 to 96)
@@ -16,6 +16,7 @@
  *   --pcm       attaches the PSG and PCM sinks and prints a second line  pcm structure=ok|bad grid_mclk=N : the first PCM frame index is 0 and the frame count is within
  *               one of the machine time divided by the grid
  *   --video     attaches a bounded video sink and independently checks DSVR record framing and per-run counters; mutually exclusive with --pcm
+ *   --io-proof  runs a fresh post-step input or source-literal video proof (correct, none, wrong, video); bounded to one fixture
  * stdout: outcome=NAME fixture=NAME id=N checks=N pass=N fail=N stop=until|none [reason=TEXT] evidence=E0-repeatability-only
  * exit  : the outcome ordinal: 0 pass | 1 guest_failure | 2 timeout | 3 harness_failure (a refused call, a bad request, an unreadable image, an ABI mismatch with reason=abi_mismatch)
  *         A bad PCM structure is a guest failure; a bad video structure is a harness failure. No path is ever printed.
@@ -50,6 +51,14 @@
 #define PCM_FRAME_LIMIT (1u << 20)
 #define VIDEO_CAPACITY (1u << 20)
 #define VIDEO_HEADER_BYTES 64u
+#define VIDEO_COUNT_LIMIT 1024u
+#define VIDEO_MAX_DOTS 682u
+#define IO_PAD_OFFSET 0x0410u
+#define IO_EVENT_OFFSET_MCLK UINT64_C(0) /* The fixture checks readiness before its next pad poll, so the authored boundary offset is zero. */
+#define IO_READY_MAX_MCLK UINT64_C(1000000)
+#define IO_POLL_WINDOW_MCLK UINT64_C(4096)
+#define IO_VIDEO_WINDOW_MCLK UINT64_C(720000)
+#define IO_VIDEO_CAPACITY (2u * 1024u * 1024u)
 #define FIXTURE_MAX 40u
 #define LABEL "evidence=E0-repeatability-only"
 
@@ -69,6 +78,7 @@ struct options {
     int evidence;
     int pcm;
     int video;
+    const char *io_proof;
 };
 
 struct verdict {
@@ -270,6 +280,11 @@ static int name_ok(const char *s)
     return 1;
 }
 
+static int io_proof_name_ok(const char *s)
+{
+    return s != NULL && (strcmp(s, "correct") == 0 || strcmp(s, "none") == 0 || strcmp(s, "wrong") == 0 || strcmp(s, "video") == 0);
+}
+
 static int parse_options(int argc, char **argv, struct options *o)
 {
     int i;
@@ -292,6 +307,9 @@ static int parse_options(int argc, char **argv, struct options *o)
             o->pcm = 1;
         } else if (strcmp(a, "--video") == 0) {
             o->video = 1;
+        } else if (strcmp(a, "--io-proof") == 0 && io_proof_name_ok(next)) {
+            o->io_proof = next;
+            i++;
         } else if (strcmp(a, "--rom") == 0 && next != NULL) {
             o->rom = next;
             have_rom = 1;
@@ -316,7 +334,7 @@ static int parse_options(int argc, char **argv, struct options *o)
             return 0;
         }
     }
-    return have_rom && have_fixture && have_id && have_checks && have_until && !(o->pcm && o->video);
+    return have_rom && have_fixture && have_id && have_checks && have_until && !(o->pcm && o->video) && !(o->io_proof != NULL && (o->pcm || o->video));
 }
 
 /* ---- the host's memory ---- */
@@ -391,6 +409,16 @@ static uint16_t video_u16(const uint8_t *p)
     return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8u));
 }
 
+static uint32_t video_u32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8u) | ((uint32_t)p[2] << 16u) | ((uint32_t)p[3] << 24u);
+}
+
+static uint64_t video_u64(const uint8_t *p)
+{
+    return (uint64_t)video_u32(p) | ((uint64_t)video_u32(p + 4u) << 32u);
+}
+
 /* Check only the byte framing needed to walk a bounded DSVR v1 record prefix. */
 static int video_records(const uint8_t *bytes, uint64_t length, uint32_t count)
 {
@@ -405,13 +433,22 @@ static int video_records(const uint8_t *bytes, uint64_t length, uint32_t count)
         uint32_t record_bytes;
         uint32_t active_w;
         uint32_t payload_bytes;
+        uint32_t line;
+        uint32_t frame_lines;
+        uint32_t line_mclk;
 
         if (length - offset < (uint64_t)VIDEO_HEADER_BYTES) {
             return 0;
         }
         record = bytes + (size_t)offset;
         record_bytes = (uint32_t)video_u16(record + 16u);
+        line = (uint32_t)video_u16(record + 12u);
+        frame_lines = (uint32_t)video_u16(record + 14u);
+        line_mclk = (uint32_t)video_u16(record + 18u);
         active_w = (uint32_t)video_u16(record + 24u);
+        if (active_w > VIDEO_MAX_DOTS || frame_lines == 0u || line >= frame_lines || line_mclk == 0u || video_u64(record + 56u) != 0u) {
+            return 0;
+        }
         payload_bytes = (4u * active_w + 7u) & ~7u;
         if (record[35] != 1u || record_bytes != VIDEO_HEADER_BYTES + payload_bytes || (record_bytes & 7u) != 0u || (uint64_t)record_bytes > length - offset) {
             return 0;
@@ -420,6 +457,322 @@ static int video_records(const uint8_t *bytes, uint64_t length, uint32_t count)
         seen++;
     }
     return offset == length && seen == count;
+}
+
+/* A DSVR frame is eligible only when all line records are present and line zero starts after readiness. */
+static const uint8_t *io_video_background(const uint8_t *bytes, uint64_t length, uint64_t ready_time, uint64_t *frame_start, const char **why)
+{
+    uint64_t offset = 0u;
+
+    *why = "video_frame_missing";
+    while (offset < length) {
+        const uint8_t *record = bytes + (size_t)offset;
+        uint32_t record_bytes = (uint32_t)video_u16(record + 16u);
+        uint32_t line = (uint32_t)video_u16(record + 12u);
+
+        if (line == 0u && video_u64(record) > ready_time) {
+            uint32_t frame = video_u32(record + 8u);
+            uint32_t frame_lines = (uint32_t)video_u16(record + 14u);
+            uint64_t frame_offset = offset;
+            uint32_t expected_line;
+            const uint8_t *selected = NULL;
+            int complete = frame_lines <= VIDEO_COUNT_LIMIT;
+
+            for (expected_line = 0u; complete && expected_line < frame_lines; expected_line++) {
+                const uint8_t *line_record;
+                uint32_t line_record_bytes;
+                uint32_t line_flags;
+
+                if (frame_offset > length || length - frame_offset < (uint64_t)VIDEO_HEADER_BYTES) {
+                    complete = 0;
+                    break;
+                }
+                line_record = bytes + (size_t)frame_offset;
+                line_record_bytes = (uint32_t)video_u16(line_record + 16u);
+                if (video_u32(line_record + 8u) != frame || (uint32_t)video_u16(line_record + 12u) != expected_line || (uint32_t)video_u16(line_record + 14u) != frame_lines) {
+                    complete = 0;
+                    break;
+                }
+                line_flags = (uint32_t)line_record[31];
+                if (selected == NULL && (line_flags & 0x05u) == 0x05u && (line_flags & 0x12u) == 0u) {
+                    selected = line_record;
+                }
+                frame_offset += (uint64_t)line_record_bytes;
+            }
+            if (complete && selected != NULL) {
+                *frame_start = video_u64(record);
+                *why = NULL;
+                return selected;
+            }
+            if (complete) {
+                *why = "video_background_missing";
+            }
+        }
+        offset += (uint64_t)record_bytes;
+    }
+    return NULL;
+}
+
+static const char *io_run_until(duospool_machine *machine, uint64_t until, duospool_sink *sink, duospool_run_result *result)
+{
+    duospool_run_request request;
+    uint32_t status;
+
+    memset(&request, 0, sizeof request);
+    request.struct_size = (uint32_t)sizeof request;
+    request.until_mclk = until;
+    request.sink_count = sink == NULL ? 0u : 1u;
+    request.sinks = sink;
+    memset(result, 0, sizeof *result);
+    status = duospool_run(machine, &request, result);
+    if (status != DUOSPOOL_OK) {
+        return status_text(status);
+    }
+    if (result->reason != DUOSPOOL_RUN_UNTIL || result->machine_time < until || result->overshoot != result->machine_time - until) {
+        return "run_result";
+    }
+    return NULL;
+}
+
+static int io_failure(const char *mode, int outcome, const char *reason)
+{
+    printf("io-proof mode=%s outcome=%s reason=%s " LABEL "\n", mode, outcome_name(outcome), reason);
+    return outcome;
+}
+
+static int io_proof(const struct options *o, struct host *h)
+{
+    duospool_boot_request boot_request;
+    duospool_boot_result boot_result;
+    duospool_run_result first_run;
+    duospool_run_result ready_run;
+    duospool_run_result proof_run;
+    duospool_run_result release_run;
+    duospool_input_event event;
+    duospool_sink sink;
+    uint8_t block[BLOCK_SIZE];
+    size_t size;
+    size_t align;
+    size_t rounded;
+    uint32_t status;
+    uint32_t abi;
+    uint64_t ready_bound;
+    uint64_t run_bound;
+    uint64_t event_at;
+    uint64_t poll_request;
+    uint64_t poll_returned;
+    uint64_t poll_overshoot;
+    uint64_t release_at = 0u;
+    uint64_t release_request = 0u;
+    uint8_t neutral = 0u;
+    uint8_t actual = 0u;
+    uint8_t released = 0u;
+    int release_observed = 0;
+    int outcome = OUT_PASS;
+    struct verdict ready_verdict;
+    const char *why;
+
+    if (o->id != 30u || o->checks != 1u) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "fixture_request");
+    }
+    abi = duospool_abi_version();
+    if (abi != DUOSPOOL_ABI_VERSION || abi != ABI_PIN) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "abi_mismatch");
+    }
+    why = read_rom(o->rom, h);
+    if (why != NULL) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, why);
+    }
+    size = duospool_machine_size();
+    align = duospool_machine_align();
+    if (size == 0u || align == 0u || (align & (align - 1u)) != 0u || size > SIZE_MAX - (align - 1u)) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "machine_size_or_align");
+    }
+    rounded = ((size + align - 1u) / align) * align;
+    h->machine_memory = aligned_alloc(align, rounded);
+    if (h->machine_memory == NULL) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "out_of_memory");
+    }
+    memset(&boot_request, 0, sizeof boot_request);
+    boot_request.struct_size = (uint32_t)sizeof boot_request;
+    boot_request.profile_id = "pce-hucard-2btn";
+    boot_request.profile_rev = 1u;
+    boot_request.binding_count = (uint32_t)(sizeof profile_binding / sizeof profile_binding[0]);
+    boot_request.bindings = profile_binding;
+    boot_request.mapper = "plain";
+    boot_request.byte_order = DUOSPOOL_BYTE_ORDER_PCE;
+    boot_request.header = DUOSPOOL_HEADER_NONE;
+    boot_request.content = h->rom;
+    boot_request.length = h->rom_len;
+    memset(&boot_result, 0, sizeof boot_result);
+    status = duospool_boot(h->machine_memory, rounded, &boot_request, &boot_result);
+    if (status != DUOSPOOL_OK || boot_result.machine == NULL) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, status != DUOSPOOL_OK ? status_text(status) : "no_machine");
+    }
+
+    if (duospool_peek_ram(boot_result.machine, BLOCK_OFFSET, block, BLOCK_SIZE) != DUOSPOOL_OK) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "pre_step_peek");
+    }
+    if (memcmp(block, "DSV1", 4u) == 0 && block[4] == 0xA5u && block[5] == 0x5Au) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "pre_step_done");
+    }
+    why = io_run_until(boot_result.machine, UINT64_C(1), NULL, &first_run);
+    if (why != NULL) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, why);
+    }
+    if (first_run.machine_time <= UINT64_C(1) || first_run.overshoot == 0u || first_run.steps == 0u) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "whole_step_overshoot");
+    }
+
+    ready_bound = o->until < IO_READY_MAX_MCLK ? o->until : IO_READY_MAX_MCLK;
+    if (ready_bound <= first_run.machine_time) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "ready_bound");
+    }
+    why = io_run_until(boot_result.machine, ready_bound, NULL, &ready_run);
+    if (why != NULL) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, why);
+    }
+    memset(&ready_verdict, 0, sizeof ready_verdict);
+    if (duospool_peek_ram(boot_result.machine, BLOCK_OFFSET, block, BLOCK_SIZE) != DUOSPOOL_OK) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "readiness_peek");
+    }
+    judge(block, o->id, o->checks, &ready_verdict);
+    if (ready_verdict.outcome != OUT_PASS) {
+        say(o, &ready_verdict, "until");
+        return ready_verdict.outcome;
+    }
+    if (duospool_peek_ram(boot_result.machine, IO_PAD_OFFSET, &neutral, 1u) != DUOSPOOL_OK) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "neutral_peek");
+    }
+
+    if (strcmp(o->io_proof, "video") == 0) {
+        const uint8_t *background;
+        uint32_t active_w;
+        uint32_t active_x;
+        uint16_t first_index;
+        uint16_t first_color;
+        const char *video_why = NULL;
+        uint64_t video_end;
+        uint64_t frame_start = 0u;
+        int video_ok;
+
+        if (neutral != 0xFFu) {
+            printf("io-video fixture=consumer_io ready=%02X verdict=wrong reason=neutral_pad " LABEL "\n", (unsigned)neutral);
+            return io_failure(o->io_proof, OUT_GUEST_FAILURE, "neutral_pad");
+        }
+        if (IO_VIDEO_WINDOW_MCLK > UINT64_MAX - ready_run.machine_time) {
+            return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "video_time_overflow");
+        }
+        video_end = ready_run.machine_time + IO_VIDEO_WINDOW_MCLK;
+        h->video = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, IO_VIDEO_CAPACITY);
+        if (h->video == NULL) {
+            return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "out_of_memory");
+        }
+        memset(h->video, 0, IO_VIDEO_CAPACITY);
+        memset(&sink, 0, sizeof sink);
+        sink.struct_size = (uint32_t)sizeof sink;
+        sink.kind = DUOSPOOL_SINK_VIDEO;
+        sink.capacity = (uint32_t)IO_VIDEO_CAPACITY;
+        sink.data = h->video;
+        why = io_run_until(boot_result.machine, video_end, &sink, &proof_run);
+        if (why != NULL) {
+            return io_failure(o->io_proof, OUT_HARNESS_FAILURE, why);
+        }
+        if (sink.bytes > IO_VIDEO_CAPACITY || sink.first != 0u || sink.count == 0u || sink.bytes == 0u || sink.seq != (uint64_t)sink.count + (uint64_t)sink.lost ||
+            !video_records(h->video, sink.bytes, sink.count)) {
+            printf("io-video fixture=consumer_io ready_mclk=%llu run_request=%llu run_returned=%llu count=%u lost=%u seq=%llu bytes=%llu capacity=%u structure=bad verdict=harness_failure " LABEL "\n",
+                   (unsigned long long)ready_run.machine_time, (unsigned long long)video_end, (unsigned long long)proof_run.machine_time, sink.count, sink.lost,
+                   (unsigned long long)sink.seq, (unsigned long long)sink.bytes, (unsigned)IO_VIDEO_CAPACITY);
+            return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "video_structure");
+        }
+        background = io_video_background(h->video, sink.bytes, ready_run.machine_time, &frame_start, &video_why);
+        if (background == NULL) {
+            return io_failure(o->io_proof, OUT_HARNESS_FAILURE, video_why != NULL ? video_why : "video_frame_missing");
+        }
+        active_x = (uint32_t)video_u16(background + 22u);
+        active_w = (uint32_t)video_u16(background + 24u);
+        first_index = video_u16(background + VIDEO_HEADER_BYTES);
+        first_color = video_u16(background + VIDEO_HEADER_BYTES + 2u * active_w);
+        video_ok = active_x == 24u && active_w == 256u && first_index == 15u && first_color == 0x0166u;
+        printf("io-video fixture=consumer_io ready_mclk=%llu run_request=%llu run_returned=%llu overshoot=%llu frame_start=%llu frame=%u line=%u active_x=%u active_w=%u first_index=%u first_color=0x%04X count=%u lost=%u seq=%llu bytes=%llu capacity=%u structure=ok verdict=%s model=LED-VID-0010,LED-VID-0001,LED-VID-0003,LED-VID-0004 " LABEL "\n",
+               (unsigned long long)ready_run.machine_time, (unsigned long long)video_end, (unsigned long long)proof_run.machine_time, (unsigned long long)proof_run.overshoot,
+               (unsigned long long)frame_start, video_u32(background + 8u), (unsigned)video_u16(background + 12u), active_x, active_w, (unsigned)first_index, (unsigned)first_color,
+               sink.count, sink.lost, (unsigned long long)sink.seq, (unsigned long long)sink.bytes, (unsigned)IO_VIDEO_CAPACITY, video_ok ? "ok" : "wrong_literal");
+        if (video_ok) {
+            printf("io-proof mode=video outcome=pass " LABEL "\n");
+            return OUT_PASS;
+        }
+        return io_failure(o->io_proof, OUT_GUEST_FAILURE, "video_literal");
+    }
+
+    if (neutral != 0xFFu) {
+        printf("io-input mode=%s ready_request=%llu ready_returned=%llu neutral=%02X target=FE verdict=wrong " LABEL "\n", o->io_proof,
+               (unsigned long long)ready_bound, (unsigned long long)ready_run.machine_time, (unsigned)neutral);
+        return io_failure(o->io_proof, OUT_GUEST_FAILURE, "neutral_pad");
+    }
+    event_at = ready_run.machine_time;
+    if (IO_EVENT_OFFSET_MCLK > UINT64_MAX - event_at) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "input_time_overflow");
+    }
+    event_at += IO_EVENT_OFFSET_MCLK;
+    if (strcmp(o->io_proof, "none") != 0) {
+        memset(&event, 0, sizeof event);
+        event.at = event_at;
+        event.port = 1u;
+        event.mask = strcmp(o->io_proof, "correct") == 0 ? 1u : 2u;
+        status = duospool_input_push(boot_result.machine, &event, 1u);
+        if (status != DUOSPOOL_OK) {
+            return io_failure(o->io_proof, OUT_HARNESS_FAILURE, status_text(status));
+        }
+    }
+    if (IO_POLL_WINDOW_MCLK > UINT64_MAX - ready_run.machine_time) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "input_time_overflow");
+    }
+    run_bound = ready_run.machine_time + IO_POLL_WINDOW_MCLK;
+    poll_request = run_bound;
+    why = io_run_until(boot_result.machine, run_bound, NULL, &proof_run);
+    if (why != NULL) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, why);
+    }
+    if (duospool_peek_ram(boot_result.machine, IO_PAD_OFFSET, &actual, 1u) != DUOSPOOL_OK) {
+        return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "input_peek");
+    }
+    poll_returned = proof_run.machine_time;
+    poll_overshoot = proof_run.overshoot;
+    if (actual != 0xFEu) {
+        outcome = OUT_GUEST_FAILURE;
+    }
+    if (strcmp(o->io_proof, "correct") == 0 && outcome == OUT_PASS) {
+        if (IO_POLL_WINDOW_MCLK > UINT64_MAX - proof_run.machine_time) {
+            return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "release_time_overflow");
+        }
+        release_at = proof_run.machine_time;
+        event.at = release_at;
+        event.mask = 0u;
+        status = duospool_input_push(boot_result.machine, &event, 1u);
+        if (status != DUOSPOOL_OK) {
+            return io_failure(o->io_proof, OUT_HARNESS_FAILURE, status_text(status));
+        }
+        release_request = release_at + IO_POLL_WINDOW_MCLK;
+        why = io_run_until(boot_result.machine, release_request, NULL, &release_run);
+        if (why != NULL) {
+            return io_failure(o->io_proof, OUT_HARNESS_FAILURE, why);
+        }
+        if (duospool_peek_ram(boot_result.machine, IO_PAD_OFFSET, &released, 1u) != DUOSPOOL_OK) {
+            return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "release_peek");
+        }
+        release_observed = 1;
+        if (released != 0xFFu) {
+            outcome = OUT_GUEST_FAILURE;
+        }
+    }
+    printf("io-input mode=%s ready_request=%llu ready_returned=%llu ready_overshoot=%llu pre_done=0 neutral=%02X event_submitted=%d event_at=%llu poll_request=%llu poll_returned=%llu poll_overshoot=%llu target=FE actual=%02X release_observed=%d release_at=%llu release_request=%llu release_returned=%llu released=%02X outcome=%s reason=%s " LABEL "\n",
+           o->io_proof, (unsigned long long)ready_bound, (unsigned long long)ready_run.machine_time, (unsigned long long)ready_run.overshoot, (unsigned)neutral,
+           strcmp(o->io_proof, "none") == 0 ? 0 : 1, (unsigned long long)event_at, (unsigned long long)poll_request, (unsigned long long)poll_returned, (unsigned long long)poll_overshoot,
+           (unsigned)actual, release_observed, (unsigned long long)release_at,
+           (unsigned long long)release_request,
+           (unsigned long long)(release_observed ? release_run.machine_time : UINT64_C(0)), (unsigned)released, outcome_name(outcome), outcome == OUT_PASS ? "none" : "input_value");
+    return outcome;
 }
 
 /* one consumer run; returns the exit code. host_free is the caller's. */
@@ -597,10 +950,10 @@ int main(int argc, char **argv)
 
     memset(&h, 0, sizeof h);
     if (!parse_options(argc, argv, &o)) {
-        fprintf(stderr, "usage: consumer --rom FILE --fixture NAME --id N --checks N --until N [--evidence] [--pcm | --video]\n");
+        fprintf(stderr, "usage: consumer --rom FILE --fixture NAME --id N --checks N --until N [--evidence] [--pcm | --video | --io-proof MODE]\n");
         return OUT_HARNESS_FAILURE;
     }
-    code = consume(&o, &h);
+    code = o.io_proof != NULL ? io_proof(&o, &h) : consume(&o, &h);
     host_free(&h);
     return code;
 }
