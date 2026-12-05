@@ -2513,9 +2513,9 @@ stage_headless() {
   return "$hl_ctl"
 }
 
-# consumer-proof (plan 06-06; PKG-01, D-259, D-260, D-278, T-06-19 to T-06-22): the independent consumer (consumer/main.c) built and run against the INSTALLED package alone, with the scratch source and build trees deleted, under env -i with PATH, a scratch HOME and
+# consumer-proof (plan 11-06; PKG-01, D-259, D-260, D-278, T-06-19 to T-06-22): the independent consumer (consumer/main.c) built and run against the INSTALLED package alone, with the scratch source and build trees deleted, under env -i with PATH, a scratch HOME and
 # PKG_CONFIG_LIBDIR for the prefix only. The stage builds the fixtures and the gate preset runner (the in-tree duospool-run whose machine time and digest the consumer's must equal, computed in this run), makes or reuses the one scratch install of the run (pkg_build_once) and runs
-# scripts/consumer-proof run: sources-absent, deps-under-prefix, pass-line, repeat, evidence-equal, pcm-structure, relocation, cli and leak. Its lines go to build/gate/consumer-proof.out. A run that does not print all nine step lines is a dead proof and a harness error, never a pass.
+# scripts/consumer-proof run: sources-absent, deps-under-prefix, pass-line, repeat, evidence-equal, pcm-structure, relocation, cli, leak, io-input and io-video. Its lines go to build/gate/consumer-proof.out. A run that does not print all eleven step lines is a dead proof and a harness error, never a pass.
 # Evidence tier E0: repeatability and packaging hygiene; no accuracy, hardware or game-support claim.
 stage_consumer_proof() {
   fixture_build_run || return $?
@@ -2533,9 +2533,10 @@ stage_consumer_proof() {
   cat build/gate/consumer-proof.out
   if [ "$cp_r" -eq 0 ]; then
     cp_bad=""
-    for cp_name in sources-absent deps-under-prefix pass-line repeat evidence-equal pcm-structure relocation cli leak; do
+    for cp_name in sources-absent deps-under-prefix pass-line repeat evidence-equal pcm-structure relocation cli leak io-input io-video; do
       if ! grep -qx "CONSUMER_PROOF $cp_name ok" build/gate/consumer-proof.out; then cp_bad="$cp_bad $cp_name"; fi
     done
+    if ! grep -q '^CONSUMER_PROOF_RESULT ok steps=11 evidence=E0-repeatability-only ' build/gate/consumer-proof.out; then cp_bad="$cp_bad result-count=11"; fi
     if [ -n "$cp_bad" ]; then
       echo "HARNESS_ERROR the consumer proof is dead: no ok line for$cp_bad"
       return 2
