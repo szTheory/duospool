@@ -5,16 +5,16 @@ milestone_name: Installed Consumer Input and Raw Video Feasibility
 current_phase: 11
 current_phase_name: Installed Consumer Input and Raw Video Proof
 status: executing
-stopped_at: Completed 11-04-PLAN.md
-last_updated: "2026-12-05T02:49:57.614Z"
+stopped_at: Completed 11-05-PLAN.md
+last_updated: "2026-12-05T03:51:14.589Z"
 last_activity: 2026-12-04
 last_activity_desc: Phase 11 execution started
-state_head: b42e4ea8a67911571b4e7abdb1eca7def6e626f0
+state_head: b3f841f9a37fe86c4306a03a0ddd6ceea973c736
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 6
-  completed_plans: 4
+  completed_plans: 5
   percent: 0
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-04)
 ## Current Position
 
 Phase: 11 (Installed Consumer Input and Raw Video Proof) — EXECUTING
-Plan: 5 of 6
+Plan: 6 of 6
 Status: Ready to execute
 Last activity: 2026-12-04 — Phase 11 execution started
 
@@ -187,6 +187,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 11 P02 | 35 min 26 sec | 2 tasks | 7 files |
 | Phase 11 P03 | 52min | 2 tasks | 16 files |
 | Phase 11 P04 | 42m34s | 2 tasks | 13 files |
+| Phase 11 P05 | 42min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -468,6 +469,8 @@ Recent decisions affecting current work:
 - [Phase 11]: Compact all events through machine_time on every accepted run return, including accepted zero-step runs.
 - [Phase 11]: Reject a pending snapshot timestamp earlier than TIME while allowing equality at TIME.
 - [Phase 11]: Classify stale timestamps before batch ordering so input.late remains precise for stale members in a malformed batch.
+- [Phase 11]: Capture the restore checkpoint after mask 33 is held and before the 320000 and 510000 events.
+- [Phase 11]: Check caller schedule identity after a bounded run reduces the machine pending queue.
 
 ### Pending Todos
 
@@ -491,8 +494,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T02:49:57.591Z
-Stopped at: Completed 11-04-PLAN.md
+Last session: 2026-12-05T03:51:14.569Z
+Stopped at: Completed 11-05-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
