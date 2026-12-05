@@ -1,7 +1,7 @@
 # DuoSpool Rolling Roadmap
 
 Updated: 2026-12-05
-Status: v1.3 is complete and archived. Phase 11 verification and the milestone audit passed: six plans, eight requirements, Nyquist-compliant validation, and a green final local gate. Owner resolutions are recorded for the evidence, content, and API/ABI boundaries. The next immediate candidate is a native macOS local-play slice using the provisional installed package and the project-authored fixture; it remains an agent recommendation under the standing delegation, not a release or compatibility decision.
+Status: v1.3 is complete and archived. Phase 11 verification and the milestone audit passed: six plans, eight requirements, Nyquist-compliant validation, and a green final local gate. Owner resolutions are recorded for the evidence, content, and API/ABI boundaries. The agent-recommended native macOS local-play candidate has been carried into v1.4 planning under the standing delegation. Requirements and the Phase 12 roadmap are being defined; implementation has not begun. This is not a stable API/ABI or compatibility decision.
 
 This document tracks direction across milestones. `.planning/ROADMAP.md` tracks
 the phase plan for the active GSD milestone. Routine candidate selection and
@@ -286,13 +286,13 @@ Publisher, edition, scan provenance, and redistribution rights remain unknown.
 A bounded authored-fixture test could refine a software-model claim, not
 qualify hardware. See the [SATB source review](research/v1.2-satb-source-review.md).
 
-## Immediate — recommended next milestone
+## Immediate — v1.4 planning
 
 ### Native macOS local-play slice
 
-**Status:** Agent recommendation under the owner's standing delegation after
-v1.3 passed verification and audit. This is a proposed next milestone, not an
-opened GSD milestone, release, or API/ABI commitment.
+**Status:** Agent recommendation under the owner's standing delegation, opened
+as v1.4 planning after v1.3 passed verification and audit. Requirements and the
+Phase 12 roadmap are being defined. This is not a release or API/ABI commitment.
 
 **User outcome:** A user can open one locally selected HuCard image in a small
 native macOS app, see the running guest, and control it with keyboard input.
@@ -360,6 +360,29 @@ or unapproved content.
 image, provenance, declarations, action, response, and machine-time bound.
 Signing, notarization, publication, physical hardware capture, and release
 remain separate authority gates.
+
+**Primary Apple references used for the host boundary:**
+
+- [NSOpenPanel](https://developer.apple.com/documentation/appkit/nsopenpanel?changes=_9)
+  provides the native user-selected file flow. Keep the host to one selected
+  image and read-only loading; do not persist a bookmark when access is only
+  needed for the current run.
+- [Accessing files from the macOS App Sandbox](https://developer.apple.com/documentation/Security/accessing-files-from-the-macos-app-sandbox)
+  documents the user-selected-file access path for sandboxed apps. The
+  milestone does not decide distribution or sandbox packaging; retain only
+  transient access if sandboxing is used.
+- [NSView drawing](https://developer.apple.com/documentation/appkit/nsview/draw%28_%3A%29?changes=latest_major)
+  supports keeping drawing in the view's draw path. Parse and validate complete
+  raw records and prepare immutable frame data before drawing rather than
+  advancing the machine or decoding untrusted bytes there.
+- [AVAudioSourceNode](https://developer.apple.com/documentation/avfaudio/avaudiosourcenode/init%28renderblock%3A%29?changes=_3_1)
+  supplies a host audio render block. Treat it as real-time-sensitive: consume
+  bounded prepared samples without locks, allocation, file access, or emulator
+  stepping in the callback.
+
+These references constrain host integration only. They establish no PC Engine
+hardware behavior, audio sample-rate claim, compatibility level, or packaging
+decision.
 
 ## Near term
 
