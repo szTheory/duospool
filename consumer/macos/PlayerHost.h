@@ -108,4 +108,13 @@ typedef void (^DSHostUpdateHandler)(DSHostObservation *observation);
 - (void)stopWithCompletion:(dispatch_block_t)completion;
 @end
 
+#if defined(DS_HOST_PROOF)
+BOOL DSHostProofPickerEnabled(void);
+BOOL DSHostProofPickerURLIsOwned(NSURL *url);
+BOOL DSHostWritePickerConfigurationProof(BOOL canChooseFiles, BOOL canChooseDirectories,
+                                         BOOL allowsMultipleSelection, BOOL canCreateDirectories,
+                                         NSString *title, NSString *prompt);
+BOOL DSHostWritePickerResponseProof(NSString *response, BOOL completed);
+#endif
+
 NS_ASSUME_NONNULL_END

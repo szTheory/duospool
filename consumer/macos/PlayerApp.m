@@ -113,6 +113,7 @@
 - (void)setFrameRGBA:(NSData *)pixels width:(uint16_t)width height:(uint16_t)height
 {
     _showsIdleMessage = NO;
+    self.accessibilityValue = @"Guest image";
     if (_guestImage != NULL) {
         CGImageRelease(_guestImage);
         _guestImage = NULL;
@@ -142,6 +143,7 @@
 - (void)clearGuestImage
 {
     _showsIdleMessage = NO;
+    self.accessibilityValue = @"";
     if (_guestImage != NULL) {
         CGImageRelease(_guestImage);
         _guestImage = NULL;
@@ -156,6 +158,7 @@
 {
     [self clearGuestImage];
     _showsIdleMessage = YES;
+    self.accessibilityValue = @"Ready to play. Open a HuCard image to begin.";
     [self setNeedsDisplay:YES];
 }
 
@@ -221,11 +224,13 @@
 
 @end
 
-@interface DSAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate> {
+@interface DSAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation> {
     NSWindow *_window;
     DSGuestView *_guestView;
     NSButton *_openButton;
     NSButton *_resetButton;
+    NSMenuItem *_openMenuItem;
+    NSMenuItem *_resetMenuItem;
     NSTextField *_statusField;
     NSProgressIndicator *_progress;
     NSOpenPanel *_openPanel;
@@ -246,6 +251,11 @@
     uint64_t _lastGeneration;
     uint64_t _panelGeneration;
     int _exitCode;
+#if defined(DS_HOST_PROOF)
+    NSArray<NSString *> *_proofPickerSequence;
+    NSUInteger _proofPickerIndex;
+    BOOL _proofPickerEnabled;
+#endif
 }
 @end
 
@@ -257,6 +267,21 @@
     if (self != nil) {
         NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
 #if defined(DS_HOST_PROOF)
+        NSDictionary<NSString *, NSString *> *environment = NSProcessInfo.processInfo.environment;
+        if (DSHostProofPickerEnabled()) {
+            NSArray<NSString *> *requested = [environment[@"DUOSPOOL_UI_PROOF_PICKER_SEQUENCE"] componentsSeparatedByString:@","];
+            NSSet<NSString *> *allowed = [NSSet setWithArray:@[@"cancel", @"fixture", @"unsupported"]];
+            NSMutableArray<NSString *> *validated = [[NSMutableArray alloc] initWithCapacity:requested.count];
+            for (NSString *response in requested) {
+                if (![allowed containsObject:response]) {
+                    [validated removeAllObjects];
+                    break;
+                }
+                [validated addObject:response];
+            }
+            _proofPickerSequence = [validated copy];
+            _proofPickerEnabled = YES;
+        }
         NSUInteger i;
         for (i = 1u; i + 1u < arguments.count; i++) {
             if ([arguments[i] isEqualToString:@"--trace"]) {
@@ -379,6 +404,8 @@
     _guestView = [[DSGuestView alloc] initWithFrame:NSZeroRect];
     _guestView.translatesAutoresizingMaskIntoConstraints = NO;
     _guestView.wantsLayer = YES;
+    [_guestView setAccessibilityElement:YES];
+    _guestView.accessibilityRole = NSAccessibilityGroupRole;
     _guestView.accessibilityLabel = @"Guest screen";
     _guestView.accessibilityIdentifier = @"guest-screen";
     [_guestView showIdleMessage];
@@ -444,7 +471,31 @@
     [appMenu addItem:quitItem];
     appItem.submenu = appMenu;
     [mainMenu addItem:appItem];
+
+    NSMenuItem *fileItem = [[NSMenuItem alloc] initWithTitle:@"File" action:nil keyEquivalent:@""];
+    NSMenu *fileMenu = [[NSMenu alloc] initWithTitle:@"File"];
+    _openMenuItem = [[NSMenuItem alloc] initWithTitle:@"Open HuCard…" action:@selector(openImage:) keyEquivalent:@"o"];
+    _openMenuItem.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    _openMenuItem.target = self;
+    _resetMenuItem = [[NSMenuItem alloc] initWithTitle:@"Reset Guest" action:@selector(resetGuest:) keyEquivalent:@"r"];
+    _resetMenuItem.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    _resetMenuItem.target = self;
+    [fileMenu addItem:_openMenuItem];
+    [fileMenu addItem:_resetMenuItem];
+    fileItem.submenu = fileMenu;
+    [mainMenu addItem:fileItem];
     NSApp.mainMenu = mainMenu;
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)menuItem
+{
+    if (menuItem == _openMenuItem) {
+        return _openButton.enabled;
+    }
+    if (menuItem == _resetMenuItem) {
+        return _resetButton.enabled;
+    }
+    return YES;
 }
 
 - (void)openImage:(id)sender
@@ -453,37 +504,96 @@
     if (_terminating || _panelOpen || _operationInFlight) {
         return;
     }
-    NSOpenPanel *panel = [NSOpenPanel openPanel];
-    panel.canChooseFiles = YES;
-    panel.canChooseDirectories = NO;
-    panel.allowsMultipleSelection = NO;
-    panel.canCreateDirectories = NO;
-    panel.title = @"Open HuCard Image";
-    panel.prompt = @"Open";
+    NSDictionary<NSString *, id> *panelConfiguration = [self openPanelConfiguration];
     _panelOpen = YES;
-    _openPanel = panel;
+    _openPanel = nil;
     uint64_t panelGeneration = ++_panelGeneration;
     [self setOperationStatus:@"Opening image…"];
-    [panel beginWithCompletionHandler:^(NSModalResponse response) {
-        if (panelGeneration != self->_panelGeneration || self->_terminating) {
+#if defined(DS_HOST_PROOF)
+    if (_proofPickerEnabled) {
+        if (!DSHostWritePickerConfigurationProof([panelConfiguration[@"canChooseFiles"] boolValue],
+                                                 [panelConfiguration[@"canChooseDirectories"] boolValue],
+                                                 [panelConfiguration[@"allowsMultipleSelection"] boolValue],
+                                                 [panelConfiguration[@"canCreateDirectories"] boolValue],
+                                                 panelConfiguration[@"title"], panelConfiguration[@"prompt"])) {
+            [self completePanelResponse:NSModalResponseCancel selectedURL:nil generation:panelGeneration];
             return;
         }
-        self->_panelOpen = NO;
-        self->_openPanel = nil;
-        if (response == NSModalResponseOK && panel.URL != nil) {
-            [self acceptSelectedURL:panel.URL];
-        } else {
-            self->_operationInFlight = NO;
-            self->_resetInProgress = NO;
-            if (self->_latestObservation != nil) {
-                [self applyObservation:self->_latestObservation];
-            } else {
-                [self->_guestView showIdleMessage];
-                [self setStatusText:@"Ready to play" refusal:NO announce:NO];
-                [self updateControlsForIdle];
+        NSString *response = _proofPickerIndex < _proofPickerSequence.count
+                                 ? _proofPickerSequence[_proofPickerIndex]
+                                 : @"cancel";
+        _proofPickerIndex++;
+        (void)DSHostWritePickerResponseProof(response, NO);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(500 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            if (panelGeneration != self->_panelGeneration || self->_terminating) return;
+            (void)DSHostWritePickerResponseProof(response, YES);
+            if ([response isEqualToString:@"cancel"]) {
+                [self completePanelResponse:NSModalResponseCancel selectedURL:nil generation:panelGeneration];
+                return;
             }
-        }
+            NSString *fixtureDirectory = NSProcessInfo.processInfo.environment[@"DS_UI_FIXTURE_DIR"] ?: @"";
+            NSString *filename = [response isEqualToString:@"fixture"] ? @"fixture-unusual.payload" : @"unsupported-196608.pce";
+            NSString *path = [fixtureDirectory stringByAppendingPathComponent:filename];
+            NSURL *url = [NSURL fileURLWithPath:path];
+            if (!DSHostProofPickerURLIsOwned(url)) {
+                [self completePanelResponse:NSModalResponseCancel selectedURL:nil generation:panelGeneration];
+                return;
+            }
+            [self completePanelResponse:NSModalResponseOK selectedURL:url generation:panelGeneration];
+        });
+        return;
+    }
+#endif
+    NSOpenPanel *panel = [self configuredOpenPanelWithConfiguration:panelConfiguration];
+    _openPanel = panel;
+    [panel beginWithCompletionHandler:^(NSModalResponse response) {
+        [self completePanelResponse:response selectedURL:(response == NSModalResponseOK ? panel.URL : nil)
+                         generation:panelGeneration];
     }];
+}
+
+- (NSDictionary<NSString *, id> *)openPanelConfiguration
+{
+    return @{
+        @"canChooseFiles": @YES,
+        @"canChooseDirectories": @NO,
+        @"allowsMultipleSelection": @NO,
+        @"canCreateDirectories": @NO,
+        @"title": @"Open HuCard Image",
+        @"prompt": @"Open",
+    };
+}
+
+- (NSOpenPanel *)configuredOpenPanelWithConfiguration:(NSDictionary<NSString *, id> *)configuration
+{
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseFiles = [configuration[@"canChooseFiles"] boolValue];
+    panel.canChooseDirectories = [configuration[@"canChooseDirectories"] boolValue];
+    panel.allowsMultipleSelection = [configuration[@"allowsMultipleSelection"] boolValue];
+    panel.canCreateDirectories = [configuration[@"canCreateDirectories"] boolValue];
+    panel.title = configuration[@"title"];
+    panel.prompt = configuration[@"prompt"];
+    return panel;
+}
+
+- (void)completePanelResponse:(NSModalResponse)response selectedURL:(NSURL *)url generation:(uint64_t)panelGeneration
+{
+    if (panelGeneration != _panelGeneration || _terminating) return;
+    _panelOpen = NO;
+    _openPanel = nil;
+    if (response == NSModalResponseOK && url != nil) {
+        [self acceptSelectedURL:url];
+    } else {
+        _operationInFlight = NO;
+        _resetInProgress = NO;
+        if (_latestObservation != nil) {
+            [self applyObservation:_latestObservation];
+        } else {
+            [_guestView showIdleMessage];
+            [self setStatusText:@"Ready to play" refusal:NO announce:NO];
+            [self updateControlsForIdle];
+        }
+    }
 }
 
 - (void)acceptSelectedURL:(NSURL *)url

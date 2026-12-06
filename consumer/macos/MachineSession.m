@@ -127,18 +127,111 @@ static BOOL ds_resolve_proof_channel(char resolved[PATH_MAX])
     char ownerMarker[PATH_MAX];
     struct stat info;
     const char *scratchPrefix = "/private/tmp/duospool-macos-proof.";
+    const char *scratchEnd;
+    size_t scratchLength;
     size_t prefixLength = strlen(scratchPrefix);
 
     if (channel == NULL || channel[0] == '\0' || realpath(channel, resolved) == NULL ||
-        strncmp(resolved, scratchPrefix, prefixLength) != 0) {
+        strncmp(resolved, scratchPrefix, prefixLength) != 0 || resolved[prefixLength] == '\0' ||
+        resolved[prefixLength] == '/') {
         return NO;
     }
-    int markerLength = snprintf(ownerMarker, sizeof(ownerMarker), "%s/../.duospool-macos-proof-owned", resolved);
+    scratchEnd = strchr(resolved + prefixLength, '/');
+    scratchLength = scratchEnd == NULL ? strlen(resolved) : (size_t)(scratchEnd - resolved);
+    int markerLength = snprintf(ownerMarker, sizeof(ownerMarker), "%.*s/.duospool-macos-proof-owned",
+                                (int)scratchLength, resolved);
     if (markerLength < 0 || (size_t)markerLength >= sizeof(ownerMarker) || lstat(ownerMarker, &info) != 0 ||
         !S_ISREG(info.st_mode)) {
         return NO;
     }
     return YES;
+}
+
+BOOL DSHostProofPickerEnabled(void)
+{
+    const char *enabled = getenv("DUOSPOOL_UI_PROOF_PICKER");
+    char resolved[PATH_MAX];
+    return enabled != NULL && strcmp(enabled, "1") == 0 && ds_resolve_proof_channel(resolved);
+}
+
+BOOL DSHostProofPickerURLIsOwned(NSURL *url)
+{
+    char resolvedChannel[PATH_MAX];
+    char resolvedFile[PATH_MAX];
+    char scratchRoot[PATH_MAX];
+    const char *scratchPrefix = "/private/tmp/duospool-macos-proof.";
+    const char *scratchEnd;
+    size_t prefixLength = strlen(scratchPrefix);
+    size_t scratchLength;
+    size_t rootLength;
+
+    if (!DSHostProofPickerEnabled() || url == nil || !url.isFileURL ||
+        ds_resolve_proof_channel(resolvedChannel) == NO ||
+        realpath(url.fileSystemRepresentation, resolvedFile) == NULL ||
+        strncmp(resolvedChannel, scratchPrefix, prefixLength) != 0) {
+        return NO;
+    }
+    scratchEnd = strchr(resolvedChannel + prefixLength, '/');
+    scratchLength = scratchEnd == NULL ? strlen(resolvedChannel) : (size_t)(scratchEnd - resolvedChannel);
+    if (scratchLength == 0u || scratchLength >= sizeof(scratchRoot)) return NO;
+    (void)memcpy(scratchRoot, resolvedChannel, scratchLength);
+    scratchRoot[scratchLength] = '\0';
+    rootLength = strlen(scratchRoot);
+    return strncmp(resolvedFile, scratchRoot, rootLength) == 0 && resolvedFile[rootLength] == '/';
+}
+
+BOOL DSHostWritePickerConfigurationProof(BOOL canChooseFiles, BOOL canChooseDirectories,
+                                         BOOL allowsMultipleSelection, BOOL canCreateDirectories,
+                                         NSString *title, NSString *prompt)
+{
+    char resolved[PATH_MAX];
+    char recordPath[PATH_MAX];
+    const char *record = canChooseFiles && !canChooseDirectories && !allowsMultipleSelection &&
+                         !canCreateDirectories && [title isEqualToString:@"Open HuCard Image"] &&
+                         [prompt isEqualToString:@"Open"]
+                             ? "files=1 directories=0 multiple=0 create=0 title=Open HuCard Image prompt=Open\n"
+                             : "invalid\n";
+    size_t recordLength = strlen(record);
+    int pathLength;
+    int descriptor;
+    ssize_t written;
+
+    if (!DSHostProofPickerEnabled() || !ds_resolve_proof_channel(resolved)) return NO;
+    pathLength = snprintf(recordPath, sizeof(recordPath), "%s/picker-configuration", resolved);
+    if (pathLength < 0 || (size_t)pathLength >= sizeof(recordPath)) return NO;
+    descriptor = open(recordPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (descriptor < 0) return NO;
+    written = write(descriptor, record, recordLength);
+    (void)close(descriptor);
+    return written == (ssize_t)recordLength && strcmp(record, "invalid\n") != 0 ? YES : NO;
+}
+
+BOOL DSHostWritePickerResponseProof(NSString *response, BOOL completed)
+{
+    char resolved[PATH_MAX];
+    char recordPath[PATH_MAX];
+    const char *responseName;
+    char record[64];
+    int pathLength;
+    int recordLength;
+    int descriptor;
+    ssize_t written;
+
+    if ([response isEqualToString:@"cancel"]) responseName = "cancel";
+    else if ([response isEqualToString:@"fixture"]) responseName = "fixture";
+    else if ([response isEqualToString:@"unsupported"]) responseName = "unsupported";
+    else return NO;
+    if (!DSHostProofPickerEnabled() || !ds_resolve_proof_channel(resolved)) return NO;
+    pathLength = snprintf(recordPath, sizeof(recordPath), "%s/picker-response", resolved);
+    if (pathLength < 0 || (size_t)pathLength >= sizeof(recordPath)) return NO;
+    recordLength = snprintf(record, sizeof(record), "response=%s stage=%s\n", responseName,
+                            completed ? "completed" : "scheduled");
+    if (recordLength <= 0 || (size_t)recordLength >= sizeof(record)) return NO;
+    descriptor = open(recordPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (descriptor < 0) return NO;
+    written = write(descriptor, record, (size_t)recordLength);
+    (void)close(descriptor);
+    return written == (ssize_t)recordLength ? YES : NO;
 }
 
 static BOOL ds_wait_before_completion(uint64_t generation, const _Atomic uint64_t *currentGeneration)
@@ -181,14 +274,14 @@ static BOOL ds_wait_before_completion(uint64_t generation, const _Atomic uint64_
     return atomic_load_explicit(currentGeneration, memory_order_acquire) == generation ? YES : NO;
 }
 
-static void ds_write_proof_refusal_observation(uint64_t generation, const char *refusalCode, BOOL machineActive,
-                                               BOOL framePublished, uint32_t queuedPCMFrames)
+static void ds_write_proof_observation(uint64_t generation, const char *refusalCode, BOOL machineActive,
+                                       BOOL framePublished, uint32_t queuedPCMFrames)
 {
     char resolved[PATH_MAX];
     char observationPath[PATH_MAX];
     char record[160];
-    const char *fixedCode = refusalCode != NULL && strcmp(refusalCode, "load.size_unsupported") == 0
-                                ? "load.size_unsupported" : "other";
+    const char *fixedResult = refusalCode == NULL ? "guest_running" :
+                              strcmp(refusalCode, "load.size_unsupported") == 0 ? "load.size_unsupported" : "other";
     int pathLength;
     int recordLength;
     int descriptor;
@@ -204,8 +297,8 @@ static void ds_write_proof_refusal_observation(uint64_t generation, const char *
         return;
     }
     recordLength = snprintf(record, sizeof(record),
-                            "generation=%llu refusal=%s machine_active=%u frame_published=%u pcm_queued=%u\n",
-                            (unsigned long long)generation, fixedCode, machineActive ? 1u : 0u,
+                            "generation=%llu result=%s machine_active=%u frame_published=%u pcm_queued=%u\n",
+                            (unsigned long long)generation, fixedResult, machineActive ? 1u : 0u,
                             framePublished ? 1u : 0u, queuedPCMFrames);
     if (recordLength > 0 && (size_t)recordLength < sizeof(record)) {
         (void)write(descriptor, record, (size_t)recordLength);
@@ -454,9 +547,9 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     observation.proofMachineActive = machineActive;
     observation.proofFramePublished = frame != nil;
     observation.proofQueuedPCMFrames = [_audioOutput queuedFrameCount];
-    if (proofRefusalCode != NULL) {
-        ds_write_proof_refusal_observation(generation, proofRefusalCode, machineActive, frame != nil,
-                                            observation.proofQueuedPCMFrames);
+    if (proofRefusalCode != NULL || (machineActive && frame != nil)) {
+        ds_write_proof_observation(generation, proofRefusalCode, machineActive, frame != nil,
+                                   observation.proofQueuedPCMFrames);
     }
 #endif
     [_deliveryLock lock];
@@ -673,8 +766,7 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
             failure = "fixture_readiness_failed";
             break;
         }
-        if (ds_guest_ready(readyBlock)) {
-            self->_guestReady = YES;
+        if (!self->_guestReady && ds_guest_ready(readyBlock)) {
             if (self->_machineTime > UINT64_C(1000000)) {
                 failure = "fixture_readiness_too_late";
                 break;
@@ -683,6 +775,7 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
                 failure = "fixture_neutral_pad_wrong";
                 break;
             }
+            self->_guestReady = YES;
         }
         [self->_audioOutput pushPCMBytes:pcmBytes frameCount:sinks[1].count];
         memset(&snapshot, 0, sizeof(snapshot));
