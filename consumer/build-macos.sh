@@ -161,7 +161,9 @@ proof_run() {
   TMPDIR="$scratch/tmp" sh "$repo_root/scripts/consumer-proof" native "$scratch/package/prefix" "$scratch/fixture/fixtures" "$mode" > "$scratch/proof.log" 2>&1 &
   proof_pid=$!
   proof_ticks=0
-  while kill -0 "$proof_pid" 2>/dev/null && [ "$proof_ticks" -lt 600 ]; do
+  proof_watchdog_ticks=600
+  if [ "$mode" = ui-shell ]; then proof_watchdog_ticks=1800; fi
+  while kill -0 "$proof_pid" 2>/dev/null && [ "$proof_ticks" -lt "$proof_watchdog_ticks" ]; do
     sleep 0.1
     proof_ticks=$((proof_ticks + 1))
   done

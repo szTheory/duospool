@@ -204,6 +204,25 @@ native_test_dispatch() {
   harness "native mode $nt_selector has no isolated test runner yet"
 }
 
+# A live macOS UI proof is opt-in through build-macos.sh --proof-local, which
+# gives this process a TMPDIR below its private, marked scratch directory. The
+# scripts/check native-mode probe deliberately has no such marker and stays
+# headless.
+native_ui_proof_local_enabled() {
+  nu_candidate=$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || return 1
+  while [ "$nu_candidate" != / ] && [ "$nu_candidate" != /private/tmp ]; do
+    nu_marker=$nu_candidate/.duospool-macos-proof-owned
+    if [ -f "$nu_marker" ] && [ ! -L "$nu_marker" ] && [ ! -L "$nu_candidate" ]; then
+      case $nu_candidate in
+        /private/tmp/duospool-macos-proof.*) return 0 ;;
+      esac
+    fi
+    nu_candidate=${nu_candidate%/*}
+    [ -n "$nu_candidate" ] || nu_candidate=/
+  done
+  return 1
+}
+
 native_proof() {
   native_mode=$1
   case $native_mode in
@@ -211,7 +230,12 @@ native_proof() {
     fixture) native_test_dispatch fixture FixtureTests.m ;;
     media-video) native_test_dispatch media-video MediaTests.m ;;
     media) native_test_dispatch media MediaTests.m ;;
-    ui-shell | ui) harness "native mode $native_mode is unavailable until the UI runner is registered" ;;
+    ui-shell)
+      if ! native_ui_proof_local_enabled; then
+        harness "native mode ui-shell is unavailable until the UI runner is registered"
+      fi
+      ;;
+    ui) harness "native mode $native_mode is unavailable until the UI runner is registered" ;;
     all) harness "native mode all is unavailable until the complete suite is registered" ;;
     *) usage ;;
   esac
@@ -271,8 +295,17 @@ native_proof() {
     cp "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || harness "cannot copy a native source file"
     cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || harness "native source copy differs"
   done
+  for native_source in UITests.m ui-proof.sh; do
+    cp "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || harness "cannot copy a native UI proof file"
+    cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || harness "native UI proof copy differs"
+  done
+  cp -R "$root/consumer/macos/NativeHostProof.xcodeproj" "$native_project/consumer/macos/" || harness "cannot copy the native UI test project"
+  cmp -s "$root/consumer/macos/NativeHostProof.xcodeproj/project.pbxproj" \
+    "$native_project/consumer/macos/NativeHostProof.xcodeproj/project.pbxproj" || harness "native UI project copy differs"
+  cmp -s "$root/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" \
+    "$native_project/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" || harness "native UI scheme copy differs"
   native_source_count=$(find "$native_project" -type f | wc -l | tr -d ' ')
-  [ "$native_source_count" -eq 5 ] && [ ! -e "$native_project/src" ] && [ ! -e "$native_project/include" ] && [ ! -e "$native_project/build" ] || step_fail native-source-isolation "the native build copy contains unexpected source or build files"
+  [ "$native_source_count" -eq 9 ] && [ ! -e "$native_project/src" ] && [ ! -e "$native_project/include" ] && [ ! -e "$native_project/build" ] || step_fail native-source-isolation "the native build copy contains unexpected source or build files"
   step_ok native-sources-absent
   step_ok native-fixture-identity
 
@@ -304,6 +337,54 @@ native_proof() {
     step_fail native-payload-free "the app bundle contains a payload file"
   fi
   step_ok native-payload-free
+
+  if [ "$native_mode" = ui-shell ]; then
+    native_ui_root=$native_root/ui-shell
+    mkdir -p "$native_ui_root" || harness "cannot create native UI scratch"
+    sh "$native_project/consumer/macos/ui-proof.sh" --run-app-seam "$native_bundle" "$native_fixture" "$native_ui_root" \
+      > "$native_root/ui-shell.log" 2>&1 &
+    native_open_pid=$!
+    native_ui_ticks=0
+    while kill -0 "$native_open_pid" 2>/dev/null && [ "$native_ui_ticks" -lt 1800 ]; do
+      sleep 0.1
+      native_ui_ticks=$((native_ui_ticks + 1))
+    done
+    if kill -0 "$native_open_pid" 2>/dev/null; then harness "app-side picker proof exceeded its 180-second bound"; fi
+    if wait "$native_open_pid"; then native_ui_rc=0; else native_ui_rc=$?; fi
+    native_open_pid=""
+    if [ "$native_ui_rc" -ne 0 ]; then
+      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$native_root/ui-shell.log" | tail -n 120 >&2
+      case $native_ui_rc in 1) step_fail native-app-picker "an app-side picker assertion or runner check failed" ;; *) harness "app-side picker runner was unavailable" ;; esac
+    fi
+    for native_app_picker_marker in \
+      'NATIVE_APP_PICKER_CONFIG ok' \
+      'NATIVE_APP_PICKER_CANCEL_IDLE ok' \
+      'NATIVE_APP_PICKER_SELECTION ok' \
+      'NATIVE_APP_PICKER_CANCEL_RUNNING ok' \
+      'NATIVE_APP_PICKER_REFUSAL_RECOVERY ok' \
+      'NATIVE_APP_PICKER_RESULT ok cases=5 coverage=app-side-only rendered-panel=unsupported'; do
+      if ! grep -Fqx "$native_app_picker_marker" "$native_root/ui-shell.log"; then
+        step_fail native-app-picker "the app-side picker marker inventory is incomplete"
+      fi
+    done
+    [ "$(grep -c '^NATIVE_APP_PICKER_' "$native_root/ui-shell.log" || true)" -eq 6 ] || step_fail native-app-picker "the app-side picker marker inventory is duplicated"
+    if grep -F -e "$root" -e "$tmp" -e "$prefix" -e "$native_fixture" "$native_root/ui-shell.log" >/dev/null 2>&1; then
+      step_fail native-output-sanitized "app-side picker proof output contains a source or scratch path"
+    fi
+    for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m UITests.m ui-proof.sh; do
+      cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || step_fail native-source-isolation "the proof changed a copied native source"
+    done
+    cmp -s "$root/consumer/macos/NativeHostProof.xcodeproj/project.pbxproj" \
+      "$native_project/consumer/macos/NativeHostProof.xcodeproj/project.pbxproj" || step_fail native-source-isolation "the proof changed the copied native UI project"
+    cmp -s "$root/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" \
+      "$native_project/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" || step_fail native-source-isolation "the proof changed the copied native UI scheme"
+    cmp -s "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || step_fail native-source-isolation "the proof changed the copied native build script"
+    step_ok native-source-isolation
+    cat "$native_root/ui-shell.log"
+    step_ok native-app-picker
+    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=ui-shell steps=8 evidence=app-side-only rendered-panel=unsupported"
+    return 0
+  fi
 
   native_command_prefix="$native_app --trace $native_fixture --trace-pidfile $native_pidfile --trace-output $native_trace"
   /usr/bin/open -W -g -n -a "$native_bundle" --args --trace "$native_fixture" \
