@@ -75,14 +75,14 @@ and audio cues needed for this phase, preserving the Phase 11 proof.
 4. The host presents complete frames prepared from validated installed-package video records. Automated checks observe a changing guest image and reject truncated, malformed, and unsupported records without partial presentation or out-of-bounds access. Separate checks observe raw guest audio reach the macOS render path through bounded host storage, verify observable underflow and overflow, and exercise the production callback under checks for blocking, allocation, file access, and emulator stepping.
 5. Automated macOS checks report guest outcome, machine time, raw video, raw audio, and host presentation separately, using direct assertions and negative controls as correctness evidence. They verify the fixture's recorded source, generation recipe, identity, and terms and check repository, package, reports, and CI inputs for disallowed payloads. `sh scripts/check` detects missing or failing host checks and negative controls, exposes focused checks where they provide faster feedback, and records measured stage costs.
 
-**Plans**: 1/5 plans executed
+**Plans**: 2/5 plans executed
 
 Plans:
 **Wave 1**
 - [x] 12-01-PLAN.md — Build the installed-package AppKit host and relocated fixture proof.
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 12-02-PLAN.md — Implement native file selection, refusal, and recovery UI.
+- [x] 12-02-PLAN.md — Implement native file selection, refusal, and recovery UI.
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 12-03-PLAN.md — Verify input, focus release, reset, and teardown through the installed consumer.
@@ -98,4 +98,4 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 12. Native macOS Local Play | 1/5 | In Progress | - |
+| 12. Native macOS Local Play | 2/5 | In Progress | - |

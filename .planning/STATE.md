@@ -4,17 +4,18 @@ milestone: v1.4
 milestone_name: Native macOS Local Play
 current_phase: 12
 current_phase_name: Native macOS Local Play
+current_plan: 3 of 5
 status: executing
-stopped_at: Phase 12 roadmap created
-last_updated: "2026-12-05T18:34:55.458Z"
-last_activity: 2026-12-05
+stopped_at: Completed Phase 12 plan 12-02; continue with plan 12-03
+last_updated: "2026-12-06T00:41:45.875Z"
+last_activity: 2026-12-06
 last_activity_desc: Phase 12 roadmap and requirements traceability written
-state_head: 0913494e094032b308921313c87507f2cc3f1a3a
+state_head: 7d5e79f387be7f6e28972cc964c9223e6b2d3276
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 5
-  completed_plans: 0
+  completed_plans: 2
   percent: 0
 ---
 
@@ -30,9 +31,10 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 ## Current Position
 
 Phase: 12 (Native macOS Local Play) — READY TO EXECUTE
-Plan: -
+Current Plan: 3 of 5
+Total Plans in Phase: 5
 Status: Ready to execute
-Last activity: 2026-12-05 — Phase 12 roadmap and requirements traceability written
+Last activity: 2026-12-06 — Phase 12 plan 12-02 implementation and verification completed
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -188,6 +190,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 11 P04 | 42m34s | 2 tasks | 13 files |
 | Phase 11 P05 | 42min | 2 tasks | 3 files |
 | Phase 11 P06 | 92min | 3 tasks | 7 files |
+| Phase 12 P02 | not captured | 2 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -475,6 +478,7 @@ Recent decisions affecting current work:
 - [Phase 11]: Input and video use distinct verdicts; the wrong-literal control exercises the same video judge, and digests are limited to refusal atomicity or repeatability.
 - [Phase 11]: The existing fixture build and package install are reused; measured local cost does not justify a dependency, cache, CI job, or hosted timing projection.
 - [v1.4 recommendation under standing delegation]: Deliver the native local-play workflow as one phase, with acceptance limited to the owned fixture. Keep the installed input and video semantics provisional and verify host behavior by automation.
+- [Phase 12]: Agent recommendation under autonomous phase delegation: keep NSOpenPanel in production; test its app-side configuration and completion path with a scratch-only seam, and leave rendered-panel interaction explicitly unverified because XCTest cannot control the system panel window on this host.
 
 ### Pending Todos
 
@@ -499,8 +503,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T15:49:49Z
-Stopped at: Phase 12 roadmap created
+Last session: 2026-12-06T00:41:45.851Z
+Stopped at: Completed Phase 12 plan 12-02; continue with plan 12-03
 Resume file: None
 
 ## Operator Next Steps
