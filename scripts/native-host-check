@@ -23,7 +23,6 @@ unique_markers='NATIVE_GUEST_READY NATIVE_RAW_VIDEO NATIVE_FRAME_PRESENTED NATIV
 NATIVE_AUDIO_CALLBACK NATIVE_TEARDOWN NATIVE_TRACER'
 
 required_lines='NATIVE_FIXTURE_CONTROL wrong-expected ok
-NATIVE_FIXTURE_RESULT ok cases=10 evidence=E0-repeatability-only
 NATIVE_MEDIA_CONTROL wrong-pixel ok
 NATIVE_MEDIA_CONTROL malformed-refused ok
 NATIVE_MEDIA_CONTROL audio-counter-refused ok
@@ -64,6 +63,7 @@ sample() {
   echo "NATIVE_MEDIA_VIDEO_RESULT ok cases=1 evidence=E0-repeatability-only"
   echo "NATIVE_MEDIA_AUDIO_RESULT ok cases=1 evidence=E0-repeatability-only"
   echo "NATIVE_FIXTURE size=1 sha256=0000000000000000000000000000000000000000000000000000000000000000 evidence=E0-repeatability-only"
+  echo "NATIVE_FIXTURE_RESULT ok cases=1 evidence=E0-repeatability-only"
   printf '%s\n' "$required_lines"
 }
 
@@ -105,6 +105,8 @@ grep -Eq '^NATIVE_RAW_PCM frames=[1-9][0-9]* evidence=E0-repeatability-only$' "$
 grep -Eq '^NATIVE_AUDIO_CALLBACK count=[1-9][0-9]* underflow=[0-9]+ overflow=[0-9]+ evidence=E0-repeatability-only$' "$file" || fail audio_callback_shape
 grep -Eq '^NATIVE_MEDIA_VIDEO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || fail media_video_shape
 grep -Eq '^NATIVE_MEDIA_AUDIO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || fail media_audio_shape
+fixture_result_count=$(grep -Ec '^NATIVE_FIXTURE_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || true)
+[ "$fixture_result_count" -eq 1 ] || fail fixture_result_shape
 fixture_count=$(grep -Ec '^NATIVE_FIXTURE size=[0-9]+ sha256=[0-9a-f]{64} evidence=E0-repeatability-only$' "$file" || true)
 [ "$fixture_count" -eq 1 ] || fail "fixture_identity_count_$fixture_count"
 echo "NATIVE_HOST_RESULTS ok"

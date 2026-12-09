@@ -43,6 +43,16 @@ static uint64_t g_lastAckTime;
 static uint64_t g_lastAckGeneration;
 static BOOL g_stopped;
 static int g_failures;
+static int g_fixture_cases;
+
+/* Count one logical fixture case and announce it. The increment lives only
+ * here so the result line's case count is a measurement, never a literal, and
+ * is never bumped by an assertion helper. */
+static void ds_fixture_case(const char *name)
+{
+    g_fixture_cases++;
+    printf("NATIVE_FIXTURE_CASE name=%s\n", name);
+}
 
 /* A proof-only audio sink: it counts pushed PCM frames and never starts a
  * device. The fixture proof observes the worker, FIFO and guest cues, not the
@@ -236,6 +246,7 @@ static int ds_run_cases(DSMachineSession *session, NSURL *url)
 
     /* Fail-first control: the oracle must reject a deliberately wrong outcome
      * before the clean oracle is trusted. */
+    ds_fixture_case("wrong-expected");
     if (ds_expect_outcome(0x10u, 0x11u)) {
         printf("NATIVE_FIXTURE_CONTROL wrong-expected BROKEN\n");
         g_failures++;
@@ -257,9 +268,11 @@ static int ds_run_cases(DSMachineSession *session, NSURL *url)
            (unsigned)ready.proofOutcomeByte);
 
     /* neutral: the authored no-input state */
+    ds_fixture_case("neutral");
     ds_report_input("neutral", ds_wait_outcome((uint8_t)0x10u), (uint8_t)0x10u, (uint8_t)0xFFu, (uint8_t)0xFFu);
 
     /* the neutral palette cue must be observed before any state change */
+    ds_fixture_case("palette-neutral");
     {
         DSHostObservation *palette = ds_wait(^BOOL(DSHostObservation *observation) {
             return observation.proofRawPaletteValid && observation.proofRawPalette == 0x0166u;
@@ -275,22 +288,27 @@ static int ds_run_cases(DSMachineSession *session, NSURL *url)
     }
 
     /* correct I: one mapped key produces its documented single bit */
+    ds_fixture_case("i-only");
     [session enqueueInputMask:1u];
     ds_report_input("i-only", ds_wait_outcome((uint8_t)0x11u), (uint8_t)0x11u, (uint8_t)0xFEu, (uint8_t)0xFFu);
 
     /* wrong button II: a different nonzero logical mask */
+    ds_fixture_case("ii-other");
     [session enqueueInputMask:2u];
     ds_report_input("ii-other", ds_wait_outcome((uint8_t)0x12u), (uint8_t)0x12u, (uint8_t)0xFDu, (uint8_t)0xFFu);
 
     /* release after a held state: the distinct released outcome */
+    ds_fixture_case("released");
     [session enqueueInputMask:0u];
     ds_report_input("released", ds_wait_outcome((uint8_t)0x13u), (uint8_t)0x13u, (uint8_t)0xFFu, (uint8_t)0xFFu);
 
     /* chord: two held buttons combine in one mask */
+    ds_fixture_case("chord");
     [session enqueueInputMask:(1u | (1u << 4u))];
     ds_report_input("chord", ds_wait_outcome((uint8_t)0x12u), (uint8_t)0x12u, (uint8_t)0xFEu, (uint8_t)0xFEu);
 
     /* unknown key / empty batch: a repeated level is a no-op */
+    ds_fixture_case("empty-batch");
     {
         NSUInteger before = ds_ack_count();
 
@@ -302,6 +320,7 @@ static int ds_run_cases(DSMachineSession *session, NSURL *url)
 
     /* rapid same-boundary changes: arrival order is preserved and each mask is
      * applied at the run's actual returned machine time */
+    ds_fixture_case("order");
     {
         NSUInteger before = ds_ack_count();
         DSHostObservation *observation;
@@ -330,6 +349,7 @@ static int ds_run_cases(DSMachineSession *session, NSURL *url)
 
     /* queue pressure: saturate the 64-entry FIFO and reconcile the newest
      * authoritative level after the queue drains */
+    ds_fixture_case("queue");
     {
         uint32_t i;
         DSHostObservation *observation;
@@ -355,6 +375,7 @@ static int ds_run_cases(DSMachineSession *session, NSURL *url)
 
     /* focus loss: abandoned queued masks are discarded and a zero is applied
      * at the next boundary even when the FIFO was full */
+    ds_fixture_case("focus-loss");
     {
         uint32_t i;
         DSHostObservation *observation;
@@ -376,6 +397,7 @@ static int ds_run_cases(DSMachineSession *session, NSURL *url)
 
     /* generation reset: fresh neutral guest and a neutral ack for the new
      * generation, with the old queued masks gone */
+    ds_fixture_case("reset");
     {
         uint64_t oldGeneration = ready.generation;
         NSUInteger before = ds_ack_count();
@@ -409,6 +431,7 @@ static int ds_run_cases(DSMachineSession *session, NSURL *url)
     }
 
     /* raw palette and raw PCM: separate named observations, never a frame hash */
+    ds_fixture_case("raw-observations");
     {
         DSHostObservation *observation = ds_wait(^BOOL(DSHostObservation *candidate) {
             return candidate.proofRawPaletteValid && candidate.proofRawPCMNonzero;
@@ -495,7 +518,8 @@ int main(int argc, char **argv)
                 [g_condition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:5.0]];
             }
             [g_condition unlock];
-            printf("NATIVE_FIXTURE_RESULT %s cases=10 evidence=E0-repeatability-only\n", code == 0 ? "ok" : "FAIL");
+            printf("NATIVE_FIXTURE_RESULT %s cases=%d evidence=E0-repeatability-only\n", code == 0 ? "ok" : "FAIL",
+                   g_fixture_cases);
             fflush(stdout);
             exit(code);
         });

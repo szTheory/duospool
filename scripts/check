@@ -5439,6 +5439,8 @@ TEOF
     if sh "$cp_dir/native-host-check" "$nh_sel/dup-line.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
     { cat "$nh_sel/valid.out"; echo 'NATIVE_GUEST_READY mclk=1 check=pass evidence=E0-repeatability-only'; } > "$nh_sel/dup-marker.out"
     if sh "$cp_dir/native-host-check" "$nh_sel/dup-marker.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    { cat "$nh_sel/valid.out"; echo 'NATIVE_FIXTURE_RESULT ok cases=1 evidence=E0-repeatability-only'; } > "$nh_sel/dup-fixture-result.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/dup-fixture-result.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
     : > "$nh_sel/silent.out"
     if sh "$cp_dir/native-host-check" "$nh_sel/silent.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
     sed 's/^NATIVE_FIXTURE_RESULT ok /NATIVE_FIXTURE_RESULT FAIL /' "$nh_sel/valid.out" > "$nh_sel/wrong.out"
@@ -5457,10 +5459,14 @@ TEOF
     grep -Fv 'fail media_video_shape' "$cp_dir/native-host-check" > "$cp_dir/native-host-check.mutated"
     mv "$cp_dir/native-host-check.mutated" "$cp_dir/native-host-check"
     if sh "$cp_dir/native-host-check" "$nh_sel/broken.out" > "$tmp/st.out" 2>&1; then nh_rule=$((nh_rule + 1)); fi
-    if [ "$nh_sel_bad" -eq 0 ] && [ "$nh_rule" -eq 3 ]; then
+    cp "$here/native-host-check" "$cp_dir/native-host-check"
+    grep -Fv 'fail fixture_result_shape' "$cp_dir/native-host-check" > "$cp_dir/native-host-check.mutated"
+    mv "$cp_dir/native-host-check.mutated" "$cp_dir/native-host-check"
+    if sh "$cp_dir/native-host-check" "$nh_sel/wrong.out" > "$tmp/st.out" 2>&1; then nh_rule=$((nh_rule + 1)); fi
+    if [ "$nh_sel_bad" -eq 0 ] && [ "$nh_rule" -eq 4 ]; then
       echo "SELFTEST native-host-results PASS"
     else
-      echo "SELFTEST native-host-results FAIL (controls broken $nh_sel_bad, rule flips $nh_rule/3)"; failed=1
+      echo "SELFTEST native-host-results FAIL (controls broken $nh_sel_bad, rule flips $nh_rule/4)"; failed=1
     fi
   fi
 
