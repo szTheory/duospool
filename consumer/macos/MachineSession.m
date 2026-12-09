@@ -16,7 +16,8 @@ enum {
     DSHostRunChunkMclk = 32768,
     DSHostReadyBlockOffset = 0x1F00,
     DSHostReadyBlockBytes = 256,
-    DSHostPadOffset = 0x0410
+    DSHostPadOffset = 0x0410,
+    DSHostInputFIFOCapacity = 64
 };
 
 static const char DSHostRefusalCopy[] = "This image cannot be opened. Choose a supported HuCard image.";
@@ -48,6 +49,22 @@ static const duospool_binding DSHostProfileBindings[7] = {
 @property(nonatomic, readwrite) BOOL proofMachineActive;
 @property(nonatomic, readwrite) BOOL proofFramePublished;
 @property(nonatomic, readwrite) uint32_t proofQueuedPCMFrames;
+#if defined(DS_HOST_PROOF)
+@property(nonatomic, readwrite) BOOL proofFixtureRead;
+@property(nonatomic, readwrite) uint8_t proofPadByte;
+@property(nonatomic, readwrite) uint8_t proofOutcomeByte;
+@property(nonatomic, readwrite) uint8_t proofDirectionByte;
+@property(nonatomic, readwrite) uint64_t proofInputAckTime;
+@property(nonatomic, readwrite) uint64_t proofInputAckGeneration;
+@property(nonatomic, readwrite) uint32_t proofInputAckMask;
+@property(nonatomic, readwrite) uint64_t proofInputQueuedTransitions;
+@property(nonatomic, readwrite) uint64_t proofInputLostTransitions;
+@property(nonatomic, readwrite) uint64_t proofInputAppliedTransitions;
+@property(nonatomic, readwrite) uint16_t proofRawPalette;
+@property(nonatomic, readwrite) BOOL proofRawPaletteValid;
+@property(nonatomic, readwrite) BOOL proofRawPCMNonzero;
+@property(nonatomic, readwrite) uint32_t proofRawPCMPeak;
+#endif
 @end
 
 @implementation DSHostObservation
@@ -81,7 +98,22 @@ static const duospool_binding DSHostProfileBindings[7] = {
     DSAudioOutput *_audioOutput;
     DSHostUpdateHandler _updateHandler;
     _Atomic uint64_t _generation;
-    _Atomic uint32_t _pendingInputMask;
+    NSLock *_inputLock;
+    uint32_t _inputFIFO[DSHostInputFIFOCapacity];
+    uint32_t _inputFIFOCount;
+    uint32_t _inputFIFOHead;
+    uint32_t _inputLastEnqueuedMask;
+    uint32_t _inputLastAppliedMask;
+    uint32_t _inputLatestDesiredMask;
+    BOOL _inputFocusLossPending;
+    BOOL _inputReconcilePending;
+    uint64_t _inputGeneration;
+    uint64_t _inputQueuedTransitions;
+    uint64_t _inputLostTransitions;
+    uint64_t _inputAppliedTransitions;
+    uint64_t _inputAckTime;
+    uint64_t _inputAckGeneration;
+    uint32_t _inputAckMask;
     NSLock *_deliveryLock;
     DSHostObservation *_pendingObservation;
     BOOL _deliveryScheduled;
@@ -94,6 +126,16 @@ static const duospool_binding DSHostProfileBindings[7] = {
     uint16_t _frameWidth;
     uint16_t _frameHeight;
     BOOL _guestReady;
+#if defined(DS_HOST_PROOF)
+    BOOL _proofFixtureRead;
+    uint8_t _proofPadByte;
+    uint8_t _proofOutcomeByte;
+    uint8_t _proofDirectionByte;
+    uint16_t _proofRawPalette;
+    BOOL _proofRawPaletteValid;
+    BOOL _proofRawPCMNonzero;
+    uint32_t _proofRawPCMPeak;
+#endif
 }
 @end
 
@@ -326,6 +368,74 @@ static BOOL ds_guest_ready(const uint8_t *block)
     return (uint16_t)sum == recorded ? YES : NO;
 }
 
+#if defined(DS_HOST_PROOF)
+static uint16_t ds_proof_u16(const uint8_t *bytes)
+{
+    return (uint16_t)((uint16_t)bytes[0] | ((uint16_t)bytes[1] << 8u));
+}
+
+static uint32_t ds_proof_u32(const uint8_t *bytes)
+{
+    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8u) | ((uint32_t)bytes[2] << 16u) | ((uint32_t)bytes[3] << 24u);
+}
+
+/* Find the first raw DSVR record with an active row and return its first color
+ * word. This is a proof-only observation of the fixture's palette cue; it is
+ * never consulted by the production input or presentation paths. */
+static BOOL ds_proof_raw_palette(const uint8_t *bytes, uint64_t length, uint32_t count, uint16_t *palette)
+{
+    uint64_t offset = 0u;
+    uint32_t seen = 0u;
+
+    if (bytes == NULL || palette == NULL) {
+        return NO;
+    }
+    while (offset < length && seen < count) {
+        const uint8_t *record;
+        uint32_t recordBytes;
+        uint32_t activeW;
+        size_t colorOffset;
+
+        if (length - offset < 64u) {
+            return NO;
+        }
+        record = bytes + (size_t)offset;
+        recordBytes = (uint32_t)ds_proof_u16(record + 16u);
+        activeW = (uint32_t)ds_proof_u16(record + 24u);
+        if (recordBytes < 64u || (uint64_t)recordBytes > length - offset || activeW > 682u) {
+            return NO;
+        }
+        colorOffset = 64u + (size_t)activeW * 2u;
+        if (activeW != 0u && colorOffset + 2u <= (size_t)recordBytes) {
+            *palette = ds_proof_u16(record + colorOffset);
+            return YES;
+        }
+        offset += (uint64_t)recordBytes;
+        seen++;
+    }
+    return NO;
+}
+
+/* Peak unsigned sample of a PCM chunk, both channels, bounded by the count the
+ * sink reported. */
+static uint32_t ds_proof_pcm_peak(const uint8_t *bytes, uint32_t count)
+{
+    uint32_t peak = 0u;
+    uint32_t i;
+
+    if (bytes == NULL) {
+        return 0u;
+    }
+    for (i = 0u; i < count * 2u; i++) {
+        uint32_t sample = ds_proof_u32(bytes + (size_t)i * 4u);
+        if (sample > peak) {
+            peak = sample;
+        }
+    }
+    return peak;
+}
+#endif
+
 static uint8_t *ds_read_url(NSURL *url, size_t *outLength, BOOL *scopedAccess, const char **failure)
 {
     struct stat info;
@@ -521,8 +631,22 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
         _updateHandler = [updateHandler copy];
         _deliveryLock = [[NSLock alloc] init];
         _deliveryScheduled = NO;
+        _inputLock = [[NSLock alloc] init];
+        _inputFIFOCount = 0u;
+        _inputFIFOHead = 0u;
+        _inputLastEnqueuedMask = 0u;
+        _inputLastAppliedMask = UINT32_MAX;
+        _inputLatestDesiredMask = 0u;
+        _inputFocusLossPending = NO;
+        _inputReconcilePending = YES;
+        _inputGeneration = 0u;
+        _inputQueuedTransitions = 0u;
+        _inputLostTransitions = 0u;
+        _inputAppliedTransitions = 0u;
+        _inputAckTime = 0u;
+        _inputAckGeneration = 0u;
+        _inputAckMask = 0u;
         atomic_init(&_generation, 0u);
-        atomic_init(&_pendingInputMask, 0u);
     }
     return self;
 }
@@ -547,6 +671,22 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     observation.proofMachineActive = machineActive;
     observation.proofFramePublished = frame != nil;
     observation.proofQueuedPCMFrames = [_audioOutput queuedFrameCount];
+    observation.proofFixtureRead = _proofFixtureRead;
+    observation.proofPadByte = _proofPadByte;
+    observation.proofOutcomeByte = _proofOutcomeByte;
+    observation.proofDirectionByte = _proofDirectionByte;
+    observation.proofInputAckTime = _inputAckTime;
+    observation.proofInputAckGeneration = _inputAckGeneration;
+    observation.proofInputAckMask = _inputAckMask;
+    observation.proofRawPalette = _proofRawPalette;
+    observation.proofRawPaletteValid = _proofRawPaletteValid;
+    observation.proofRawPCMNonzero = _proofRawPCMNonzero;
+    observation.proofRawPCMPeak = _proofRawPCMPeak;
+    [_inputLock lock];
+    observation.proofInputQueuedTransitions = _inputQueuedTransitions;
+    observation.proofInputLostTransitions = _inputLostTransitions;
+    observation.proofInputAppliedTransitions = _inputAppliedTransitions;
+    [_inputLock unlock];
     if (proofRefusalCode != NULL || (machineActive && frame != nil)) {
         ds_write_proof_observation(generation, proofRefusalCode, machineActive, frame != nil,
                                    observation.proofQueuedPCMFrames);
@@ -590,7 +730,7 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
 - (void)openURL:(NSURL *)url
 {
     uint64_t generation = atomic_fetch_add_explicit(&_generation, 1u, memory_order_acq_rel) + 1u;
-    atomic_store_explicit(&_pendingInputMask, 0u, memory_order_release);
+    [self clearInputStateForGeneration:generation];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (atomic_load_explicit(&self->_generation, memory_order_acquire) == generation) {
             DSHostObservation *observation = [[DSHostObservation alloc] initWithGeneration:generation machineTime:0u
@@ -609,7 +749,7 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
 - (void)reset
 {
     uint64_t generation = atomic_fetch_add_explicit(&_generation, 1u, memory_order_acq_rel) + 1u;
-    atomic_store_explicit(&_pendingInputMask, 0u, memory_order_release);
+    [self clearInputStateForGeneration:generation];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (atomic_load_explicit(&self->_generation, memory_order_acquire) == generation) {
             DSHostObservation *observation = [[DSHostObservation alloc] initWithGeneration:generation machineTime:0u
@@ -631,14 +771,126 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     });
 }
 
+- (void)syncInputGenerationLocked:(uint64_t)generation
+{
+    if (_inputGeneration == generation) {
+        return;
+    }
+    _inputFIFOCount = 0u;
+    _inputFIFOHead = 0u;
+    _inputLastEnqueuedMask = 0u;
+    _inputLastAppliedMask = UINT32_MAX;
+    _inputLatestDesiredMask = 0u;
+    _inputFocusLossPending = NO;
+    _inputReconcilePending = YES;
+    _inputGeneration = generation;
+}
+
+- (void)clearInputStateForGeneration:(uint64_t)generation
+{
+    [_inputLock lock];
+    _inputGeneration = generation;
+    _inputFIFOCount = 0u;
+    _inputFIFOHead = 0u;
+    _inputLastEnqueuedMask = 0u;
+    _inputLastAppliedMask = UINT32_MAX;
+    _inputLatestDesiredMask = 0u;
+    _inputFocusLossPending = NO;
+    _inputReconcilePending = YES;
+    [_inputLock unlock];
+}
+
+/* Ordinary key level: preserve arrival order so two masks queued before a run
+ * are applied on two successive runs. A repeated level is a no-op. */
 - (void)enqueueInputMask:(uint32_t)mask
 {
-    atomic_store_explicit(&_pendingInputMask, mask, memory_order_release);
+    uint64_t generation = atomic_load_explicit(&_generation, memory_order_acquire);
+
+    [_inputLock lock];
+    [self syncInputGenerationLocked:generation];
+    if (mask == _inputLastEnqueuedMask) {
+        [_inputLock unlock];
+        return;
+    }
+    _inputLastEnqueuedMask = mask;
+    _inputLatestDesiredMask = mask;
+    if (_inputFIFOCount < (uint32_t)DSHostInputFIFOCapacity) {
+        uint32_t tail = (_inputFIFOHead + _inputFIFOCount) % (uint32_t)DSHostInputFIFOCapacity;
+        _inputFIFO[tail] = mask;
+        _inputFIFOCount++;
+        _inputQueuedTransitions++;
+    } else {
+        /* Ordinary saturation: keep the newest authoritative level and
+         * reconcile it after the queue drains, counting the dropped level. */
+        _inputLostTransitions++;
+        _inputReconcilePending = YES;
+    }
+    [_inputLock unlock];
+}
+
+/* Focus loss: abandoned queued masks are discarded and a zero is applied at the
+ * next positive boundary even when the FIFO was full. */
+- (void)enqueueFocusLoss
+{
+    uint64_t generation = atomic_load_explicit(&_generation, memory_order_acquire);
+
+    [_inputLock lock];
+    [self syncInputGenerationLocked:generation];
+    _inputFIFOCount = 0u;
+    _inputFIFOHead = 0u;
+    _inputLastEnqueuedMask = 0u;
+    _inputLatestDesiredMask = 0u;
+    _inputReconcilePending = NO;
+    _inputFocusLossPending = YES;
+    [_inputLock unlock];
+}
+
+- (BOOL)takeInputMaskForGeneration:(uint64_t)generation mask:(uint32_t *)mask
+{
+    BOOL hasMask = NO;
+
+    [_inputLock lock];
+    if (_inputGeneration != generation) {
+        [_inputLock unlock];
+        return NO;
+    }
+    if (_inputFocusLossPending) {
+        *mask = 0u;
+        _inputFocusLossPending = NO;
+        _inputLastAppliedMask = 0u;
+        _inputAppliedTransitions++;
+        hasMask = YES;
+    } else if (_inputFIFOCount > 0u) {
+        *mask = _inputFIFO[_inputFIFOHead];
+        _inputFIFOHead = (_inputFIFOHead + 1u) % (uint32_t)DSHostInputFIFOCapacity;
+        _inputFIFOCount--;
+        _inputLastAppliedMask = *mask;
+        _inputAppliedTransitions++;
+        hasMask = YES;
+    } else if (_inputReconcilePending && _inputLatestDesiredMask != _inputLastAppliedMask) {
+        *mask = _inputLatestDesiredMask;
+        _inputReconcilePending = NO;
+        _inputLastAppliedMask = *mask;
+        _inputAppliedTransitions++;
+        hasMask = YES;
+    } else if (_inputReconcilePending) {
+        _inputReconcilePending = NO;
+    }
+    [_inputLock unlock];
+    return hasMask;
+}
+
+- (void)recordInputAckForGeneration:(uint64_t)generation time:(uint64_t)machineTime mask:(uint32_t)mask
+{
+    _inputAckTime = machineTime;
+    _inputAckGeneration = generation;
+    _inputAckMask = mask;
 }
 
 - (void)stopWithCompletion:(dispatch_block_t)completion
 {
     uint64_t generation = atomic_fetch_add_explicit(&_generation, 1u, memory_order_acq_rel) + 1u;
+    [self clearInputStateForGeneration:generation];
     dispatch_async(_worker, ^{
         self->_activeURL = nil;
         self->_guestReady = NO;
@@ -673,7 +925,6 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     NSData *newFrame = nil;
     uint16_t newWidth = 0u;
     uint16_t newHeight = 0u;
-    uint32_t lastInputMask = UINT32_MAX;
     uint64_t runDeadline = ds_monotonic_ns();
     const uint64_t runPeriodNs = (uint64_t)DSHostRunChunkMclk * UINT64_C(1000000000) / UINT64_C(21477270);
     dispatch_block_t startAudio = ^{
@@ -690,6 +941,16 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     self->_rawPCMFrames = 0u;
     self->_machineTime = 0u;
     self->_frameNumber = 0u;
+#if defined(DS_HOST_PROOF)
+    self->_proofFixtureRead = NO;
+    self->_proofPadByte = 0u;
+    self->_proofOutcomeByte = 0u;
+    self->_proofDirectionByte = 0u;
+    self->_proofRawPalette = 0u;
+    self->_proofRawPaletteValid = NO;
+    self->_proofRawPCMNonzero = NO;
+    self->_proofRawPCMPeak = 0u;
+#endif
 
     failure = ds_boot_machine(url, &machineMemory, &machineMemorySize, &machine, &scopedAccess, &publicBootRefusal);
     ds_stop_scoped_access(url, scopedAccess);
@@ -718,7 +979,6 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
         uint8_t readyBlock[DSHostReadyBlockBytes];
         uint8_t rawPad = 0u;
         uint64_t nextBound;
-        uint32_t currentMask;
         uint32_t status;
         int frameResult;
         DSFrameSnapshot snapshot;
@@ -798,18 +1058,48 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
             self->_frameWidth = newWidth;
             self->_frameHeight = newHeight;
         }
-        currentMask = atomic_load_explicit(&self->_pendingInputMask, memory_order_acquire);
-        if (currentMask != lastInputMask) {
-            duospool_input_event event;
-            event.at = self->_machineTime;
-            event.port = 1u;
-            event.mask = currentMask;
-            if (duospool_input_push(machine, &event, 1u) != DUOSPOOL_OK) {
-                failure = "input_push_failed";
-                break;
+        {
+            uint32_t inputMask = 0u;
+
+            if ([self takeInputMaskForGeneration:generation mask:&inputMask]) {
+                duospool_input_event event;
+                event.at = self->_machineTime;
+                event.port = 1u;
+                event.mask = inputMask;
+                if (duospool_input_push(machine, &event, 1u) != DUOSPOOL_OK) {
+                    failure = "input_push_failed";
+                    break;
+                }
+                [self recordInputAckForGeneration:generation time:self->_machineTime mask:inputMask];
             }
-            lastInputMask = currentMask;
         }
+#if defined(DS_HOST_PROOF)
+        if (self->_guestReady) {
+            uint8_t padState[3];
+            if (duospool_peek_ram(machine, DSHostPadOffset, padState, 3u) == DUOSPOOL_OK) {
+                self->_proofPadByte = padState[0];
+                self->_proofOutcomeByte = padState[1];
+                self->_proofDirectionByte = padState[2];
+                self->_proofFixtureRead = YES;
+            }
+        }
+        {
+            uint16_t palette = 0u;
+            uint32_t peak;
+
+            if (ds_proof_raw_palette(videoBytes, (uint64_t)sinks[0].bytes, sinks[0].count, &palette)) {
+                self->_proofRawPalette = palette;
+                self->_proofRawPaletteValid = YES;
+            }
+            peak = ds_proof_pcm_peak(pcmBytes, sinks[1].count);
+            if (peak > self->_proofRawPCMPeak) {
+                self->_proofRawPCMPeak = peak;
+            }
+            if (peak != 0u) {
+                self->_proofRawPCMNonzero = YES;
+            }
+        }
+#endif
 #if defined(DS_HOST_PROOF)
         if (!completionBarrierPassed && self->_guestReady && self->_latestFrame != nil) {
             completionBarrierPassed = YES;

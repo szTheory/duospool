@@ -227,7 +227,11 @@ native_proof() {
   native_mode=$1
   case $native_mode in
     tracer) ;;
-    fixture) native_test_dispatch fixture FixtureTests.m ;;
+    fixture)
+      if [ ! -f "$root/consumer/macos/FixtureTests.m" ]; then
+        harness "native mode fixture is unavailable until FixtureTests.m exists"
+      fi
+      ;;
     media-video) native_test_dispatch media-video MediaTests.m ;;
     media) native_test_dispatch media MediaTests.m ;;
     ui-shell)
@@ -291,7 +295,7 @@ native_proof() {
   [ "$native_actual_size" = "$native_expected_size" ] && [ "$native_actual_hash" = "$native_expected_hash" ] || step_fail native-fixture-identity "the built fixture differs from its checked manifest identity"
 
   cp "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || harness "cannot copy the native build script"
-  for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m; do
+  for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m; do
     cp "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || harness "cannot copy a native source file"
     cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || harness "native source copy differs"
   done
@@ -305,7 +309,7 @@ native_proof() {
   cmp -s "$root/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" \
     "$native_project/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" || harness "native UI scheme copy differs"
   native_source_count=$(find "$native_project" -type f | wc -l | tr -d ' ')
-  [ "$native_source_count" -eq 9 ] && [ ! -e "$native_project/src" ] && [ ! -e "$native_project/include" ] && [ ! -e "$native_project/build" ] || step_fail native-source-isolation "the native build copy contains unexpected source or build files"
+  [ "$native_source_count" -eq 10 ] && [ ! -e "$native_project/src" ] && [ ! -e "$native_project/include" ] && [ ! -e "$native_project/build" ] || step_fail native-source-isolation "the native build copy contains unexpected source or build files"
   step_ok native-sources-absent
   step_ok native-fixture-identity
 
@@ -337,6 +341,50 @@ native_proof() {
     step_fail native-payload-free "the app bundle contains a payload file"
   fi
   step_ok native-payload-free
+
+  if [ "$native_mode" = fixture ]; then
+    native_fixture_out=$native_root/fixture-test
+    if ! (cd "$native_project" && env -i PATH="$native_path" HOME="$native_home" TMPDIR="$native_tmp" \
+        PKG_CONFIG_LIBDIR="$native_prefix/$native_libdir/pkgconfig" DEVELOPER_DIR="$dev_dir" SDKROOT="$sdk_root" DS_HOST_PROOF=1 \
+        sh "$native_project/consumer/build-macos.sh" --build-fixture-test "$native_fixture_out") > "$native_root/fixture-build.log" 2>&1; then
+      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" -e "s|$src_path|<removed-source>|g" "$native_root/fixture-build.log" | tail -n 30 >&2
+      harness "relocated fixture test build failed"
+    fi
+    [ -x "$native_fixture_out/FixtureTests" ] || harness "fixture test binary is missing"
+    if env -i PATH="$native_path" HOME="$native_home" TMPDIR="$native_tmp" \
+        "$native_fixture_out/FixtureTests" --rom "$native_fixture" --fixture consumer_io --id 30 --checks 1 \
+        > "$native_root/fixture.log" 2>&1; then
+      nf_r=0
+    else
+      nf_r=$?
+    fi
+    cat "$native_root/fixture.log"
+    if [ "$nf_r" -ne 0 ]; then
+      case $nf_r in
+        1) step_fail native-fixture "a literal guest outcome, ordering, queue or reset assertion failed" ;;
+        *) harness "the fixture test runner was unavailable" ;;
+      esac
+    fi
+    for nf_marker in 'NATIVE_FIXTURE_CONTROL wrong-expected ok' 'NATIVE_FIXTURE_RESULT ok cases=10 evidence=E0-repeatability-only'; do
+      grep -Fqx "$nf_marker" "$native_root/fixture.log" || step_fail native-fixture "the fixture marker inventory is incomplete"
+    done
+    for nf_prefix in 'NATIVE_FIXTURE_INPUT name=neutral ' 'NATIVE_FIXTURE_INPUT name=i-only ' \
+        'NATIVE_FIXTURE_INPUT name=released ' 'NATIVE_FIXTURE_ORDER ok ' 'NATIVE_FIXTURE_QUEUE ok ' \
+        'NATIVE_FIXTURE_FOCUS ok ' 'NATIVE_FIXTURE_RESET ok ' 'NATIVE_FIXTURE_PALETTE ok ' 'NATIVE_FIXTURE_PCM ok '; do
+      grep -q "^$nf_prefix" "$native_root/fixture.log" || step_fail native-fixture "a required fixture observation is missing"
+    done
+    if grep -F -e "$root" -e "$tmp" -e "$prefix" -e "$native_fixture" "$native_root/fixture.log" >/dev/null 2>&1; then
+      step_fail native-output-sanitized "fixture proof output contains a source or scratch path"
+    fi
+    for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m; do
+      cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || step_fail native-source-isolation "the proof changed a copied native source"
+    done
+    cmp -s "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || step_fail native-source-isolation "the proof changed the copied native build script"
+    step_ok native-source-isolation
+    step_ok native-fixture
+    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=fixture steps=7 evidence=E0-repeatability-only"
+    return 0
+  fi
 
   if [ "$native_mode" = ui-shell ]; then
     native_ui_root=$native_root/ui-shell
@@ -425,7 +473,7 @@ native_proof() {
   grep -Eq '^NATIVE_AUDIO_CALLBACK count=[1-9][0-9]* underflow=[0-9]+ overflow=[0-9]+ evidence=E0-repeatability-only$' "$native_trace" || harness "native device callback had no rendered frames"
   grep -qx 'NATIVE_TEARDOWN worker=joined audio=stopped guest=cleared' "$native_trace" || step_fail native-tracer "native teardown was not observed"
   grep -qx 'NATIVE_TRACER outcome=pass' "$native_trace" || step_fail native-tracer "native tracer did not report a pass"
-  for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m; do
+  for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m; do
     cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || step_fail native-source-isolation "the proof changed a copied native source"
   done
   cmp -s "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || step_fail native-source-isolation "the proof changed the copied native build script"

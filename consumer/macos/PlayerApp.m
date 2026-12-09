@@ -43,7 +43,11 @@
 - (void)releaseHeldInput
 {
     _heldMask = 0u;
-    if (self.inputMaskHandler != nil) self.inputMaskHandler(0u);
+    if (self.focusLossHandler != nil) {
+        self.focusLossHandler();
+    } else if (self.inputMaskHandler != nil) {
+        self.inputMaskHandler(0u);
+    }
 }
 
 - (void)keyDown:(NSEvent *)event
@@ -414,6 +418,12 @@
         DSAppDelegate *strongSelf = weakSelf;
         if (strongSelf != nil) {
             [strongSelf->_session enqueueInputMask:mask];
+        }
+    };
+    _guestView.focusLossHandler = ^{
+        DSAppDelegate *strongSelf = weakSelf;
+        if (strongSelf != nil) {
+            [strongSelf->_session enqueueFocusLoss];
         }
     };
     _statusField = [[NSTextField alloc] initWithFrame:NSZeroRect];

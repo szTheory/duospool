@@ -2600,10 +2600,29 @@ stage_native_host() {
   done
   nh_mode_tmp=$tmp/native-mode-tmp
   mkdir -p "$nh_mode_tmp" || { echo "HARNESS_ERROR cannot create native mode scratch"; return 2; }
-  for nh_mode in fixture media-video media ui-shell ui all; do
+  rm -f build/gate/native-fixture.out
+  if sh "$here/consumer-proof" native "$pkg_dir/prefix" "$nh_fixture_dir/fixtures" fixture > build/gate/native-fixture.out 2>&1; then nf_r=0; else nf_r=$?; fi
+  cat build/gate/native-fixture.out
+  if [ "$nf_r" -ne 0 ]; then return "$nf_r"; fi
+  for nf_step in native-relocated-package native-sources-absent native-fixture-identity native-dependencies-contained native-payload-free native-source-isolation native-fixture; do
+    if ! grep -qx "CONSUMER_PROOF $nf_step ok" build/gate/native-fixture.out; then
+      echo "HARNESS_ERROR fixture proof omitted $nf_step"
+      return 2
+    fi
+  done
+  for nf_marker in 'NATIVE_FIXTURE_CONTROL wrong-expected ok' 'NATIVE_FIXTURE_RESULT ok cases=10 evidence=E0-repeatability-only'; do
+    if ! grep -Fqx "$nf_marker" build/gate/native-fixture.out; then
+      echo "HARNESS_ERROR fixture proof marker is missing: $nf_marker"
+      return 2
+    fi
+  done
+  if grep -F -e "$root" -e "$tmp" -e "$pkg_dir" build/gate/native-fixture.out >/dev/null 2>&1; then
+    echo "HARNESS_ERROR fixture proof output contains a repository or scratch path"
+    return 2
+  fi
+  for nh_mode in media-video media ui-shell ui all; do
     if TMPDIR="$nh_mode_tmp" sh "$here/consumer-proof" native "$pkg_dir/prefix" "$nh_fixture_dir/fixtures" "$nh_mode" > "$tmp/native-mode.out" 2>&1; then nh_mode_rc=0; else nh_mode_rc=$?; fi
     case $nh_mode in
-      fixture) nh_expected='HARNESS_ERROR native mode fixture is unavailable until FixtureTests.m exists' ;;
       media-video) nh_expected='HARNESS_ERROR native mode media-video is unavailable until MediaTests.m exists' ;;
       media) nh_expected='HARNESS_ERROR native mode media is unavailable until MediaTests.m exists' ;;
       ui-shell) nh_expected='HARNESS_ERROR native mode ui-shell is unavailable until the UI runner is registered' ;;

@@ -116,6 +116,42 @@ PLIST
   printf 'NATIVE_BUILD ok product=org.duospool.localplay proof=%s\n' "${DS_HOST_PROOF:-0}"
 }
 
+# build_fixture_test OUT: compile the standalone installed fixture input oracle
+# (plan 12-03-02). It links the production session and media objects, not the
+# AppKit app, and requires the proof build so the guest observation seam exists.
+build_fixture_test() {
+  out=$1
+  [ "$(uname -s)" = Darwin ] || fail platform_not_darwin
+  command -v xcrun >/dev/null 2>&1 || fail xcode_toolchain_missing
+  [ "${DS_HOST_PROOF:-0}" = 1 ] || fail fixture_test_requires_proof
+  [ -n "${PKG_CONFIG_LIBDIR:-}" ] || fail installed_pkgconfig_directory_missing
+  pc=$(find_pkgconf) || fail pkgconf_missing
+  "$pc" --exists duospool || fail installed_duospool_package_missing
+  sdk=$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || fail macos_sdk_missing
+  clang=$(xcrun --find clang 2>/dev/null) || fail clang_missing
+  [ -d "$sdk" ] && [ -x "$clang" ] || fail xcode_toolchain_missing
+  case $out in '' | / | . | ..) fail invalid_output_directory ;; esac
+  mkdir -p "$out"
+  out=$(cd "$out" && pwd -P)
+  [ ! -e "$out/FixtureTests" ] || fail output_binary_already_exists
+
+  cflags=$("$pc" --cflags duospool) || fail pkgconf_cflags_failed
+  libs=$("$pc" --libs --static duospool) || fail pkgconf_libs_failed
+  for source in HostMedia MachineSession FixtureTests; do
+    # The pkg-config flag words intentionally undergo shell word splitting.
+    # shellcheck disable=SC2086
+    "$clang" -isysroot "$sdk" -mmacosx-version-min=26.0 -fobjc-arc -fblocks -std=gnu11 \
+      -Wall -Wextra -Wconversion -Werror -DDS_HOST_PROOF=1 $cflags \
+      -c "$script_dir/macos/$source.m" -o "$out/$source.o" || fail fixture_test_compile_failed
+  done
+  # shellcheck disable=SC2086
+  "$clang" -isysroot "$sdk" -mmacosx-version-min=26.0 -fobjc-arc -fblocks \
+    "$out/HostMedia.o" "$out/MachineSession.o" "$out/FixtureTests.o" \
+    $libs -framework AppKit -framework CoreGraphics -framework AVFoundation -framework Foundation \
+    -o "$out/FixtureTests" || fail fixture_test_link_failed
+  printf 'NATIVE_FIXTURE_BUILD ok\n'
+}
+
 proof_run() {
   mode=$1
   [ "$(uname -s)" = Darwin ] || fail platform_not_darwin
@@ -186,6 +222,10 @@ case ${1:-} in
     [ $# -eq 2 ] || fail 'usage: sh consumer/build-macos.sh --build OUTPUT'
     build_app "$2"
     ;;
+  --build-fixture-test)
+    [ $# -eq 2 ] || fail 'usage: sh consumer/build-macos.sh --build-fixture-test OUTPUT'
+    build_fixture_test "$2"
+    ;;
   --trace)
     [ $# -eq 1 ] || fail 'usage: sh consumer/build-macos.sh --trace'
     trace_run
@@ -195,6 +235,6 @@ case ${1:-} in
     proof_run "$2"
     ;;
   *)
-    fail 'usage: sh consumer/build-macos.sh --build OUTPUT | --trace | --proof-local MODE'
+    fail 'usage: sh consumer/build-macos.sh --build OUTPUT | --build-fixture-test OUTPUT | --trace | --proof-local MODE'
     ;;
 esac

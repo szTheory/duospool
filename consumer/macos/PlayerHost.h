@@ -83,6 +83,22 @@ typedef struct DSAudioRing {
 @property(nonatomic, readonly) BOOL proofMachineActive;
 @property(nonatomic, readonly) BOOL proofFramePublished;
 @property(nonatomic, readonly) uint32_t proofQueuedPCMFrames;
+#if defined(DS_HOST_PROOF)
+@property(nonatomic, readonly) BOOL proofFixtureRead;
+@property(nonatomic, readonly) uint8_t proofPadByte;
+@property(nonatomic, readonly) uint8_t proofOutcomeByte;
+@property(nonatomic, readonly) uint8_t proofDirectionByte;
+@property(nonatomic, readonly) uint64_t proofInputAckTime;
+@property(nonatomic, readonly) uint64_t proofInputAckGeneration;
+@property(nonatomic, readonly) uint32_t proofInputAckMask;
+@property(nonatomic, readonly) uint64_t proofInputQueuedTransitions;
+@property(nonatomic, readonly) uint64_t proofInputLostTransitions;
+@property(nonatomic, readonly) uint64_t proofInputAppliedTransitions;
+@property(nonatomic, readonly) uint16_t proofRawPalette;
+@property(nonatomic, readonly) BOOL proofRawPaletteValid;
+@property(nonatomic, readonly) BOOL proofRawPCMNonzero;
+@property(nonatomic, readonly) uint32_t proofRawPCMPeak;
+#endif
 - (instancetype)initWithGeneration:(uint64_t)generation machineTime:(uint64_t)machineTime
                   rawVideoRecords:(uint64_t)rawVideoRecords rawPCMFrames:(uint64_t)rawPCMFrames
                        frameNumber:(uint64_t)frameNumber guestReady:(BOOL)guestReady running:(BOOL)running
@@ -93,6 +109,7 @@ typedef struct DSAudioRing {
 @interface DSGuestView : NSView
 @property(nonatomic, readonly) uint64_t presentationCount;
 @property(nonatomic, copy, nullable) void (^inputMaskHandler)(uint32_t mask);
+@property(nonatomic, copy, nullable) dispatch_block_t focusLossHandler;
 - (void)showIdleMessage;
 - (void)clearGuestImage;
 - (void)setFrameRGBA:(nullable NSData *)pixels width:(uint16_t)width height:(uint16_t)height;
@@ -105,6 +122,7 @@ typedef void (^DSHostUpdateHandler)(DSHostObservation *observation);
 - (void)openURL:(NSURL *)url;
 - (void)reset;
 - (void)enqueueInputMask:(uint32_t)mask;
+- (void)enqueueFocusLoss;
 - (void)stopWithCompletion:(dispatch_block_t)completion;
 @end
 
