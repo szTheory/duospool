@@ -5,17 +5,17 @@ milestone_name: Native macOS Local Play
 current_phase: 12
 current_phase_name: Native macOS Local Play
 current_plan: 5
-status: executing
-stopped_at: Completed 12-04-PLAN.md
-last_updated: "2026-12-09T04:37:05.645Z"
+status: verifying
+stopped_at: Completed 12-05-PLAN.md
+last_updated: "2026-12-09T05:57:10.606Z"
 last_activity: 2026-12-08
 last_activity_desc: Phase 12 execution started
-state_head: 26c37f2d713b98e4457eaf504be524f609a8a463
+state_head: 351a24d7c83acaffe54a7c376ae5f70104a6c42b
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 5
-  completed_plans: 4
+  completed_plans: 5
   percent: 0
 ---
 
@@ -33,7 +33,7 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 Phase: 12 (Native macOS Local Play) — EXECUTING
 Current Plan: 5
 Total Plans in Phase: 5
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-08 — Phase 12 execution started
 
 Progress: [░░░░░░░░░░] 0%
@@ -193,6 +193,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 12 P02 | not captured | 2 tasks | 10 files |
 | Phase 12 P03 | not captured | 2 tasks | 10 files |
 | Phase 12 P04 | 33 min | 2 tasks | 10 files |
+| Phase 12 P05 | not captured | 3 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -486,6 +487,9 @@ Recent decisions affecting current work:
 - [Phase 12]: 12-04: a malformed DSVR batch is refused as a whole before publication; a structurally clean lossy batch drops only the staged partial frame and resynchronises at a valid new line zero
 - [Phase 12]: 12-04: PCM counters are validated as bytes == count x 8, count <= 192, seq == count + lost, first == ceil(start/192) and seq == ceil(end/192) - ceil(start/192) before conversion
 - [Phase 12]: 12-04: the producer applies a documented nominal 20 Hz first-order high-pass; the render leaf only copies or zero-fills, and a stopped generation is never reused
+- [Phase 12]: 12-05: the UI lifecycle uses the production app-side picker path; the rendered system NSOpenPanel window stays explicitly unverified
+- [Phase 12]: 12-05: a proof-only command channel drives a real held key, window focus loss and quit; the proof quit stops the session, publishes zeroed counters and exits
+- [Phase 12]: 12-05: native-host runs the combined all dispatcher and a dedicated checker; native-host-negatives mutates the log and a source copy, and a non-Darwin host records explicit SKIP
 
 ### Pending Todos
 
@@ -510,8 +514,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T04:37:05.623Z
-Stopped at: Completed 12-04-PLAN.md
+Last session: 2026-12-09T05:57:10.585Z
+Stopped at: Completed 12-05-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
