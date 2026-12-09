@@ -370,7 +370,7 @@ Options:
 - **A (no checker change):** `local@f13f3a8|include/libfuturo/libfuturo.h|f02d…|2026-12-09` — matches the existing grammar (confirmed by direct `awk` test).
 - **B (honours the literal `local:`):** extend `good` to accept `cr[1] ~ /^local:[0-9a-f]+$/` and add `tests/docs/ok-lfm-local-verified/` (copy of `ok-lfm` with one verified row) so the accepted shape is gate-tested.
 
-The row body also keeps its existing `#` header comment skippable; `lf_source` must stay `secondhand:FILE#SECTION`; every row ≤512 ASCII chars (the per-line cap is raised from 399 for the `local:` contract_ref rows) and must retain the fixed disclaimer in `revisit`.
+The row body also keeps its existing `#` header comment skippable; `lf_source` must stay `secondhand:FILE#SECTION`; every row ≤520 ASCII chars (the per-line cap is raised from 399 for the `local:` contract_ref rows) and must retain the fixed disclaimer in `revisit`.
 
 ## State of the Art
 
@@ -400,7 +400,7 @@ The row body also keeps its existing `#` header comment skippable; `lf_source` m
 1. **DOC-01 token shape (A1)**
    - What we know: `local:f13f3a8` fails the current grammar; `local@f13f3a8` passes; CONTEXT locks the `local:` prefix wording but leaves shape to implementation.
    - What's unclear: whether the owner wants the literal colon or will accept `local@`.
-   - Resolved: the literal `local:` form (option B) wins — the CONTEXT decision locks the `local:` prefix. `scripts/docs-check` is extended to accept `^local:[0-9a-f]+$`, a positive fixture `tests/docs/ok-lfm-local-verified/` is added, and the per-line cap is raised 399 → 512 for the longer `local:<pin>|FILE|SHA256|DATE` rows (a 513-char boundary negative control keeps the cap load-bearing).
+   - Resolved: the literal `local:` form (option B) wins — the CONTEXT decision locks the `local:` prefix. `scripts/docs-check` is extended to accept `^local:[0-9a-f]+$`, a positive fixture `tests/docs/ok-lfm-local-verified/` is added, and the per-line cap is raised 399 → 520 for the longer `local:<pin>|FILE|SHA256|DATE` rows (a 521-char boundary negative control keeps the cap load-bearing).
 
 2. **Which file's SHA per row (A2)**
    - What we know: four-field grammar allows one `FILE` and one `SHA256`; both header and `docs/contract.md` hashes are known.
@@ -478,7 +478,7 @@ The row body also keeps its existing `#` header comment skippable; `lf_source` m
 |---------|--------|---------------------|
 | Shell injection via paths/args in gate scripts | Tampering/Elevation | All paths quoted; marker lines fixed literals; `env -i` for native runs. |
 | Proof-channel path escape / symlink | Tampering | `ds_resolve_proof_channel`, fixed names, `O_CLOEXEC`, temp+rename, no symlinked marker. |
-| Docs record smuggling (newline/`|`/non-ASCII) | Tampering | `docs-check` rejects >512 chars (raised from 399 for the `local:` contract_ref rows), non-ASCII, wrong field count. |
+| Docs record smuggling (newline/`|`/non-ASCII) | Tampering | `docs-check` rejects >520 chars (raised from 399 for the `local:` contract_ref rows), non-ASCII, wrong field count. |
 | Claim inflation in docs | Repudiation | `docs-check` `claim_re` rejects withheld claim words in TSV and the LibFuturo README. |
 | Stale verification accepted as passed | Repudiation | `gsd-tools verification status` recomputes the digest and fails closed to `stale`. |
 

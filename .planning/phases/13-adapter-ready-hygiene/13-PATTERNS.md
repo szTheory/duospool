@@ -436,7 +436,7 @@ For a `verified` row, field 9 must be four `|`-separated pieces whose field 1 ma
 - **Option A (no checker change):** `local@f13f3a8|include/libfuturo/libfuturo.h|f02dfea378c724a1ba752ec262604d2c937cb6140f155889e5314dcc18d4bc9c|2026-12-09`
 - **Option B (literal `local:`):** `local:f13f3a8|include/libfuturo/libfuturo.h|<sha>|2026-12-09` **plus** a `docs-check` grammar extension and a new positive fixture (below).
 
-Keep `lf_source` as `secondhand:FILE#SECTION` (Pitfall 5); the four-field grammar holds one FILE + one SHA (Pitfall 6), so record the `docs/contract.md` SHA `dab2463445469956236e85a460ae9a9bc1a5b0ceda14e1653f06bb47deb320bc` in the README, not a row. Every row stays ≤512 ASCII chars (the docs-check per-line cap, raised from 399 for the `local:` contract_ref rows) and keeps the fixed `revisit` disclaimer.
+Keep `lf_source` as `secondhand:FILE#SECTION` (Pitfall 5); the four-field grammar holds one FILE + one SHA (Pitfall 6), so record the `docs/contract.md` SHA `dab2463445469956236e85a460ae9a9bc1a5b0ceda14e1653f06bb47deb320bc` in the README, not a row. Every row stays ≤520 ASCII chars (the docs-check per-line cap, raised from 399 for the `local:` contract_ref rows) and keeps the fixed `revisit` disclaimer.
 
 **Fixture analog** (`tests/docs/lfm-verified-no-ref/`): same mini-root layout (`AGENTS.md`, `README.md`, `api/`, `docs/`, `scripts/`, `src/`, `tests/`) with an `EXPECT` file naming the expected code. The positive fixture (Option B) copies `tests/docs/ok-lfm/` and adds exactly one verified row with the accepted `local:` ref. `ok-lfm` (all-`assumed`) is the clean-pass fixture shape.
 
@@ -470,7 +470,7 @@ Add a section stating: no durable public ref exists; the pin is `f13f3a8` (unpus
         if (!good) viol("LFM_VERIFIED_NO_REF", $1 " is verified without a contract_ref of the form REPO-OR-DOC@COMMIT-OR-VERSION|FILE|SHA256|DATE-READ") # rule-lfm-verified
       }
 ```
-Option A needs no change. Option B extends `good` with `|| cr[1] ~ /^local:[0-9a-f]+$/` and adds a positive fixture so the accepted shape is gate-tested. Keep the `# rule-lfm-verified` comment tag (selftest mutation depends on rule tags).
+Option A needs no change. Option B rewrites `good` so field 1 is a parenthesized alternation inside the conjunction — `(cr[1] ~ /^[^@ ]+@[^ ]+$/ || cr[1] ~ /^local:[0-9a-f]+$/)` — and adds a positive fixture so the accepted shape is gate-tested (do not append the `local:` test as a disjunct of the whole expression, or the FILE/SHA-256/DATE checks stop applying to `local:` rows). Keep the `# rule-lfm-verified` comment tag (selftest mutation depends on rule tags).
 
 **README claim scan** (lines 343-349):
 ```sh
@@ -571,7 +571,7 @@ Never hand-edit counts, JSON status, or `covered_digest`. The CLI owns CRLF-norm
 ### Docs pin discipline
 **Source:** `scripts/docs-check:294-298,343-349`
 **Apply to:** `MISMATCHES.tsv` + LibFuturo `README.md`
-`verified` requires a four-field `contract_ref`; `lf_source` stays `secondhand:`; every row ≤512 ASCII (the raised per-line cap); fixed `revisit` disclaimer; no withheld claim words in the README.
+`verified` requires a four-field `contract_ref`; `lf_source` stays `secondhand:`; every row ≤520 ASCII (the raised per-line cap); fixed `revisit` disclaimer; no withheld claim words in the README.
 
 ## No Analog Found
 
