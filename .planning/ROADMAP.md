@@ -28,7 +28,13 @@
   3. `WINDOWS.md` #5 is closed as fixed with code evidence, and `12-VERIFICATION.md` frontmatter status and `covered_files` paths agree with its body and archived location
   4. `docs/integration/libfuturo/` is refreshed against the current local header pin (`f13f3a8`, unpushed and subject to rewrite; re-verify before relying) with contract-ref rows and no assumed/no-repo framing
   5. IN-01..IN-05 are fixed or explicitly deferred with a recorded reason, with no behaviour change beyond the listed defects
-**Plans**: TBD
+**Plans**: 4 plans
+
+Plans:
+- [ ] 13-01-PLAN.md — Enforce ui-shell app-seam coverage in the native gate and a deterministic first-callback wait (GATE-03)
+- [ ] 13-02-PLAN.md — Fix IN-01..IN-05 host defects: dead fields, atomic init, channel guard, temp+rename, computed fixture count (CODE-01)
+- [ ] 13-03-PLAN.md — Pin the local f13f3a8 LibFuturo contract in verified rows and record the non-durable pin (DOC-01)
+- [ ] 13-04-PLAN.md — Close WINDOWS #5 and reconcile 12-VERIFICATION.md to a passed, archived state (EVID-04)
 
 ### Phase 14: Libretro Core
 **Goal**: A libretro frontend (e.g. RetroArch) can load DuoSpool, run the owned fixture one frame at a time, and observe bounded, deterministic video, audio, and input with save states explicitly unsupported
