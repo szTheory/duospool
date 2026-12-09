@@ -329,11 +329,15 @@ BOOL DSHostWriteNativeUIState(NSString *record)
     written = write(descriptor, text, length);
     (void)close(descriptor);
     ok = written == (ssize_t)length ? YES : NO;
-    if (ok && rename(tempPath, statePath) != 0) {
+    if (!ok) {
         (void)unlink(tempPath);
         return NO;
     }
-    return ok;
+    if (rename(tempPath, statePath) != 0) {
+        (void)unlink(tempPath);
+        return NO;
+    }
+    return YES;
 }
 
 /* Consume a one-shot command file the XCTest runner wrote. Only fixed
