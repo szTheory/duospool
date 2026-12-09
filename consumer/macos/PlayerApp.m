@@ -56,7 +56,7 @@
         [super keyDown:event];
         return;
     }
-    if (event.isARepeat || (event.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagFunction)) != 0u) {
+    if (event.isARepeat || (event.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl)) != 0u) {
         return;
     }
     uint32_t bit = 0u;
@@ -259,6 +259,9 @@
     NSArray<NSString *> *_proofPickerSequence;
     NSUInteger _proofPickerIndex;
     BOOL _proofPickerEnabled;
+    dispatch_source_t _proofTimer;
+    uint64_t _proofOldGenerationDeliveries;
+    uint64_t _proofLastPresentedFrame;
 #endif
 }
 @end
@@ -294,6 +297,10 @@
                 break;
             }
         }
+        if ([environment[@"DUOSPOOL_UI_PROOF_FAIL_AUDIO"] isEqualToString:@"1"]) {
+            DSHostProofFailAudioStart = 1;
+        }
+        _proofLastPresentedFrame = UINT64_MAX;
 #else
         (void)arguments;
 #endif
@@ -338,6 +345,9 @@
         }
     }];
 #if defined(DS_HOST_PROOF)
+    if (_proofPickerEnabled) {
+        [self startProofTimer];
+    }
     if (_traceMode) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (!self->_traceFinished) {
@@ -639,6 +649,9 @@
 - (void)applyObservation:(DSHostObservation *)observation
 {
     if (observation.generation < _lastGeneration) {
+#if defined(DS_HOST_PROOF)
+        _proofOldGenerationDeliveries++;
+#endif
         return;
     }
     _lastGeneration = observation.generation;
@@ -664,6 +677,14 @@
     } else if (observation.running) {
         if (observation.frameRGBA != nil) {
             [_guestView setFrameRGBA:observation.frameRGBA width:observation.frameWidth height:observation.frameHeight];
+#if defined(DS_HOST_PROOF)
+            /* Force one draw per complete frame, not per run observation: a
+             * draw on every delivery starves the main queue and the proof timer. */
+            if (observation.frameNumber != _proofLastPresentedFrame) {
+                _proofLastPresentedFrame = observation.frameNumber;
+                [_guestView displayIfNeeded];
+            }
+#endif
         }
         if (observation.frameRGBA == nil && _operationInFlight) {
             [self setOperationStatus:_resetInProgress ? @"Restarting guest…" : @"Opening image…"];
@@ -744,6 +765,135 @@
 }
 
 #if defined(DS_HOST_PROOF)
+/* The proof timer runs only with a run-owned channel. It consumes one-shot
+ * XCTest commands and publishes the current observation as a bounded key=value
+ * record. The same record carries the audio callback and ownership counters so
+ * a teardown is judged by explicit zeros, not by a process exit. */
+- (void)startProofTimer
+{
+    if (_proofTimer != NULL) {
+        return;
+    }
+    _proofTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    if (_proofTimer == NULL) {
+        return;
+    }
+    dispatch_source_set_timer(_proofTimer, dispatch_time(DISPATCH_TIME_NOW, 0),
+                              50ull * NSEC_PER_MSEC, 10ull * NSEC_PER_MSEC);
+    __weak DSAppDelegate *weakSelf = self;
+    dispatch_source_set_event_handler(_proofTimer, ^{
+        DSAppDelegate *strongSelf = weakSelf;
+        if (strongSelf != nil) {
+            [strongSelf proofTimerTick];
+        }
+    });
+    dispatch_resume(_proofTimer);
+}
+
+- (void)stopProofTimer
+{
+    if (_proofTimer != NULL) {
+        dispatch_source_cancel(_proofTimer);
+        _proofTimer = NULL;
+    }
+}
+
+- (void)proofTimerTick
+{
+    if (DSHostProofConsumeCommand(@"proof-cmd-hold-i")) {
+        [self proofDispatchKeyCode:6 characters:@"z"];
+    }
+    if (DSHostProofConsumeCommand(@"proof-cmd-hold-up")) {
+        [self proofDispatchKeyCode:126 characters:@""];
+    }
+    if (DSHostProofConsumeCommand(@"proof-cmd-focus-loss")) {
+        [self windowDidResignKey:[NSNotification notificationWithName:NSWindowDidResignKeyNotification object:_window]];
+    }
+    if (DSHostProofConsumeCommand(@"proof-cmd-fail-audio")) {
+        DSHostProofFailAudioStart = 1;
+    }
+    if (DSHostProofConsumeCommand(@"proof-cmd-quit")) {
+        [self proofRequestQuit];
+    }
+    if (_latestObservation != nil) {
+        (void)DSHostWriteNativeUIState([self proofStateRecordForObservation:_latestObservation]);
+    }
+}
+
+/* Dispatch one real keyDown through the guest responder without a keyUp. */
+- (void)proofDispatchKeyCode:(unsigned short)keyCode characters:(NSString *)characters
+{
+    NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+                                    timestamp:NSProcessInfo.processInfo.systemUptime
+                                   windowNumber:_window.windowNumber context:nil
+                                     characters:characters charactersIgnoringModifiers:characters
+                                     isARepeat:NO keyCode:keyCode];
+
+    [_guestView keyDown:event];
+}
+
+/* Stop the session, publish its final zeroed state, then exit. The explicit
+ * counters prove the resources were released before the process exit. */
+- (void)proofRequestQuit
+{
+    if (_sessionStopped || _session == nil) {
+        exit(0);
+    }
+    _terminationRequested = YES;
+    __weak DSAppDelegate *weakSelf = self;
+    [_session stopWithCompletion:^{
+        DSAppDelegate *strongSelf = weakSelf;
+        if (strongSelf != nil) {
+            strongSelf->_sessionStopped = YES;
+            if (strongSelf->_latestObservation != nil) {
+                (void)DSHostWriteNativeUIState([strongSelf proofStateRecordForObservation:strongSelf->_latestObservation]);
+            }
+        }
+        exit(0);
+    }];
+}
+
+- (NSString *)proofStateRecordForObservation:(DSHostObservation *)observation
+{
+    NSString *result = @"idle";
+
+    if (observation.refusal.length != 0u) {
+        result = observation.proofRefusalCode.length != 0u ? observation.proofRefusalCode : @"refusal";
+    } else if (observation.running) {
+        result = @"running";
+    } else if (observation.guestReady) {
+        result = @"ready";
+    }
+    return [NSString stringWithFormat:
+        @"generation=%llu result=%@ mclk=%llu ready_mclk=%llu running=%u ready=%u machine_active=%u frame_published=%u "
+        @"raw_video=%llu raw_pcm=%llu frame_number=%llu frame_w=%u frame_h=%u pcm_queued=%u "
+        @"callbacks=%llu consumed=%llu underflow=%llu overflow=%llu core_lost=%llu stale_callbacks=%llu "
+        @"in_flight=%llu input_ack_mask=%u input_ack_gen=%llu input_ack_mclk=%llu outcome=%02X pad=%02X dir=%02X "
+        @"fixture_read=%u palette=%04X palette_valid=%u pcm_nonzero=%u pcm_peak=%u presented=%llu "
+        @"stale_publications=%llu old_deliveries=%llu worker_running=%u temp_buffer=%u scoped_access=%u fd_open=%d acks=%@\n",
+        (unsigned long long)observation.generation, result, (unsigned long long)observation.machineTime,
+        (unsigned long long)observation.proofReadyMclk,
+        observation.running ? 1u : 0u, observation.guestReady ? 1u : 0u,
+        observation.proofMachineActive ? 1u : 0u, observation.proofFramePublished ? 1u : 0u,
+        (unsigned long long)observation.rawVideoRecords, (unsigned long long)observation.rawPCMFrames,
+        (unsigned long long)observation.frameNumber, (unsigned)observation.frameWidth, (unsigned)observation.frameHeight,
+        observation.proofQueuedPCMFrames,
+        (unsigned long long)[self->_audioOutput callbackCount], (unsigned long long)[self->_audioOutput consumedFrameCount],
+        (unsigned long long)[self->_audioOutput underflowFrameCount], (unsigned long long)[self->_audioOutput overflowFrameCount],
+        (unsigned long long)[self->_audioOutput coreLostFrameCount], (unsigned long long)[self->_audioOutput staleCallbackCount],
+        (unsigned long long)[self->_audioOutput inFlightCallbackCount],
+        observation.proofInputAckMask, (unsigned long long)observation.proofInputAckGeneration,
+        (unsigned long long)observation.proofInputAckTime, (unsigned)observation.proofOutcomeByte,
+        (unsigned)observation.proofPadByte, (unsigned)observation.proofDirectionByte,
+        observation.proofFixtureRead ? 1u : 0u, (unsigned)observation.proofRawPalette,
+        observation.proofRawPaletteValid ? 1u : 0u, observation.proofRawPCMNonzero ? 1u : 0u,
+        observation.proofRawPCMPeak, (unsigned long long)_guestView.presentationCount,
+        (unsigned long long)observation.proofStalePublications, (unsigned long long)_proofOldGenerationDeliveries,
+        observation.proofWorkerRunning ? 1u : 0u,
+        observation.proofTempBufferActive ? 1u : 0u, observation.proofScopedAccessActive ? 1u : 0u,
+        (int)observation.proofFDOpen, observation.proofAckLog ?: @""];
+}
+
 - (void)finishTracePass
 {
     if (_traceFinished) {
@@ -804,6 +954,9 @@
 {
     (void)sender;
     _terminating = YES;
+#if defined(DS_HOST_PROOF)
+    [self stopProofTimer];
+#endif
     _panelGeneration++;
     if (_panelOpen) {
         [_openPanel cancel:nil];
@@ -838,6 +991,9 @@
 {
     (void)notification;
     _terminating = YES;
+#if defined(DS_HOST_PROOF)
+    [self stopProofTimer];
+#endif
     _panelGeneration++;
     if (_openPanel != nil) {
         [_openPanel cancel:nil];

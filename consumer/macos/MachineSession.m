@@ -22,6 +22,15 @@ enum {
 
 static const char DSHostRefusalCopy[] = "This image cannot be opened. Choose a supported HuCard image.";
 
+#if defined(DS_HOST_PROOF)
+/* Worker-thread-only ownership counters for the lifecycle proof (plan 12-05-01;
+ * T-12-12). A teardown is proved by these returning to zero, not by a process
+ * exit. */
+static _Atomic int32_t ds_proof_fd_open = 0;
+static _Atomic int32_t ds_proof_temp_buffers = 0;
+static _Atomic int32_t ds_proof_scoped_access = 0;
+#endif
+
 static const duospool_binding DSHostProfileBindings[7] = {
     {"io_1000_d6_value", "1"},
     {"io_1000_d7_value", "1"},
@@ -64,6 +73,15 @@ static const duospool_binding DSHostProfileBindings[7] = {
 @property(nonatomic, readwrite) BOOL proofRawPaletteValid;
 @property(nonatomic, readwrite) BOOL proofRawPCMNonzero;
 @property(nonatomic, readwrite) uint32_t proofRawPCMPeak;
+@property(nonatomic, readwrite) BOOL proofWorkerRunning;
+@property(nonatomic, readwrite) BOOL proofTempBufferActive;
+@property(nonatomic, readwrite) BOOL proofScopedAccessActive;
+@property(nonatomic, readwrite) int32_t proofFDOpen;
+@property(nonatomic, readwrite) uint64_t proofPublishedFrames;
+@property(nonatomic, readwrite) uint64_t proofStalePublications;
+@property(nonatomic, readwrite) uint64_t proofOldGenerationCallbacks;
+@property(nonatomic, readwrite) uint64_t proofReadyMclk;
+@property(nonatomic, readwrite) NSString *proofAckLog;
 #endif
 @end
 
@@ -135,6 +153,11 @@ static const duospool_binding DSHostProfileBindings[7] = {
     BOOL _proofRawPaletteValid;
     BOOL _proofRawPCMNonzero;
     uint32_t _proofRawPCMPeak;
+    BOOL _proofWorkerRunning;
+    uint64_t _proofPublishedFrames;
+    _Atomic uint64_t _proofStalePublications;
+    uint64_t _proofReadyMclk;
+    NSMutableString *_proofAckLog;
 #endif
 }
 @end
@@ -274,6 +297,70 @@ BOOL DSHostWritePickerResponseProof(NSString *response, BOOL completed)
     written = write(descriptor, record, (size_t)recordLength);
     (void)close(descriptor);
     return written == (ssize_t)recordLength ? YES : NO;
+}
+
+/* Write one bounded key=value proof record into the run-owned channel. The
+ * write goes to a sibling temp file and is renamed into place, so the XCTest
+ * reader never sees a truncated record. */
+BOOL DSHostWriteNativeUIState(NSString *record)
+{
+    char resolved[PATH_MAX];
+    char statePath[PATH_MAX];
+    char tempPath[PATH_MAX];
+    const char *text = record.UTF8String;
+    size_t length;
+    int pathLength;
+    int tempLength;
+    int descriptor;
+    ssize_t written;
+    BOOL ok;
+
+    if (record == nil || text == NULL || !ds_resolve_proof_channel(resolved)) return NO;
+    length = strlen(text);
+    if (length == 0u || length > 4096u) return NO;
+    pathLength = snprintf(statePath, sizeof(statePath), "%s/native-ui-state", resolved);
+    tempLength = snprintf(tempPath, sizeof(tempPath), "%s/native-ui-state.tmp", resolved);
+    if (pathLength < 0 || (size_t)pathLength >= sizeof(statePath) || tempLength < 0 ||
+        (size_t)tempLength >= sizeof(tempPath)) {
+        return NO;
+    }
+    descriptor = open(tempPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (descriptor < 0) return NO;
+    written = write(descriptor, text, length);
+    (void)close(descriptor);
+    ok = written == (ssize_t)length ? YES : NO;
+    if (ok && rename(tempPath, statePath) != 0) {
+        (void)unlink(tempPath);
+        return NO;
+    }
+    return ok;
+}
+
+/* Consume a one-shot command file the XCTest runner wrote. Only fixed
+ * lower-case command names are accepted so the path cannot escape the channel. */
+BOOL DSHostProofConsumeCommand(NSString *name)
+{
+    char resolved[PATH_MAX];
+    char commandPath[PATH_MAX];
+    const char *commandName = name.UTF8String;
+    size_t index;
+    size_t length;
+    int pathLength;
+
+    if (name == nil || commandName == NULL || !ds_resolve_proof_channel(resolved)) return NO;
+    length = strlen(commandName);
+    if (length == 0u || length > 64u) return NO;
+    for (index = 0u; index < length; index++) {
+        char character = commandName[index];
+
+        if (!((character >= 'a' && character <= 'z') || (character >= '0' && character <= '9') || character == '-')) {
+            return NO;
+        }
+    }
+    pathLength = snprintf(commandPath, sizeof(commandPath), "%s/%s", resolved, commandName);
+    if (pathLength < 0 || (size_t)pathLength >= sizeof(commandPath)) return NO;
+    if (access(commandPath, F_OK) != 0) return NO;
+    return unlink(commandPath) == 0 ? YES : NO;
 }
 
 static BOOL ds_wait_before_completion(uint64_t generation, const _Atomic uint64_t *currentGeneration)
@@ -452,6 +539,11 @@ static uint8_t *ds_read_url(NSURL *url, size_t *outLength, BOOL *scopedAccess, c
         return NULL;
     }
     *scopedAccess = [url startAccessingSecurityScopedResource];
+#if defined(DS_HOST_PROOF)
+    if (*scopedAccess) {
+        (void)atomic_fetch_add_explicit(&ds_proof_scoped_access, 1, memory_order_relaxed);
+    }
+#endif
     path = [url fileSystemRepresentation];
     if (path == NULL) {
         *failure = "file_path_invalid";
@@ -462,6 +554,9 @@ static uint8_t *ds_read_url(NSURL *url, size_t *outLength, BOOL *scopedAccess, c
         *failure = "file_open_failed";
         goto done;
     }
+#if defined(DS_HOST_PROOF)
+    (void)atomic_fetch_add_explicit(&ds_proof_fd_open, 1, memory_order_relaxed);
+#endif
     if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0) {
         *failure = "file_type_invalid";
         goto done;
@@ -510,10 +605,16 @@ static uint8_t *ds_read_url(NSURL *url, size_t *outLength, BOOL *scopedAccess, c
     bytes[expected] = 0u;
     *outLength = expected;
     *failure = NULL;
+#if defined(DS_HOST_PROOF)
+    (void)atomic_fetch_add_explicit(&ds_proof_temp_buffers, 1, memory_order_relaxed);
+#endif
 
 done:
     if (fd >= 0) {
         (void)close(fd);
+#if defined(DS_HOST_PROOF)
+        (void)atomic_fetch_sub_explicit(&ds_proof_fd_open, 1, memory_order_relaxed);
+#endif
     }
     return bytes;
 }
@@ -522,6 +623,9 @@ static void ds_stop_scoped_access(NSURL *url, BOOL scopedAccess)
 {
     if (scopedAccess) {
         [url stopAccessingSecurityScopedResource];
+#if defined(DS_HOST_PROOF)
+        (void)atomic_fetch_sub_explicit(&ds_proof_scoped_access, 1, memory_order_relaxed);
+#endif
     }
 }
 
@@ -593,7 +697,12 @@ static const char *ds_boot_machine(NSURL *url, void **machineMemory, size_t *mac
     failure = NULL;
 
 done:
-    free(content);
+    if (content != NULL) {
+#if defined(DS_HOST_PROOF)
+        (void)atomic_fetch_sub_explicit(&ds_proof_temp_buffers, 1, memory_order_relaxed);
+#endif
+        free(content);
+    }
     return failure;
 }
 
@@ -647,6 +756,9 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
         _inputAckGeneration = 0u;
         _inputAckMask = 0u;
         atomic_init(&_generation, 0u);
+#if defined(DS_HOST_PROOF)
+        _proofAckLog = [[NSMutableString alloc] init];
+#endif
     }
     return self;
 }
@@ -682,6 +794,15 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     observation.proofRawPaletteValid = _proofRawPaletteValid;
     observation.proofRawPCMNonzero = _proofRawPCMNonzero;
     observation.proofRawPCMPeak = _proofRawPCMPeak;
+    observation.proofWorkerRunning = _proofWorkerRunning;
+    observation.proofTempBufferActive = atomic_load_explicit(&ds_proof_temp_buffers, memory_order_relaxed) > 0 ? YES : NO;
+    observation.proofScopedAccessActive = atomic_load_explicit(&ds_proof_scoped_access, memory_order_relaxed) > 0 ? YES : NO;
+    observation.proofFDOpen = atomic_load_explicit(&ds_proof_fd_open, memory_order_relaxed);
+    observation.proofPublishedFrames = _proofPublishedFrames;
+    observation.proofStalePublications = atomic_load_explicit(&_proofStalePublications, memory_order_relaxed);
+    observation.proofOldGenerationCallbacks = [_audioOutput staleCallbackCount];
+    observation.proofReadyMclk = _proofReadyMclk;
+    observation.proofAckLog = [_proofAckLog copy];
     [_inputLock lock];
     observation.proofInputQueuedTransitions = _inputQueuedTransitions;
     observation.proofInputLostTransitions = _inputLostTransitions;
@@ -714,6 +835,8 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
 
     if (observation != nil && atomic_load_explicit(&_generation, memory_order_acquire) == observation.generation) {
         _updateHandler(observation);
+    } else if (observation != nil) {
+        atomic_fetch_add_explicit(&_proofStalePublications, 1u, memory_order_relaxed);
     }
 
     [_deliveryLock lock];
@@ -885,6 +1008,12 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     _inputAckTime = machineTime;
     _inputAckGeneration = generation;
     _inputAckMask = mask;
+#if defined(DS_HOST_PROOF)
+    if (_proofAckLog.length < 2048u) {
+        [_proofAckLog appendFormat:@"%u:%llu:%llu;", mask, (unsigned long long)generation,
+                                   (unsigned long long)machineTime];
+    }
+#endif
 }
 
 - (void)stopWithCompletion:(dispatch_block_t)completion
@@ -934,6 +1063,9 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
 
     (void)reset;
     memset(&assembler, 0, sizeof(assembler));
+#if defined(DS_HOST_PROOF)
+    self->_proofWorkerRunning = YES;
+#endif
     self->_activeURL = nil;
     self->_guestReady = NO;
     self->_latestFrame = nil;
@@ -950,6 +1082,7 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     self->_proofRawPaletteValid = NO;
     self->_proofRawPCMNonzero = NO;
     self->_proofRawPCMPeak = 0u;
+    self->_proofReadyMclk = 0u;
 #endif
 
     failure = ds_boot_machine(url, &machineMemory, &machineMemorySize, &machine, &scopedAccess, &publicBootRefusal);
@@ -1033,6 +1166,9 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
                 failure = "fixture_neutral_pad_wrong";
                 break;
             }
+#if defined(DS_HOST_PROOF)
+            self->_proofReadyMclk = self->_machineTime;
+#endif
             self->_guestReady = YES;
         }
         if (![self->_audioOutput pushPCMBytes:pcmBytes byteCount:sinks[1].bytes frameCount:sinks[1].count
@@ -1060,6 +1196,9 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
             self->_latestFrame = newFrame;
             self->_frameWidth = newWidth;
             self->_frameHeight = newHeight;
+#if defined(DS_HOST_PROOF)
+            self->_proofPublishedFrames++;
+#endif
         }
         {
             uint32_t inputMask = 0u;
@@ -1127,6 +1266,9 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     }
 
 done:
+#if defined(DS_HOST_PROOF)
+    self->_proofWorkerRunning = NO;
+#endif
     if (scopedAccess) {
         ds_stop_scoped_access(url, scopedAccess);
         scopedAccess = NO;
@@ -1159,7 +1301,7 @@ done:
         self->_machineTime = 0u;
         self->_frameNumber = 0u;
         [self publishGeneration:generation machineTime:0u running:NO refusalCode:failure frame:nil frameWidth:0u frameHeight:0u
-                proofRefusalCode:publicBootRefusal machineActive:machine != NULL];
+                proofRefusalCode:(publicBootRefusal != NULL ? publicBootRefusal : failure) machineActive:machine != NULL];
     }
 }
 

@@ -580,6 +580,16 @@ refuse_staged:
     return _ring == NULL ? 0u : atomic_load_explicit(&_ring->coreLostFrames, memory_order_relaxed);
 }
 
+- (uint64_t)staleCallbackCount
+{
+    return _ring == NULL ? 0u : atomic_load_explicit(&_ring->staleCallbacks, memory_order_relaxed);
+}
+
+- (uint64_t)inFlightCallbackCount
+{
+    return _ring == NULL ? 0u : (uint64_t)atomic_load_explicit(&_ring->inFlight, memory_order_relaxed);
+}
+
 - (uint32_t)queuedFrameCount
 {
     uint32_t readCursor;

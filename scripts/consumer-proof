@@ -239,6 +239,8 @@ native_ui_proof_local_enabled() {
 
 native_proof() {
   native_mode=$1
+  native_media_mode=""
+  native_media_selector=""
   case $native_mode in
     tracer) ;;
     fixture)
@@ -253,17 +255,33 @@ native_proof() {
         harness "native mode ui-shell is unavailable until the UI runner is registered"
       fi
       ;;
-    ui) harness "native mode $native_mode is unavailable until the UI runner is registered" ;;
-    all) harness "native mode all is unavailable until the complete suite is registered" ;;
+    ui)
+      if [ ! -f "$root/consumer/macos/UITests.m" ]; then
+        harness "native mode ui is unavailable until UITests.m exists"
+      fi
+      if ! native_ui_proof_local_enabled; then
+        harness "native mode ui requires the opt-in local UI scratch"
+      fi
+      ;;
+    all) ;;
     *) usage ;;
   esac
+  if [ "$native_mode" = all ]; then
+    # One relocated install per mode, but no repeated GUI happy path: the UI
+    # suite runs once. Each sub-mode owns its scratch and fails fast.
+    for native_all_mode in tracer fixture media-video media ui; do
+      native_proof "$native_all_mode"
+    done
+    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=all steps=37 evidence=E0-repeatability-only rendered-panel=unsupported"
+    return 0
+  fi
   [ "$(uname -s)" = Darwin ] || harness "native proof requires macOS"
   command -v xcrun >/dev/null 2>&1 || harness "native proof requires Xcode command-line tools"
   [ -n "$dev_dir" ] && [ -n "$sdk_root" ] || harness "native proof cannot locate the active Xcode SDK"
   [ -n "$src_path" ] || harness "native proof package has no source-path record"
   [ ! -e "$src_path" ] && [ ! -e "$src_path/build/release" ] || step_fail native-sources-absent "the package build source tree still exists"
 
-  native_root=$tmp/native
+  native_root=$tmp/native-$native_mode
   native_prefix=$native_root/relocated/prefix
   native_project=$native_root/project
   native_output=$native_root/output
@@ -496,6 +514,61 @@ native_proof() {
     cat "$native_root/ui-shell.log"
     step_ok native-app-picker
     echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=ui-shell steps=8 evidence=app-side-only rendered-panel=unsupported"
+    return 0
+  fi
+
+  if [ "$native_mode" = ui ]; then
+    native_ui_root=$native_root/ui
+    mkdir -p "$native_ui_root" || harness "cannot create native UI scratch"
+    sh "$native_project/consumer/macos/ui-proof.sh" --run-ui "$native_bundle" "$native_fixture" "$native_ui_root" \
+      > "$native_root/ui.log" 2>&1 &
+    native_open_pid=$!
+    native_ui_ticks=0
+    while kill -0 "$native_open_pid" 2>/dev/null && [ "$native_ui_ticks" -lt 3600 ]; do
+      sleep 0.1
+      native_ui_ticks=$((native_ui_ticks + 1))
+    done
+    if kill -0 "$native_open_pid" 2>/dev/null; then harness "native UI lifecycle proof exceeded its 360-second bound"; fi
+    if wait "$native_open_pid"; then native_ui_rc=0; else native_ui_rc=$?; fi
+    native_open_pid=""
+    if [ "$native_ui_rc" -ne 0 ]; then
+      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$native_root/ui.log" | tail -n 120 >&2
+      case $native_ui_rc in
+        1) step_fail native-ui-lifecycle "a native lifecycle assertion or runner check failed" ;;
+        *) harness "native UI lifecycle runner was unavailable" ;;
+      esac
+    fi
+    for native_ui_marker in \
+      'NATIVE_UI_LIFECYCLE_BOOT ok' \
+      'NATIVE_UI_LIFECYCLE_KEYBOARD ok' \
+      'NATIVE_UI_LIFECYCLE_FOCUS ok' \
+      'NATIVE_UI_LIFECYCLE_RESET ok' \
+      'NATIVE_UI_LIFECYCLE_REFUSAL ok' \
+      'NATIVE_UI_LIFECYCLE_QUIT ok' \
+      'NATIVE_UI_LIFECYCLE_STARTUP_FAILURE ok' \
+      'NATIVE_UI_LIFECYCLE_QUIT_PHASES ok' \
+      'NATIVE_UI_LIFECYCLE_REPEAT ok' \
+      'NATIVE_UI_RESULT ok cases=9 evidence=E0-repeatability-only rendered-panel=unsupported'; do
+      if ! grep -Fqx "$native_ui_marker" "$native_root/ui.log"; then
+        step_fail native-ui-lifecycle "the lifecycle marker inventory is incomplete"
+      fi
+    done
+    [ "$(grep -c '^NATIVE_UI_' "$native_root/ui.log" || true)" -eq 10 ] || step_fail native-ui-lifecycle "the lifecycle marker inventory is duplicated"
+    if grep -F -e "$root" -e "$tmp" -e "$prefix" -e "$native_fixture" "$native_root/ui.log" >/dev/null 2>&1; then
+      step_fail native-output-sanitized "UI lifecycle proof output contains a source or scratch path"
+    fi
+    for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m MediaTests.m AudioRender.c AudioRender.h UITests.m ui-proof.sh; do
+      cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || step_fail native-source-isolation "the proof changed a copied native source"
+    done
+    cmp -s "$root/consumer/macos/NativeHostProof.xcodeproj/project.pbxproj" \
+      "$native_project/consumer/macos/NativeHostProof.xcodeproj/project.pbxproj" || step_fail native-source-isolation "the proof changed the copied native UI project"
+    cmp -s "$root/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" \
+      "$native_project/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" || step_fail native-source-isolation "the proof changed the copied native UI scheme"
+    cmp -s "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || step_fail native-source-isolation "the proof changed the copied native build script"
+    step_ok native-source-isolation
+    cat "$native_root/ui.log"
+    step_ok native-ui-lifecycle
+    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=ui steps=7 evidence=E0-repeatability-only rendered-panel=unsupported"
     return 0
   fi
 
