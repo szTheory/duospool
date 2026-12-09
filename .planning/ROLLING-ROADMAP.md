@@ -1,7 +1,7 @@
 # DuoSpool Rolling Roadmap
 
 Updated: 2026-12-09
-Status: v1.4 is complete and archived. Under the owner's standing delegation, this refresh proposes v1.5 **Host Integration Breadth** — a RetroArch/libretro core as the first external frontend, plus a bounded LibFuturo adapter fit-check against a pinned public contract, preceded by an adapter-ready evidence/gate hygiene phase. This is a directional proposal, not an approval of a public compatibility promise, a release, or LibFuturo adoption. Requirements and the phase roadmap are created by the GSD milestone workflow after owner confirmation.
+Status: v1.4 is complete and archived. Under the owner's standing delegation, this refresh proposes v1.5 **Host Integration Breadth** — a RetroArch/libretro core as the first external frontend, plus a bounded LibFuturo adapter fit-check against a pinned local contract (re-verified before use; no durable public ref yet), preceded by an adapter-ready evidence/gate hygiene phase. This is a directional proposal, not an approval of a public compatibility promise, a release, or LibFuturo adoption. Requirements and the phase roadmap are created by the GSD milestone workflow after owner confirmation.
 
 This document tracks direction across milestones. `.planning/ROADMAP.md` tracks
 the phase plan for the active GSD milestone. Routine candidate selection and
@@ -45,8 +45,11 @@ authority.
   import, real adapters, macOS/Linux players) lives on feature branches
   `automation/phase3-browser-host` (`51a639c`, 2026-11-10) and
   `automation/phase10-linux-player` (`694ccf8`, 2026-12-06). There are no tags,
-  no releases, no stable ABI, and no PCE/TG-16 profile. The local fit-check pin
-  is `5a93cae`, whose header matches the expanded shape.
+  no releases, no stable ABI, and no PCE/TG-16 profile. The current local header
+  is `f13f3a8`, on unpushed branch `gsd/phase-01-executable-synthetic-session`;
+  it is subject to rewrite, so re-verify the header before relying. There is no
+  durable public ref yet: local `main` is `1d62f26` and is far behind, and the
+  earlier `fa1908a`/`694ccf8` refs do not carry the expanded contract.
 - **Public-boundary observations:** The installed C package exposes 9 functions
   (`abi_version`, `machine_size`, `machine_align`, `boot`, `input_push`, `run`,
   `peek_ram`, `digest`, `refusal_name`). Internal `ds_snapshot`/`ds_restore` is
@@ -160,7 +163,7 @@ runs one frame per `retro_run`, converts DSVR records to XRGB8888, converts PCM
 to s16 stereo (resampled to the frontend target), maps a 2-button pad, re-boots
 on reset, and returns `serialize_size = 0` so save states, rewind, and run-ahead
 are explicitly unsupported. Add a bounded LibFuturo adapter fit-check against
-the local pin `5a93cae`, implementing the basic profile (`lf_create`,
+the current local header `f13f3a8` (unpushed; re-verify before use), implementing the basic profile (`lf_create`,
 `lf_load`, `lf_set_input`, `lf_advance`, `lf_get_profile`, `lf_get_capability`)
 with media and snapshots reported unsupported. Precede both with a small
 adapter-ready hygiene phase: refresh the stale LibFuturo integration record,
@@ -211,7 +214,7 @@ record the adapter contract decisions.
 **Proposed scope:**
 
 - **Include:** Phase 13 adapter-ready hygiene (refresh
-  `docs/integration/libfuturo/` against pinned public commits; close W-4, W-1,
+  `docs/integration/libfuturo/` against the current local header pin; close W-4, W-1,
   `WINDOWS.md` #5 and the `12-VERIFICATION.md` contradiction; bound IN-01 to
   IN-05); Phase 14 libretro core plus headless harness and gate; Phase 15
   LibFuturo adapter fit-check plus harness; Phase 16 evidence, limitations,
@@ -250,8 +253,9 @@ record the adapter contract decisions.
   2026-11-21).
 - [libretro core development](https://docs.libretro.com/development/cores/developing-cores/)
   and [licensing](https://docs.libretro.com/development/licenses/).
-- [LibFuturo public repository](https://github.com/szTheory/libfuturo) (`main`
-  `fa1908a`; feature branch `694ccf8`; local fit-check pin `5a93cae`).
+- [LibFuturo public repository](https://github.com/szTheory/libfuturo) (public
+  `main` `fa1908a`; branch `694ccf8`; current local header `f13f3a8` on an
+  unpushed branch, re-verify before use; no durable public ref).
 - [Sibling Nesturbator libretro adapter](https://github.com/szTheory/nesturbator/tree/main/libretro)
   as a shape reference, not copied code.
 
@@ -282,7 +286,7 @@ decision.
   explicit assumptions are required.
 - **LibFuturo adoption:** Revisit after the expanded header lands on `main` or a
   tagged contract and a PCE profile is scoped. Refresh
-  `docs/integration/libfuturo/` from the pinned public commits rather than the
+  `docs/integration/libfuturo/` from the current local header pin rather than the
   old assumed record.
 
 ## Mid term
@@ -324,7 +328,7 @@ decision.
 | v1.1 through v1.4 verification reports and audits | Code/test observations | Completed source review, bounded evidence, host proof, and local gate | No physical hardware qualification or hosted CI evidence |
 | `libretro.h` | MIT header, `RETRO_API_VERSION` 1, 25 exports; latest read `ae22debd425c` 2026-11-21 | Adapter boundary and callback contract | Not a DuoSpool compatibility or accuracy claim |
 | RetroArch | GPLv3 frontend | Optional independent smoke | A dynamically loaded core keeps its own licence; not legal advice |
-| LibFuturo public repository | Apache-2.0; `main` `fa1908a` 2026-11-01; `694ccf8` 2026-12-06; local pin `5a93cae` | Adapter fit-check and mismatch record | Experimental, no tags/releases/stable ABI, no PCE profile; adoption is its owner's decision |
+| LibFuturo public repository | Apache-2.0; public `main` `fa1908a` 2026-11-01; branch `694ccf8` 2026-12-06; current local header `f13f3a8` on an unpushed branch, re-verify before use | Adapter fit-check and mismatch record | Experimental, no tags/releases/stable ABI, no PCE profile, no durable public ref; adoption is its owner's decision |
 | `SingleStepTests/huc6280` | MIT, Mesen-generated (2025-07) | E4 differential triage only | Emulator agreement is not correctness; never counts toward `supported` |
 | Mesen2 hardware-capture fixes | Emulator commit/release observations | Evidence that shared emulator assumptions can be wrong | Captures are not published; not a PCE oracle |
 | HuC6280/HuC6270/HuC6260/PSG/HuC62 manuals | Primary manual content in third-party mirrors | Source-backed hardware statements | Publisher, edition, scan provenance, and redistribution rights remain unknown |

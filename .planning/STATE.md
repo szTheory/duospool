@@ -6,7 +6,7 @@ status: planning
 last_updated: "2026-12-09T17:15:42.142Z"
 last_activity: 2026-12-09
 progress:
-  total_phases: 0
+  total_phases: 4
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -20,14 +20,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-09)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** Awaiting next milestone — run `/gsd-new-milestone`
+**Current focus:** Milestone v1.5 Host Integration Breadth — roadmap created; Phase 13 Adapter-Ready Hygiene is ready to plan
 
 ## Current Position
 
-Phase: Not started (defining requirements)
-Plan: —
-Status: Defining requirements
-Last activity: 2026-12-09 — Milestone v1.5 started
+Phase: 13 — Adapter-Ready Hygiene (first of 4 in v1.5)
+Plan: 0 of 0 planned
+Status: Ready to plan Phase 13
+Last activity: 2026-12-09 — v1.5 roadmap created (4 phases, 18 requirements mapped)
+
+Progress: [░░░░░░░░░░] 0%
 
 
 ## Performance Metrics
@@ -196,6 +198,7 @@ Last activity: 2026-12-09 — Milestone v1.5 started
 - Phase 10 delivers a downstream consumer recommendation. Subsequent implementation and any owner-gated action require their own scope and authority.
 - v1.1 evaluated evidence for `pce-hucard-2btn@r1` within its selected values and open fields, with hardware capture and expansion deferred.
 - Decision 0008 limits E4 emulator agreement to triage. The v1.1 PSG-period eligibility decision used an independent expectation and a wrong-result control. The `psg_tick_divisor` remains open.
+- [Roadmap v1.5]: 4 phases (13–16) map all 18 requirements — adapter-ready hygiene, libretro core, LibFuturo fit-check, evidence/docs. Adapters stay host layers (no core API change, no public snapshot/restore or save states, no multitap/turbo/core options); libretro is the first integration target and LibFuturo is a pinned fit-check, not adoption; all evidence is labelled E0 repeatability/integration.
 
 Prior milestone decisions follow.
 
@@ -513,14 +516,13 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T05:57:10.585Z
-Stopped at: Phase 12 complete — all phases complete
+Last session: 2026-12-09
+Stopped at: v1.5 roadmap created — 4 phases ready to plan
 Resume file: None
 
 ## Operator Next Steps
 
-
-- Start the next milestone with /gsd-new-milestone
+- Run /gsd-plan-phase 13 to plan Adapter-Ready Hygiene
 
 
 ## OpenGSD Model Profile

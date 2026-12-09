@@ -11,7 +11,7 @@ Requirements for milestone v1.5 Host Integration Breadth. Each maps to a roadmap
 
 - [ ] **GATE-03**: The gate closes the v1.4 coverage holes — `consumer-proof all` runs the `ui-shell` app-seam mode and enforces the `NATIVE_APP_PICKER_*` markers, and the `native-host` device-callback assertion waits deterministically for the first callback instead of racing frame publication.
 - [ ] **EVID-04**: The stale `WINDOWS.md` #5 entry is closed as fixed with code evidence, and the `12-VERIFICATION.md` frontmatter status and `covered_files` paths agree with its body and the archived location.
-- [ ] **DOC-01**: `docs/integration/libfuturo/` is refreshed against pinned public commits (`main` `fa1908a`, `phase10` `694ccf8`, local pin `5a93cae`), replacing the assumed/no-repo framing with contract-ref rows.
+- [ ] **DOC-01**: `docs/integration/libfuturo/` is refreshed against the current local header pin (`f13f3a8`, unpushed and subject to rewrite; re-verify before relying) and records that no durable public ref exists, replacing the assumed/no-repo framing with contract-ref rows.
 - [ ] **CODE-01**: The bounded IN-01..IN-05 code-review items are fixed or explicitly deferred with a recorded reason, with no behaviour change beyond the listed defects.
 
 ### Libretro Core
@@ -25,7 +25,7 @@ Requirements for milestone v1.5 Host Integration Breadth. Each maps to a roadmap
 
 ### LibFuturo Adapter Fit
 
-- [ ] **LF-01**: A DuoSpool LibFuturo adapter implements the basic profile (`lf_create`, `lf_destroy`, `lf_load`, `lf_set_input`, `lf_advance`, `lf_get_profile`, `lf_get_capability`) against the pinned contract and builds against the matching header.
+- [ ] **LF-01**: A DuoSpool LibFuturo adapter implements the basic profile (`lf_create`, `lf_destroy`, `lf_load`, `lf_set_input`, `lf_advance`, `lf_get_profile`, `lf_get_capability`) against the pinned local contract (`f13f3a8`, re-verified before use) and builds against the matching header.
 - [ ] **LF-02**: The adapter reports media and snapshot capabilities unsupported (`LF_UNSUPPORTED`), and the fit-check exercises those refusals.
 - [ ] **LF-03**: A fit-check harness runs the adapter against the owned fixture and compares its frame and audio observations with direct DuoSpool runs, recording the result as E0 integration evidence.
 - [ ] **LF-04**: The adapter documents the frame-boundary input limit, the HuCard-only content limit, and the no-stable-ABI pin; no LibFuturo adoption or compatibility claim is made.
@@ -103,4 +103,4 @@ Which phases cover which requirements. Filled during roadmap creation.
 
 ---
 *Requirements defined: 2026-12-09*
-*Last updated: 2026-12-09 after initial definition*
+*Last updated: 2026-12-09 after roadmap creation (18/18 requirements mapped)*

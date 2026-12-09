@@ -7,6 +7,71 @@
 - ✅ **v1.2 Owner-first Host Workflow Discovery** — Phase 10; completed 2026-12-04 ([roadmap](milestones/v1.2-ROADMAP.md), [audit](milestones/v1.2-MILESTONE-AUDIT.md))
 - ✅ **v1.3 Installed Consumer Input and Raw Video Feasibility** — Phase 11; completed 2026-12-05 ([roadmap](milestones/v1.3-ROADMAP.md), [audit](milestones/v1.3-MILESTONE-AUDIT.md))
 - ✅ **v1.4 Native macOS Local Play** — Phase 12; completed 2026-12-09 ([roadmap](milestones/v1.4-ROADMAP.md), [audit](milestones/v1.4-MILESTONE-AUDIT.md))
+- 🚧 **v1.5 Host Integration Breadth** — Phases 13–16 (in progress)
+
+## Phases
+
+- [ ] **Phase 13: Adapter-Ready Hygiene** - Close v1.4 gate gaps and refresh stale records so the two adapters build on a trustworthy, consistent gate
+- [ ] **Phase 14: Libretro Core** - A loadable libretro core boots the owned fixture from memory and emits deterministic frames, audio, and input with no save states
+- [ ] **Phase 15: LibFuturo Adapter Fit** - A bounded LibFuturo adapter fit-check against the pinned contract, reporting media and snapshots unsupported
+- [ ] **Phase 16: Evidence and Documentation** - Integration evidence report plus README/ledger, rights, and dependency/CI-neutrality records
+
+## Phase Details
+
+### Phase 13: Adapter-Ready Hygiene
+**Goal**: The gate, records, and integration notes are trustworthy and internally consistent before either adapter builds on them
+**Depends on**: Nothing
+**Requirements**: GATE-03, EVID-04, DOC-01, CODE-01
+**Success Criteria** (what must be TRUE):
+  1. `consumer-proof all` runs the `ui-shell` app-seam mode and enforces the `NATIVE_APP_PICKER_*` markers, so a gate that skips the app-seam check fails instead of passing silently
+  2. The `native-host` device-callback assertion waits deterministically for the first callback, eliminating the boot-timing flake instead of racing frame publication
+  3. `WINDOWS.md` #5 is closed as fixed with code evidence, and `12-VERIFICATION.md` frontmatter status and `covered_files` paths agree with its body and archived location
+  4. `docs/integration/libfuturo/` is refreshed against the current local header pin (`f13f3a8`, unpushed and subject to rewrite; re-verify before relying) with contract-ref rows and no assumed/no-repo framing
+  5. IN-01..IN-05 are fixed or explicitly deferred with a recorded reason, with no behaviour change beyond the listed defects
+**Plans**: TBD
+
+### Phase 14: Libretro Core
+**Goal**: A libretro frontend (e.g. RetroArch) can load DuoSpool, run the owned fixture one frame at a time, and observe bounded, deterministic video, audio, and input with save states explicitly unsupported
+**Depends on**: Phase 13
+**Requirements**: LR-01, LR-02, LR-03, LR-04, LR-05, LR-06
+**Success Criteria** (what must be TRUE):
+  1. A libretro frontend can discover and load the core: it builds as a shared library with a vendored MIT `libretro.h`, an `.info` file, and all required `retro_*` entry points returning `retro_api_version` 1
+  2. Loading the owned 0BSD HuCard fixture, the frontend receives exactly one complete XRGB8888 frame per `retro_run`, at a documented fixed geometry and frame rate
+  3. Raw DSVR video is presented as XRGB8888 and PCM as s16 interleaved stereo at a declared frontend rate, streamed through the batch callback without the core ever blocking
+  4. A 2-button pad (D-pad, I, II, RUN, SELECT) drives the game, polling once per `retro_run` and releasing to a zero mask, with no multitap, turbo, or core options
+  5. Reset re-boots from the saved content and unload releases all state, while `retro_serialize_size` returns 0 so save states, rewind, and run-ahead are off; a project-owned headless harness proves non-black active pixels, deterministic frame/audio digests, reset, and unload as a fast-gate stage
+**Plans**: TBD
+
+### Phase 15: LibFuturo Adapter Fit
+**Goal**: A DuoSpool LibFuturo adapter builds against the pinned local contract (`f13f3a8`, re-verified before use) and a fit-check demonstrates the basic profile with media and snapshot refusals, recorded as E0 integration evidence without adoption
+**Depends on**: Phase 14
+**Requirements**: LF-01, LF-02, LF-03, LF-04
+**Success Criteria** (what must be TRUE):
+  1. The adapter implements the basic profile (`lf_create`, `lf_destroy`, `lf_load`, `lf_set_input`, `lf_advance`, `lf_get_profile`, `lf_get_capability`) against the pinned contract (`f13f3a8`) and builds against the matching header
+  2. Media and snapshot capabilities report `LF_UNSUPPORTED`, and the fit-check exercises those refusals so they are observed, not just declared
+  3. A fit-check harness runs the adapter against the owned fixture and reports frame and audio observations that match direct DuoSpool runs, recorded as E0 integration evidence
+  4. The adapter documents the frame-boundary input limit, the HuCard-only content limit, and the no-stable-ABI pin, with no LibFuturo adoption or compatibility claim
+**Plans**: TBD
+
+### Phase 16: Evidence and Documentation
+**Goal**: The milestone's integration evidence, documentation, and rights/dependency records are complete and honest, without adding claims or recurring CI
+**Depends on**: Phase 14, Phase 15
+**Requirements**: EVID-05, DOC-02, RIGHTS-03, BUILD-01
+**Success Criteria** (what must be TRUE):
+  1. A v1.5 integration report records each adapter's evidence, limits, and owner gates, with every result labelled E0 repeatability/integration rather than accuracy
+  2. README and ledger/docs describe the two adapters and their limits without adding a support or compatibility claim
+  3. The vendored `libretro.h` preserves its MIT notice, no GPL core code is copied, LibFuturo's Apache-2.0 notice is preserved, and only the owned 0BSD fixture is used
+  4. The new host targets and gate stages add no third-party dependency to the core and no recurring CI job, and the added stage cost is measured and recorded
+**Plans**: TBD
+
+## Progress
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 13. Adapter-Ready Hygiene | 0/0 | Not started | - |
+| 14. Libretro Core | 0/0 | Not started | - |
+| 15. LibFuturo Adapter Fit | 0/0 | Not started | - |
+| 16. Evidence and Documentation | 0/0 | Not started | - |
 
 ## Completed Phases
 
