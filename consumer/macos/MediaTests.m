@@ -618,6 +618,93 @@ static void ds_media_audio_cases(void)
     ds_media_assert("audio-overfill", "reset-filter", ring->highPassY1[0] == 0.0f ? 1u : 0u, 1u);
     free(ring);
 
+    /* A wrapped ring keeps FIFO order across the array boundary: the read
+     * cursor passes 8192 and the newest frames are read last. */
+    ds_media_case("audio-wrapped");
+    ring = ds_media_ring();
+    {
+        uint32_t batch;
+        uint64_t start = 0u;
+        uint64_t first = 0u;
+        uint32_t total = 0u;
+        float *left = calloc(DSHostAudioRingFrames, sizeof(float));
+        float *right = calloc(DSHostAudioRingFrames, sizeof(float));
+        DSBufferList2 list;
+        BOOL silence = NO;
+
+        ds_media_assert("audio-wrapped", "buffers", (left != NULL && right != NULL) ? 1u : 0u, 1u);
+        for (batch = 0u; batch < 42u; batch++) {
+            uint32_t i;
+
+            for (i = 0u; i < 192u; i++) {
+                ds_media_pcm(pcm + (size_t)i * 8u, 6094848u, 0u);
+            }
+            valid = DSAudioPushPCM(ring, pcm, 192u * 8u, 192u, 0u, 192u, first, start, start + 192u * 192u, &accepted);
+            ds_media_assert_int("audio-wrapped", "fill-valid", valid, 1);
+            total += accepted;
+            start += 192u * 192u;
+            first += 192u;
+        }
+        {
+            uint32_t i;
+
+            for (i = 0u; i < 128u; i++) {
+                ds_media_pcm(pcm + (size_t)i * 8u, 6094848u, 0u);
+            }
+            valid = DSAudioPushPCM(ring, pcm, 128u * 8u, 128u, 0u, 128u, first, start, start + 128u * 192u, &accepted);
+            ds_media_assert_int("audio-wrapped", "fill-tail-valid", valid, 1);
+            total += accepted;
+            start += 128u * 192u;
+            first += 128u;
+        }
+        ds_media_assert("audio-wrapped", "filled", total, DSHostAudioRingFrames);
+        ds_media_planar(&list, left, right, 100u);
+        ds_media_assert("audio-wrapped", "first-read",
+                        (uint64_t)DSAudioRender(&(DSAudioRenderContext){ring, 1u}, &silence, 100u,
+                                                (AudioBufferList *)&list),
+                        0u);
+        ds_media_assert("audio-wrapped", "read-cursor", atomic_load_explicit(&ring->readCursor, memory_order_acquire),
+                        100u);
+        {
+            uint32_t i;
+
+            for (i = 0u; i < 100u; i++) {
+                ds_media_pcm(pcm + (size_t)i * 8u, 0u, 6094848u);
+            }
+            valid = DSAudioPushPCM(ring, pcm, 100u * 8u, 100u, 0u, 100u, first, start, start + 100u * 192u, &accepted);
+            ds_media_assert_int("audio-wrapped", "refill-valid", valid, 1);
+            ds_media_assert("audio-wrapped", "refill-accepted", accepted, 100u);
+            ds_media_assert("audio-wrapped", "write-cursor",
+                            atomic_load_explicit(&ring->writeCursor, memory_order_acquire), DSHostAudioRingFrames + 100u);
+        }
+        {
+            float *drainLeft = calloc(DSHostAudioRingFrames, sizeof(float));
+            float *drainRight = calloc(DSHostAudioRingFrames, sizeof(float));
+
+            if (drainLeft != NULL && drainRight != NULL) {
+                ds_media_planar(&list, drainLeft, drainRight, DSHostAudioRingFrames);
+                ds_media_assert("audio-wrapped", "drain",
+                                (uint64_t)DSAudioRender(&(DSAudioRenderContext){ring, 1u}, &silence,
+                                                        DSHostAudioRingFrames, (AudioBufferList *)&list),
+                                0u);
+                ds_media_assert("audio-wrapped", "drained",
+                                atomic_load_explicit(&ring->consumedFrames, memory_order_acquire),
+                                DSHostAudioRingFrames + 100u);
+                ds_media_assert("audio-wrapped", "no-overflow",
+                                atomic_load_explicit(&ring->overflowFrames, memory_order_acquire), 0u);
+                ds_media_assert("audio-wrapped", "last-right",
+                                drainRight[DSHostAudioRingFrames - 1] > 0.5f ? 1u : 0u, 1u);
+                ds_media_assert("audio-wrapped", "last-left",
+                                drainLeft[DSHostAudioRingFrames - 1] < -0.5f ? 1u : 0u, 1u);
+            }
+            free(drainLeft);
+            free(drainRight);
+        }
+        free(left);
+        free(right);
+    }
+    free(ring);
+
     /* A stopped generation is never reused: the stale block only silences. */
     ds_media_case("audio-stop");
     ring = ds_media_ring();
