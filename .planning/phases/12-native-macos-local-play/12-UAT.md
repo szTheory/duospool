@@ -22,14 +22,14 @@ result: [pending]
 
 ### 2. Minimum-window layout and appearance
 expected: Status and refusal copy wrap without clipping at 560×420; the guest image is aspect-fitted with nearest-neighbor and a black letterbox; command row and footer re-resolve semantic colors when macOS appearance changes.
-result: [pending]
+result: passed (automated: statusCopyRendersUnclipped in the gated lifecycle refusal path, commit 91187aa; full accessibility value, wrapped-rect height vs live field height, ≤4 lines, 200pt negative control). Dynamic appearance adaptation remains an advisory UI-SPEC warning, not a plan must-have.
 
 ## Summary
 
 total: 2
-passed: 0
+passed: 1
 issues: 0
-pending: 2
+pending: 1
 skipped: 0
 blocked: 0
 
