@@ -636,10 +636,16 @@
                [[self observationValue:@"presented" fromRecord:state] longLongValue] > 0;
     } timeout:15.0];
     if (![self require:bootState.length != 0u caseName:@"lifecycle_boot_state"]) return;
+    /* The first device audio callback can arrive one proof tick after the frame is
+     * published, so poll the live native-ui-state record on a monotonic clock and
+     * fail only on a bounded timeout, never on a same-snapshot race. */
+    NSString *callbackState = [self waitForStatePredicate:^BOOL(NSString *state) {
+        return [[self observationValue:@"callbacks" fromRecord:state] longLongValue] > 0;
+    } timeout:15.0];
+    if (![self require:callbackState.length != 0u caseName:@"lifecycle_device_callback"]) return;
     uint64_t readyMclk = (uint64_t)[[self observationValue:@"ready_mclk" fromRecord:bootState] longLongValue];
     uint64_t rawVideo = (uint64_t)[[self observationValue:@"raw_video" fromRecord:bootState] longLongValue];
     uint64_t rawPcm = (uint64_t)[[self observationValue:@"raw_pcm" fromRecord:bootState] longLongValue];
-    uint64_t callbacks = (uint64_t)[[self observationValue:@"callbacks" fromRecord:bootState] longLongValue];
     uint64_t presented = (uint64_t)[[self observationValue:@"presented" fromRecord:bootState] longLongValue];
     uint64_t generationBefore = (uint64_t)[[self observationValue:@"generation" fromRecord:bootState] longLongValue];
     if (![self require:readyMclk > 0u && readyMclk <= 1000000u caseName:@"lifecycle_readiness_bound"] ||
@@ -648,7 +654,6 @@
         ![self require:[[self observationValue:@"frame_published" fromRecord:bootState] isEqualToString:@"1"]
                 caseName:@"lifecycle_frame_published"] ||
         ![self require:presented > 0u caseName:@"lifecycle_actual_draw"] ||
-        ![self require:callbacks > 0u caseName:@"lifecycle_device_callback"] ||
         ![self require:[[self observationValue:@"machine_active" fromRecord:bootState] isEqualToString:@"1"]
                 caseName:@"lifecycle_machine_active"] ||
         ![self require:[[self observationValue:@"temp_buffer" fromRecord:bootState] isEqualToString:@"0"]
