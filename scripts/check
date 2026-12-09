@@ -2645,6 +2645,9 @@ stage_native_host_negatives() {
   # duplicate marker
   { cat "$nh_log"; echo 'NATIVE_UI_LIFECYCLE_BOOT ok'; } > "$nh_neg/duplicate.out"
   if sh "$here/native-host-check" "$nh_neg/duplicate.out" > "$nh_neg/duplicate.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-duplicate"; fi
+  # duplicate media verdict: the media result lines are exactly-once, not just shape-checked
+  { cat "$nh_log"; echo 'NATIVE_MEDIA_VIDEO_RESULT ok cases=1 evidence=E0-repeatability-only'; } > "$nh_neg/duplicate-media.out"
+  if sh "$here/native-host-check" "$nh_neg/duplicate-media.out" > "$nh_neg/duplicate-media.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-duplicate-media"; fi
   # wrong fixture verdict
   sed 's/^NATIVE_FIXTURE_RESULT ok /NATIVE_FIXTURE_RESULT FAIL /' "$nh_log" > "$nh_neg/wrong-fixture.out"
   if sh "$here/native-host-check" "$nh_neg/wrong-fixture.out" > "$nh_neg/wrong-fixture.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-wrong-fixture"; fi
@@ -2656,7 +2659,7 @@ stage_native_host_negatives() {
     consumer/macos/AudioRender.c > "$nh_neg/AudioRender.mutated.c"
   if sh "$here/../consumer/build-macos.sh" --check-callback-safety "$nh_neg/AudioRender.mutated.c" > "$nh_neg/callback.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-callback"; fi
   if ! sh "$here/../consumer/build-macos.sh" --check-callback-safety consumer/macos/AudioRender.c > "$nh_neg/callback-valid.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-callback-valid"; fi
-  for nh_ctl in absent absent-picker silent duplicate wrong-fixture broken-media; do
+  for nh_ctl in absent absent-picker silent duplicate duplicate-media wrong-fixture broken-media; do
     if ! grep -q '^NATIVE_HOST_RESULTS FAIL reason=' "$nh_neg/$nh_ctl.check"; then
       nh_bad=1
       echo "CONTROL BROKEN native-host-$nh_ctl"
@@ -2664,7 +2667,7 @@ stage_native_host_negatives() {
   done
   grep -q 'HARNESS_ERROR NATIVE_BUILD reason=callback_safety_failed' "$nh_neg/callback.check" || { nh_bad=1; echo "CONTROL BROKEN native-host-callback-reason"; }
   [ "$nh_bad" -eq 0 ] || return 1
-  echo "NATIVE_HOST_NEG_RESULT ok controls=7 evidence=E0-repeatability-only"
+  echo "NATIVE_HOST_NEG_RESULT ok controls=8 evidence=E0-repeatability-only"
   return 0
 }
 
@@ -5441,6 +5444,10 @@ TEOF
     if sh "$cp_dir/native-host-check" "$nh_sel/dup-marker.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
     { cat "$nh_sel/valid.out"; echo 'NATIVE_FIXTURE_RESULT ok cases=1 evidence=E0-repeatability-only'; } > "$nh_sel/dup-fixture-result.out"
     if sh "$cp_dir/native-host-check" "$nh_sel/dup-fixture-result.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    { cat "$nh_sel/valid.out"; echo 'NATIVE_MEDIA_VIDEO_RESULT ok cases=1 evidence=E0-repeatability-only'; } > "$nh_sel/dup-media-video.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/dup-media-video.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    { cat "$nh_sel/valid.out"; echo 'NATIVE_MEDIA_AUDIO_RESULT ok cases=1 evidence=E0-repeatability-only'; } > "$nh_sel/dup-media-audio.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/dup-media-audio.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
     : > "$nh_sel/silent.out"
     if sh "$cp_dir/native-host-check" "$nh_sel/silent.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
     sed 's/^NATIVE_FIXTURE_RESULT ok /NATIVE_FIXTURE_RESULT FAIL /' "$nh_sel/valid.out" > "$nh_sel/wrong.out"

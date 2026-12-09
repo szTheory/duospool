@@ -449,11 +449,13 @@ native_proof() {
       esac
     fi
     if [ "$native_media_mode" = media-video ]; then
-      grep -Eq '^NATIVE_MEDIA_VIDEO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_root/media.log" || step_fail native-media "the video result marker is missing"
+      nm_video_count=$(grep -Ec '^NATIVE_MEDIA_VIDEO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_root/media.log" || true)
+      [ "$nm_video_count" -eq 1 ] || step_fail native-media "the video result marker is missing or duplicated"
       grep -Fqx 'NATIVE_MEDIA_CONTROL wrong-pixel ok' "$native_root/media.log" || step_fail native-media "the wrong-pixel control is missing"
       grep -Fqx 'NATIVE_MEDIA_CONTROL malformed-refused ok' "$native_root/media.log" || step_fail native-media "the malformed-refusal control is missing"
     else
-      grep -Eq '^NATIVE_MEDIA_AUDIO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_root/media.log" || step_fail native-media "the audio result marker is missing"
+      nm_audio_count=$(grep -Ec '^NATIVE_MEDIA_AUDIO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_root/media.log" || true)
+      [ "$nm_audio_count" -eq 1 ] || step_fail native-media "the audio result marker is missing or duplicated"
       grep -Fqx 'NATIVE_MEDIA_CONTROL audio-counter-refused ok' "$native_root/media.log" || step_fail native-media "the audio-counter control is missing"
     fi
     if grep -F -e "$root" -e "$tmp" -e "$prefix" -e "$native_fixture" "$native_root/media.log" >/dev/null 2>&1; then
