@@ -4,6 +4,10 @@ phase: 12-native-macos-local-play
 source: [12-VERIFICATION.md]
 started: 2026-12-09T07:05:03Z
 updated: 2026-12-09T07:05:03Z
+audit_acknowledged:
+  milestone: v1.4
+  at: 2026-12-09
+  gap_snapshot: "testing::scenarios=0"
 ---
 
 ## Current Test

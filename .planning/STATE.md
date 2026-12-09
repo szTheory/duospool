@@ -2,20 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v1.4
 milestone_name: Native macOS Local Play
-current_phase: 12
-current_plan: Not started
-status: completed
+status: Awaiting next milestone
 stopped_at: Phase 12 complete — all phases complete
-last_updated: "2026-12-09T15:38:37.776Z"
+last_updated: "2026-12-09T16:05:25.560Z"
 last_activity: 2026-12-09
-last_activity_desc: Phase 12 complete
-state_head: dbaa09d27ecdaf449282a94a454a0f86986d9bcd
+last_activity_desc: Milestone v1.4 completed and archived
+state_head: db8904db7e7dc8784192dd2c18245e8c49ff6c22
 progress:
   total_phases: 1
   completed_phases: 1
   total_plans: 5
   completed_plans: 5
   percent: 100
+current_phase: 12
 ---
 
 # Project State
@@ -29,13 +28,10 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 
 ## Current Position
 
-Phase: 12
-Current Plan: Not started
-Total Plans in Phase: 5
-Status: All phases complete
-Last activity: 2026-12-09 — Phase 12 complete
-
-Progress: [██████████] 100%
+Phase: Milestone v1.4 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-12-09 — Milestone v1.4 completed and archived
 
 ## Performance Metrics
 
@@ -516,7 +512,7 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 | Category | Item | Status | Deferred At | Milestone |
 |----------|------|--------|-------------|-----------|
-| *(none)* | | | | |
+| uat_gaps | 12/12-UAT.md | testing | 2026-12-09 | v1.4 |
 
 ## Session Continuity
 
@@ -526,7 +522,9 @@ Resume file: None
 
 ## Operator Next Steps
 
-- Develop Phase 12 context and plans from the [roadmap](ROADMAP.md). Carry automated acceptance through the local gate, with no human UAT.
+
+- Start the next milestone with /gsd-new-milestone
+
 
 ## OpenGSD Model Profile
 

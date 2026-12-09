@@ -24,19 +24,22 @@ and evidenced is not supported, regardless of how it looks in a frontend.
 
 ## Current State
 
-v1.3 (Installed Consumer Input and Raw Video Feasibility) is complete and archived. Its single phase passed verification and the milestone audit; all eight requirements passed, and the final `sh scripts/check` gate was green. It proved provisional post-step input and raw video through a relocated installed C package using only the project-authored 0BSD fixture. This remains fixture-bounded software evidence, not a stable API/ABI promise, broad compatibility claim, or hardware qualification. See the [v1.3 audit](.planning/milestones/v1.3-MILESTONE-AUDIT.md), [archived roadmap](.planning/milestones/v1.3-ROADMAP.md), and `.planning/ROLLING-ROADMAP.md` for current direction. Recheck volatile branch, remote, and CI state before external actions.
+v1.4 (Native macOS Local Play) is complete and archived. Its single phase (Phase 12) passed goal-backward verification at 25/26 must-haves with one owner-waived platform limitation (rendered system `NSOpenPanel` automation), and the milestone audit recorded tech debt but no critical blocker. A small Objective-C/AppKit host now builds against the relocated installed C package and demonstrates fixture-bounded local play: one-file selection, bounded keyboard input with zero-mask focus-loss release, complete raw-video presentation, bounded audio through `AVAudioSourceNode`, and reset/quit lifecycle, all exercised by a fail-closed native gate using only the project-owned 0BSD fixture. This remains fixture-bounded software evidence, not a stable API/ABI promise, broad compatibility claim, or hardware qualification. See the [v1.4 audit](.planning/v1.4-MILESTONE-AUDIT.md), [archived roadmap](.planning/milestones/v1.4-ROADMAP.md), and `.planning/ROLLING-ROADMAP.md` for current direction. Recheck volatile branch, remote, and CI state before external actions.
 
-## Current Milestone: v1.4 Native macOS Local Play
+## Current Milestone
+
+None open. The next milestone is created by `/gsd-new-milestone` (questioning → research → requirements → roadmap). A rolling-roadmap candidate is not approval.
+
+<details>
+<summary>Completed milestone record: v1.4 Native macOS Local Play</summary>
 
 **Goal:** A user can open one locally selected HuCard image in a small native macOS host using the installed C package, see the guest run, and control it with keyboard input, while automated acceptance remains limited to the project-authored fixture.
 
-**Target features:**
-- A small AppKit host in Objective-C that calls the installed C package directly, with no third-party UI or audio dependency.
-- Transient, read-only selection of one local image; start a fresh machine and keep file access limited to the current session.
-- Bounded keyboard input with zero-mask release on focus loss; raw-video presentation; bounded audio output; reset and quit.
-- Automated macOS fixture coverage for launch, guest progress, input/release, presentation, audio flow, reset/quit, and unsupported or malformed input.
+**Delivered:** A separate Objective-C/AppKit host that builds and runs through the relocated installed C package with source/build trees absent. It opens a native one-file panel, boots a fresh machine read-only, delivers bounded keyboard input with zero-mask focus-loss release, validates and presents complete DSVR frames, routes raw PCM through a bounded lock-free ring to an `AVAudioSourceNode`, and resets/quits with full resource teardown. A fail-closed `native-host` gate plus negative controls and a mutation selftest exercise it using only the 0BSD fixture. Verification passed 25/26 must-haves; the rendered system `NSOpenPanel` interaction remains unverified and was owner-waived as a labelled platform limitation. The milestone audit found no blocker and recorded tech debt.
 
-This is the next milestone selected by agent recommendation under the owner's standing delegation, not a new owner decision, API/ABI commitment, compatibility claim, or release authorization. Use only the project-owned 0BSD fixture for automated acceptance. Keep owner-game acceptance, stable API/ABI policy, physical qualification, signing, notarization, publication, and release outside this scope.
+**Exclusions:** Owner-game acceptance, external content, physical capture/qualification, signing, notarization, distribution packaging, publication, and release remain separate authority gates. No stable API/ABI or compatibility claim is made.
+
+</details>
 
 <details>
 <summary>Completed milestone record: v1.2 Owner-first Host Workflow Discovery</summary>
@@ -134,14 +137,20 @@ This is the next milestone selected by agent recommendation under the owner's st
   raw-video, rights, and gate behavior — v1.3 Phase 11; see the archived
   [requirements](.planning/milestones/v1.3-REQUIREMENTS.md) and
   [verification](.planning/milestones/v1.3-phases/11-installed-consumer-input-and-raw-video-proof/11-VERIFICATION.md).
+- ✓ **HOST-02, FILE-01, HOST-03, INPUT-03, VIDEO-02, AUD-04, HOST-04, HOST-05,
+  EVID-03, RIGHTS-02, GATE-02:** A native macOS AppKit host opens, plays, and
+  resets one local HuCard image through the installed C package, with
+  fixture-bounded input, complete raw-video presentation, bounded audio,
+  lifecycle teardown, and a fail-closed native gate — v1.4 Phase 12; rendered
+  system `NSOpenPanel` automation remains an owner-waived platform limitation.
+  See the archived [requirements](.planning/milestones/v1.4-REQUIREMENTS.md) and
+  [audit](.planning/v1.4-MILESTONE-AUDIT.md).
 
 ### Active
 
-v1.4 requirements are recorded in `.planning/REQUIREMENTS.md` and mapped to
-Phase 12 in `.planning/ROADMAP.md`. The native macOS fixture-first local-play
-scope is ready for phase context and implementation planning; implementation
-has not begun. Hardware qualification, owner-game acceptance, stable API/ABI
-policy, and publication remain separate gates.
+No milestone is active. The next milestone's requirements will be defined by
+`/gsd-new-milestone`. Hardware qualification, owner-game acceptance, stable
+API/ABI policy, and publication remain separate gates.
 
 ### Out of Scope
 
@@ -208,7 +217,7 @@ raster-timed behavior, multitap/turbo input, single content span vs HuCard +
 system card + CD tracks, PC Engine palette/geometry/variable timing, audio
 cadence.
 
-**Project state.** v1, v1.1, v1.2, and v1.3 are complete. The repository has a C11/CMake/Ninja core, the named base HuCard profile, HuC6280 execution and input, raw VCE/VDC video and PSG audio outputs, authored diagnostics, snapshot/restore, a headless runner, a relocated installed-consumer proof for provisional input/video, and staged fuzzing and benchmarking. No native runtime host exists yet. Claim evidence and fixture provenance live in `ledger/`, `profiles/`, `fixtures/`, and `docs/decisions/`; `sh scripts/check` is the local fail-closed gate. Treat profile and milestone records as the authority for exact support claims, and `.planning/ROLLING-ROADMAP.md` as the dated source for changing remote integration status.
+**Project state.** v1, v1.1, v1.2, v1.3, and v1.4 are complete. The repository has a C11/CMake/Ninja core, the named base HuCard profile, HuC6280 execution and input, raw VCE/VDC video and PSG audio outputs, authored diagnostics, snapshot/restore, a headless runner, a relocated installed-consumer proof for provisional input/video, and staged fuzzing and benchmarking. A native macOS AppKit host in `consumer/macos/` now builds against the installed package and demonstrates fixture-bounded local play (selection, input, raw-video presentation, bounded audio, reset/quit); it is not a release, compatibility, or stable-API/ABI claim. Claim evidence and fixture provenance live in `ledger/`, `profiles/`, `fixtures/`, and `docs/decisions/`; `sh scripts/check` is the local fail-closed gate. Treat profile and milestone records as the authority for exact support claims, and `.planning/ROLLING-ROADMAP.md` as the dated source for changing remote integration status.
 
 ## Constraints
 
@@ -250,9 +259,10 @@ cadence.
 | SuperGrafx, CD-ROM²/Super CD-ROM², Arcade Card, multitap/peripherals in product scope | Each changes architecture, timing, media, rights, and testing cost; must earn a roadmap slot via a named user outcome | — Open (not in v1; not excluded from the North Star) |
 | Language and build system | C11 with CMake and Ninja selected after the recorded spike | → docs/decisions/0001-language-build.md (owner-recorded) |
 | Owner-first local HuCard play as the primary workflow | The owner selected the scenario; exact content and acceptance values remain unresolved | ✓ Owner decision; documented in v1.2 |
-| Host/platform targets, package format | The fixture consumer proved the installed seam; the next bounded host recommendation uses native macOS AppKit and the installed C package | — Agent recommendation under standing delegation; no release or API/ABI commitment |
+| Host/platform targets, package format | The fixture consumer proved the installed seam; the next bounded host recommendation uses native macOS AppKit and the installed C package | ✓ Delivered in v1.4 as a fixture-bounded native macOS AppKit host; no release or API/ABI commitment |
 | Core API/ABI shape and evolution policy | The provisional post-step input and raw-video calls passed a fixture-bounded installed-consumer proof; broader host use and compatibility policy remain unproven | → docs/decisions/0003-api-abi.md; no ABI freeze |
 | Installed consumer proof | Prove provisional live input/raw video through the installed package with an authored fixture | ✓ Delivered in v1.3; fixture-bounded, API/ABI remains provisional |
+| Native macOS local-play host | An AppKit host over the installed C package proved fixture-bounded local play with automated acceptance | ✓ Delivered in v1.4; rendered system `NSOpenPanel` automation waived as a platform limitation (WINDOWS.md #6) |
 | LibFuturo adoption | Candidate only; requires a prototype adapter or a named concrete mismatch | — Open |
 | License and repository visibility | Owner authority; do not copy a sibling's or LibFuturo's provisional license | → docs/decisions/0004-licence-visibility.md (owner-recorded) |
 | CPU/video/audio timing fidelity targets, performance budget | Requires research and measurement | — Open |
@@ -285,4 +295,4 @@ This document evolves at phase transitions and milestone boundaries.
    requirements and phase roadmap; a rolling-roadmap candidate is not approval
 
 ---
-*Last updated: 2026-12-05 after opening v1.4 Native macOS Local Play under the standing delegation; Phase 12 planning defines the implementation boundary.*
+*Last updated: 2026-12-09 after v1.4 Native macOS Local Play completed; no active milestone.*

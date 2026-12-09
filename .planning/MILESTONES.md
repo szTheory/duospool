@@ -1,5 +1,18 @@
 # Milestones
 
+## v1.4 Native macOS Local Play (Shipped: 2026-12-09)
+
+**Phases completed:** 1 phases, 5 plans, 9 tasks
+
+**Key accomplishments:**
+- Separate AppKit playback host with relocated installed-package proof, raw frame and PCM observation, and a native-host gate
+- A responsive AppKit picker lifecycle with bounded app-side cancel, selection, and refusal coverage
+- Bounded installed-worker input delivery with an authored 0BSD fixture oracle for neutral, I, II, release, chord, ordering, queue and reset evidence
+- Whole-batch DSVR validation with complete-frame-only publication, and a bounded lock-free audio leaf with an installed ASan/UBSan media oracle
+- Complete fixture-only macOS local-play acceptance: real keyboard and held-key focus release, fresh reset/refusal/quit lifecycles, and a fail-closed native gate with mutation controls
+
+---
+
 ## v1.3 Installed Consumer Input and Raw Video Feasibility (Shipped: 2026-12-05)
 
 **Phases completed:** 1 phases, 6 plans, 13 tasks
