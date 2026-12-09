@@ -751,6 +751,47 @@ static void ds_media_audio_cases(void)
     }
     free(ring);
 
+    /* A multi-buffer list whose buffer declares more than one channel can no
+     * longer be mapped as one channel per buffer: the guarded leaf zero-fills
+     * it in place without touching the neighbouring single-channel buffer or
+     * overrunning the declared byte size. */
+    ds_media_case("audio-channel-guard");
+    ring = ds_media_ring();
+    context.ring = ring;
+    context.generation = 1u;
+    {
+        float left[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float guarded[10];
+        DSBufferList2 list;
+        BOOL silence = NO;
+        uint32_t i;
+
+        ds_media_assert("audio-channel-guard", "ring", ring != NULL ? 1u : 0u, 1u);
+        ds_media_pcm(pcm, 6094848u, 6094848u);
+        ds_media_pcm(pcm + 8u, 6094848u, 6094848u);
+        valid = DSAudioPushPCM(ring, pcm, 16u, 2u, 0u, 2u, 0u, 0u, 384u, &accepted);
+        ds_media_assert_int("audio-channel-guard", "push", valid, 1);
+        for (i = 0u; i < 10u; i++) {
+            guarded[i] = 7.0f;
+        }
+        memset(&list, 0, sizeof(list));
+        list.mNumberBuffers = 2u;
+        list.mBuffers[0].mNumberChannels = 1u;
+        list.mBuffers[0].mDataByteSize = 4u * (UInt32)sizeof(float);
+        list.mBuffers[0].mData = left;
+        list.mBuffers[1].mNumberChannels = 2u;
+        list.mBuffers[1].mDataByteSize = 8u * (UInt32)sizeof(float);
+        list.mBuffers[1].mData = guarded;
+        ds_media_assert("audio-channel-guard", "render",
+                        (uint64_t)DSAudioRender(&context, &silence, 4u, (AudioBufferList *)&list), 0u);
+        ds_media_assert("audio-channel-guard", "left-filled", left[0] > 0.9f ? 1u : 0u, 1u);
+        ds_media_assert("audio-channel-guard", "guarded-zero-low", guarded[0] == 0.0f ? 1u : 0u, 1u);
+        ds_media_assert("audio-channel-guard", "guarded-zero-high", guarded[7] == 0.0f ? 1u : 0u, 1u);
+        ds_media_assert("audio-channel-guard", "canary-low", guarded[8] == 7.0f ? 1u : 0u, 1u);
+        ds_media_assert("audio-channel-guard", "canary-high", guarded[9] == 7.0f ? 1u : 0u, 1u);
+    }
+    free(ring);
+
     /* The production source-node block calls the same leaf. */
     ds_media_case("audio-block");
     {
