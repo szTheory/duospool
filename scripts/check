@@ -2636,6 +2636,9 @@ stage_native_host_negatives() {
   # absent marker
   grep -v '^NATIVE_UI_LIFECYCLE_BOOT ok$' "$nh_log" > "$nh_neg/absent.out"
   if sh "$here/native-host-check" "$nh_neg/absent.out" > "$nh_neg/absent.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-absent"; fi
+  # absent app-picker marker (the ui-shell app-seam check must be load-bearing)
+  grep -v '^NATIVE_APP_PICKER_CONFIG ok$' "$nh_log" > "$nh_neg/absent-picker.out"
+  if sh "$here/native-host-check" "$nh_neg/absent-picker.out" > "$nh_neg/absent-picker.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-absent-picker"; fi
   # silent-success runner
   : > "$nh_neg/silent.out"
   if sh "$here/native-host-check" "$nh_neg/silent.out" > "$nh_neg/silent.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-silent"; fi
@@ -2653,7 +2656,7 @@ stage_native_host_negatives() {
     consumer/macos/AudioRender.c > "$nh_neg/AudioRender.mutated.c"
   if sh "$here/../consumer/build-macos.sh" --check-callback-safety "$nh_neg/AudioRender.mutated.c" > "$nh_neg/callback.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-callback"; fi
   if ! sh "$here/../consumer/build-macos.sh" --check-callback-safety consumer/macos/AudioRender.c > "$nh_neg/callback-valid.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-callback-valid"; fi
-  for nh_ctl in absent silent duplicate wrong-fixture broken-media; do
+  for nh_ctl in absent absent-picker silent duplicate wrong-fixture broken-media; do
     if ! grep -q '^NATIVE_HOST_RESULTS FAIL reason=' "$nh_neg/$nh_ctl.check"; then
       nh_bad=1
       echo "CONTROL BROKEN native-host-$nh_ctl"
@@ -2661,7 +2664,7 @@ stage_native_host_negatives() {
   done
   grep -q 'HARNESS_ERROR NATIVE_BUILD reason=callback_safety_failed' "$nh_neg/callback.check" || { nh_bad=1; echo "CONTROL BROKEN native-host-callback-reason"; }
   [ "$nh_bad" -eq 0 ] || return 1
-  echo "NATIVE_HOST_NEG_RESULT ok controls=6 evidence=E0-repeatability-only"
+  echo "NATIVE_HOST_NEG_RESULT ok controls=7 evidence=E0-repeatability-only"
   return 0
 }
 
