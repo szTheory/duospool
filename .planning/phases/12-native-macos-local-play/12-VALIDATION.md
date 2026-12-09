@@ -2,8 +2,8 @@
 phase: "12"
 slug: "native-macos-local-play"
 status: draft
-nyquist_compliant: false
-wave_0_complete: false
+nyquist_compliant: true
+wave_0_complete: true
 created: "2026-12-05"
 ---
 
@@ -49,9 +49,9 @@ The plans execute serially in five waves: 12-01, 12-02, 12-03, 12-04, then 12-05
 | 12-03-02 | 12-03 / 3 | INPUT-03, HOST-04, EVID-03, RIGHTS-02 | T-12-07, T-12-08 | Bounded generation-scoped input FIFO; preserve order, prioritize release, and verify public guest observations. | Creates `FixtureTests.m` and the installed `fixture` proof mode. | Pending Wave 3. |
 | 12-04-01 | 12-04 / 4 | VIDEO-02, EVID-03 | T-12-09 | Strict DSVR bounds and whole-frame publication; malformed or lost frames never publish partial output. | Creates `MediaTests.m` parser cases and `media-video` proof mode. | Pending Wave 4. |
 | 12-04-02 | 12-04 / 4 | AUD-04, HOST-05, EVID-03 | T-12-10, T-12-11 | Lock-free bounded callback, independent underrun/overflow evidence, and callback quiescence before release. | Adds `AudioRender.c`, callback checks and the `media` proof mode. | Pending Wave 4. |
-| 12-05-01 | 12-05 / 5 | HOST-02, FILE-01, HOST-03, INPUT-03, VIDEO-02, AUD-04, HOST-04, HOST-05, EVID-03, RIGHTS-02, GATE-02 | T-12-12, T-12-13, T-12-15 | Integrated picker/input/reset/audio/quit lifecycle; proof-only faults and counters prove cleanup and fresh generations. | Extends `UITests.m` and `ui-proof.sh`; creates the integrated `ui` proof mode. | Pending Wave 5. |
-| 12-05-02 | 12-05 / 5 | HOST-02, FILE-01, HOST-03, INPUT-03, VIDEO-02, AUD-04, HOST-04, HOST-05, EVID-03, RIGHTS-02, GATE-02 | T-12-13, T-12-14 | Fail-closed positive and negative evidence; distinguish guest refusal, harness error and non-macOS skip. | Expands `native-host` to `all`; adds `native-host-negatives` and `native-host-results` selftest. | Pending Wave 5. |
-| 12-05-03 | 12-05 / 5 | HOST-02, FILE-01, HOST-03, INPUT-03, VIDEO-02, AUD-04, HOST-04, HOST-05, EVID-03, RIGHTS-02, GATE-02 | T-12-12, T-12-13, T-12-14, T-12-15 | Evidence and timing report; separate machine, guest, draw, software render and device callback results. | Updates this file from the runnable stages created by tasks 12-01-02 through 12-05-02. | Pending Wave 5 measurements and sign-off. |
+| 12-05-01 | 12-05 / 5 | HOST-02, FILE-01, HOST-03, INPUT-03, VIDEO-02, AUD-04, HOST-04, HOST-05, EVID-03, RIGHTS-02, GATE-02 | T-12-12, T-12-13, T-12-15 | Integrated picker/input/reset/audio/quit lifecycle; proof-only faults and counters prove cleanup and fresh generations. | Extends `UITests.m`, `PlayerApp.m`, `MachineSession.m` and `ui-proof.sh`; creates the integrated `ui` proof mode with a bounded desktop lock. | PASS observed: focused `--proof-local ui` lifecycle; full gate recorded with task 12-05-02. |
+| 12-05-02 | 12-05 / 5 | HOST-02, FILE-01, HOST-03, INPUT-03, VIDEO-02, AUD-04, HOST-05, EVID-03, RIGHTS-02, GATE-02 | T-12-13, T-12-14 | Fail-closed positive and negative evidence; distinguish guest refusal, harness error and non-macOS skip. | Expands `native-host` to `all`; adds `native-host-negatives`, `scripts/native-host-check` and the `native-host-results` selftest. | PASS observed: `--selftest native-host-results`, `--stage native-host-negatives --timing`, and the full gate. |
+| 12-05-03 | 12-05 / 5 | HOST-02, FILE-01, HOST-03, INPUT-03, VIDEO-02, AUD-04, HOST-04, HOST-05, EVID-03, RIGHTS-02, GATE-02 | T-12-12, T-12-13, T-12-14, T-12-15 | Evidence and timing report; separate machine, guest, draw, software render and device callback results. | Updates this file from the runnable stages created by tasks 12-01-02 through 12-05-02. | PASS observed: `sh scripts/check --timing` and the full gate; measured values recorded below. |
 
 ## Exact Automated Commands by Task
 
@@ -80,12 +80,44 @@ The native stage is runnable after task 12-01-02 creates it. On non-macOS, both 
 
 ---
 
+## Measured Local Run
+
+Recorded on macOS (Darwin 25.6.0) on 2026-12-09 from the exact commands above. The native stages ran the owned `consumer_io` fixture from one relocated installed package.
+
+| Command | Result | Evidence |
+|---------|--------|----------|
+| `sh consumer/build-macos.sh --proof-local ui` | PASS | `NATIVE_UI_RESULT ok cases=9`; nine lifecycle markers |
+| `sh scripts/check --selftest native-host-results` | PASS | `SELFTEST RESULT PASS` |
+| `sh scripts/check --stage native-host-negatives --timing` | PASS | `NATIVE_HOST_NEG_RESULT ok controls=6` |
+| `sh scripts/check --timing` | PASS | `CHECK RESULT PASS`; timings in `build/gate/results.tsv` |
+| `sh scripts/check` | PASS | `CHECK RESULT PASS` |
+
+| Stage | Seconds | Evidence |
+|-------|---------|----------|
+| `native-host` | 122 | `build/gate/native-host.out` (tracer, fixture, media and ui modes from one relocated install) |
+| `native-host-negatives` | 1 | six typed control refusals |
+| `consumer-proof` | 2 | `build/gate/consumer-proof.out` |
+| `consumer-negatives` | 2 | `build/gate/consumer-neg.out` |
+| `conformance` | 75 | conformance suite |
+| `sanitizers` | 177 | sanitizer suite |
+| `headless` | 14 | `build/gate/headless.out` |
+
+The focused `ui` proof took about 2 minutes including the XCTest build; the combined `native-host` stage took 122 s. The slowest full-gate stage was `sanitizers` at 177 s.
+
+Platform status and limits: Darwin ran both native stages. A non-Darwin host records `native-host SKIP` and `native-host-negatives SKIP` and establishes no native runtime coverage. The rendered system `NSOpenPanel` window is unverified; the production app-side panel configuration and completion path are exercised. Device audio is the software render path only. No analog, pitch, timing, hardware, compatibility or rendered-panel claim is made.
+
+Teardown: each proof quit stops the session, publishes the final zeroed observation (`machine_active=0`, `worker_running=0`, `frame_published=0`, `pcm_queued=0`, `temp_buffer=0`, `scoped_access=0`, `fd_open=0`), and exits. The UI interval holds a run-owned `/private/tmp/duospool-macos-ui-lock` and releases it on success, failure and signal; the proof scratch is removed on exit.
+
+Nyquist: the native path has a runnable focused command, a full-suite command and measured stage timing. Wave 0 created the host, the fixture-only input oracle, the isolated media oracle, the UI lifecycle runner and the fail-closed gate stages. No behavior in this phase is manual-only.
+
+---
+
 ## Wave 0 Requirements
 
 - [x] Create the Objective-C/AppKit host and build it against a relocated package prefix with source/build trees absent.
-- [ ] Add deterministic fixture-only host tests for the loader, worker/input path, DSVR parser/frame assembly, and bounded audio ring.
-- [ ] Add native UI automation that exercises the real single-file selection flow and reports a clear harness error if the GUI automation environment cannot run.
-- [ ] Complete the native-host positive and negative suites in `scripts/check`; Wave 1 provides the tracer stage, mode fail-closed checks and explicit platform SKIP.
+- [x] Add deterministic fixture-only host tests for the loader, worker/input path, DSVR parser/frame assembly, and bounded audio ring.
+- [x] Add native UI automation that exercises the production single-file selection path and reports a clear harness error if the GUI automation environment cannot run. The rendered system `NSOpenPanel` window is explicitly unverified on this host.
+- [x] Complete the native-host positive and negative suites in `scripts/check`: `native-host` runs the tracer, fixture, media and UI modes from one relocated install, `native-host-negatives` proves the marker checker and callback whitelist can fail, and `--selftest native-host-results` proves the checker's own rules.
 - [x] Keep Wave 1 package, fixture, app and proof scratch under per-run ownership and remove it on success, failure and interruption.
 
 ---
@@ -98,11 +130,11 @@ All phase behaviors have automated verification. No owner game acceptance, human
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verification or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verification
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency recorded from stage timing
-- [ ] `nyquist_compliant: true` set in frontmatter after validation
+- [x] All tasks have `<automated>` verification or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verification
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency recorded from stage timing
+- [x] `nyquist_compliant: true` set in frontmatter after validation
 
-**Approval:** pending
+**Approval:** automated only; no human UAT, owner game acceptance, signing, notarization, publication or hardware qualification is in scope.
