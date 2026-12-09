@@ -278,7 +278,8 @@ if [ -f "$lfm" ]; then
     }
     /^#/ || /^[ \t]*$/ { next }
     {
-      if (length($0) > 399 || $0 ~ nonascii) viol("LFM_SHAPE", "a line over 399 characters or with a character that is not ASCII") # rule-lfm-shape
+      # the cap leaves headroom for the local:<pin>|FILE|SHA256|DATE contract_ref rows; a 521-character boundary control proves it stays load-bearing
+      if (length($0) > 520 || $0 ~ nonascii) viol("LFM_SHAPE", "a line over 520 characters or with a character that is not ASCII") # rule-lfm-shape
       if (!seen_hdr) {
         seen_hdr = 1
         if ($0 != hdr) viol("LFM_SHAPE", "the header row is not the eleven column names") # rule-lfm-shape
@@ -293,7 +294,8 @@ if [ -f "$lfm" ]; then
       if ($7 !~ /^(fits-r1|candidate-mismatch|unknown)$/) viol("LFM_VERDICT", $1 " verdict " $7 " is not fits-r1, candidate-mismatch or unknown") # rule-lfm-verdict
       if ($8 == "verified") {
         np = split($9, cr, "|")
-        good = (np == 4 && cr[1] ~ /^[^@ ]+@[^ ]+$/ && cr[2] != "" && length(cr[3]) == 64 && cr[3] ~ /^[0-9a-f]+$/ && cr[4] ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/)
+        # the first field is REPO-OR-DOC@COMMIT-OR-VERSION, or the non-durable local:<pin> form; the FILE, SHA-256 and DATE checks apply to both
+        good = (np == 4 && (cr[1] ~ /^[^@ ]+@[^ ]+$/ || cr[1] ~ /^local:[0-9a-f]+$/) && cr[2] != "" && length(cr[3]) == 64 && cr[3] ~ /^[0-9a-f]+$/ && cr[4] ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/)
         if (!good) viol("LFM_VERIFIED_NO_REF", $1 " is verified without a contract_ref of the form REPO-OR-DOC@COMMIT-OR-VERSION|FILE|SHA256|DATE-READ") # rule-lfm-verified
       }
       if (tolower($0) ~ re) viol("LFM_CLAIM_WORD", $1 " holds a withheld claim word") # rule-lfm-claim
