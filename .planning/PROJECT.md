@@ -282,6 +282,7 @@ cadence.
 | Copied-code provenance rule | Owner principle: small flat dependency tree, copy with provenance over a new dep | → docs/decisions/0007-copied-code-provenance.md (owner-recorded principle) |
 | Evidence-tier policy (E4 triage only) | Emulator agreement can triage disagreements but cannot establish correctness | → docs/decisions/0008-evidence-tier-policy.md (owner-recorded and settled 2026-12-01) |
 | GSD config: existing `.planning/config.json` preserved; `granularity: standard` added because it was unset (consistent with `nyquist_validation: true`) | Routine, reversible | ✓ Applied at init |
+| Adapter-ready hygiene (v1.5 Phase 13) | Closed the v1.4 gate/record gaps; LibFuturo local pin `f13f3a8` recorded as verified-but-non-durable (no public ref, re-verify before reliance) | ✓ Phase 13 complete |
 
 ## Evolution
 
@@ -304,4 +305,4 @@ This document evolves at phase transitions and milestone boundaries.
    requirements and phase roadmap; a rolling-roadmap candidate is not approval
 
 ---
-*Last updated: 2026-12-09 after starting v1.5 Host Integration Breadth.*
+*Last updated: 2026-12-09 after Phase 13 (Adapter-Ready Hygiene).*

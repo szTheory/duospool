@@ -25,7 +25,7 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-09)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** Phase 13 — Adapter-Ready Hygiene
+**Current focus:** Phase 14 — Libretro Core
 
 ## Current Position
 
@@ -537,7 +537,7 @@ Resume file: None
 
 ## Operator Next Steps
 
-- Run /gsd-plan-phase 13 to plan Adapter-Ready Hygiene
+- Run /gsd-discuss-phase 14 or /gsd-plan-phase 14 to start Libretro Core
 
 
 ## OpenGSD Model Profile
