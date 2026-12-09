@@ -4,17 +4,17 @@ milestone: v1.5
 milestone_name: Host Integration Breadth
 current_phase: 13
 current_phase_name: Adapter-Ready Hygiene
-status: planning
-stopped_at: v1.5 roadmap created — 4 phases ready to plan
-last_updated: "2026-12-09T20:42:53.030Z"
+status: executing
+stopped_at: Completed 13-01-PLAN.md
+last_updated: "2026-12-09T21:07:05.209Z"
 last_activity: 2026-12-09
-last_activity_desc: v1.5 roadmap created (4 phases, 18 requirements mapped)
-state_head: 8e92591596721815de82a56f2c9995d380139d9d
+last_activity_desc: Phase 13 execution started
+state_head: cbf110ed3c8a16b81ea9dd81a337bbdde131e8e4
 progress:
   total_phases: 4
   completed_phases: 0
   total_plans: 4
-  completed_plans: 0
+  completed_plans: 1
 ---
 
 # Project State
@@ -24,14 +24,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-09)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** Milestone v1.5 Host Integration Breadth — roadmap created; Phase 13 Adapter-Ready Hygiene is ready to plan
+**Current focus:** Phase 13 — Adapter-Ready Hygiene
 
 ## Current Position
 
-Phase: 13 (Adapter-Ready Hygiene) — READY TO EXECUTE
-Plan: 0 of 0 planned
-Status: Ready to plan Phase 13
-Last activity: 2026-12-09 — v1.5 roadmap created (4 phases, 18 requirements mapped)
+Phase: 13 (Adapter-Ready Hygiene) — EXECUTING
+Plan: 2 of 4
+Status: Ready to execute
+Last activity: 2026-12-09 — Phase 13 execution started
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -193,6 +193,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 12 P03 | not captured | 2 tasks | 10 files |
 | Phase 12 P04 | 33 min | 2 tasks | 10 files |
 | Phase 12 P05 | not captured | 3 tasks | 14 files |
+| Phase 13 P01 | 20 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -490,6 +491,7 @@ Recent decisions affecting current work:
 - [Phase 12]: 12-05: the UI lifecycle uses the production app-side picker path; the rendered system NSOpenPanel window stays explicitly unverified
 - [Phase 12]: 12-05: a proof-only command channel drives a real held key, window focus loss and quit; the proof quit stops the session, publishes zeroed counters and exits
 - [Phase 12]: 12-05: native-host runs the combined all dispatcher and a dedicated checker; native-host-negatives mutates the log and a source copy, and a non-Darwin host records explicit SKIP
+- [Phase 13]: 13-01: ui-shell app-seam coverage is enforced in the native gate; picker markers are required_lines (whole-line), not unique_markers
 
 ### Pending Todos
 
@@ -520,8 +522,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09
-Stopped at: v1.5 roadmap created — 4 phases ready to plan
+Last session: 2026-12-09T21:07:05.186Z
+Stopped at: Completed 13-01-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

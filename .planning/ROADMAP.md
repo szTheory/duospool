@@ -28,11 +28,11 @@
   3. `WINDOWS.md` #5 is closed as fixed with code evidence, and `12-VERIFICATION.md` frontmatter status and `covered_files` paths agree with its body and archived location
   4. `docs/integration/libfuturo/` is refreshed against the current local header pin (`f13f3a8`, unpushed and subject to rewrite; re-verify before relying) with contract-ref rows and no assumed/no-repo framing
   5. IN-01..IN-05 are fixed or explicitly deferred with a recorded reason, with no behaviour change beyond the listed defects
-**Plans**: 4 plans
+**Plans**: 1/4 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 13-01-PLAN.md — Enforce ui-shell app-seam coverage in the native gate and a deterministic first-callback wait (GATE-03)
+- [x] 13-01-PLAN.md — Enforce ui-shell app-seam coverage in the native gate and a deterministic first-callback wait (GATE-03)
 - [ ] 13-03-PLAN.md — Pin the local f13f3a8 LibFuturo contract in verified rows and record the non-durable pin (DOC-01)
 
 **Wave 2** *(blocked on Wave 1 completion)*
@@ -79,7 +79,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 13. Adapter-Ready Hygiene | 0/0 | Not started | - |
+| 13. Adapter-Ready Hygiene | 1/4 | In Progress | - |
 | 14. Libretro Core | 0/0 | Not started | - |
 | 15. LibFuturo Adapter Fit | 0/0 | Not started | - |
 | 16. Evidence and Documentation | 0/0 | Not started | - |
