@@ -146,15 +146,12 @@ static int ds_video_record_validate(const uint8_t *record, size_t remaining, DSV
 /* Advance one record through the ordered-coverage cursor. A lossy batch may
  * resynchronise only at a valid new line zero; a lossless discontinuity is a
  * typed refusal. */
-static DSVideoStep ds_video_step(DSVideoCursor *cursor, const DSVideoRecord *rec, uint32_t lost, uint32_t *resyncs)
+static DSVideoStep ds_video_step(DSVideoCursor *cursor, const DSVideoRecord *rec, uint32_t lost)
 {
     if (cursor->collecting == NO) {
         if (rec->line != 0u) {
             if (lost == 0u) {
                 return DSVideoStepRefuse;
-            }
-            if (resyncs != NULL) {
-                (*resyncs)++;
             }
             return DSVideoStepSkip;
         }
@@ -164,17 +161,12 @@ static DSVideoStep ds_video_step(DSVideoCursor *cursor, const DSVideoRecord *rec
         cursor->nextLine = 0u;
         cursor->originMclk = rec->origin;
         cursor->nextOriginMclk = rec->origin;
-        cursor->recordCount = 0u;
     } else if (rec->frameNumber != cursor->frameNumber || rec->frameLines != cursor->frameLines ||
                rec->line != cursor->nextLine || rec->origin != cursor->nextOriginMclk) {
         if (lost == 0u) {
             return DSVideoStepRefuse;
         }
         cursor->collecting = NO;
-        cursor->recordCount = 0u;
-        if (resyncs != NULL) {
-            (*resyncs)++;
-        }
         if (rec->line != 0u) {
             return DSVideoStepSkip;
         }
@@ -190,7 +182,6 @@ static DSVideoStep ds_video_step(DSVideoCursor *cursor, const DSVideoRecord *rec
     }
     cursor->nextOriginMclk = rec->origin + (uint64_t)rec->lineMclk;
     cursor->nextLine++;
-    cursor->recordCount++;
     if (cursor->nextLine == cursor->frameLines) {
         cursor->collecting = NO;
         return DSVideoStepComplete;
@@ -360,7 +351,7 @@ int DSFrameAssemblerAppend(DSFrameAssembler *assembler, const duospool_sink *vid
         DSVideoStep step;
 
         (void)ds_video_record_validate(bytes + (size_t)offset, (size_t)(video->bytes - offset), &rec);
-        step = ds_video_step(&simulation, &rec, video->lost, NULL);
+        step = ds_video_step(&simulation, &rec, video->lost);
         if (step == DSVideoStepRefuse) {
             goto refuse;
         }
@@ -377,7 +368,7 @@ int DSFrameAssemblerAppend(DSFrameAssembler *assembler, const duospool_sink *vid
         DSVideoStep step;
 
         (void)ds_video_record_validate(bytes + (size_t)offset, (size_t)(video->bytes - offset), &rec);
-        step = ds_video_step(&assembler->cursor, &rec, video->lost, &assembler->resyncs);
+        step = ds_video_step(&assembler->cursor, &rec, video->lost);
         if (step == DSVideoStepRefuse) {
             goto refuse_staged;
         }
@@ -400,19 +391,16 @@ int DSFrameAssemblerAppend(DSFrameAssembler *assembler, const duospool_sink *vid
             memset(&assembler->cursor, 0, sizeof(assembler->cursor));
             assembler->maxWidth = 0u;
             memset(assembler->rowWidths, 0, sizeof(assembler->rowWidths));
-            assembler->resyncs++;
         }
     }
     return snapshot->pixels != NULL ? 1 : 0;
 
 refuse:
-    assembler->refusedBatches++;
     DSFrameAssemblerReset(assembler);
     memset(snapshot, 0, sizeof(*snapshot));
     return -1;
 
 refuse_staged:
-    assembler->refusedBatches++;
     DSFrameAssemblerReset(assembler);
     DSFrameSnapshotDestroy(snapshot);
     return -1;
@@ -435,6 +423,10 @@ refuse_staged:
         _ring = calloc(1u, sizeof(*_ring));
         _context = calloc(1u, sizeof(*_context));
         if (_ring == NULL || _context == NULL) {
+            free(_ring);
+            free(_context);
+            _ring = NULL;
+            _context = NULL;
             return nil;
         }
         atomic_init(&_ring->readCursor, 0u);
@@ -446,6 +438,7 @@ refuse_staged:
         atomic_init(&_ring->underflowFrames, 0u);
         atomic_init(&_ring->overflowFrames, 0u);
         atomic_init(&_ring->coreLostFrames, 0u);
+        atomic_init(&_ring->staleCallbacks, 0u);
         _context->ring = _ring;
         _context->generation = 0u;
         /* DS_AUDIO_RENDER_BLOCK_BEGIN */
