@@ -42,7 +42,7 @@ NATIVE_UI_LIFECYCLE_STARTUP_FAILURE ok
 NATIVE_UI_LIFECYCLE_QUIT_PHASES ok
 NATIVE_UI_LIFECYCLE_REPEAT ok
 NATIVE_UI_RESULT ok cases=9 evidence=E0-repeatability-only rendered-panel=unsupported
-CONSUMER_PROOF_NATIVE_RESULT ok mode=all steps=45 evidence=E0-repeatability-only rendered-panel=unsupported
+CONSUMER_PROOF_NATIVE_RESULT ok mode=all steps=44 evidence=E0-repeatability-only rendered-panel=unsupported
 NATIVE_TEARDOWN worker=joined audio=stopped guest=cleared
 NATIVE_TRACER outcome=pass'
 

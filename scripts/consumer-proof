@@ -272,7 +272,7 @@ native_proof() {
     for native_all_mode in tracer fixture media-video media ui-shell ui; do
       native_proof "$native_all_mode"
     done
-    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=all steps=45 evidence=E0-repeatability-only rendered-panel=unsupported"
+    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=all steps=44 evidence=E0-repeatability-only rendered-panel=unsupported"
     return 0
   fi
   [ "$(uname -s)" = Darwin ] || harness "native proof requires macOS"
@@ -513,7 +513,7 @@ native_proof() {
     step_ok native-source-isolation
     cat "$native_root/ui-shell.log"
     step_ok native-app-picker
-    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=ui-shell steps=8 evidence=app-side-only rendered-panel=unsupported"
+    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=ui-shell steps=7 evidence=app-side-only rendered-panel=unsupported"
     return 0
   fi
 
