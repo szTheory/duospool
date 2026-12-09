@@ -21,7 +21,8 @@ root=$(cd "$here/.." && pwd)
 cd "$root"
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+nh_ui_scratch=""
+trap 'rm -rf "$tmp" ${nh_ui_scratch:+"$nh_ui_scratch"}' EXIT
 fails=0
 errs=0
 
@@ -1779,7 +1780,7 @@ stage_video_check() {
 }
 
 # audio-check (AUD-03; D-206..D-210, D-224, D-230, D-232, D-233, ER-15..ER-20, F-51, F-52, F-72, F-73, PR-15, PR-18; plan 05-05): the audio literal files fixtures/src/*.aexp against the grammar (closed keys, limits), the class ceilings of tests/audio/KINDCLASS, the disputed points of tests/audio/DISPUTED, the arithmetic lint,
-# the rule map tests/audio/RULES, the kill, vacuity and hash rules, the silence pairing, the toy registry and the inventory link. Static, so it is registered right after video-check, before the build: ONE stage (F-51; 58 stages through Phase 5.1, PR-18). Phase 6 added seven stages (public-api, public-api-negatives, headless, consumer-proof, consumer-negatives, fuzz-replay and bench-check); its close-out counted 65 total stages. Subsequent phase work brought the gate to 67 stages before native-host; this task registers stage 68. The CONTEXT estimate of about 63 (D-275) counted each stage and its negatives as one group. The stage runs the checker on this repository, then the negative
+# the rule map tests/audio/RULES, the kill, vacuity and hash rules, the silence pairing, the toy registry and the inventory link. Static, so it is registered right after video-check, before the build: ONE stage (F-51; 58 stages through Phase 5.1, PR-18). Phase 6 added seven stages (public-api, public-api-negatives, headless, consumer-proof, consumer-negatives, fuzz-replay and bench-check); its close-out counted 65 total stages. Subsequent phase work brought the gate to 67 stages before native-host; plan 12-01 registered stage 68 and plan 12-05 adds native-host-negatives as stage 69. The CONTEXT estimate of about 63 (D-275) counted each stage and its negatives as one group. The stage runs the checker on this repository, then the negative
 # mini-roots of tests/audio (every tests/audio/<case>/ is a mini-root with fixtures/src/t.aexp; ok-<case> must pass and every other case must fail with exactly the codes in its EXPECT; the data files KINDCLASS, DISPUTED and RULES beside them are plain files, which run_controls skips), then the generated lex controls, then the exit-2 size control.
 # ac_gen_limits DIR: one mini-root per stage 1 limit of scripts/lib/aexp-lex.awk under DIR, built on the body of tests/audio/ok-audio (lex-line-too-long, lex-non-ascii, lex-no-spdx, lex-too-many-rows with 513 rows under the byte cap), and ok-size-cap, a valid file of exactly 49,152 bytes (the cap of D-233) that must pass
 # (D-230: the cap is inclusive). Generated, not committed: no committed file may hold a line over 400 characters, a byte outside ASCII or 513 rows.
@@ -2564,7 +2565,7 @@ stage_consumer_negatives() {
   return "$cn_r"
 }
 
-# native-host (HOST-02, FILE-01, HOST-03, VIDEO-02, AUD-04, HOST-04, HOST-05, EVID-03, RIGHTS-02, GATE-02; plan 12-01): the relocated Objective-C/AppKit tracer proves the owned consumer fixture reaches guest readiness, a complete view frame, PCM submission, a device callback, and ordered teardown. This stage reuses the gate's verified installed package, builds and checks its own fixture set under gate scratch, then delegates package relocation and the copied-source build to consumer-proof. Non-macOS runs record an explicit SKIP (exit 77 is reserved for this named platform gap); a Darwin build, LaunchServices or audio callback problem is an ERROR, while failed guest evidence is a FAIL.
+# native-host (HOST-02, FILE-01, HOST-03, VIDEO-02, AUD-04, HOST-04, HOST-05, EVID-03, RIGHTS-02, GATE-02; plans 12-01 and 12-05): the relocated Objective-C/AppKit host runs the complete native acceptance suite from one gate-owned install: the tracer, the fixture input oracle, the isolated media oracle and the integrated UI lifecycle. The stage builds and checks its own fixture set under gate scratch, creates a marked local UI scratch, then delegates package relocation, the copied-source build and every mode to consumer-proof native ... all. The combined log is judged by scripts/native-host-check, which requires every positive marker exactly once. Non-macOS runs record an explicit SKIP (exit 77 is reserved for this named platform gap); a Darwin build, LaunchServices, GUI or audio callback problem is an ERROR, while a failed guest evidence line is a FAIL.
 stage_native_host() {
   if [ "$(uname -s)" != Darwin ]; then
     echo "NATIVE_HOST_SKIP platform=non-macOS coverage=not-exercised"
@@ -2581,100 +2582,86 @@ stage_native_host() {
     sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$tmp/native-fixture-check.out" | tail -n 30
     return 1
   fi
+  nh_ui_scratch=$(mktemp -d /private/tmp/duospool-macos-proof.XXXXXX) || {
+    echo "HARNESS_ERROR cannot create the native UI scratch"
+    return 2
+  }
+  : > "$nh_ui_scratch/.duospool-macos-proof-owned"
   rm -f build/gate/native-host.out
-  if sh "$here/consumer-proof" native "$pkg_dir/prefix" "$nh_fixture_dir/fixtures" tracer > build/gate/native-host.out 2>&1; then nh_r=0; else nh_r=$?; fi
+  if TMPDIR="$nh_ui_scratch" sh "$here/consumer-proof" native "$pkg_dir/prefix" "$nh_fixture_dir/fixtures" all > build/gate/native-host.out 2>&1; then nh_r=0; else nh_r=$?; fi
   cat build/gate/native-host.out
   if [ "$nh_r" -ne 0 ]; then return "$nh_r"; fi
-  for nh_step in native-relocated-package native-sources-absent native-fixture-identity native-dependencies-contained native-payload-free native-source-isolation native-tracer; do
-    if ! grep -qx "CONSUMER_PROOF $nh_step ok" build/gate/native-host.out; then
-      echo "HARNESS_ERROR native proof omitted $nh_step"
-      return 2
-    fi
-  done
-  for nh_marker in NATIVE_GUEST_READY NATIVE_RAW_VIDEO NATIVE_FRAME_PRESENTED NATIVE_RAW_PCM NATIVE_AUDIO_CALLBACK NATIVE_TEARDOWN NATIVE_TRACER; do
-    nh_count=$(grep -c "^$nh_marker " build/gate/native-host.out || true)
-    if [ "$nh_count" -ne 1 ]; then
-      echo "HARNESS_ERROR native marker $nh_marker is missing or duplicated"
-      return 2
-    fi
-  done
-  nh_mode_tmp=$tmp/native-mode-tmp
-  mkdir -p "$nh_mode_tmp" || { echo "HARNESS_ERROR cannot create native mode scratch"; return 2; }
-  rm -f build/gate/native-fixture.out
-  if sh "$here/consumer-proof" native "$pkg_dir/prefix" "$nh_fixture_dir/fixtures" fixture > build/gate/native-fixture.out 2>&1; then nf_r=0; else nf_r=$?; fi
-  cat build/gate/native-fixture.out
-  if [ "$nf_r" -ne 0 ]; then return "$nf_r"; fi
-  for nf_step in native-relocated-package native-sources-absent native-fixture-identity native-dependencies-contained native-payload-free native-source-isolation native-fixture; do
-    if ! grep -qx "CONSUMER_PROOF $nf_step ok" build/gate/native-fixture.out; then
-      echo "HARNESS_ERROR fixture proof omitted $nf_step"
-      return 2
-    fi
-  done
-  for nf_marker in 'NATIVE_FIXTURE_CONTROL wrong-expected ok' 'NATIVE_FIXTURE_RESULT ok cases=10 evidence=E0-repeatability-only'; do
-    if ! grep -Fqx "$nf_marker" build/gate/native-fixture.out; then
-      echo "HARNESS_ERROR fixture proof marker is missing: $nf_marker"
-      return 2
-    fi
-  done
-  if grep -F -e "$root" -e "$tmp" -e "$pkg_dir" build/gate/native-fixture.out >/dev/null 2>&1; then
-    echo "HARNESS_ERROR fixture proof output contains a repository or scratch path"
+  if ! sh "$here/native-host-check" build/gate/native-host.out > "$tmp/native-host-check.out" 2>&1; then
+    cat "$tmp/native-host-check.out"
+    echo "HARNESS_ERROR the native-host marker inventory is incomplete or duplicated"
     return 2
   fi
-  for nh_mode in media-video media; do
-    if TMPDIR="$nh_mode_tmp" sh "$here/consumer-proof" native "$pkg_dir/prefix" "$nh_fixture_dir/fixtures" "$nh_mode" > "$tmp/native-$nh_mode.out" 2>&1; then nh_mode_rc=0; else nh_mode_rc=$?; fi
-    cat "$tmp/native-$nh_mode.out"
-    if [ "$nh_mode_rc" -ne 0 ]; then
-      echo "HARNESS_ERROR native media mode $nh_mode failed"
-      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$tmp/native-$nh_mode.out" | tail -n 40
-      return 2
-    fi
-    for nh_step in native-relocated-package native-sources-absent native-fixture-identity native-dependencies-contained native-payload-free native-callback-safety native-source-isolation native-media; do
-      if ! grep -qx "CONSUMER_PROOF $nh_step ok" "$tmp/native-$nh_mode.out"; then
-        echo "HARNESS_ERROR native media proof omitted $nh_step"
-        return 2
-      fi
-    done
-    if [ "$nh_mode" = media-video ]; then
-      grep -Eq '^NATIVE_MEDIA_VIDEO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$tmp/native-$nh_mode.out" || { echo "HARNESS_ERROR video media result marker is missing"; return 2; }
-      grep -Fqx 'NATIVE_MEDIA_CONTROL wrong-pixel ok' "$tmp/native-$nh_mode.out" || { echo "HARNESS_ERROR wrong-pixel control is missing"; return 2; }
-      grep -Fqx 'NATIVE_MEDIA_CONTROL malformed-refused ok' "$tmp/native-$nh_mode.out" || { echo "HARNESS_ERROR malformed-refusal control is missing"; return 2; }
-    else
-      grep -Eq '^NATIVE_MEDIA_AUDIO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$tmp/native-$nh_mode.out" || { echo "HARNESS_ERROR audio media result marker is missing"; return 2; }
-      grep -Fqx 'NATIVE_MEDIA_CONTROL audio-counter-refused ok' "$tmp/native-$nh_mode.out" || { echo "HARNESS_ERROR audio-counter control is missing"; return 2; }
-    fi
-    if ! grep -qx "CONSUMER_PROOF_NATIVE_RESULT ok mode=$nh_mode steps=8 evidence=E0-repeatability-only" "$tmp/native-$nh_mode.out"; then
-      echo "HARNESS_ERROR native media proof summary is missing"
-      return 2
-    fi
-    if grep -F -e "$root" -e "$tmp" -e "$pkg_dir" "$tmp/native-$nh_mode.out" >/dev/null 2>&1; then
-      echo "HARNESS_ERROR native media proof output contains a repository or scratch path"
-      return 2
-    fi
-  done
-  for nh_mode in ui-shell ui all; do
-    if TMPDIR="$nh_mode_tmp" sh "$here/consumer-proof" native "$pkg_dir/prefix" "$nh_fixture_dir/fixtures" "$nh_mode" > "$tmp/native-mode.out" 2>&1; then nh_mode_rc=0; else nh_mode_rc=$?; fi
-    case $nh_mode in
-      ui-shell) nh_expected='HARNESS_ERROR native mode ui-shell is unavailable until the UI runner is registered' ;;
-      ui) nh_expected='HARNESS_ERROR native mode ui is unavailable until the UI runner is registered' ;;
-      all) nh_expected='HARNESS_ERROR native mode all is unavailable until the complete suite is registered' ;;
-    esac
-    if [ "$nh_mode_rc" -ne 2 ] || ! grep -qx "$nh_expected" "$tmp/native-mode.out"; then
-      echo "HARNESS_ERROR native mode $nh_mode did not fail closed"
-      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$tmp/native-mode.out" | tail -n 10
-      return 2
-    fi
-  done
-  if [ "$(grep -Ec '^NATIVE_FIXTURE size=[0-9]+ sha256=[0-9a-f]{64} evidence=E0-repeatability-only$' build/gate/native-host.out || true)" -ne 1 ] || \
-      ! grep -qx 'NATIVE_TEARDOWN worker=joined audio=stopped guest=cleared' build/gate/native-host.out || \
-      ! grep -qx 'NATIVE_TRACER outcome=pass' build/gate/native-host.out || \
-      ! grep -qx 'CONSUMER_PROOF_NATIVE_RESULT ok mode=tracer steps=7 evidence=E0-repeatability-only' build/gate/native-host.out; then
-    echo "HARNESS_ERROR native proof summary or fixture identity is missing"
-    return 2
-  fi
-  if grep -F -e "$root" -e "$tmp" -e "$pkg_dir" build/gate/native-host.out >/dev/null 2>&1; then
+  if grep -F -e "$root" -e "$tmp" -e "$pkg_dir" -e "$nh_ui_scratch" build/gate/native-host.out >/dev/null 2>&1; then
     echo "HARNESS_ERROR native proof output contains a repository or scratch path"
     return 2
   fi
+  rm -rf "$nh_ui_scratch"
+  nh_ui_scratch=""
+  return 0
+}
+
+# native-host-negatives (plan 12-05-02; T-12-14): the marker checker and the
+# real-time callback whitelist are shown able to fail. Each control mutates the
+# log or a source copy and requires a typed refusal; a control that passes is
+# broken. No full UI suite is rerun for a marker mutation.
+stage_native_host_negatives() {
+  if [ "$(uname -s)" != Darwin ]; then
+    echo "NATIVE_HOST_NEGATIVES_SKIP platform=non-macOS coverage=not-exercised"
+    return 77
+  fi
+  nh_neg=$tmp/native-host-neg
+  rm -rf "$nh_neg"
+  mkdir -p "$nh_neg" || { echo "HARNESS_ERROR cannot create native-host negatives scratch"; return 2; }
+  # Use the real combined log when the native-host stage ran in this gate and
+  # produced a valid inventory; a focused --stage run falls back to the
+  # checker's canonical sample so the mutation controls stay runnable without
+  # rerunning the UI suite.
+  if [ -f build/gate/native-host.out ] && sh "$here/native-host-check" build/gate/native-host.out > /dev/null 2>&1; then
+    nh_log=build/gate/native-host.out
+  else
+    nh_log=$nh_neg/sample.out
+    sh "$here/native-host-check" --sample > "$nh_log"
+  fi
+  if ! sh "$here/native-host-check" "$nh_log" > "$nh_neg/valid.out" 2>&1; then
+    cat "$nh_neg/valid.out"
+    echo "HARNESS_ERROR the native-host log does not pass its own checker"
+    return 2
+  fi
+  nh_bad=0
+  # absent marker
+  grep -v '^NATIVE_UI_LIFECYCLE_BOOT ok$' "$nh_log" > "$nh_neg/absent.out"
+  if sh "$here/native-host-check" "$nh_neg/absent.out" > "$nh_neg/absent.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-absent"; fi
+  # silent-success runner
+  : > "$nh_neg/silent.out"
+  if sh "$here/native-host-check" "$nh_neg/silent.out" > "$nh_neg/silent.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-silent"; fi
+  # duplicate marker
+  { cat "$nh_log"; echo 'NATIVE_UI_LIFECYCLE_BOOT ok'; } > "$nh_neg/duplicate.out"
+  if sh "$here/native-host-check" "$nh_neg/duplicate.out" > "$nh_neg/duplicate.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-duplicate"; fi
+  # wrong fixture verdict
+  sed 's/^NATIVE_FIXTURE_RESULT ok /NATIVE_FIXTURE_RESULT FAIL /' "$nh_log" > "$nh_neg/wrong-fixture.out"
+  if sh "$here/native-host-check" "$nh_neg/wrong-fixture.out" > "$nh_neg/wrong-fixture.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-wrong-fixture"; fi
+  # broken or unsupported media judge
+  grep -v '^NATIVE_MEDIA_VIDEO_RESULT ' "$nh_log" > "$nh_neg/broken-media.out"
+  if sh "$here/native-host-check" "$nh_neg/broken-media.out" > "$nh_neg/broken-media.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-broken-media"; fi
+  # planted disallowed callback call, and the unmutated source still passes
+  awk -v begin='/* DS_AUDIO_RENDER_LEAF_BEGIN */' '{ print } index($0, begin) { print "    malloc(1);" }' \
+    consumer/macos/AudioRender.c > "$nh_neg/AudioRender.mutated.c"
+  if sh "$here/../consumer/build-macos.sh" --check-callback-safety "$nh_neg/AudioRender.mutated.c" > "$nh_neg/callback.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-callback"; fi
+  if ! sh "$here/../consumer/build-macos.sh" --check-callback-safety consumer/macos/AudioRender.c > "$nh_neg/callback-valid.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-callback-valid"; fi
+  for nh_ctl in absent silent duplicate wrong-fixture broken-media; do
+    if ! grep -q '^NATIVE_HOST_RESULTS FAIL reason=' "$nh_neg/$nh_ctl.check"; then
+      nh_bad=1
+      echo "CONTROL BROKEN native-host-$nh_ctl"
+    fi
+  done
+  grep -q 'HARNESS_ERROR NATIVE_BUILD reason=callback_safety_failed' "$nh_neg/callback.check" || { nh_bad=1; echo "CONTROL BROKEN native-host-callback-reason"; }
+  [ "$nh_bad" -eq 0 ] || return 1
+  echo "NATIVE_HOST_NEG_RESULT ok controls=6 evidence=E0-repeatability-only"
   return 0
 }
 
@@ -5393,6 +5380,51 @@ TEOF
     fi
   fi
 
+  # (nh) the native-host marker checker must distinguish a valid combined log
+  # from a missing, silent, duplicated, wrong or broken one, and the rule that
+  # catches each control must be the line under test. The copy's --sample mode
+  # writes the canonical inventory, so no prior native-host run is needed.
+  if st_want native-host-results; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    nh_sel="$tmp/selftest/native-host"
+    rm -rf "$nh_sel"
+    mkdir -p "$nh_sel"
+    sh "$cp_dir/native-host-check" --sample > "$nh_sel/valid.out"
+    nh_sel_bad=0
+    if ! sh "$cp_dir/native-host-check" "$nh_sel/valid.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    grep -v '^NATIVE_UI_LIFECYCLE_BOOT ok$' "$nh_sel/valid.out" > "$nh_sel/absent.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/absent.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    { cat "$nh_sel/valid.out"; echo 'NATIVE_UI_LIFECYCLE_BOOT ok'; } > "$nh_sel/dup-line.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/dup-line.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    { cat "$nh_sel/valid.out"; echo 'NATIVE_GUEST_READY mclk=1 check=pass evidence=E0-repeatability-only'; } > "$nh_sel/dup-marker.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/dup-marker.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    : > "$nh_sel/silent.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/silent.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    sed 's/^NATIVE_FIXTURE_RESULT ok /NATIVE_FIXTURE_RESULT FAIL /' "$nh_sel/valid.out" > "$nh_sel/wrong.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/wrong.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    grep -v '^NATIVE_MEDIA_VIDEO_RESULT ' "$nh_sel/valid.out" > "$nh_sel/broken.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/broken.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    nh_rule=0
+    grep -Fv 'marker_${marker}_count_' "$cp_dir/native-host-check" > "$cp_dir/native-host-check.mutated"
+    mv "$cp_dir/native-host-check.mutated" "$cp_dir/native-host-check"
+    if sh "$cp_dir/native-host-check" "$nh_sel/dup-marker.out" > "$tmp/st.out" 2>&1; then nh_rule=$((nh_rule + 1)); fi
+    cp "$here/native-host-check" "$cp_dir/native-host-check"
+    grep -Fv 'line_${line%% *}_count_' "$cp_dir/native-host-check" > "$cp_dir/native-host-check.mutated"
+    mv "$cp_dir/native-host-check.mutated" "$cp_dir/native-host-check"
+    if sh "$cp_dir/native-host-check" "$nh_sel/absent.out" > "$tmp/st.out" 2>&1; then nh_rule=$((nh_rule + 1)); fi
+    cp "$here/native-host-check" "$cp_dir/native-host-check"
+    grep -Fv 'fail media_video_shape' "$cp_dir/native-host-check" > "$cp_dir/native-host-check.mutated"
+    mv "$cp_dir/native-host-check.mutated" "$cp_dir/native-host-check"
+    if sh "$cp_dir/native-host-check" "$nh_sel/broken.out" > "$tmp/st.out" 2>&1; then nh_rule=$((nh_rule + 1)); fi
+    if [ "$nh_sel_bad" -eq 0 ] && [ "$nh_rule" -eq 3 ]; then
+      echo "SELFTEST native-host-results PASS"
+    else
+      echo "SELFTEST native-host-results FAIL (controls broken $nh_sel_bad, rule flips $nh_rule/3)"; failed=1
+    fi
+  fi
+
   # a selected NAME that matched no mutation is a usage error, never a vacuous pass
   if [ -n "$st_sel" ] && [ "$st_ran" -eq 0 ]; then usage; fi
   if [ "$failed" -eq 0 ]; then echo "SELFTEST RESULT PASS"; return 0; fi
@@ -5556,6 +5588,7 @@ run_stage headless stage_headless
 run_stage consumer-proof stage_consumer_proof
 run_stage consumer-negatives stage_consumer_negatives
 run_stage native-host stage_native_host
+run_stage native-host-negatives stage_native_host_negatives
 
 if [ -n "$only_stage" ]; then
   # one stage: its own CHECK line is the whole output; the exit status is that stage's verdict

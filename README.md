@@ -99,6 +99,51 @@ Flags (usage: `sh scripts/check [--selftest [NAME] | --stage NAME] [--timing]`):
 - `--stage NAME` runs only the stage `NAME` and exits with that stage's verdict.
 - `--timing` prints the seconds each stage took, and a warning for a stage over 20 s. Time is a record, never a failure.
 
+The native macOS stages are `native-host` and `native-host-negatives`. `native-host` runs the tracer, the fixture input
+oracle, the isolated media oracle and the integrated UI lifecycle from one relocated installed package; `native-host-negatives`
+mutates the combined marker log and a source copy and requires each control to fail. `sh scripts/check --selftest native-host-results`
+proves the marker checker distinguishes a valid log from a missing, silent, duplicated, wrong or broken one. On a non-macOS
+host both stages record `SKIP`; that is an explicit platform gap and establishes no native runtime coverage.
+
+## Native macOS local play (installed-only)
+
+The native host is a separate Objective-C/AppKit application built only against the installed package and macOS system
+frameworks. It is not part of the portable gate's tool prerequisites.
+
+Normal local use:
+
+```
+sh scripts/pkg-install --out DIR          # make an installed prefix
+PKG_CONFIG_LIBDIR=DIR/prefix/lib/pkgconfig sh consumer/build-macos.sh --build OUT
+open OUT/DuoSpool.app
+```
+
+`build-macos.sh --build` needs an installed prefix through `PKG_CONFIG_LIBDIR`; it does not link the repository's source or
+build trees. In the window, **Open HuCard…** (⌘O) selects one file, **Reset Guest** (⌘R) reboots the same volatile selection,
+and **Quit** (⌘Q) ends the session. **Z** is Button I, **X** is Button II, the arrow keys are directions, and window or app
+focus loss releases every held button. The selected file is read-only and is never modified; its path is not displayed or
+logged, and no bookmark, recent entry or payload copy is stored.
+
+The native proof runs the same installed build through `sh consumer/build-macos.sh --proof-local MODE`, where `MODE` is
+`tracer`, `fixture`, `media-video`, `media`, `ui-shell`, `ui` or `all`. It installs the package and builds the fixture into a
+private `/private/tmp/duospool-macos-proof.*` scratch, then runs `scripts/consumer-proof native` against that relocated copy.
+The `ui` mode runs the XCTest lifecycle: real keyboard events, a proof-only held key released by window focus loss, a fresh
+reset generation, a deleted-selection refusal and recovery, startup failure, quit during the session, and three
+launch/open/reset/quit cycles. The rendered system `NSOpenPanel` window is not controllable by XCUIAutomation on this host;
+the proof exercises the production app-side panel configuration and completion path and labels rendered-panel interaction
+unverified. The UI interval takes a bounded `/private/tmp/duospool-macos-ui-lock`, so concurrent invocations serialize or
+report a named timeout.
+
+Prerequisites for the native proof: macOS, Xcode with `xcrun` and a macOS SDK, an interactive GUI session (the XCTest UI
+runner), `pkgconf` or `pkg-config`, and `ca65`/`ld65` for the fixture build. A missing harness is a typed error, distinct from
+a content refusal.
+
+Evidence limits: the acceptance content is the project-authored 0BSD `consumer_io` fixture only. Every native result is E0
+repeatability for that fixture and the software render path. A complete frame, a device callback or a matching hash does not
+establish hardware accuracy, analog output, pitch or timing, game compatibility, or rendered-panel coverage. No owner game,
+firmware, disc image or third-party payload is used, and no signing, notarization, packaging for distribution, publication or
+release is performed.
+
 Exit codes: 0 every stage passed, 1 a stage failed or a control was broken, 2 a harness error (an unknown stage or
 mutation name, a dead checker, a missing tool).
 

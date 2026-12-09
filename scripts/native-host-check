@@ -1,0 +1,105 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# native-host-check FILE - validate the complete native-host marker inventory
+# (plan 12-05-02; T-12-14). The gate stage native-host writes one combined log
+# from consumer-proof native ... all; this checker is the one place that decides
+# whether that log carries every required positive exactly once. A missing,
+# silent, duplicated or wrong result is a failure, never a pass.
+#
+# usage: native-host-check FILE
+#        native-host-check --sample
+# exit  : 0 every required marker is present and unique | 1 a marker is missing,
+#         duplicated or wrong | 2 a usage or file error
+set -eu
+LC_ALL=C; export LC_ALL
+
+required_steps='native-relocated-package native-sources-absent native-fixture-identity
+native-dependencies-contained native-payload-free native-source-isolation native-tracer
+native-fixture native-callback-safety native-media native-ui-lifecycle'
+
+unique_markers='NATIVE_GUEST_READY NATIVE_RAW_VIDEO NATIVE_FRAME_PRESENTED NATIVE_RAW_PCM
+NATIVE_AUDIO_CALLBACK NATIVE_TEARDOWN NATIVE_TRACER'
+
+required_lines='NATIVE_FIXTURE_CONTROL wrong-expected ok
+NATIVE_FIXTURE_RESULT ok cases=10 evidence=E0-repeatability-only
+NATIVE_MEDIA_CONTROL wrong-pixel ok
+NATIVE_MEDIA_CONTROL malformed-refused ok
+NATIVE_MEDIA_CONTROL audio-counter-refused ok
+NATIVE_UI_LIFECYCLE_BOOT ok
+NATIVE_UI_LIFECYCLE_KEYBOARD ok
+NATIVE_UI_LIFECYCLE_FOCUS ok
+NATIVE_UI_LIFECYCLE_RESET ok
+NATIVE_UI_LIFECYCLE_REFUSAL ok
+NATIVE_UI_LIFECYCLE_QUIT ok
+NATIVE_UI_LIFECYCLE_STARTUP_FAILURE ok
+NATIVE_UI_LIFECYCLE_QUIT_PHASES ok
+NATIVE_UI_LIFECYCLE_REPEAT ok
+NATIVE_UI_RESULT ok cases=9 evidence=E0-repeatability-only rendered-panel=unsupported
+CONSUMER_PROOF_NATIVE_RESULT ok mode=all steps=37 evidence=E0-repeatability-only rendered-panel=unsupported
+NATIVE_TEARDOWN worker=joined audio=stopped guest=cleared
+NATIVE_TRACER outcome=pass'
+
+usage() {
+  echo "usage: native-host-check FILE | native-host-check --sample" >&2
+  exit 2
+}
+
+sample() {
+  for step in $required_steps; do
+    echo "CONSUMER_PROOF $step ok"
+  done
+  echo "NATIVE_GUEST_READY mclk=1 check=pass evidence=E0-repeatability-only"
+  echo "NATIVE_RAW_VIDEO records=1 evidence=E0-repeatability-only"
+  echo "NATIVE_FRAME_PRESENTED frame=1 width=1 height=1 evidence=E0-repeatability-only"
+  echo "NATIVE_RAW_PCM frames=1 evidence=E0-repeatability-only"
+  echo "NATIVE_AUDIO_CALLBACK count=1 underflow=0 overflow=0 evidence=E0-repeatability-only"
+  echo "NATIVE_MEDIA_VIDEO_RESULT ok cases=1 evidence=E0-repeatability-only"
+  echo "NATIVE_MEDIA_AUDIO_RESULT ok cases=1 evidence=E0-repeatability-only"
+  echo "NATIVE_FIXTURE size=1 sha256=0000000000000000000000000000000000000000000000000000000000000000 evidence=E0-repeatability-only"
+  printf '%s\n' "$required_lines"
+}
+
+fail() {
+  echo "NATIVE_HOST_RESULTS FAIL reason=$1"
+  exit 1
+}
+
+[ $# -eq 1 ] || usage
+case $1 in
+  --sample)
+    sample
+    exit 0
+    ;;
+  -*) usage ;;
+esac
+file=$1
+[ -f "$file" ] || fail missing_file
+
+for step in $required_steps; do
+  grep -qx "CONSUMER_PROOF $step ok" "$file" || fail "missing_step_$step"
+done
+for marker in $unique_markers; do
+  count=$(grep -c "^$marker " "$file" || true)
+  [ "$count" -eq 1 ] || fail "marker_${marker}_count_$count"
+done
+while IFS= read -r line; do
+  if [ -n "$line" ]; then
+    count=$(grep -Fxc "$line" "$file" || true)
+    [ "$count" -eq 1 ] || fail "line_${line%% *}_count_$count"
+  fi
+done <<EOF
+$required_lines
+EOF
+grep -Eq '^NATIVE_GUEST_READY mclk=[0-9]+ check=pass evidence=E0-repeatability-only$' "$file" || fail guest_ready_shape
+grep -Eq '^NATIVE_RAW_VIDEO records=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || fail raw_video_shape
+grep -Eq '^NATIVE_FRAME_PRESENTED frame=[0-9]+ width=[1-9][0-9]* height=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || fail frame_shape
+grep -Eq '^NATIVE_RAW_PCM frames=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || fail raw_pcm_shape
+grep -Eq '^NATIVE_AUDIO_CALLBACK count=[1-9][0-9]* underflow=[0-9]+ overflow=[0-9]+ evidence=E0-repeatability-only$' "$file" || fail audio_callback_shape
+grep -Eq '^NATIVE_MEDIA_VIDEO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || fail media_video_shape
+grep -Eq '^NATIVE_MEDIA_AUDIO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || fail media_audio_shape
+fixture_count=$(grep -Ec '^NATIVE_FIXTURE size=[0-9]+ sha256=[0-9a-f]{64} evidence=E0-repeatability-only$' "$file" || true)
+[ "$fixture_count" -eq 1 ] || fail "fixture_identity_count_$fixture_count"
+echo "NATIVE_HOST_RESULTS ok"
+exit 0
