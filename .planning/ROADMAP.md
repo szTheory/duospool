@@ -31,9 +31,14 @@
 **Plans**: 4 plans
 
 Plans:
+**Wave 1**
 - [ ] 13-01-PLAN.md — Enforce ui-shell app-seam coverage in the native gate and a deterministic first-callback wait (GATE-03)
-- [ ] 13-02-PLAN.md — Fix IN-01..IN-05 host defects: dead fields, atomic init, channel guard, temp+rename, computed fixture count (CODE-01)
 - [ ] 13-03-PLAN.md — Pin the local f13f3a8 LibFuturo contract in verified rows and record the non-durable pin (DOC-01)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 13-02-PLAN.md — Fix IN-01..IN-05 host defects: dead fields, atomic init, channel guard, temp+rename, computed fixture count (CODE-01)
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 13-04-PLAN.md — Close WINDOWS #5 and reconcile 12-VERIFICATION.md to a passed, archived state (EVID-04)
 
 ### Phase 14: Libretro Core
