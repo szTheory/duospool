@@ -269,10 +269,10 @@ native_proof() {
   if [ "$native_mode" = all ]; then
     # One relocated install per mode, but no repeated GUI happy path: the UI
     # suite runs once. Each sub-mode owns its scratch and fails fast.
-    for native_all_mode in tracer fixture media-video media ui; do
+    for native_all_mode in tracer fixture media-video media ui-shell ui; do
       native_proof "$native_all_mode"
     done
-    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=all steps=37 evidence=E0-repeatability-only rendered-panel=unsupported"
+    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=all steps=45 evidence=E0-repeatability-only rendered-panel=unsupported"
     return 0
   fi
   [ "$(uname -s)" = Darwin ] || harness "native proof requires macOS"

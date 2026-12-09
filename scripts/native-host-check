@@ -17,7 +17,7 @@ LC_ALL=C; export LC_ALL
 
 required_steps='native-relocated-package native-sources-absent native-fixture-identity
 native-dependencies-contained native-payload-free native-source-isolation native-tracer
-native-fixture native-callback-safety native-media native-ui-lifecycle'
+native-fixture native-callback-safety native-media native-app-picker native-ui-lifecycle'
 
 unique_markers='NATIVE_GUEST_READY NATIVE_RAW_VIDEO NATIVE_FRAME_PRESENTED NATIVE_RAW_PCM
 NATIVE_AUDIO_CALLBACK NATIVE_TEARDOWN NATIVE_TRACER'
@@ -27,6 +27,12 @@ NATIVE_FIXTURE_RESULT ok cases=10 evidence=E0-repeatability-only
 NATIVE_MEDIA_CONTROL wrong-pixel ok
 NATIVE_MEDIA_CONTROL malformed-refused ok
 NATIVE_MEDIA_CONTROL audio-counter-refused ok
+NATIVE_APP_PICKER_CONFIG ok
+NATIVE_APP_PICKER_CANCEL_IDLE ok
+NATIVE_APP_PICKER_SELECTION ok
+NATIVE_APP_PICKER_CANCEL_RUNNING ok
+NATIVE_APP_PICKER_REFUSAL_RECOVERY ok
+NATIVE_APP_PICKER_RESULT ok cases=5 coverage=app-side-only rendered-panel=unsupported
 NATIVE_UI_LIFECYCLE_BOOT ok
 NATIVE_UI_LIFECYCLE_KEYBOARD ok
 NATIVE_UI_LIFECYCLE_FOCUS ok
@@ -37,7 +43,7 @@ NATIVE_UI_LIFECYCLE_STARTUP_FAILURE ok
 NATIVE_UI_LIFECYCLE_QUIT_PHASES ok
 NATIVE_UI_LIFECYCLE_REPEAT ok
 NATIVE_UI_RESULT ok cases=9 evidence=E0-repeatability-only rendered-panel=unsupported
-CONSUMER_PROOF_NATIVE_RESULT ok mode=all steps=37 evidence=E0-repeatability-only rendered-panel=unsupported
+CONSUMER_PROOF_NATIVE_RESULT ok mode=all steps=45 evidence=E0-repeatability-only rendered-panel=unsupported
 NATIVE_TEARDOWN worker=joined audio=stopped guest=cleared
 NATIVE_TRACER outcome=pass'
 
