@@ -4,17 +4,17 @@ milestone: v1.5
 milestone_name: Host Integration Breadth
 current_phase: 13
 current_phase_name: Adapter-Ready Hygiene
-status: executing
-stopped_at: Completed 13-02-PLAN.md
-last_updated: "2026-12-09T22:02:17.603Z"
+status: verifying
+stopped_at: Completed 13-04-PLAN.md
+last_updated: "2026-12-09T22:11:58.557Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 13 execution started
-state_head: 3a696974d7a32654a58d913b60ff31da061aa8f9
+state_head: 75cfb692a76f6cb8d09fbd30e1a405742da08bb6
 progress:
   total_phases: 4
   completed_phases: 0
   total_plans: 4
-  completed_plans: 3
+  completed_plans: 4
 ---
 
 # Project State
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 
 Phase: 13 (Adapter-Ready Hygiene) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-09 — Phase 13 execution started
 
 Progress: [░░░░░░░░░░] 0%
@@ -196,6 +196,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 13 P01 | 20 min | 3 tasks | 4 files |
 | Phase 13 P03 | 15 min | 2 tasks | 32 files |
 | Phase 13 P02 | 26 min | 3 tasks | 9 files |
+| Phase 13 P04 | 6min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -496,6 +497,8 @@ Recent decisions affecting current work:
 - [Phase 13]: 13-01: ui-shell app-seam coverage is enforced in the native gate; picker markers are required_lines (whole-line), not unique_markers
 - [Phase 13]: 13-03: LibFuturo rows verified with a non-durable local:f13f3a8 contract_ref; docs-check accepts local:<pin> inside the good conjunction and the per-line cap is 520, gate-tested by ok-lfm-local-verified plus over-length and malformed-local controls
 - [Phase 13]: 13-02: the multi-buffer audio guard is a buffer-scope channels != 1u zero-fill (memset only, lock-free); the fixture case count is computed by ds_fixture_case and shape-checked exactly-once, with consumer-proof updated to match
+- [Phase 13]: Closed WINDOWS #5 via gsd_run windows fixed 5 on confirmed vdc.c LENR/DVSSR and ds_vdc_flag call sites; open_count 0
+- [Phase 13]: 12-VERIFICATION.md reconciled to passed with overrides_applied 1 naming the WINDOWS #6 owner waiver, score 25/26 + 1 override, archived covered_files and recomputed covered_digest
 
 ### Pending Todos
 
@@ -526,8 +529,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T22:02:17.578Z
-Stopped at: Completed 13-02-PLAN.md
+Last session: 2026-12-09T22:11:58.534Z
+Stopped at: Completed 13-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

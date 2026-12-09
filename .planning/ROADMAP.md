@@ -28,7 +28,7 @@
   3. `WINDOWS.md` #5 is closed as fixed with code evidence, and `12-VERIFICATION.md` frontmatter status and `covered_files` paths agree with its body and archived location
   4. `docs/integration/libfuturo/` is refreshed against the current local header pin (`f13f3a8`, unpushed and subject to rewrite; re-verify before relying) with contract-ref rows and no assumed/no-repo framing
   5. IN-01..IN-05 are fixed or explicitly deferred with a recorded reason, with no behaviour change beyond the listed defects
-**Plans**: 3/4 plans executed
+**Plans**: 4/4 plans executed
 
 Plans:
 **Wave 1**
@@ -39,7 +39,7 @@ Plans:
 - [x] 13-02-PLAN.md — Fix IN-01..IN-05 host defects: dead fields, atomic init, channel guard, temp+rename, computed fixture count (CODE-01)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 13-04-PLAN.md — Close WINDOWS #5 and reconcile 12-VERIFICATION.md to a passed, archived state (EVID-04)
+- [x] 13-04-PLAN.md — Close WINDOWS #5 and reconcile 12-VERIFICATION.md to a passed, archived state (EVID-04)
 
 ### Phase 14: Libretro Core
 **Goal**: A libretro frontend (e.g. RetroArch) can load DuoSpool, run the owned fixture one frame at a time, and observe bounded, deterministic video, audio, and input with save states explicitly unsupported
@@ -79,7 +79,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 13. Adapter-Ready Hygiene | 3/4 | In Progress | - |
+| 13. Adapter-Ready Hygiene | 4/4 | In Progress | - |
 | 14. Libretro Core | 0/0 | Not started | - |
 | 15. LibFuturo Adapter Fit | 0/0 | Not started | - |
 | 16. Evidence and Documentation | 0/0 | Not started | - |

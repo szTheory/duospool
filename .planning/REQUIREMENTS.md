@@ -10,7 +10,7 @@ Requirements for milestone v1.5 Host Integration Breadth. Each maps to a roadmap
 ### Adapter-Ready Hygiene
 
 - [x] **GATE-03**: The gate closes the v1.4 coverage holes — `consumer-proof all` runs the `ui-shell` app-seam mode and enforces the `NATIVE_APP_PICKER_*` markers, and the `native-host` device-callback assertion waits deterministically for the first callback instead of racing frame publication.
-- [ ] **EVID-04**: The stale `WINDOWS.md` #5 entry is closed as fixed with code evidence, and the `12-VERIFICATION.md` frontmatter status and `covered_files` paths agree with its body and the archived location.
+- [x] **EVID-04**: The stale `WINDOWS.md` #5 entry is closed as fixed with code evidence, and the `12-VERIFICATION.md` frontmatter status and `covered_files` paths agree with its body and the archived location.
 - [x] **DOC-01**: `docs/integration/libfuturo/` is refreshed against the current local header pin (`f13f3a8`, unpushed and subject to rewrite; re-verify before relying) and records that no durable public ref exists, replacing the assumed/no-repo framing with contract-ref rows.
 - [x] **CODE-01**: The bounded IN-01..IN-05 code-review items are fixed or explicitly deferred with a recorded reason, with no behaviour change beyond the listed defects.
 
@@ -78,7 +78,7 @@ Which phases cover which requirements. Filled during roadmap creation.
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | GATE-03 | Phase 13 | Complete |
-| EVID-04 | Phase 13 | Pending |
+| EVID-04 | Phase 13 | Complete |
 | DOC-01 | Phase 13 | Complete |
 | CODE-01 | Phase 13 | Complete |
 | LR-01 | Phase 14 | Pending |
