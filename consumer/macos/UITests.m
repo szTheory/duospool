@@ -4,11 +4,14 @@
 #import <XCUIAutomation/XCUIAutomation.h>
 #import <AppKit/AppKit.h>
 
+#include <errno.h>
+#include <signal.h>
 #include <time.h>
 #include <unistd.h>
 
 @interface NativeHostUITests : XCTestCase
 @property (nonatomic, strong) XCUIApplication *diagnosticApp;
+@property (nonatomic) pid_t lastAppPID;
 - (XCUIElement *)button:(NSString *)identifier app:(XCUIApplication *)app;
 - (XCUIElement *)statusField:(XCUIApplication *)app;
 @end
@@ -62,6 +65,9 @@
         if (![NSFileManager.defaultManager fileExistsAtPath:[self proofPath:@"assertion-failed"]]) {
             [self writeProofFile:@"assertion-failed" contents:[NSString stringWithFormat:@"case=%@\n", caseName]];
         }
+        if ([caseName hasPrefix:@"lifecycle_"] || [caseName hasPrefix:@"cycle_"]) {
+            [self writeProofFile:@"lifecycle-diagnostic" contents:[self readProofFile:@"native-ui-state"]];
+        }
         if ([caseName hasPrefix:@"seam_"] && self.diagnosticApp != nil &&
             ![NSFileManager.defaultManager fileExistsAtPath:[self proofPath:@"app-picker-diagnostic"]]) {
             XCUIApplication *app = self.diagnosticApp;
@@ -114,12 +120,25 @@
     [self writeProofFile:caseName contents:@"pass\n"];
 }
 
+- (void)clearProofStateFiles
+{
+    for (NSString *name in @[@"native-ui-state", @"native-ui-observation", @"lifecycle-diagnostic",
+                             @"app-picker-diagnostic", @"panel-accessibility.txt"]) {
+        (void)[NSFileManager.defaultManager removeItemAtPath:[self proofPath:name] error:nil];
+    }
+}
+
 - (XCUIApplication *)launchPlayer
 {
     return [self launchPlayerWithPickerSequence:nil];
 }
 
 - (XCUIApplication *)launchPlayerWithPickerSequence:(NSString *)sequence
+{
+    return [self launchPlayerWithPickerSequence:sequence failAudio:NO];
+}
+
+- (XCUIApplication *)launchPlayerWithPickerSequence:(NSString *)sequence failAudio:(BOOL)failAudio
 {
     NSDictionary<NSString *, NSString *> *environment = NSProcessInfo.processInfo.environment;
     NSString *appPath = environment[@"DS_UI_APP_PATH"] ?: @"";
@@ -129,6 +148,7 @@
         XCTFail(@"native UI proof environment is unavailable");
         return nil;
     }
+    [self clearProofStateFiles];
     NSURL *appURL = [NSURL fileURLWithPath:appPath isDirectory:YES];
     XCUIApplication *app = [[XCUIApplication alloc] initWithURL:appURL];
     self.diagnosticApp = app;
@@ -139,6 +159,9 @@
         launchEnvironment[@"DUOSPOOL_UI_PROOF_PICKER"] = @"1";
         launchEnvironment[@"DUOSPOOL_UI_PROOF_PICKER_SEQUENCE"] = sequence;
         launchEnvironment[@"DS_UI_FIXTURE_DIR"] = fixtureDirectory;
+    }
+    if (failAudio) {
+        launchEnvironment[@"DUOSPOOL_UI_PROOF_FAIL_AUDIO"] = @"1";
     }
     app.launchEnvironment = launchEnvironment;
     @try {
@@ -172,6 +195,7 @@
     }
     NSString *pid = [NSString stringWithFormat:@"%d\n", (int)appPID];
     NSString *pidFile = [NSString stringWithFormat:@"app-%d.pid", (int)appPID];
+    self.lastAppPID = appPID;
     [self writeProofFile:pidFile contents:pid];
     if (![self waitForProofFile:pidFile timeout:1.0]) {
         [self writeProofFile:@"harness-error" contents:@"reason=pid_channel_write_failed\n"];
@@ -431,13 +455,16 @@
 
 - (BOOL)waitForAppToQuit:(XCUIApplication *)app
 {
+    pid_t pid = self.lastAppPID;
     uint64_t start = [self monotonicNanoseconds];
     while (start != 0u && [self monotonicNanoseconds] - start < UINT64_C(15000000000)) {
         if (app.state == XCUIApplicationStateNotRunning) return YES;
+        if (pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) return YES;
         struct timespec pause = {.tv_sec = 0, .tv_nsec = 20000000L};
         (void)nanosleep(&pause, NULL);
     }
-    return app.state == XCUIApplicationStateNotRunning;
+    if (app.state == XCUIApplicationStateNotRunning) return YES;
+    return pid > 0 && kill(pid, 0) != 0 && errno == ESRCH;
 }
 
 - (BOOL)refuseFile:(NSString *)filename app:(XCUIApplication *)app
@@ -454,6 +481,299 @@
 {
     return [self openPanelWithKeyboard:app] && [self selectFileNamed:@"fixture-unusual.payload" app:app] &&
            [self waitForStatus:@"Running" app:app timeout:8.0];
+}
+
+- (NSString *)fixturePath:(NSString *)name
+{
+    NSString *fixtureDirectory = NSProcessInfo.processInfo.environment[@"DS_UI_FIXTURE_DIR"] ?: @"";
+    return [fixtureDirectory stringByAppendingPathComponent:name];
+}
+
+- (NSString *)waitForStatePredicate:(BOOL (^)(NSString *state))predicate timeout:(NSTimeInterval)timeout
+{
+    uint64_t start = [self monotonicNanoseconds];
+    uint64_t duration = (uint64_t)(timeout * 1000000000.0);
+    while (start != 0u && [self monotonicNanoseconds] - start < duration) {
+        NSString *state = [self readProofFile:@"native-ui-state"];
+        if (state.length != 0u && predicate(state)) return state;
+        struct timespec pause = {.tv_sec = 0, .tv_nsec = 20000000L};
+        (void)nanosleep(&pause, NULL);
+    }
+    return @"";
+}
+
+- (NSString *)waitForStateField:(NSString *)key equals:(NSString *)expected timeout:(NSTimeInterval)timeout
+{
+    return [self waitForStatePredicate:^BOOL(NSString *state) {
+        return [[self observationValue:key fromRecord:state] isEqualToString:expected];
+    } timeout:timeout];
+}
+
+- (BOOL)ackLog:(NSString *)log containsMask:(uint32_t)mask
+{
+    NSString *prefix = [NSString stringWithFormat:@"%u:", mask];
+    for (NSString *entry in [log componentsSeparatedByString:@";"]) {
+        if ([entry hasPrefix:prefix]) return YES;
+    }
+    return NO;
+}
+
+- (NSString *)waitForAckMask:(uint32_t)mask timeout:(NSTimeInterval)timeout
+{
+    return [self waitForStatePredicate:^BOOL(NSString *state) {
+        return [self ackLog:[self observationValue:@"acks" fromRecord:state] containsMask:mask];
+    } timeout:timeout];
+}
+
+- (void)clickGuestScreen:(XCUIApplication *)app
+{
+    XCUIElement *guest = [self guestScreen:app];
+    if (guest.exists) {
+        [guest click];
+    }
+}
+
+- (BOOL)typeGuestKey:(NSString *)key app:(XCUIApplication *)app
+{
+    @try {
+        [app typeKey:key modifierFlags:0];
+        return YES;
+    } @catch (NSException *exception) {
+        (void)exception;
+        return NO;
+    }
+}
+
+- (BOOL)waitForRunningState:(XCUIApplication *)app timeout:(NSTimeInterval)timeout
+{
+    return [self waitForStatus:@"Running" app:app timeout:timeout] &&
+           [self waitForStateField:@"running" equals:@"1" timeout:timeout].length != 0u;
+}
+
+- (void)requestQuit
+{
+    [self writeProofFile:@"proof-cmd-quit" contents:@"1\n"];
+}
+
+- (BOOL)requireQuitState:(NSString *)caseName
+{
+    NSString *state = [self readProofFile:@"native-ui-state"];
+    return [self require:state.length != 0u &&
+                         [[self observationValue:@"machine_active" fromRecord:state] isEqualToString:@"0"] &&
+                         [[self observationValue:@"worker_running" fromRecord:state] isEqualToString:@"0"] &&
+                         [[self observationValue:@"frame_published" fromRecord:state] isEqualToString:@"0"] &&
+                         [[self observationValue:@"pcm_queued" fromRecord:state] isEqualToString:@"0"] &&
+                         [[self observationValue:@"temp_buffer" fromRecord:state] isEqualToString:@"0"] &&
+                         [[self observationValue:@"scoped_access" fromRecord:state] isEqualToString:@"0"] &&
+                         [[self observationValue:@"fd_open" fromRecord:state] isEqualToString:@"0"]
+                 caseName:caseName];
+}
+
+- (void)testNativeLocalPlayLifecycle
+{
+    NSString *refusal = @"This image cannot be opened. Choose a supported HuCard image.";
+    NSString *sequence = @"fixture,fixture,fixture,fixture,fixture,fixture,fixture,fixture,fixture,fixture";
+    XCUIApplication *app = [self launchPlayerWithPickerSequence:sequence];
+    if (app == nil) return;
+    XCUIElement *openButton = [self button:@"open-hucard" app:app];
+    XCUIElement *resetButton = [self button:@"reset-guest" app:app];
+
+    if (![self require:[self waitForStatus:@"Ready to play" app:app timeout:8.0] caseName:@"lifecycle_idle"] ||
+        ![self require:[self openAppPickerSeamWithKeyboard:app] caseName:@"lifecycle_open"] ||
+        ![self require:[self waitForRunningState:app timeout:15.0] caseName:@"lifecycle_running"] ||
+        ![self require:resetButton.isEnabled caseName:@"lifecycle_reset_enabled"]) return;
+
+    NSString *bootState = [self waitForStatePredicate:^BOOL(NSString *state) {
+        return [[self observationValue:@"running" fromRecord:state] isEqualToString:@"1"] &&
+               [[self observationValue:@"frame_published" fromRecord:state] isEqualToString:@"1"] &&
+               [[self observationValue:@"presented" fromRecord:state] longLongValue] > 0;
+    } timeout:15.0];
+    if (![self require:bootState.length != 0u caseName:@"lifecycle_boot_state"]) return;
+    uint64_t readyMclk = (uint64_t)[[self observationValue:@"ready_mclk" fromRecord:bootState] longLongValue];
+    uint64_t rawVideo = (uint64_t)[[self observationValue:@"raw_video" fromRecord:bootState] longLongValue];
+    uint64_t rawPcm = (uint64_t)[[self observationValue:@"raw_pcm" fromRecord:bootState] longLongValue];
+    uint64_t callbacks = (uint64_t)[[self observationValue:@"callbacks" fromRecord:bootState] longLongValue];
+    uint64_t presented = (uint64_t)[[self observationValue:@"presented" fromRecord:bootState] longLongValue];
+    uint64_t generationBefore = (uint64_t)[[self observationValue:@"generation" fromRecord:bootState] longLongValue];
+    if (![self require:readyMclk > 0u && readyMclk <= 1000000u caseName:@"lifecycle_readiness_bound"] ||
+        ![self require:rawVideo > 0u caseName:@"lifecycle_raw_video"] ||
+        ![self require:rawPcm > 0u caseName:@"lifecycle_raw_pcm"] ||
+        ![self require:[[self observationValue:@"frame_published" fromRecord:bootState] isEqualToString:@"1"]
+                caseName:@"lifecycle_frame_published"] ||
+        ![self require:presented > 0u caseName:@"lifecycle_actual_draw"] ||
+        ![self require:callbacks > 0u caseName:@"lifecycle_device_callback"] ||
+        ![self require:[[self observationValue:@"machine_active" fromRecord:bootState] isEqualToString:@"1"]
+                caseName:@"lifecycle_machine_active"] ||
+        ![self require:[[self observationValue:@"temp_buffer" fromRecord:bootState] isEqualToString:@"0"]
+                caseName:@"lifecycle_temp_released"] ||
+        ![self require:[[self observationValue:@"scoped_access" fromRecord:bootState] isEqualToString:@"0"]
+                caseName:@"lifecycle_scope_released"] ||
+        ![self require:[[self observationValue:@"fd_open" fromRecord:bootState] isEqualToString:@"0"]
+                caseName:@"lifecycle_fd_released"]) return;
+    [self markCasePassed:@"case-lifecycle-boot"];
+
+    /* Ordinary keyboard commands arrive through XCUIAutomation. The cumulative
+     * acknowledgement log proves each public logical mask reached the guest. */
+    [self clickGuestScreen:app];
+    if (![self require:[self typeGuestKey:@"z" app:app] caseName:@"lifecycle_key_i_sent"] ||
+        ![self require:[self waitForAckMask:1u timeout:5.0].length != 0u caseName:@"lifecycle_key_i"]) return;
+    if (![self require:[self typeGuestKey:@"x" app:app] caseName:@"lifecycle_key_ii_sent"] ||
+        ![self require:[self waitForAckMask:2u timeout:5.0].length != 0u caseName:@"lifecycle_key_ii"]) return;
+    if (![self require:[self typeGuestKey:XCUIKeyboardKeyUpArrow app:app] caseName:@"lifecycle_key_up_sent"] ||
+        ![self require:[self waitForAckMask:(1u << 4u) timeout:5.0].length != 0u caseName:@"lifecycle_key_up"]) return;
+    if (![self require:[self typeGuestKey:XCUIKeyboardKeyRightArrow app:app] caseName:@"lifecycle_key_right_sent"] ||
+        ![self require:[self waitForAckMask:(1u << 5u) timeout:5.0].length != 0u caseName:@"lifecycle_key_right"]) return;
+    if (![self require:[self typeGuestKey:XCUIKeyboardKeyDownArrow app:app] caseName:@"lifecycle_key_down_sent"] ||
+        ![self require:[self waitForAckMask:(1u << 6u) timeout:5.0].length != 0u caseName:@"lifecycle_key_down"]) return;
+    if (![self require:[self typeGuestKey:XCUIKeyboardKeyLeftArrow app:app] caseName:@"lifecycle_key_left_sent"] ||
+        ![self require:[self waitForAckMask:(1u << 7u) timeout:5.0].length != 0u caseName:@"lifecycle_key_left"]) return;
+    [self markCasePassed:@"case-lifecycle-keyboard"];
+
+    /* A proof-only hook dispatches one real keyDown with no keyUp; window focus
+     * loss must clear the held mask and release the guest. */
+    [self writeProofFile:@"proof-cmd-hold-i" contents:@"1\n"];
+    if (![self require:[self waitForStateField:@"outcome" equals:@"11" timeout:5.0].length != 0u
+            caseName:@"lifecycle_held_i"]) return;
+    [self writeProofFile:@"proof-cmd-focus-loss" contents:@"1\n"];
+    if (![self require:[self waitForStateField:@"outcome" equals:@"13" timeout:5.0].length != 0u
+            caseName:@"lifecycle_focus_release"] ||
+        ![self require:[self waitForStateField:@"input_ack_mask" equals:@"0" timeout:5.0].length != 0u
+            caseName:@"lifecycle_focus_zero"]) return;
+    [self markCasePassed:@"case-lifecycle-held-focus"];
+
+    /* Reset rereads the same selected scratch URL into a fresh generation with
+     * neutral input and no stale publication or callback. */
+    NSString *preResetState = [self readProofFile:@"native-ui-state"];
+    uint64_t preResetMclk = (uint64_t)[[self observationValue:@"mclk" fromRecord:preResetState] longLongValue];
+    [app typeKey:@"r" modifierFlags:XCUIKeyModifierCommand];
+    if (![self require:[self waitForRunningState:app timeout:15.0] caseName:@"lifecycle_reset_running"]) return;
+    NSString *resetState = [self waitForStatePredicate:^BOOL(NSString *state) {
+        uint64_t generation = (uint64_t)[[self observationValue:@"generation" fromRecord:state] longLongValue];
+        return generation > generationBefore && [[self observationValue:@"outcome" fromRecord:state] isEqualToString:@"10"];
+    } timeout:15.0];
+    if (![self require:resetState.length != 0u caseName:@"lifecycle_reset_generation"] ||
+        ![self require:[[self observationValue:@"fixture_read" fromRecord:resetState] isEqualToString:@"1"]
+                caseName:@"lifecycle_reset_reread"] ||
+        ![self require:[[self observationValue:@"mclk" fromRecord:resetState] longLongValue] < (long long)preResetMclk
+                caseName:@"lifecycle_reset_machine_time"] ||
+        ![self require:[[self observationValue:@"old_deliveries" fromRecord:resetState] isEqualToString:@"0"]
+                caseName:@"lifecycle_reset_no_old_delivery"] ||
+        ![self require:[[self observationValue:@"stale_callbacks" fromRecord:resetState] isEqualToString:@"0"]
+                caseName:@"lifecycle_reset_no_stale_callback"]) return;
+    [self markCasePassed:@"case-lifecycle-reset"];
+
+    /* A deleted scratch selection refuses the reset with no residual guest, and
+     * the same picker recovers from a fresh copy. */
+    NSString *fixturePath = [self fixturePath:@"fixture-unusual.payload"];
+    NSString *backupPath = [self fixturePath:@"fixture-backup.payload"];
+    (void)[NSFileManager.defaultManager removeItemAtPath:backupPath error:nil];
+    if (![self require:[NSFileManager.defaultManager copyItemAtPath:fixturePath toPath:backupPath error:nil]
+            caseName:@"lifecycle_fixture_backup"]) return;
+    (void)[NSFileManager.defaultManager removeItemAtPath:fixturePath error:nil];
+    [app typeKey:@"r" modifierFlags:XCUIKeyModifierCommand];
+    if (![self require:[self waitForStatus:refusal app:app timeout:15.0] caseName:@"lifecycle_reset_refusal"]) return;
+    NSString *refusalState = [self waitForStateField:@"result" equals:@"file_open_failed" timeout:5.0];
+    if (![self require:refusalState.length != 0u caseName:@"lifecycle_reset_refusal_state"] ||
+        ![self require:[[self observationValue:@"machine_active" fromRecord:refusalState] isEqualToString:@"0"]
+                caseName:@"lifecycle_reset_refusal_no_machine"] ||
+        ![self require:[[self observationValue:@"frame_published" fromRecord:refusalState] isEqualToString:@"0"]
+                caseName:@"lifecycle_reset_refusal_no_frame"] ||
+        ![self require:[[self observationValue:@"pcm_queued" fromRecord:refusalState] isEqualToString:@"0"]
+                caseName:@"lifecycle_reset_refusal_no_audio"] ||
+        ![self require:openButton.isEnabled && !resetButton.isEnabled caseName:@"lifecycle_reset_refusal_controls"]) return;
+    if (![self require:[NSFileManager.defaultManager copyItemAtPath:backupPath toPath:fixturePath error:nil]
+            caseName:@"lifecycle_fixture_restore"] ||
+        ![self require:[self openAppPickerSeamWithKeyboard:app] caseName:@"lifecycle_recovery_open"] ||
+        ![self require:[self waitForRunningState:app timeout:15.0] caseName:@"lifecycle_recovery_running"]) return;
+    [self markCasePassed:@"case-lifecycle-reset-refusal"];
+
+    /* Quit while running ends the volatile session and releases the app. */
+    [self requestQuit];
+    if (![self require:[self waitForAppToQuit:app] caseName:@"lifecycle_quit_running"] ||
+        ![self requireQuitState:@"lifecycle_quit_running_state"]) return;
+    [self markCasePassed:@"case-lifecycle-quit-running"];
+
+    /* A proof-only audio-start failure traverses the real cleanup path. */
+    XCUIApplication *failedApp = [self launchPlayerWithPickerSequence:@"fixture" failAudio:YES];
+    if (failedApp == nil) return;
+    if (![self require:[self waitForStatus:@"Ready to play" app:failedApp timeout:8.0] caseName:@"lifecycle_fail_idle"] ||
+        ![self require:[self openAppPickerSeamWithKeyboard:failedApp] caseName:@"lifecycle_fail_open"] ||
+        ![self require:[self waitForStatus:refusal app:failedApp timeout:15.0] caseName:@"lifecycle_fail_refusal"]) return;
+    NSString *failedState = [self waitForStateField:@"result" equals:@"audio_start_failed" timeout:5.0];
+    if (![self require:failedState.length != 0u caseName:@"lifecycle_fail_state"] ||
+        ![self require:[[self observationValue:@"machine_active" fromRecord:failedState] isEqualToString:@"0"]
+                caseName:@"lifecycle_fail_no_machine"] ||
+        ![self require:[[self observationValue:@"frame_published" fromRecord:failedState] isEqualToString:@"0"]
+                caseName:@"lifecycle_fail_no_frame"] ||
+        ![self require:[[self observationValue:@"pcm_queued" fromRecord:failedState] isEqualToString:@"0"]
+                caseName:@"lifecycle_fail_no_audio"]) return;
+    [failedApp terminate];
+    [self markCasePassed:@"case-lifecycle-startup-failure"];
+
+    /* Quit during selection, during the proof-build load barrier and during a
+     * reset reread. Each ends the volatile session without a stale completion. */
+    XCUIApplication *quitApp = [self launchPlayerWithPickerSequence:@"fixture,fixture,fixture"];
+    if (quitApp == nil) return;
+    if (![self require:[self waitForStatus:@"Ready to play" app:quitApp timeout:8.0] caseName:@"quit_idle"] ||
+        ![self require:[self openAppPickerSeamWithKeyboard:quitApp] caseName:@"quit_during_selection_open"]) return;
+    [self requestQuit];
+    if (![self require:[self waitForAppToQuit:quitApp] caseName:@"lifecycle_quit_selection"] ||
+        ![self requireQuitState:@"lifecycle_quit_selection_state"]) return;
+
+    quitApp = [self launchPlayerWithPickerSequence:@"fixture,fixture,fixture"];
+    if (quitApp == nil) return;
+    [self prepareCompletionBarrier];
+    if (![self require:[self waitForStatus:@"Ready to play" app:quitApp timeout:8.0] caseName:@"quit_barrier_idle"] ||
+        ![self require:[self openAppPickerSeamWithKeyboard:quitApp] caseName:@"quit_barrier_open"] ||
+        ![self require:[self waitForCompletionBarrier] caseName:@"quit_barrier_entered"]) return;
+    [self requestQuit];
+    if (![self require:[self waitForAppToQuit:quitApp] caseName:@"lifecycle_quit_boot"] ||
+        ![self requireQuitState:@"lifecycle_quit_boot_state"]) return;
+    [self releaseCompletionBarrier];
+
+    quitApp = [self launchPlayerWithPickerSequence:@"fixture,fixture,fixture"];
+    if (quitApp == nil) return;
+    if (![self require:[self waitForStatus:@"Ready to play" app:quitApp timeout:8.0] caseName:@"quit_reset_idle"] ||
+        ![self require:[self openAppPickerSeamWithKeyboard:quitApp] caseName:@"quit_reset_open"] ||
+        ![self require:[self waitForRunningState:quitApp timeout:15.0] caseName:@"quit_reset_running"]) return;
+    [self prepareCompletionBarrier];
+    [quitApp typeKey:@"r" modifierFlags:XCUIKeyModifierCommand];
+    if (![self require:[self waitForCompletionBarrier] caseName:@"quit_reset_barrier"]) return;
+    [self requestQuit];
+    if (![self require:[self waitForAppToQuit:quitApp] caseName:@"lifecycle_quit_reset"] ||
+        ![self requireQuitState:@"lifecycle_quit_reset_state"]) return;
+    [self releaseCompletionBarrier];
+    [self markCasePassed:@"case-lifecycle-quit-phases"];
+
+    /* Three clean launch/open/reset/quit cycles with held input and queued
+     * output. Each reset advances the generation with no stale publication or
+     * callback from the old session. */
+    for (NSUInteger cycle = 0u; cycle < 3u; cycle++) {
+        XCUIApplication *cycleApp = [self launchPlayerWithPickerSequence:@"fixture"];
+        if (cycleApp == nil) return;
+        if (![self require:[self waitForStatus:@"Ready to play" app:cycleApp timeout:8.0] caseName:@"cycle_idle"] ||
+            ![self require:[self openAppPickerSeamWithKeyboard:cycleApp] caseName:@"cycle_open"] ||
+            ![self require:[self waitForRunningState:cycleApp timeout:15.0] caseName:@"cycle_running"]) return;
+        NSString *cycleState = [self readProofFile:@"native-ui-state"];
+        uint64_t cycleGeneration = (uint64_t)[[self observationValue:@"generation" fromRecord:cycleState] longLongValue];
+        [self writeProofFile:@"proof-cmd-hold-i" contents:@"1\n"];
+        (void)[self waitForAckMask:1u timeout:5.0];
+        [cycleApp typeKey:@"r" modifierFlags:XCUIKeyModifierCommand];
+        if (![self require:[self waitForRunningState:cycleApp timeout:15.0] caseName:@"cycle_reset_running"]) return;
+        NSString *cycleReset = [self waitForStatePredicate:^BOOL(NSString *state) {
+            uint64_t generation = (uint64_t)[[self observationValue:@"generation" fromRecord:state] longLongValue];
+            return generation > cycleGeneration;
+        } timeout:15.0];
+        if (![self require:cycleReset.length != 0u caseName:@"cycle_reset_generation"] ||
+            ![self require:[[self observationValue:@"old_deliveries" fromRecord:cycleReset] isEqualToString:@"0"]
+                    caseName:@"cycle_no_old_delivery"] ||
+            ![self require:[[self observationValue:@"stale_callbacks" fromRecord:cycleReset] isEqualToString:@"0"]
+                    caseName:@"cycle_no_stale_callback"]) return;
+        [self requestQuit];
+        if (![self require:[self waitForAppToQuit:cycleApp] caseName:@"cycle_quit"] ||
+            ![self requireQuitState:@"cycle_quit_state"]) return;
+    }
+    [self markCasePassed:@"case-lifecycle-repeat-cycles"];
 }
 
 - (void)testPickerStatusRefusalAndUnsupportedRecovery

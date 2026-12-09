@@ -41,6 +41,9 @@ typedef struct DSAudioRing {
     _Atomic uint64_t underflowFrames;
     _Atomic uint64_t overflowFrames;
     _Atomic uint64_t coreLostFrames;
+    /* A callback that observed a stopped generation: it wrote silence and must
+     * never publish into a live session (plan 12-05-01; T-12-12). */
+    _Atomic uint64_t staleCallbacks;
     float highPassX1[2];
     float highPassY1[2];
     uint32_t quiesceTimedOut;

@@ -212,6 +212,22 @@ check_callback_safety() {
   printf 'NATIVE_MEDIA_CALLBACK_SAFETY_CONTROL ok\n'
 }
 
+# check_callback_source FILE: prove one source region passes the real-time
+# callback whitelist. The gate's native-host-negatives stage plants a forbidden
+# call in a copy and requires this to fail.
+check_callback_source() {
+  ccs_file=$1
+  [ -f "$ccs_file" ] || fail callback_source_missing
+  if grep -q 'DS_AUDIO_RENDER_LEAF_BEGIN' "$ccs_file"; then
+    callback_body_ok "$ccs_file" '/* DS_AUDIO_RENDER_LEAF_BEGIN */' '/* DS_AUDIO_RENDER_LEAF_END */' || fail callback_safety_failed
+  elif grep -q 'DS_AUDIO_RENDER_BLOCK_BEGIN' "$ccs_file"; then
+    callback_body_ok "$ccs_file" '/* DS_AUDIO_RENDER_BLOCK_BEGIN */' '/* DS_AUDIO_RENDER_BLOCK_END */' || fail callback_safety_failed
+  else
+    fail callback_marker_missing
+  fi
+  printf 'NATIVE_MEDIA_CALLBACK_SAFETY ok\n'
+}
+
 # build_media_test OUT: compile the isolated installed media oracle (plan
 # 12-04) with AddressSanitizer and UndefinedBehaviorSanitizer. It links the
 # production media and audio objects, not the AppKit app.
@@ -302,6 +318,7 @@ proof_run() {
   proof_ticks=0
   proof_watchdog_ticks=600
   if [ "$mode" = ui-shell ]; then proof_watchdog_ticks=1800; fi
+  if [ "$mode" = ui ] || [ "$mode" = all ]; then proof_watchdog_ticks=7200; fi
   while kill -0 "$proof_pid" 2>/dev/null && [ "$proof_ticks" -lt "$proof_watchdog_ticks" ]; do
     sleep 0.1
     proof_ticks=$((proof_ticks + 1))
@@ -332,6 +349,10 @@ case ${1:-} in
   --build-media-test)
     [ $# -eq 2 ] || fail 'usage: sh consumer/build-macos.sh --build-media-test OUTPUT'
     build_media_test "$2"
+    ;;
+  --check-callback-safety)
+    [ $# -eq 2 ] || fail 'usage: sh consumer/build-macos.sh --check-callback-safety SOURCE'
+    check_callback_source "$2"
     ;;
   --trace)
     [ $# -eq 1 ] || fail 'usage: sh consumer/build-macos.sh --trace'

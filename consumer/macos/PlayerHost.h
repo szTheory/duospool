@@ -70,6 +70,8 @@ void DSFrameSnapshotDestroy(DSFrameSnapshot *snapshot);
 - (uint64_t)coreLostFrameCount;
 - (uint32_t)queuedFrameCount;
 #if defined(DS_HOST_PROOF)
+- (uint64_t)staleCallbackCount;
+- (uint64_t)inFlightCallbackCount;
 - (OSStatus)proofRenderBlock:(BOOL *)isSilence frameCount:(AVAudioFrameCount)frameCount outputData:(AudioBufferList *)outputData;
 - (BOOL)proofStarted;
 - (uint32_t)proofGeneration;
@@ -116,6 +118,17 @@ extern int DSHostProofFailAudioStart;
 @property(nonatomic, readonly) BOOL proofRawPaletteValid;
 @property(nonatomic, readonly) BOOL proofRawPCMNonzero;
 @property(nonatomic, readonly) uint32_t proofRawPCMPeak;
+/* Lifecycle ownership counters (plan 12-05-01; T-12-12): zero means the host
+ * holds no borrowed resource of that kind after a teardown. */
+@property(nonatomic, readonly) BOOL proofWorkerRunning;
+@property(nonatomic, readonly) BOOL proofTempBufferActive;
+@property(nonatomic, readonly) BOOL proofScopedAccessActive;
+@property(nonatomic, readonly) int32_t proofFDOpen;
+@property(nonatomic, readonly) uint64_t proofPublishedFrames;
+@property(nonatomic, readonly) uint64_t proofStalePublications;
+@property(nonatomic, readonly) uint64_t proofOldGenerationCallbacks;
+@property(nonatomic, readonly) uint64_t proofReadyMclk;
+@property(nonatomic, readonly) NSString *proofAckLog;
 #endif
 - (instancetype)initWithGeneration:(uint64_t)generation machineTime:(uint64_t)machineTime
                   rawVideoRecords:(uint64_t)rawVideoRecords rawPCMFrames:(uint64_t)rawPCMFrames
@@ -151,6 +164,10 @@ BOOL DSHostWritePickerConfigurationProof(BOOL canChooseFiles, BOOL canChooseDire
                                          BOOL allowsMultipleSelection, BOOL canCreateDirectories,
                                          NSString *title, NSString *prompt);
 BOOL DSHostWritePickerResponseProof(NSString *response, BOOL completed);
+/* Write one bounded key=value proof record to the run-owned channel. */
+BOOL DSHostWriteNativeUIState(NSString *record);
+/* Consume a one-shot command file the XCTest runner wrote; YES once. */
+BOOL DSHostProofConsumeCommand(NSString *name);
 #endif
 
 NS_ASSUME_NONNULL_END

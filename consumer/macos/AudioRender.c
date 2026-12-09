@@ -93,6 +93,7 @@ void DSAudioRingReset(DSAudioRing *ring, uint32_t generation)
     atomic_store_explicit(&ring->underflowFrames, 0u, memory_order_relaxed);
     atomic_store_explicit(&ring->overflowFrames, 0u, memory_order_relaxed);
     atomic_store_explicit(&ring->coreLostFrames, 0u, memory_order_relaxed);
+    atomic_store_explicit(&ring->staleCallbacks, 0u, memory_order_relaxed);
     ring->highPassX1[0] = 0.0f;
     ring->highPassX1[1] = 0.0f;
     ring->highPassY1[0] = 0.0f;
@@ -226,6 +227,7 @@ OSStatus DSAudioRender(void *context, BOOL *isSilence, UInt32 frameCount, AudioB
     atomic_fetch_add_explicit(&ring->inFlight, 1u, memory_order_relaxed);
     if (atomic_load_explicit(&ring->generation, memory_order_acquire) != render->generation) {
         ds_audio_silence(outputData);
+        atomic_fetch_add_explicit(&ring->staleCallbacks, 1u, memory_order_relaxed);
         atomic_fetch_sub_explicit(&ring->inFlight, 1u, memory_order_release);
         return noErr;
     }
