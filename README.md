@@ -99,11 +99,13 @@ Flags (usage: `sh scripts/check [--selftest [NAME] | --stage NAME] [--timing]`):
 - `--stage NAME` runs only the stage `NAME` and exits with that stage's verdict.
 - `--timing` prints the seconds each stage took, and a warning for a stage over 20 s. Time is a record, never a failure.
 
-The native macOS stages are `native-host` and `native-host-negatives`. `native-host` runs the tracer, the fixture input
+The native macOS stages are `native-host`, `native-host-negatives` and `native-production-build`. `native-host` runs the tracer, the fixture input
 oracle, the isolated media oracle and the integrated UI lifecycle from one relocated installed package; `native-host-negatives`
-mutates the combined marker log and a source copy and requires each control to fail. `sh scripts/check --selftest native-host-results`
+mutates the combined marker log and a source copy and requires each control to fail; `native-production-build` compiles and links
+the documented non-proof app (`DS_HOST_PROOF` unset) and requires its `proof=0` build marker, so the normal local-use path cannot
+rot unnoticed. `sh scripts/check --selftest native-host-results`
 proves the marker checker distinguishes a valid log from a missing, silent, duplicated, wrong or broken one. On a non-macOS
-host both stages record `SKIP`; that is an explicit platform gap and establishes no native runtime coverage.
+host all three stages record `SKIP`; that is an explicit platform gap and establishes no native runtime coverage.
 
 ## Native macOS local play (installed-only)
 

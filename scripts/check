@@ -1780,7 +1780,7 @@ stage_video_check() {
 }
 
 # audio-check (AUD-03; D-206..D-210, D-224, D-230, D-232, D-233, ER-15..ER-20, F-51, F-52, F-72, F-73, PR-15, PR-18; plan 05-05): the audio literal files fixtures/src/*.aexp against the grammar (closed keys, limits), the class ceilings of tests/audio/KINDCLASS, the disputed points of tests/audio/DISPUTED, the arithmetic lint,
-# the rule map tests/audio/RULES, the kill, vacuity and hash rules, the silence pairing, the toy registry and the inventory link. Static, so it is registered right after video-check, before the build: ONE stage (F-51; 58 stages through Phase 5.1, PR-18). Phase 6 added seven stages (public-api, public-api-negatives, headless, consumer-proof, consumer-negatives, fuzz-replay and bench-check); its close-out counted 65 total stages. Subsequent phase work brought the gate to 67 stages before native-host; plan 12-01 registered stage 68 and plan 12-05 adds native-host-negatives as stage 69. The CONTEXT estimate of about 63 (D-275) counted each stage and its negatives as one group. The stage runs the checker on this repository, then the negative
+# the rule map tests/audio/RULES, the kill, vacuity and hash rules, the silence pairing, the toy registry and the inventory link. Static, so it is registered right after video-check, before the build: ONE stage (F-51; 58 stages through Phase 5.1, PR-18). Phase 6 added seven stages (public-api, public-api-negatives, headless, consumer-proof, consumer-negatives, fuzz-replay and bench-check); its close-out counted 65 total stages. Subsequent phase work brought the gate to 67 stages before native-host; plan 12-01 registered stage 68 and plan 12-05 adds native-host-negatives as stage 69; the phase 12 review fix adds native-production-build as stage 70. The CONTEXT estimate of about 63 (D-275) counted each stage and its negatives as one group. The stage runs the checker on this repository, then the negative
 # mini-roots of tests/audio (every tests/audio/<case>/ is a mini-root with fixtures/src/t.aexp; ok-<case> must pass and every other case must fail with exactly the codes in its EXPECT; the data files KINDCLASS, DISPUTED and RULES beside them are plain files, which run_controls skips), then the generated lex controls, then the exit-2 size control.
 # ac_gen_limits DIR: one mini-root per stage 1 limit of scripts/lib/aexp-lex.awk under DIR, built on the body of tests/audio/ok-audio (lex-line-too-long, lex-non-ascii, lex-no-spdx, lex-too-many-rows with 513 rows under the byte cap), and ok-size-cap, a valid file of exactly 49,152 bytes (the cap of D-233) that must pass
 # (D-230: the cap is inclusive). Generated, not committed: no committed file may hold a line over 400 characters, a byte outside ASCII or 513 rows.
@@ -2662,6 +2662,42 @@ stage_native_host_negatives() {
   grep -q 'HARNESS_ERROR NATIVE_BUILD reason=callback_safety_failed' "$nh_neg/callback.check" || { nh_bad=1; echo "CONTROL BROKEN native-host-callback-reason"; }
   [ "$nh_bad" -eq 0 ] || return 1
   echo "NATIVE_HOST_NEG_RESULT ok controls=6 evidence=E0-repeatability-only"
+  return 0
+}
+
+# native-production-build (CR-01, phase 12 fix): the documented non-proof build
+# path is compiled and linked by the gate so it cannot silently rot again.
+# `build-macos.sh --build` with DS_HOST_PROOF unset is exactly the README's
+# normal local-use command; the stage requires its NATIVE_BUILD marker with
+# proof=0, so a build script that exits 0 without producing a product is a
+# harness error, never a pass. Non-macOS records SKIP (the same named platform
+# gap as native-host).
+stage_native_production_build() {
+  if [ "$(uname -s)" != Darwin ]; then
+    echo "NATIVE_PRODUCTION_BUILD_SKIP platform=non-macOS coverage=not-exercised"
+    return 77
+  fi
+  pkg_build_once || return $?
+  npb_libdir=$(sh "$here/pkg-install" check-files "$pkg_dir/prefix" 2>/dev/null \
+    | sed -n 's/^PKG_CHECK files ok libdir=\([^ ]*\) .*$/\1/p' | sed -n '1p')
+  if [ -z "$npb_libdir" ]; then
+    echo "HARNESS_ERROR cannot read the installed library directory for the production build"
+    return 2
+  fi
+  npb_out=$tmp/native-production-build
+  rm -rf "$npb_out"
+  if ! PKG_CONFIG_LIBDIR="$pkg_dir/prefix/$npb_libdir/pkgconfig" \
+      sh "$root/consumer/build-macos.sh" --build "$npb_out" > "$tmp/native-production-build.out" 2>&1; then
+    sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$tmp/native-production-build.out" | tail -n 40
+    echo "HARNESS_ERROR the production (non-proof) native build failed to compile or link"
+    return 2
+  fi
+  if ! grep -qx 'NATIVE_BUILD ok product=org.duospool.localplay proof=0' "$tmp/native-production-build.out"; then
+    sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$tmp/native-production-build.out" | tail -n 40
+    echo "HARNESS_ERROR the production build exited 0 without its proof=0 NATIVE_BUILD marker"
+    return 2
+  fi
+  echo "NATIVE_PRODUCTION_BUILD ok proof=0"
   return 0
 }
 
@@ -5589,6 +5625,7 @@ run_stage consumer-proof stage_consumer_proof
 run_stage consumer-negatives stage_consumer_negatives
 run_stage native-host stage_native_host
 run_stage native-host-negatives stage_native_host_negatives
+run_stage native-production-build stage_native_production_build
 
 if [ -n "$only_stage" ]; then
   # one stage: its own CHECK line is the whole output; the exit status is that stage's verdict

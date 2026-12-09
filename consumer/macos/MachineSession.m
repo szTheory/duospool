@@ -836,7 +836,9 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     if (observation != nil && atomic_load_explicit(&_generation, memory_order_acquire) == observation.generation) {
         _updateHandler(observation);
     } else if (observation != nil) {
+#if defined(DS_HOST_PROOF)
         atomic_fetch_add_explicit(&_proofStalePublications, 1u, memory_order_relaxed);
+#endif
     }
 
     [_deliveryLock lock];
@@ -1050,7 +1052,9 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     uint8_t *pcmBytes = NULL;
     DSFrameAssembler assembler;
     BOOL assemblerReady = NO;
+#if defined(DS_HOST_PROOF)
     BOOL completionBarrierPassed = NO;
+#endif
     NSData *newFrame = nil;
     uint16_t newWidth = 0u;
     uint16_t newHeight = 0u;
