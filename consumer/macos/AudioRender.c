@@ -215,6 +215,7 @@ OSStatus DSAudioRender(void *context, BOOL *isSilence, UInt32 frameCount, AudioB
     uint32_t supplied;
     uint32_t frame;
     UInt32 bufferIndex;
+    UInt32 writableBuffers;
 
     if (isSilence != NULL) {
         *isSilence = YES;
@@ -242,6 +243,7 @@ OSStatus DSAudioRender(void *context, BOOL *isSilence, UInt32 frameCount, AudioB
     writeCursor = atomic_load_explicit(&ring->writeCursor, memory_order_acquire);
     available = writeCursor - readCursor;
     supplied = available < frameCount ? available : frameCount;
+    writableBuffers = 0u;
     for (bufferIndex = 0u; bufferIndex < outputData->mNumberBuffers; bufferIndex++) {
         AudioBuffer *buffer = &outputData->mBuffers[bufferIndex];
         uint32_t channels = buffer->mNumberChannels;
@@ -267,6 +269,7 @@ OSStatus DSAudioRender(void *context, BOOL *isSilence, UInt32 frameCount, AudioB
             memset(samples, 0, buffer->mDataByteSize);
             continue;
         }
+        writableBuffers++;
         for (frame = 0u; frame < frameCount; frame++) {
             float left = 0.0f;
             float right = 0.0f;
@@ -289,6 +292,16 @@ OSStatus DSAudioRender(void *context, BOOL *isSilence, UInt32 frameCount, AudioB
                 samples[frame] = bufferIndex == 0u ? left : (bufferIndex == 1u ? right : 0.0f);
             }
         }
+    }
+    if (writableBuffers == 0u) {
+        /* No buffer could accept this request. For example, every buffer of a
+         * multi-buffer list was rejected by the channel guard. The frames were
+         * zero-filled, not delivered, so count the whole run as an underflow and
+         * consume nothing rather than advancing the read cursor. The real
+         * two-buffer single-channel layout always has writable buffers. */
+        atomic_fetch_add_explicit(&ring->underflowFrames, (uint64_t)frameCount, memory_order_relaxed);
+        atomic_fetch_sub_explicit(&ring->inFlight, 1u, memory_order_release);
+        return noErr;
     }
     atomic_store_explicit(&ring->readCursor, readCursor + supplied, memory_order_release);
     atomic_fetch_add_explicit(&ring->consumedFrames, (uint64_t)supplied, memory_order_relaxed);
