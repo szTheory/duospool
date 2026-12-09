@@ -260,6 +260,13 @@ OSStatus DSAudioRender(void *context, BOOL *isSilence, UInt32 frameCount, AudioB
             memset(samples, 0, buffer->mDataByteSize);
             continue;
         }
+        /* A non-interleaved buffer list assumes one channel per buffer. A buffer
+         * that declares any other channel count cannot map onto the stereo ring,
+         * so zero it and continue rather than write a presumed single sample. */
+        if (outputData->mNumberBuffers != 1u && channels != 1u) {
+            memset(samples, 0, buffer->mDataByteSize);
+            continue;
+        }
         for (frame = 0u; frame < frameCount; frame++) {
             float left = 0.0f;
             float right = 0.0f;

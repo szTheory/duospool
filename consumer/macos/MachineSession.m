@@ -408,31 +408,48 @@ static void ds_write_proof_observation(uint64_t generation, const char *refusalC
 {
     char resolved[PATH_MAX];
     char observationPath[PATH_MAX];
+    char tempPath[PATH_MAX];
     char record[160];
     const char *fixedResult = refusalCode == NULL ? "guest_running" :
                               strcmp(refusalCode, "load.size_unsupported") == 0 ? "load.size_unsupported" : "other";
     int pathLength;
+    int tempLength;
     int recordLength;
     int descriptor;
+    ssize_t written;
+    BOOL ok;
     if (!ds_resolve_proof_channel(resolved)) {
         return;
     }
     pathLength = snprintf(observationPath, sizeof(observationPath), "%s/native-ui-observation", resolved);
-    if (pathLength < 0 || (size_t)pathLength >= sizeof(observationPath)) {
-        return;
-    }
-    descriptor = open(observationPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    if (descriptor < 0) {
+    tempLength = snprintf(tempPath, sizeof(tempPath), "%s/native-ui-observation.tmp", resolved);
+    if (pathLength < 0 || (size_t)pathLength >= sizeof(observationPath) || tempLength < 0 ||
+        (size_t)tempLength >= sizeof(tempPath)) {
         return;
     }
     recordLength = snprintf(record, sizeof(record),
                             "generation=%llu result=%s machine_active=%u frame_published=%u pcm_queued=%u\n",
                             (unsigned long long)generation, fixedResult, machineActive ? 1u : 0u,
                             framePublished ? 1u : 0u, queuedPCMFrames);
-    if (recordLength > 0 && (size_t)recordLength < sizeof(record)) {
-        (void)write(descriptor, record, (size_t)recordLength);
+    if (recordLength <= 0 || (size_t)recordLength >= sizeof(record)) {
+        return;
     }
+    /* Write the sibling temp file, then rename it into place so a polling
+     * reader never sees a truncated observation record. */
+    descriptor = open(tempPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (descriptor < 0) {
+        return;
+    }
+    written = write(descriptor, record, (size_t)recordLength);
     (void)close(descriptor);
+    ok = written == (ssize_t)recordLength ? YES : NO;
+    if (ok && rename(tempPath, observationPath) != 0) {
+        (void)unlink(tempPath);
+        return;
+    }
+    if (!ok) {
+        (void)unlink(tempPath);
+    }
 }
 #endif
 
