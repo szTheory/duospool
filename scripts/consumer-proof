@@ -204,6 +204,20 @@ native_test_dispatch() {
   harness "native mode $nt_selector has no isolated test runner yet"
 }
 
+native_media_mode=""
+native_media_selector=""
+native_media_dispatch() {
+  nm_mode=$1
+  if [ ! -f "$root/consumer/macos/MediaTests.m" ] || [ ! -f "$root/consumer/macos/AudioRender.c" ]; then
+    harness "native mode $nm_mode is unavailable until the media test sources exist"
+  fi
+  native_media_mode=$nm_mode
+  case $nm_mode in
+    media-video) native_media_selector=--video ;;
+    media) native_media_selector=--audio ;;
+  esac
+}
+
 # A live macOS UI proof is opt-in through build-macos.sh --proof-local, which
 # gives this process a TMPDIR below its private, marked scratch directory. The
 # scripts/check native-mode probe deliberately has no such marker and stays
@@ -232,8 +246,8 @@ native_proof() {
         harness "native mode fixture is unavailable until FixtureTests.m exists"
       fi
       ;;
-    media-video) native_test_dispatch media-video MediaTests.m ;;
-    media) native_test_dispatch media MediaTests.m ;;
+    media-video) native_media_dispatch media-video ;;
+    media) native_media_dispatch media ;;
     ui-shell)
       if ! native_ui_proof_local_enabled; then
         harness "native mode ui-shell is unavailable until the UI runner is registered"
@@ -295,7 +309,7 @@ native_proof() {
   [ "$native_actual_size" = "$native_expected_size" ] && [ "$native_actual_hash" = "$native_expected_hash" ] || step_fail native-fixture-identity "the built fixture differs from its checked manifest identity"
 
   cp "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || harness "cannot copy the native build script"
-  for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m; do
+  for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m MediaTests.m AudioRender.c AudioRender.h; do
     cp "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || harness "cannot copy a native source file"
     cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || harness "native source copy differs"
   done
@@ -309,7 +323,7 @@ native_proof() {
   cmp -s "$root/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" \
     "$native_project/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" || harness "native UI scheme copy differs"
   native_source_count=$(find "$native_project" -type f | wc -l | tr -d ' ')
-  [ "$native_source_count" -eq 10 ] && [ ! -e "$native_project/src" ] && [ ! -e "$native_project/include" ] && [ ! -e "$native_project/build" ] || step_fail native-source-isolation "the native build copy contains unexpected source or build files"
+  [ "$native_source_count" -eq 13 ] && [ ! -e "$native_project/src" ] && [ ! -e "$native_project/include" ] && [ ! -e "$native_project/build" ] || step_fail native-source-isolation "the native build copy contains unexpected source or build files"
   step_ok native-sources-absent
   step_ok native-fixture-identity
 
@@ -324,9 +338,10 @@ native_proof() {
     harness "relocated native build failed"
   fi
   [ -x "$native_app" ] || harness "relocated native app executable is missing"
-  for native_source in HostMedia MachineSession PlayerApp; do
-    if ! deps_check "$native_output/objects/$native_source.d" "$native_prefix" "$src_path" \
-        "$native_project/consumer/macos/$native_source.m" "$native_project" > "$native_root/dependencies.out"; then
+  for native_dep in HostMedia.m MachineSession.m PlayerApp.m AudioRender.c; do
+    native_base=${native_dep%.*}
+    if ! deps_check "$native_output/objects/$native_base.d" "$native_prefix" "$src_path" \
+        "$native_project/consumer/macos/$native_dep" "$native_project" > "$native_root/dependencies.out"; then
       sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" -e "s|$src_path|<removed-source>|g" "$native_root/dependencies.out" >&2
       step_fail native-dependencies-contained "a native compiler dependency escaped the copied project, relocated prefix and system SDK"
     fi
@@ -376,13 +391,63 @@ native_proof() {
     if grep -F -e "$root" -e "$tmp" -e "$prefix" -e "$native_fixture" "$native_root/fixture.log" >/dev/null 2>&1; then
       step_fail native-output-sanitized "fixture proof output contains a source or scratch path"
     fi
-    for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m; do
+    for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m MediaTests.m AudioRender.c AudioRender.h; do
       cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || step_fail native-source-isolation "the proof changed a copied native source"
     done
     cmp -s "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || step_fail native-source-isolation "the proof changed the copied native build script"
     step_ok native-source-isolation
     step_ok native-fixture
     echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=fixture steps=7 evidence=E0-repeatability-only"
+    return 0
+  fi
+
+  if [ -n "$native_media_mode" ]; then
+    native_media_root=$native_root/media-test
+    if ! (cd "$native_project" && env -i PATH="$native_path" HOME="$native_home" TMPDIR="$native_tmp" \
+        PKG_CONFIG_LIBDIR="$native_prefix/$native_libdir/pkgconfig" DEVELOPER_DIR="$dev_dir" SDKROOT="$sdk_root" DS_HOST_PROOF=1 \
+        sh "$native_project/consumer/build-macos.sh" --build-media-test "$native_media_root") > "$native_root/media-build.log" 2>&1; then
+      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" -e "s|$src_path|<removed-source>|g" "$native_root/media-build.log" | tail -n 40 >&2
+      harness "relocated media test build failed"
+    fi
+    [ -x "$native_media_root/MediaTests" ] || harness "media test binary is missing"
+    if ! grep -qx 'NATIVE_MEDIA_CALLBACK_SAFETY ok' "$native_root/media-build.log" || \
+        ! grep -qx 'NATIVE_MEDIA_CALLBACK_SAFETY_CONTROL ok' "$native_root/media-build.log"; then
+      step_fail native-callback-safety "the callback whitelist or its planted-call control is missing"
+    fi
+    step_ok native-callback-safety
+    if env -i PATH="$native_path" HOME="$native_home" TMPDIR="$native_tmp" \
+        ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+        "$native_media_root/MediaTests" "$native_media_selector" > "$native_root/media.log" 2>&1; then
+      nm_rc=0
+    else
+      nm_rc=$?
+    fi
+    cat "$native_root/media.log"
+    if [ "$nm_rc" -ne 0 ]; then
+      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$native_root/media.log" | tail -n 40 >&2
+      case $nm_rc in
+        1) step_fail native-media "a literal media assertion or malformed-batch control failed" ;;
+        *) harness "the media test runner was unavailable" ;;
+      esac
+    fi
+    if [ "$native_media_mode" = media-video ]; then
+      grep -Eq '^NATIVE_MEDIA_VIDEO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_root/media.log" || step_fail native-media "the video result marker is missing"
+      grep -Fqx 'NATIVE_MEDIA_CONTROL wrong-pixel ok' "$native_root/media.log" || step_fail native-media "the wrong-pixel control is missing"
+      grep -Fqx 'NATIVE_MEDIA_CONTROL malformed-refused ok' "$native_root/media.log" || step_fail native-media "the malformed-refusal control is missing"
+    else
+      grep -Eq '^NATIVE_MEDIA_AUDIO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_root/media.log" || step_fail native-media "the audio result marker is missing"
+      grep -Fqx 'NATIVE_MEDIA_CONTROL audio-counter-refused ok' "$native_root/media.log" || step_fail native-media "the audio-counter control is missing"
+    fi
+    if grep -F -e "$root" -e "$tmp" -e "$prefix" -e "$native_fixture" "$native_root/media.log" >/dev/null 2>&1; then
+      step_fail native-output-sanitized "media proof output contains a source or scratch path"
+    fi
+    for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m MediaTests.m AudioRender.c AudioRender.h; do
+      cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || step_fail native-source-isolation "the proof changed a copied native source"
+    done
+    cmp -s "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || step_fail native-source-isolation "the proof changed the copied native build script"
+    step_ok native-source-isolation
+    step_ok native-media
+    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=$native_media_mode steps=8 evidence=E0-repeatability-only"
     return 0
   fi
 
@@ -419,7 +484,7 @@ native_proof() {
     if grep -F -e "$root" -e "$tmp" -e "$prefix" -e "$native_fixture" "$native_root/ui-shell.log" >/dev/null 2>&1; then
       step_fail native-output-sanitized "app-side picker proof output contains a source or scratch path"
     fi
-    for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m UITests.m ui-proof.sh; do
+    for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m MediaTests.m AudioRender.c AudioRender.h UITests.m ui-proof.sh; do
       cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || step_fail native-source-isolation "the proof changed a copied native source"
     done
     cmp -s "$root/consumer/macos/NativeHostProof.xcodeproj/project.pbxproj" \
@@ -473,7 +538,7 @@ native_proof() {
   grep -Eq '^NATIVE_AUDIO_CALLBACK count=[1-9][0-9]* underflow=[0-9]+ overflow=[0-9]+ evidence=E0-repeatability-only$' "$native_trace" || harness "native device callback had no rendered frames"
   grep -qx 'NATIVE_TEARDOWN worker=joined audio=stopped guest=cleared' "$native_trace" || step_fail native-tracer "native teardown was not observed"
   grep -qx 'NATIVE_TRACER outcome=pass' "$native_trace" || step_fail native-tracer "native tracer did not report a pass"
-  for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m; do
+  for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m MediaTests.m AudioRender.c AudioRender.h; do
     cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || step_fail native-source-isolation "the proof changed a copied native source"
   done
   cmp -s "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || step_fail native-source-isolation "the proof changed the copied native build script"

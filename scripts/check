@@ -2620,11 +2620,40 @@ stage_native_host() {
     echo "HARNESS_ERROR fixture proof output contains a repository or scratch path"
     return 2
   fi
-  for nh_mode in media-video media ui-shell ui all; do
+  for nh_mode in media-video media; do
+    if TMPDIR="$nh_mode_tmp" sh "$here/consumer-proof" native "$pkg_dir/prefix" "$nh_fixture_dir/fixtures" "$nh_mode" > "$tmp/native-$nh_mode.out" 2>&1; then nh_mode_rc=0; else nh_mode_rc=$?; fi
+    cat "$tmp/native-$nh_mode.out"
+    if [ "$nh_mode_rc" -ne 0 ]; then
+      echo "HARNESS_ERROR native media mode $nh_mode failed"
+      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$tmp/native-$nh_mode.out" | tail -n 40
+      return 2
+    fi
+    for nh_step in native-relocated-package native-sources-absent native-fixture-identity native-dependencies-contained native-payload-free native-callback-safety native-source-isolation native-media; do
+      if ! grep -qx "CONSUMER_PROOF $nh_step ok" "$tmp/native-$nh_mode.out"; then
+        echo "HARNESS_ERROR native media proof omitted $nh_step"
+        return 2
+      fi
+    done
+    if [ "$nh_mode" = media-video ]; then
+      grep -Eq '^NATIVE_MEDIA_VIDEO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$tmp/native-$nh_mode.out" || { echo "HARNESS_ERROR video media result marker is missing"; return 2; }
+      grep -Fqx 'NATIVE_MEDIA_CONTROL wrong-pixel ok' "$tmp/native-$nh_mode.out" || { echo "HARNESS_ERROR wrong-pixel control is missing"; return 2; }
+      grep -Fqx 'NATIVE_MEDIA_CONTROL malformed-refused ok' "$tmp/native-$nh_mode.out" || { echo "HARNESS_ERROR malformed-refusal control is missing"; return 2; }
+    else
+      grep -Eq '^NATIVE_MEDIA_AUDIO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$tmp/native-$nh_mode.out" || { echo "HARNESS_ERROR audio media result marker is missing"; return 2; }
+      grep -Fqx 'NATIVE_MEDIA_CONTROL audio-counter-refused ok' "$tmp/native-$nh_mode.out" || { echo "HARNESS_ERROR audio-counter control is missing"; return 2; }
+    fi
+    if ! grep -qx "CONSUMER_PROOF_NATIVE_RESULT ok mode=$nh_mode steps=8 evidence=E0-repeatability-only" "$tmp/native-$nh_mode.out"; then
+      echo "HARNESS_ERROR native media proof summary is missing"
+      return 2
+    fi
+    if grep -F -e "$root" -e "$tmp" -e "$pkg_dir" "$tmp/native-$nh_mode.out" >/dev/null 2>&1; then
+      echo "HARNESS_ERROR native media proof output contains a repository or scratch path"
+      return 2
+    fi
+  done
+  for nh_mode in ui-shell ui all; do
     if TMPDIR="$nh_mode_tmp" sh "$here/consumer-proof" native "$pkg_dir/prefix" "$nh_fixture_dir/fixtures" "$nh_mode" > "$tmp/native-mode.out" 2>&1; then nh_mode_rc=0; else nh_mode_rc=$?; fi
     case $nh_mode in
-      media-video) nh_expected='HARNESS_ERROR native mode media-video is unavailable until MediaTests.m exists' ;;
-      media) nh_expected='HARNESS_ERROR native mode media is unavailable until MediaTests.m exists' ;;
       ui-shell) nh_expected='HARNESS_ERROR native mode ui-shell is unavailable until the UI runner is registered' ;;
       ui) nh_expected='HARNESS_ERROR native mode ui is unavailable until the UI runner is registered' ;;
       all) nh_expected='HARNESS_ERROR native mode all is unavailable until the complete suite is registered' ;;

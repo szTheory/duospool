@@ -62,10 +62,18 @@ static int g_failures;
 - (void)stopAndClear
 {
 }
-- (void)pushPCMBytes:(const uint8_t *)bytes frameCount:(uint32_t)count
+- (BOOL)pushPCMBytes:(const uint8_t *)bytes byteCount:(uint64_t)byteCount frameCount:(uint32_t)count lost:(uint32_t)lost
+                 seq:(uint64_t)seq first:(uint64_t)first startMclk:(uint64_t)startMclk endMclk:(uint64_t)endMclk
 {
     (void)bytes;
+    (void)byteCount;
+    (void)lost;
+    (void)seq;
+    (void)first;
+    (void)startMclk;
+    (void)endMclk;
     _pushedFrames += (uint64_t)count;
+    return YES;
 }
 - (uint32_t)queuedFrameCount
 {
