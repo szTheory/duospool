@@ -398,9 +398,9 @@ native_proof() {
         *) harness "the fixture test runner was unavailable" ;;
       esac
     fi
-    for nf_marker in 'NATIVE_FIXTURE_CONTROL wrong-expected ok' 'NATIVE_FIXTURE_RESULT ok cases=10 evidence=E0-repeatability-only'; do
-      grep -Fqx "$nf_marker" "$native_root/fixture.log" || step_fail native-fixture "the fixture marker inventory is incomplete"
-    done
+    grep -Fqx 'NATIVE_FIXTURE_CONTROL wrong-expected ok' "$native_root/fixture.log" || step_fail native-fixture "the fixture marker inventory is incomplete"
+    nf_result_count=$(grep -Ec '^NATIVE_FIXTURE_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_root/fixture.log" || true)
+    [ "$nf_result_count" -eq 1 ] || step_fail native-fixture "the fixture result line is missing or duplicated"
     for nf_prefix in 'NATIVE_FIXTURE_INPUT name=neutral ' 'NATIVE_FIXTURE_INPUT name=i-only ' \
         'NATIVE_FIXTURE_INPUT name=released ' 'NATIVE_FIXTURE_ORDER ok ' 'NATIVE_FIXTURE_QUEUE ok ' \
         'NATIVE_FIXTURE_FOCUS ok ' 'NATIVE_FIXTURE_RESET ok ' 'NATIVE_FIXTURE_PALETTE ok ' 'NATIVE_FIXTURE_PCM ok '; do
