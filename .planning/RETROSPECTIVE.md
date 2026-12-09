@@ -92,3 +92,41 @@ A relocated installed C consumer now exercises provisional timestamped input and
 - Full local gate: 67 stages, 504 summed stage seconds, 505 seconds wall-clock on the warm shared Darwin arm64 host.
 - Conformance (80 s), sanitizers (203 s), and determinism (82 s) account for 365 summed stage seconds; no hosted-CI timing exists for v1.3.
 - Model mix, session count, and token cost were not recorded.
+
+## Milestone: v1.4 — Native macOS Local Play
+
+**Completed:** 2026-12-09 (local; no hosted CI run or push)
+**Phases:** 1 | **Plans:** 5 | **Tasks:** 9
+
+### What Was Built
+A separate Objective-C/AppKit host that builds and runs through the relocated installed C package with source and build trees absent. It opens a native one-file panel, boots a fresh machine read-only, delivers bounded keyboard input with zero-mask focus-loss release, validates and presents complete DSVR frames, routes raw PCM through a bounded lock-free ring to an `AVAudioSourceNode`, and resets/quits with full resource teardown. A fail-closed `native-host` gate, negative controls, a mutation selftest, and a non-proof production-build stage exercise it using only the project-authored 0BSD fixture.
+
+### What Worked
+- The relocated installed-package build kept the host honest: it links only through `pkg-config duospool`, with source/build trees removed.
+- Distinct `NATIVE_*` markers kept guest outcome, machine time, raw video, raw audio, host presentation, and device callback as separate observations.
+- Whole-batch DSVR validation before complete-frame-only publication made malformed/truncated/lost-input refusal a structural property, not a best-effort check.
+- Focused native stages gave fast feedback (production build 6 s, negatives 1 s) while the full `native-host` stage (123 s) carried the integrated evidence.
+- The integration checker traced all seven E2E stages through production code and found no blocker.
+
+### What Was Inefficient
+- The milestone audit was not run before the first close attempt; the owner chose to run it first, which added a full audit cycle at the end.
+- `native-host` `lifecycle_device_callback` asserts the first audio callback in the same snapshot as an already-published frame; a fast boot flaked once (`callbacks=0`) before a re-run passed.
+- The rendered system `NSOpenPanel` is not controllable by XCUIAutomation on this host, so one must-have truth stayed unverified; it was owner-waived as a labelled platform limitation (`WINDOWS.md` #6).
+- `12-VERIFICATION.md` shipped with a `status: passed` frontmatter contradicting its `**Status:** human_needed` body (both in `dbaa09d`).
+- Code-review info items IN-01..IN-05 remain open (dead fields, partial-init atomics, >2-buffer channel gap, non-atomic observation write, hardcoded `cases=10`).
+
+### Patterns Established
+- Keep raw guest observations and host presentation separate in the evidence stream; do not collapse them into one "it drew" marker.
+- Validate a whole batch of DSVR records before publishing any frame; publish only complete frames.
+- Keep the audio render callback a pure lock-free copy/silence leaf, with a whitelist that rejects blocking, allocation, file access, and emulator stepping.
+- Exercise the production app-side picker seam in the gate even when the rendered system panel cannot be automated.
+
+### Key Lessons
+- XCUIAutomation cannot drive the system `NSOpenPanel` descendants on this host; panel-level coverage needs a different automation route, and the app-seam proof mode should be run by the gate rather than left opt-in.
+- Gate assertions that span two asynchronous subsystems (video publication vs first audio callback) must wait on separate predicates or be classified as a harness error, not a nondeterministic pass/fail.
+- Keep verification frontmatter `status` consistent with the body verdict so tooling and readers agree.
+- Run `/gsd-audit-milestone` before `/gsd-complete-milestone`, not as a recovery step.
+
+### Cost Observations
+- Measured native stages: `native-production-build` 6 s, `native-host` 123 s (second run), `native-host-negatives` 1 s; the full `sh scripts/check` was not re-run in the final verification because only `UITests.m` changed.
+- Model mix, session count, and token cost were not recorded.
