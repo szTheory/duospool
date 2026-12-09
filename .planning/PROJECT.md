@@ -26,9 +26,17 @@ and evidenced is not supported, regardless of how it looks in a frontend.
 
 v1.4 (Native macOS Local Play) is complete and archived. Its single phase (Phase 12) passed goal-backward verification at 25/26 must-haves with one owner-waived platform limitation (rendered system `NSOpenPanel` automation), and the milestone audit recorded tech debt but no critical blocker. A small Objective-C/AppKit host now builds against the relocated installed C package and demonstrates fixture-bounded local play: one-file selection, bounded keyboard input with zero-mask focus-loss release, complete raw-video presentation, bounded audio through `AVAudioSourceNode`, and reset/quit lifecycle, all exercised by a fail-closed native gate using only the project-owned 0BSD fixture. This remains fixture-bounded software evidence, not a stable API/ABI promise, broad compatibility claim, or hardware qualification. See the [v1.4 audit](.planning/v1.4-MILESTONE-AUDIT.md), [archived roadmap](.planning/milestones/v1.4-ROADMAP.md), and `.planning/ROLLING-ROADMAP.md` for current direction. Recheck volatile branch, remote, and CI state before external actions.
 
-## Current Milestone
+## Current Milestone: v1.5 Host Integration Breadth
 
-None open. The next milestone is created by `/gsd-new-milestone` (questioning → research → requirements → roadmap). A rolling-roadmap candidate is not approval.
+**Goal:** Make DuoSpool usable through an external libretro frontend (RetroArch) and prove a bounded LibFuturo adapter fit, without changing the core, freezing the API, or claiming LibFuturo adoption.
+
+**Target features:**
+- Adapter-ready hygiene: refresh the stale LibFuturo integration record against pinned public commits; close the v1.4 gate gaps (W-1 native-host flake, W-4 app-seam gate coverage, stale `WINDOWS.md` #5, the `12-VERIFICATION.md` frontmatter/body contradiction); bound IN-01..IN-05.
+- A libretro core in `hosts/libretro/`: boot from memory, one frame per `retro_run`, DSVR → XRGB8888, PCM → s16 stereo, 2-button input, reset by re-boot, no save states, and a project-owned headless gate harness.
+- A LibFuturo adapter fit-check against a pinned public contract: basic profile (`lf_create`, `lf_load`, `lf_set_input`, `lf_advance`, `lf_get_profile`, `lf_get_capability`), media and snapshots reported unsupported, frame-boundary input and HuCard-only content documented.
+- An integration evidence report and README/ledger updates, with every result labelled E0 repeatability/integration evidence, not accuracy or compatibility.
+
+**Out of scope for this milestone:** public snapshot/restore and save states, rewind/run-ahead, multitap/turbo/core options, LibFuturo adoption or contract changes, release/signing/notarization/distribution, accuracy or compatibility claims, SuperGrafx and CD-ROM².
 
 <details>
 <summary>Completed milestone record: v1.4 Native macOS Local Play</summary>
@@ -148,9 +156,10 @@ None open. The next milestone is created by `/gsd-new-milestone` (questioning �
 
 ### Active
 
-No milestone is active. The next milestone's requirements will be defined by
-`/gsd-new-milestone`. Hardware qualification, owner-game acceptance, stable
-API/ABI policy, and publication remain separate gates.
+v1.5 Host Integration Breadth is active. Its requirements are defined in
+`.planning/REQUIREMENTS.md` and mapped to phases in `.planning/ROADMAP.md`.
+Hardware qualification, owner-game acceptance, stable API/ABI policy, LibFuturo
+adoption, and publication remain separate gates.
 
 ### Out of Scope
 
@@ -295,4 +304,4 @@ This document evolves at phase transitions and milestone boundaries.
    requirements and phase roadmap; a rolling-roadmap candidate is not approval
 
 ---
-*Last updated: 2026-12-09 after v1.4 Native macOS Local Play completed; no active milestone.*
+*Last updated: 2026-12-09 after starting v1.5 Host Integration Breadth.*

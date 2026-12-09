@@ -1,20 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v1.4
-milestone_name: Native macOS Local Play
-status: Awaiting next milestone
-stopped_at: Phase 12 complete — all phases complete
-last_updated: "2026-12-09T16:05:25.560Z"
+milestone: v1.5
+milestone_name: Host Integration Breadth
+status: planning
+last_updated: "2026-12-09T17:15:42.142Z"
 last_activity: 2026-12-09
-last_activity_desc: Milestone v1.4 completed and archived
-state_head: db8904db7e7dc8784192dd2c18245e8c49ff6c22
 progress:
-  total_phases: 1
-  completed_phases: 1
-  total_plans: 5
-  completed_plans: 5
-  percent: 100
-current_phase: 12
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -28,10 +24,11 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 
 ## Current Position
 
-Phase: Milestone v1.4 complete
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-12-09 — Milestone v1.4 completed and archived
+Status: Defining requirements
+Last activity: 2026-12-09 — Milestone v1.5 started
+
 
 ## Performance Metrics
 
