@@ -32,7 +32,7 @@ covered_files:
   - scripts/check
   - scripts/consumer-proof
   - scripts/native-host-check
-covered_digest: "v4:sha256:edf2b95a359b6df9b77c119d5664c01c650522ff377e66908a9bca24e44dc434"
+covered_digest: "v4:sha256:4c404a030db9f09d29d5f24455dc8758304b15c2251f3ee5f6e9a1e6b45d2b07"
 behavior_unverified: 1
 overrides_applied: 1
 overrides:
