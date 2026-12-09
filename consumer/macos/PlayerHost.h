@@ -4,6 +4,8 @@
 #import <AVFoundation/AVFoundation.h>
 #import <duospool/duospool.h>
 
+#include "AudioRender.h"
+
 #include <stdatomic.h>
 #include <stdint.h>
 
@@ -11,23 +13,31 @@ NS_ASSUME_NONNULL_BEGIN
 
 enum {
     DSHostVideoBytes = 96 * 1024,
-    DSHostPCMFrames = 192,
-    DSHostAudioRingFrames = 8192,
     DSHostFrameMaxLines = 263,
     DSHostFrameMaxWidth = 682,
     DSHostFrameAssemblerBytes = 768 * 1024
 };
 
+typedef struct DSVideoCursor {
+    BOOL collecting;
+    uint32_t frameNumber;
+    uint16_t frameLines;
+    uint16_t nextLine;
+    uint64_t originMclk;
+    uint64_t nextOriginMclk;
+    uint32_t recordCount;
+} DSVideoCursor;
+
 typedef struct DSFrameAssembler {
     uint8_t *rgba;
     uint16_t rowWidths[DSHostFrameMaxLines];
-    uint32_t frameNumber;
-    uint64_t originMclk;
-    uint16_t frameLines;
-    uint16_t nextLine;
+    DSVideoCursor cursor;
+    uint32_t capacity;
     uint16_t maxWidth;
-    size_t recordBytes;
-    BOOL collecting;
+    uint32_t publishedFrames;
+    uint64_t lostRecords;
+    uint64_t refusedBatches;
+    uint32_t resyncs;
 } DSFrameAssembler;
 
 typedef struct DSFrameSnapshot {
@@ -38,32 +48,40 @@ typedef struct DSFrameSnapshot {
     uint64_t originMclk;
 } DSFrameSnapshot;
 
-BOOL DSFrameAssemblerInit(DSFrameAssembler *assembler);
+BOOL DSFrameAssemblerInit(DSFrameAssembler *assembler, uint32_t capacity);
 void DSFrameAssemblerReset(DSFrameAssembler *assembler);
 void DSFrameAssemblerDestroy(DSFrameAssembler *assembler);
-int DSFrameAssemblerAppend(DSFrameAssembler *assembler, const uint8_t *bytes, size_t length, uint32_t count,
-                           DSFrameSnapshot *snapshot);
+/* Validate one whole sink batch before publishing. Returns -1 for a typed
+ * refusal, 0 for an accepted batch without a new frame, 1 when snapshot holds
+ * a newly published complete frame. snapshot is zeroed on every call. */
+int DSFrameAssemblerAppend(DSFrameAssembler *assembler, const duospool_sink *video, DSFrameSnapshot *snapshot);
 void DSFrameSnapshotDestroy(DSFrameSnapshot *snapshot);
-
-typedef struct DSAudioRing {
-    float stereo[DSHostAudioRingFrames][2];
-    _Atomic uint32_t readCursor;
-    _Atomic uint32_t writeCursor;
-    _Atomic uint64_t callbacks;
-    _Atomic uint64_t underflowFrames;
-    _Atomic uint64_t overflowFrames;
-} DSAudioRing;
 
 @interface DSAudioOutput : NSObject
 - (instancetype)init;
 - (BOOL)start:(NSString * _Nullable * _Nullable)error;
 - (void)stopAndClear;
-- (void)pushPCMBytes:(const uint8_t *)bytes frameCount:(uint32_t)count;
+- (BOOL)pushPCMBytes:(const uint8_t *)bytes byteCount:(uint64_t)byteCount frameCount:(uint32_t)count lost:(uint32_t)lost
+                 seq:(uint64_t)seq first:(uint64_t)first startMclk:(uint64_t)startMclk endMclk:(uint64_t)endMclk;
 - (uint64_t)callbackCount;
+- (uint64_t)consumedFrameCount;
 - (uint64_t)underflowFrameCount;
 - (uint64_t)overflowFrameCount;
+- (uint64_t)coreLostFrameCount;
 - (uint32_t)queuedFrameCount;
+#if defined(DS_HOST_PROOF)
+- (OSStatus)proofRenderBlock:(BOOL *)isSilence frameCount:(AVAudioFrameCount)frameCount outputData:(AudioBufferList *)outputData;
+- (BOOL)proofStarted;
+- (uint32_t)proofGeneration;
+- (BOOL)proofQuiesceTimedOut;
+#endif
 @end
+
+#if defined(DS_HOST_PROOF)
+/* A fixture-proof-only engine-start failure injected after node ownership is
+ * established, so the media suite can exercise the real unwind. */
+extern int DSHostProofFailAudioStart;
+#endif
 
 @interface DSHostObservation : NSObject
 @property(nonatomic, readonly) uint64_t generation;

@@ -960,7 +960,8 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     }
     if (!ds_alloc_aligned((void **)&videoBytes, DUOSPOOL_SINK_ALIGN, (size_t)DSHostVideoBytes) ||
         !ds_alloc_aligned((void **)&pcmBytes, DUOSPOOL_SINK_ALIGN,
-                          (size_t)DSHostPCMFrames * (size_t)DUOSPOOL_PCM_FRAME_BYTES) || !DSFrameAssemblerInit(&assembler)) {
+                          (size_t)DSHostPCMFrames * (size_t)DUOSPOOL_PCM_FRAME_BYTES) ||
+        !DSFrameAssemblerInit(&assembler, (uint32_t)DSHostVideoBytes)) {
         failure = "host_buffers_invalid";
         goto done;
     }
@@ -978,6 +979,7 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
         duospool_run_result result;
         uint8_t readyBlock[DSHostReadyBlockBytes];
         uint8_t rawPad = 0u;
+        uint64_t runStart = self->_machineTime;
         uint64_t nextBound;
         uint32_t status;
         int frameResult;
@@ -1016,10 +1018,6 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
             failure = "sink_counters_invalid";
             break;
         }
-        if (sinks[0].lost != 0u || sinks[1].lost != 0u) {
-            failure = "sink_records_lost";
-            break;
-        }
         self->_rawVideoRecords += sinks[0].count;
         self->_rawPCMFrames += sinks[1].count;
         if (duospool_peek_ram(machine, DSHostReadyBlockOffset, readyBlock, DSHostReadyBlockBytes) != DUOSPOOL_OK) {
@@ -1037,9 +1035,14 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
             }
             self->_guestReady = YES;
         }
-        [self->_audioOutput pushPCMBytes:pcmBytes frameCount:sinks[1].count];
+        if (![self->_audioOutput pushPCMBytes:pcmBytes byteCount:sinks[1].bytes frameCount:sinks[1].count
+                                          lost:sinks[1].lost seq:sinks[1].seq first:sinks[1].first
+                                      startMclk:runStart endMclk:result.machine_time]) {
+            failure = "pcm_counters_invalid";
+            break;
+        }
         memset(&snapshot, 0, sizeof(snapshot));
-        frameResult = DSFrameAssemblerAppend(&assembler, videoBytes, (size_t)sinks[0].bytes, sinks[0].count, &snapshot);
+        frameResult = DSFrameAssemblerAppend(&assembler, &sinks[0], &snapshot);
         if (frameResult < 0) {
             failure = "video_record_invalid";
             break;

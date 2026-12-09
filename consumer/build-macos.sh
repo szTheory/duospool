@@ -71,10 +71,14 @@ build_app() {
       -Wall -Wextra -Wconversion -Werror ${proof_flag:+"$proof_flag"} $cflags \
       -MD -MF "$out/objects/$source.d" -c "$script_dir/macos/$source.m" -o "$out/objects/$source.o" || fail objective_c_compile_failed
   done
+  # shellcheck disable=SC2086
+  "$clang" -isysroot "$sdk" -mmacosx-version-min=26.0 -std=gnu11 \
+    -Wall -Wextra -Wconversion -Werror ${proof_flag:+"$proof_flag"} $cflags \
+    -MD -MF "$out/objects/AudioRender.d" -c "$script_dir/macos/AudioRender.c" -o "$out/objects/AudioRender.o" || fail audio_render_compile_failed
 
   # shellcheck disable=SC2086
   "$clang" -isysroot "$sdk" -mmacosx-version-min=26.0 -fobjc-arc -fblocks \
-    "$out/objects/HostMedia.o" "$out/objects/MachineSession.o" "$out/objects/PlayerApp.o" \
+    "$out/objects/HostMedia.o" "$out/objects/MachineSession.o" "$out/objects/PlayerApp.o" "$out/objects/AudioRender.o" \
     $libs -framework AppKit -framework CoreGraphics -framework AVFoundation -framework Foundation \
     -o "$app/Contents/MacOS/DuoSpool" || fail app_link_failed
 
@@ -145,11 +149,110 @@ build_fixture_test() {
       -c "$script_dir/macos/$source.m" -o "$out/$source.o" || fail fixture_test_compile_failed
   done
   # shellcheck disable=SC2086
+  "$clang" -isysroot "$sdk" -mmacosx-version-min=26.0 -std=gnu11 \
+    -Wall -Wextra -Wconversion -Werror -DDS_HOST_PROOF=1 $cflags \
+    -c "$script_dir/macos/AudioRender.c" -o "$out/AudioRender.o" || fail fixture_test_compile_failed
+  # shellcheck disable=SC2086
   "$clang" -isysroot "$sdk" -mmacosx-version-min=26.0 -fobjc-arc -fblocks \
-    "$out/HostMedia.o" "$out/MachineSession.o" "$out/FixtureTests.o" \
+    "$out/HostMedia.o" "$out/MachineSession.o" "$out/FixtureTests.o" "$out/AudioRender.o" \
     $libs -framework AppKit -framework CoreGraphics -framework AVFoundation -framework Foundation \
     -o "$out/FixtureTests" || fail fixture_test_link_failed
   printf 'NATIVE_FIXTURE_BUILD ok\n'
+}
+
+# callback_body FILE BEGIN END: print the exact production region between two
+# marker comments.
+callback_body() {
+  cb_file=$1
+  cb_begin=$2
+  cb_end=$3
+  awk -v begin="$cb_begin" -v end="$cb_end" '
+    index($0, begin) { inside = 1; next }
+    index($0, end) { inside = 0 }
+    inside { print }
+  ' "$cb_file"
+}
+
+# callback_body_ok FILE BEGIN END: the bounded compile/import/call whitelist of
+# the real-time block and leaf (plan 12-04-02; T-12-10).
+callback_body_ok() {
+  cb_file=$1
+  cb_begin=$2
+  cb_end=$3
+  cb_body=$(callback_body "$cb_file" "$cb_begin" "$cb_end") || return 1
+  [ -n "$cb_body" ] || return 1
+  if printf '%s\n' "$cb_body" | grep -Eq '(^|[^A-Za-z0-9_])(malloc|calloc|realloc|free|pthread_[A-Za-z0-9_]*|dispatch_[A-Za-z0-9_]*|objc_[A-Za-z0-9_]*|printf|fprintf|fopen|fclose|read|write|sleep|usleep|nanosleep|abort|exit|raise|duospool_[A-Za-z0-9_]*)[[:space:]]*\('; then
+    return 1
+  fi
+  if printf '%s\n' "$cb_body" | grep -Eq '\[[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]+[A-Za-z_]|@'; then
+    return 1
+  fi
+  cb_calls=$(printf '%s\n' "$cb_body" | sed -e 's://.*$::' | grep -oE '[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\(' | sed -e 's/[[:space:]]*($//' | sort -u) || true
+  for cb_call in $cb_calls; do
+    case $cb_call in
+      atomic_load_explicit | atomic_store_explicit | atomic_fetch_add_explicit | atomic_fetch_sub_explicit | memset | memcpy | sizeof | if | for | while | switch | OSStatus | DSAudioRender | ds_audio_silence) ;;
+      *) return 1 ;;
+    esac
+  done
+  return 0
+}
+
+check_callback_safety() {
+  cs_audio=$1
+  cs_host=$2
+  cs_scratch=$3
+  callback_body_ok "$cs_audio" '/* DS_AUDIO_RENDER_LEAF_BEGIN */' '/* DS_AUDIO_RENDER_LEAF_END */' || return 1
+  callback_body_ok "$cs_host" '/* DS_AUDIO_RENDER_BLOCK_BEGIN */' '/* DS_AUDIO_RENDER_BLOCK_END */' || return 1
+  mkdir -p "$cs_scratch" || return 1
+  awk -v begin='/* DS_AUDIO_RENDER_LEAF_BEGIN */' '{ print } index($0, begin) { print "    malloc(1);" }' "$cs_audio" > "$cs_scratch/AudioRender.mutated.c" || return 1
+  if callback_body_ok "$cs_scratch/AudioRender.mutated.c" '/* DS_AUDIO_RENDER_LEAF_BEGIN */' '/* DS_AUDIO_RENDER_LEAF_END */'; then return 1; fi
+  awk -v begin='/* DS_AUDIO_RENDER_BLOCK_BEGIN */' '{ print } index($0, begin) { print "    dispatch_async((dispatch_queue_t)0, ^{});" }' "$cs_host" > "$cs_scratch/HostMedia.mutated.m" || return 1
+  if callback_body_ok "$cs_scratch/HostMedia.mutated.m" '/* DS_AUDIO_RENDER_BLOCK_BEGIN */' '/* DS_AUDIO_RENDER_BLOCK_END */'; then return 1; fi
+  printf 'NATIVE_MEDIA_CALLBACK_SAFETY ok\n'
+  printf 'NATIVE_MEDIA_CALLBACK_SAFETY_CONTROL ok\n'
+}
+
+# build_media_test OUT: compile the isolated installed media oracle (plan
+# 12-04) with AddressSanitizer and UndefinedBehaviorSanitizer. It links the
+# production media and audio objects, not the AppKit app.
+build_media_test() {
+  out=$1
+  [ "$(uname -s)" = Darwin ] || fail platform_not_darwin
+  command -v xcrun >/dev/null 2>&1 || fail xcode_toolchain_missing
+  [ "${DS_HOST_PROOF:-0}" = 1 ] || fail media_test_requires_proof
+  [ -n "${PKG_CONFIG_LIBDIR:-}" ] || fail installed_pkgconfig_directory_missing
+  pc=$(find_pkgconf) || fail pkgconf_missing
+  "$pc" --exists duospool || fail installed_duospool_package_missing
+  sdk=$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || fail macos_sdk_missing
+  clang=$(xcrun --find clang 2>/dev/null) || fail clang_missing
+  [ -d "$sdk" ] && [ -x "$clang" ] || fail xcode_toolchain_missing
+  case $out in '' | / | . | ..) fail invalid_output_directory ;; esac
+  mkdir -p "$out"
+  out=$(cd "$out" && pwd -P)
+  [ ! -e "$out/MediaTests" ] || fail output_binary_already_exists
+
+  check_callback_safety "$script_dir/macos/AudioRender.c" "$script_dir/macos/HostMedia.m" "$out/callback-safety" || fail callback_safety_failed
+
+  cflags=$("$pc" --cflags duospool) || fail pkgconf_cflags_failed
+  libs=$("$pc" --libs --static duospool) || fail pkgconf_libs_failed
+  for source in HostMedia MediaTests; do
+    # The pkg-config flag words intentionally undergo shell word splitting.
+    # shellcheck disable=SC2086
+    "$clang" -isysroot "$sdk" -mmacosx-version-min=26.0 -fobjc-arc -fblocks -std=gnu11 \
+      -Wall -Wextra -Wconversion -Werror -DDS_HOST_PROOF=1 -fsanitize=address,undefined -fno-omit-frame-pointer -g \
+      $cflags -c "$script_dir/macos/$source.m" -o "$out/$source.o" || fail media_test_compile_failed
+  done
+  # shellcheck disable=SC2086
+  "$clang" -isysroot "$sdk" -mmacosx-version-min=26.0 -std=gnu11 \
+    -Wall -Wextra -Wconversion -Werror -DDS_HOST_PROOF=1 -fsanitize=address,undefined -fno-omit-frame-pointer -g \
+    $cflags -c "$script_dir/macos/AudioRender.c" -o "$out/AudioRender.o" || fail media_test_compile_failed
+  # shellcheck disable=SC2086
+  "$clang" -isysroot "$sdk" -mmacosx-version-min=26.0 -fobjc-arc -fblocks \
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g \
+    "$out/HostMedia.o" "$out/MediaTests.o" "$out/AudioRender.o" \
+    $libs -framework AppKit -framework CoreGraphics -framework AVFoundation -framework Foundation \
+    -o "$out/MediaTests" || fail media_test_link_failed
+  printf 'NATIVE_MEDIA_BUILD ok\n'
 }
 
 proof_run() {
@@ -226,6 +329,10 @@ case ${1:-} in
     [ $# -eq 2 ] || fail 'usage: sh consumer/build-macos.sh --build-fixture-test OUTPUT'
     build_fixture_test "$2"
     ;;
+  --build-media-test)
+    [ $# -eq 2 ] || fail 'usage: sh consumer/build-macos.sh --build-media-test OUTPUT'
+    build_media_test "$2"
+    ;;
   --trace)
     [ $# -eq 1 ] || fail 'usage: sh consumer/build-macos.sh --trace'
     trace_run
@@ -235,6 +342,6 @@ case ${1:-} in
     proof_run "$2"
     ;;
   *)
-    fail 'usage: sh consumer/build-macos.sh --build OUTPUT | --build-fixture-test OUTPUT | --trace | --proof-local MODE'
+    fail 'usage: sh consumer/build-macos.sh --build OUTPUT | --build-fixture-test OUTPUT | --build-media-test OUTPUT | --trace | --proof-local MODE'
     ;;
 esac
