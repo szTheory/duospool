@@ -1,7 +1,7 @@
 ---
 phase: "12"
 slug: "native-macos-local-play"
-status: draft
+status: validated
 nyquist_compliant: true
 wave_0_complete: true
 created: "2026-12-05"
@@ -21,7 +21,7 @@ created: "2026-12-05"
 | **Config file** | `scripts/check` |
 | **Quick run command** | `sh scripts/check --stage native-host --timing` (Wave 1 tracer; Wave 5 enables the complete suite) |
 | **Full suite command** | `sh scripts/check` |
-| **Observed native-host runtime** | 19 s for the Wave 1 tracer stage. Full-gate and later UI timings remain pending until measured in Wave 5. |
+| **Observed native-host runtime** | 19 s for the Wave 1 tracer; 122 s for the complete `native-host` stage at Wave 5 (measured 2026-12-09). |
 
 ---
 
@@ -45,10 +45,10 @@ The plans execute serially in five waves: 12-01, 12-02, 12-03, 12-04, then 12-05
 | 12-01-03 | 12-01 / 1 | HOST-02, FILE-01, HOST-03, VIDEO-02, AUD-04, HOST-04, HOST-05, EVID-03, RIGHTS-02, GATE-02 | T-12-01, T-12-02, T-12-03 (coverage map) | Validation-map audit; records the threat-to-evidence path without introducing a runtime boundary. | Creates this task matrix; its row-count check depends on all 12 approved plan tasks. | Focused row-count PASS; full-gate result recorded with this task. |
 | 12-02-01 | 12-02 / 2 | FILE-01, HOST-03, HOST-04, HOST-05, EVID-03 | T-12-04, T-12-05 | AppKit controls and async state; no path persistence, disabled duplicate actions, focus-loss release, and ordered stop. | Extends `PlayerApp.m`, `PlayerHost.h`, and `MachineSession.m`; preserves the task 12-01 tracer. | PASS: native-host tracer and full gate passed after the implementation. |
 | 12-02-02 | 12-02 / 2 | FILE-01, HOST-03, HOST-04, HOST-05, EVID-03 | T-12-04, T-12-05, T-12-06 | App-side picker seam checks production panel configuration plus selected/cancelled/refused URL handling. Rendered system-panel interaction is unverified; unavailable automation is not counted as coverage. | Creates `UITests.m`, the Xcode project, `ui-proof.sh`, and opt-in `ui-shell` proof route. | PARTIAL: app-side seam passed five cases. The actual NSOpenPanel window exposed no controllable XCUI descendants, so rendered-panel selection remains unverified. |
-| 12-03-01 | 12-03 / 3 | INPUT-03, HOST-04, EVID-03, RIGHTS-02 | T-12-08 | Authored 0BSD guest cues; manifest-pinned fixture identity and independent input/video/audio literals. | Extends `consumer_io.s`, its checks and manifest; enables fixture identity checks. | Pending Wave 3. |
-| 12-03-02 | 12-03 / 3 | INPUT-03, HOST-04, EVID-03, RIGHTS-02 | T-12-07, T-12-08 | Bounded generation-scoped input FIFO; preserve order, prioritize release, and verify public guest observations. | Creates `FixtureTests.m` and the installed `fixture` proof mode. | Pending Wave 3. |
-| 12-04-01 | 12-04 / 4 | VIDEO-02, EVID-03 | T-12-09 | Strict DSVR bounds and whole-frame publication; malformed or lost frames never publish partial output. | Creates `MediaTests.m` parser cases and `media-video` proof mode. | Pending Wave 4. |
-| 12-04-02 | 12-04 / 4 | AUD-04, HOST-05, EVID-03 | T-12-10, T-12-11 | Lock-free bounded callback, independent underrun/overflow evidence, and callback quiescence before release. | Adds `AudioRender.c`, callback checks and the `media` proof mode. | Pending Wave 4. |
+| 12-03-01 | 12-03 / 3 | INPUT-03, HOST-04, EVID-03, RIGHTS-02 | T-12-08 | Authored 0BSD guest cues; manifest-pinned fixture identity and independent input/video/audio literals. | Extends `consumer_io.s`, its checks and manifest; enables fixture identity checks. | PASS observed: focused `consumer-proof` and `fixtures` stages; full gate passed. |
+| 12-03-02 | 12-03 / 3 | INPUT-03, HOST-04, EVID-03, RIGHTS-02 | T-12-07, T-12-08 | Bounded generation-scoped input FIFO; preserve order, prioritize release, and verify public guest observations. | Creates `FixtureTests.m` and the installed `fixture` proof mode. | PASS observed: `--proof-local fixture` (steps=7); full gate passed. |
+| 12-04-01 | 12-04 / 4 | VIDEO-02, EVID-03 | T-12-09 | Strict DSVR bounds and whole-frame publication; malformed or lost frames never publish partial output. | Creates `MediaTests.m` parser cases and `media-video` proof mode. | PASS observed: `--proof-local media-video` (steps=8); full gate passed. |
+| 12-04-02 | 12-04 / 4 | AUD-04, HOST-05, EVID-03 | T-12-10, T-12-11 | Lock-free bounded callback, independent underrun/overflow evidence, and callback quiescence before release. | Adds `AudioRender.c`, callback checks and the `media` proof mode. | PASS observed: `--proof-local media` (steps=8); full gate passed. |
 | 12-05-01 | 12-05 / 5 | HOST-02, FILE-01, HOST-03, INPUT-03, VIDEO-02, AUD-04, HOST-04, HOST-05, EVID-03, RIGHTS-02, GATE-02 | T-12-12, T-12-13, T-12-15 | Integrated picker/input/reset/audio/quit lifecycle; proof-only faults and counters prove cleanup and fresh generations. | Extends `UITests.m`, `PlayerApp.m`, `MachineSession.m` and `ui-proof.sh`; creates the integrated `ui` proof mode with a bounded desktop lock. | PASS observed: focused `--proof-local ui` lifecycle; full gate recorded with task 12-05-02. |
 | 12-05-02 | 12-05 / 5 | HOST-02, FILE-01, HOST-03, INPUT-03, VIDEO-02, AUD-04, HOST-05, EVID-03, RIGHTS-02, GATE-02 | T-12-13, T-12-14 | Fail-closed positive and negative evidence; distinguish guest refusal, harness error and non-macOS skip. | Expands `native-host` to `all`; adds `native-host-negatives`, `scripts/native-host-check` and the `native-host-results` selftest. | PASS observed: `--selftest native-host-results`, `--stage native-host-negatives --timing`, and the full gate. |
 | 12-05-03 | 12-05 / 5 | HOST-02, FILE-01, HOST-03, INPUT-03, VIDEO-02, AUD-04, HOST-04, HOST-05, EVID-03, RIGHTS-02, GATE-02 | T-12-12, T-12-13, T-12-14, T-12-15 | Evidence and timing report; separate machine, guest, draw, software render and device callback results. | Updates this file from the runnable stages created by tasks 12-01-02 through 12-05-02. | PASS observed: `sh scripts/check --timing` and the full gate; measured values recorded below. |
@@ -138,3 +138,11 @@ All phase behaviors have automated verification. No owner game acceptance, human
 - [x] `nyquist_compliant: true` set in frontmatter after validation
 
 **Approval:** automated only; no human UAT, owner game acceptance, signing, notarization, publication or hardware qualification is in scope.
+
+## Validation Audit 2026-12-09
+
+| Metric | Count |
+|---|---|
+| Gaps found | 0 |
+| Resolved | 0 |
+| Escalated | 0 |
