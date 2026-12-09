@@ -248,6 +248,13 @@ case $mode in --build-only)
     selector="-only-testing:NativeHostProof/NativeHostUITests/testAppSidePickerProofSeam"
   elif [ "$mode" = "--run-ui" ]; then
     selector="-only-testing:NativeHostProof/NativeHostUITests/testNativeLocalPlayLifecycle"
+  else
+    # --run is the four base cases only. The scheme's TestAction includes the
+    # whole target, so an empty selector would also run the lifecycle and
+    # app-seam tests and their case-* markers, breaking the cases=4 inventory
+    # below. The rendered NSOpenPanel these two methods drive is not
+    # controllable on every host; the gate uses --run-ui and --run-app-seam.
+    selector="-only-testing:NativeHostProof/NativeHostUITests/testPickerStatusRefusalAndUnsupportedRecovery -only-testing:NativeHostProof/NativeHostUITests/testQuitInvalidatesPanelAndPendingLoad"
   fi
   env -i PATH="$PATH" HOME="$run_dir/home" TMPDIR="$run_dir/tmp" \
     DEVELOPER_DIR="$developer" SDKROOT="$sdk" \
