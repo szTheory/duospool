@@ -4,18 +4,18 @@ milestone: v1.4
 milestone_name: Native macOS Local Play
 current_phase: 12
 current_phase_name: Native macOS Local Play
-current_plan: 4
+current_plan: 5
 status: executing
-stopped_at: Completed 12-03-PLAN.md
-last_updated: "2026-12-09T03:39:46.026Z"
+stopped_at: Completed 12-04-PLAN.md
+last_updated: "2026-12-09T04:37:05.645Z"
 last_activity: 2026-12-08
 last_activity_desc: Phase 12 execution started
-state_head: 52a518ff025dc74d8d0587a8b06c50d1b72ff48e
+state_head: 26c37f2d713b98e4457eaf504be524f609a8a463
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 5
-  completed_plans: 3
+  completed_plans: 4
   percent: 0
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 ## Current Position
 
 Phase: 12 (Native macOS Local Play) — EXECUTING
-Current Plan: 4
+Current Plan: 5
 Total Plans in Phase: 5
 Status: Ready to execute
 Last activity: 2026-12-08 — Phase 12 execution started
@@ -192,6 +192,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 11 P06 | 92min | 3 tasks | 7 files |
 | Phase 12 P02 | not captured | 2 tasks | 10 files |
 | Phase 12 P03 | not captured | 2 tasks | 10 files |
+| Phase 12 P04 | 33 min | 2 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -482,6 +483,9 @@ Recent decisions affecting current work:
 - [Phase 12]: Agent recommendation under autonomous phase delegation: keep NSOpenPanel in production; test its app-side configuration and completion path with a scratch-only seam, and leave rendered-panel interaction explicitly unverified because XCTest cannot control the system panel window on this host.
 - [Phase 12]: 12-03: the worker input FIFO is generation-scoped, order-preserving, repeat-deduping and newest-reconciling; focus loss is a distinct signal that clears abandoned masks and forces zero
 - [Phase 12]: 12-03: the fixture oracle stubs only the audio device; production session, FIFO, peeks and frame assembly are unchanged, and device audio evidence stays with 12-04/12-05
+- [Phase 12]: 12-04: a malformed DSVR batch is refused as a whole before publication; a structurally clean lossy batch drops only the staged partial frame and resynchronises at a valid new line zero
+- [Phase 12]: 12-04: PCM counters are validated as bytes == count x 8, count <= 192, seq == count + lost, first == ceil(start/192) and seq == ceil(end/192) - ceil(start/192) before conversion
+- [Phase 12]: 12-04: the producer applies a documented nominal 20 Hz first-order high-pass; the render leaf only copies or zero-fills, and a stopped generation is never reused
 
 ### Pending Todos
 
@@ -506,8 +510,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T03:39:46.006Z
-Stopped at: Completed 12-03-PLAN.md
+Last session: 2026-12-09T04:37:05.623Z
+Stopped at: Completed 12-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
