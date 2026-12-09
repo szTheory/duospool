@@ -18,7 +18,8 @@ awaiting: user response
 
 ### 1. Rendered system NSOpenPanel selection
 expected: The real one-file panel opens and its Cancel/Open/Go-to-Folder controls drive the production completion handler; a supported fixture boots and a malformed/oversized/unsupported image shows the bounded refusal and recovers.
-result: [pending]
+result: skipped
+reason: "Deferred follow-up: rendered system NSOpenPanel interaction remains unverified on this host because XCUIAutomation cannot drive its descendants. Owner accepted this platform limitation on 2026-12-09 (WINDOWS.md #6 waived); the production app-side configuration and completion path are proven by the gated seam, and no manual UAT was requested."
 
 ### 2. Minimum-window layout and appearance
 expected: Status and refusal copy wrap without clipping at 560×420; the guest image is aspect-fitted with nearest-neighbor and a black letterbox; command row and footer re-resolve semantic colors when macOS appearance changes.
@@ -29,8 +30,8 @@ result: passed (automated: statusCopyRendersUnclipped in the gated lifecycle ref
 total: 2
 passed: 1
 issues: 0
-pending: 1
-skipped: 0
+pending: 0
+skipped: 1
 blocked: 0
 
 ## Gaps

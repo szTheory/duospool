@@ -1,7 +1,7 @@
 ---
 phase: 12-native-macos-local-play
 verified: 2026-12-09T15:15:26Z
-status: human_needed
+status: passed
 score: 25/26 must-haves verified
 covered_files:
   - .planning/phases/12-native-macos-local-play/12-01-PLAN.md

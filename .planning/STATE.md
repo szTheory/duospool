@@ -3,20 +3,19 @@ gsd_state_version: "1.0"
 milestone: v1.4
 milestone_name: Native macOS Local Play
 current_phase: 12
-current_phase_name: Native macOS Local Play
-current_plan: 5
-status: verifying
-stopped_at: Completed 12-05-PLAN.md
-last_updated: "2026-12-09T14:55:51.234Z"
-last_activity: 2026-12-08
-last_activity_desc: Phase 12 execution started
-state_head: 91187aadd0bb8d209701ddf5967135800c7c6238
+current_plan: Not started
+status: completed
+stopped_at: Phase 12 complete — all phases complete
+last_updated: "2026-12-09T15:38:37.776Z"
+last_activity: 2026-12-09
+last_activity_desc: Phase 12 complete
+state_head: dbaa09d27ecdaf449282a94a454a0f86986d9bcd
 progress:
   total_phases: 1
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 5
   completed_plans: 5
-  percent: 0
+  percent: 100
 ---
 
 # Project State
@@ -30,18 +29,18 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 
 ## Current Position
 
-Phase: 12 (Native macOS Local Play) — EXECUTING
-Current Plan: 5
+Phase: 12
+Current Plan: Not started
 Total Plans in Phase: 5
-Status: Phase complete — ready for verification
-Last activity: 2026-12-09 — Completed quick task 261209-db2: Add automated text-clipping and minimum-window layout assertion to the Phase 12 native UI test
+Status: All phases complete
+Last activity: 2026-12-09 — Phase 12 complete
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 116
+- Total plans completed: 121
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -59,6 +58,7 @@ Progress: [░░░░░░░░░░] 0%
 | 6 | 10 | - | - |
 | 08 | 1 | - | - |
 | 10 | 1 | - | - |
+| 12 | 5 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: -
@@ -493,7 +493,7 @@ Recent decisions affecting current work:
 
 ### Pending Todos
 
-None yet.
+- Stabilize the `native-host` `lifecycle_device_callback` boot-timing flake: one independent run observed `callbacks=0 consumed=0 result=running` and failed, then passed on re-run. The tracer and media stages independently observe the device callback, so the feature is present; the gate should classify this as a typed harness/retry condition or wait deterministically for the first callback. Recorded 2026-12-09 after Phase 12 re-verification.
 
 ### Blockers/Concerns
 
@@ -521,7 +521,7 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-12-09T05:57:10.585Z
-Stopped at: Completed 12-05-PLAN.md
+Stopped at: Phase 12 complete — all phases complete
 Resume file: None
 
 ## Operator Next Steps
