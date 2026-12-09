@@ -622,7 +622,10 @@
     _resetInProgress = NO;
     [_guestView clearGuestImage];
     [_guestView releaseHeldInput];
-    [_audioOutput stopAndClear];
+    /* Do not stop the audio ring here: this thread would race the session
+     * worker that is still inside DSAudioPushPCM. The worker stops and clears
+     * the ring in runSelectedURL's teardown, after its producer loop ends and
+     * before the next session generation's worker starts on the serial queue. */
     _openButton.enabled = NO;
     _resetButton.enabled = NO;
     [self setOperationStatus:@"Opening image…"];
@@ -639,7 +642,7 @@
     _resetInProgress = YES;
     [_guestView clearGuestImage];
     [_guestView releaseHeldInput];
-    [_audioOutput stopAndClear];
+    /* The session worker stops the ring in its teardown; see acceptSelectedURL:. */
     _openButton.enabled = NO;
     _resetButton.enabled = NO;
     [self setOperationStatus:@"Restarting guest…"];
