@@ -11,6 +11,10 @@
 - Whole-batch DSVR validation with complete-frame-only publication, and a bounded lock-free audio leaf with an installed ASan/UBSan media oracle
 - Complete fixture-only macOS local-play acceptance: real keyboard and held-key focus release, fresh reset/refusal/quit lifecycles, and a fail-closed native gate with mutation controls
 
+**Known verification overrides:** 1 newly acknowledged; 1 acknowledged item from a prior close carried forward (see [STATE.md Deferred Items](STATE.md)). The newly acknowledged item is the rendered system `NSOpenPanel` UAT scenario, owner-waived as a labelled platform limitation (`WINDOWS.md` #6).
+
+See the [v1.4 milestone audit](milestones/v1.4-MILESTONE-AUDIT.md), [archived roadmap](milestones/v1.4-ROADMAP.md), and [archived requirements](milestones/v1.4-REQUIREMENTS.md). Quick-task history remains in `.planning/quick/` because its folders do not record milestone provenance.
+
 ---
 
 ## v1.3 Installed Consumer Input and Raw Video Feasibility (Shipped: 2026-12-05)
