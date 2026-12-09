@@ -2,18 +2,18 @@
 phase: 12-native-macos-local-play
 verified: 2026-12-09T15:15:26Z
 status: passed
-score: 25/26 must-haves verified
+score: 25/26 must-haves verified + 1 override
 covered_files:
-  - .planning/phases/12-native-macos-local-play/12-01-PLAN.md
-  - .planning/phases/12-native-macos-local-play/12-01-SUMMARY.md
-  - .planning/phases/12-native-macos-local-play/12-02-PLAN.md
-  - .planning/phases/12-native-macos-local-play/12-02-SUMMARY.md
-  - .planning/phases/12-native-macos-local-play/12-03-PLAN.md
-  - .planning/phases/12-native-macos-local-play/12-03-SUMMARY.md
-  - .planning/phases/12-native-macos-local-play/12-04-PLAN.md
-  - .planning/phases/12-native-macos-local-play/12-04-SUMMARY.md
-  - .planning/phases/12-native-macos-local-play/12-05-PLAN.md
-  - .planning/phases/12-native-macos-local-play/12-05-SUMMARY.md
+  - .planning/milestones/v1.4-phases/12-native-macos-local-play/12-01-PLAN.md
+  - .planning/milestones/v1.4-phases/12-native-macos-local-play/12-01-SUMMARY.md
+  - .planning/milestones/v1.4-phases/12-native-macos-local-play/12-02-PLAN.md
+  - .planning/milestones/v1.4-phases/12-native-macos-local-play/12-02-SUMMARY.md
+  - .planning/milestones/v1.4-phases/12-native-macos-local-play/12-03-PLAN.md
+  - .planning/milestones/v1.4-phases/12-native-macos-local-play/12-03-SUMMARY.md
+  - .planning/milestones/v1.4-phases/12-native-macos-local-play/12-04-PLAN.md
+  - .planning/milestones/v1.4-phases/12-native-macos-local-play/12-04-SUMMARY.md
+  - .planning/milestones/v1.4-phases/12-native-macos-local-play/12-05-PLAN.md
+  - .planning/milestones/v1.4-phases/12-native-macos-local-play/12-05-SUMMARY.md
   - README.md
   - consumer/build-macos.sh
   - consumer/macos/AudioRender.c
@@ -32,9 +32,14 @@ covered_files:
   - scripts/check
   - scripts/consumer-proof
   - scripts/native-host-check
-covered_digest: "v4:sha256:3f7f08cb37b5c75445c082c8b6928355b97a376cfc23ea202a3061663d69381e"
+covered_digest: "v4:sha256:edf2b95a359b6df9b77c119d5664c01c650522ff377e66908a9bca24e44dc434"
 behavior_unverified: 1
-overrides_applied: 0
+overrides_applied: 1
+overrides:
+  - must_have: "Automation exercises the rendered native NSOpenPanel single-file selection flow (ROADMAP SC1)"
+    reason: "The rendered system panel cannot be driven by XCUIAutomation on this host (no controllable XCUI descendants). The production app-side configuration and completion path are proven by the gated seam, and the limitation is recorded as the owner waiver in .planning/WINDOWS.md #6; the owner accepted it 2026-12-09 with no manual UAT requested."
+    accepted_by: "owner"
+    accepted_at: "2026-12-09T15:36:43.069Z"
 re_verification:
   previous_status: human_needed
   previous_score: 24/26
@@ -61,7 +66,7 @@ human_verification:
 
 **Phase Goal:** A user can select one local HuCard image, see the guest run, control it with a keyboard, hear its audio, and reset or quit from a responsive native macOS host.
 **Verified:** 2026-12-09T15:15:26Z
-**Status:** human_needed
+**Status:** passed
 **Re-verification:** Yes — after the text-clipping verification-gap fix (commit 91187aa)
 
 ## Re-verification Summary
@@ -72,7 +77,7 @@ The prior report (`human_needed`, 24/26) left two behavior-unverified truths: mi
 - It is enforced on the gate-run lifecycle refusal path, folded into `case-lifecycle-reset-refusal`, with a 200 pt-width negative control proving the detector is non-vacuous.
 - `PlayerApp.m` is untouched by the change; the last production edit remains the WR-02 fix (`133b120`).
 
-I reproduced the phase-relevant stages on this macOS host: `native-production-build PASS` (6 s), `native-host PASS` (123 s, second run), `native-host-negatives PASS`, and `--selftest native-host-results PASS`. The text-clipping truth is now behaviorally verified and the score is 25/26. The rendered system `NSOpenPanel` remains unverified and is the sole `behavior_unverified` truth; the phase therefore remains `human_needed`, not `passed`.
+I reproduced the phase-relevant stages on this macOS host: `native-production-build PASS` (6 s), `native-host PASS` (123 s, second run), `native-host-negatives PASS`, and `--selftest native-host-results PASS`. The text-clipping truth is now behaviorally verified and the score is 25/26. The rendered system `NSOpenPanel` remains the sole `behavior_unverified` truth; it is owner-waived per `.planning/WINDOWS.md` #6 and covered by the recorded override, so the phase is `passed` (25/26 verified + 1 override).
 
 One independent `native-host` run failed on `lifecycle_device_callback` (`callbacks=0`, `consumed=0`) before a re-run passed all markers. This is recorded below as a flakiness warning, not a must-have failure: the tracer and media stages independently observe the device callback, and the failing assertion is a boot-state timing race, not a missing implementation.
 
@@ -109,7 +114,7 @@ One independent `native-host` run failed on `lifecycle_device_callback` (`callba
 | 25 | macOS native-host passes only if all positives/negatives have unique required markers; missing harness is separate from refusal; non-macOS SKIP establishes zero coverage (GATE-02, SC5) | ✓ VERIFIED | `scripts/native-host-check` exact-once inventory; `native-host-negatives PASS` (6 controls); `--selftest native-host-results PASS`. |
 | 26 | Automation exercises the rendered native single-file selection flow (SC1) | ⚠️ PRESENT_BEHAVIOR_UNVERIFIED | Production `NSOpenPanel` is present and wired; the app-side seam exercises the production configuration/completion path, but the rendered system panel is not controllable by XCUIAutomation on this host. Recorded open in `.planning/WINDOWS.md`; gate reports `rendered-panel=unsupported`. |
 
-**Score:** 25/26 truths verified (1 present, behavior-unverified)
+**Score:** 25/26 truths verified (1 present, behavior-unverified) + 1 override (WINDOWS.md #6 owner waiver)
 
 ### Required Artifacts
 
@@ -204,7 +209,7 @@ No `TBD`/`FIXME`/`XXX` debt markers (the only `XXX` matches are `mktemp` `XXXXXX
 
 **Test:** Launch `OUT/DuoSpool.app`, press **Open HuCard…** (⌘O), and drive the real system panel: select the owned fixture, cancel, and select a malformed, oversized, and unsupported image.
 **Expected:** The rendered one-file panel appears; a supported fixture boots and draws; malformed/oversized/unsupported content shows the bounded refusal copy and leaves Open available with no stale guest.
-**Why human:** XCUIAutomation cannot control the system open-panel's descendants on this host; the gate exercises the production app-side configuration and completion path and explicitly reports `rendered-panel=unsupported`. The owner has chosen to record this as a labelled platform limitation in `.planning/WINDOWS.md` rather than run manual UAT. That is acceptable as honest documentation and consistent with the project's evidence-tier discipline, but it does not convert the behavior into a verified pass: roadmap SC1's "Automation exercises the native single-file selection flow" remains unmet, so the phase stays `human_needed`.
+**Why human:** XCUIAutomation cannot control the system open-panel's descendants on this host; the gate exercises the production app-side configuration and completion path and explicitly reports `rendered-panel=unsupported`. The owner has chosen to record this as a labelled platform limitation in `.planning/WINDOWS.md` (item 6) rather than run manual UAT. That is acceptable as honest documentation and consistent with the project's evidence-tier discipline; roadmap SC1's "Automation exercises the native single-file selection flow" truth remains behavior-unverified and is owner-waived per `.planning/WINDOWS.md` #6, covered by the recorded override, so the phase is `passed` with 25/26 verified plus 1 override.
 
 #### 2. Dynamic appearance adaptation of the command row and footer chrome
 
@@ -216,7 +221,7 @@ No `TBD`/`FIXME`/`XXX` debt markers (the only `XXX` matches are `mktemp` `XXXXXX
 
 No blocking implementation gap was found. The phase goal is implemented and its automated acceptance is green on this macOS host: the relocated installed-package host, fixture input oracle, DSVR/audio media oracle, integrated UI lifecycle (now including a real minimum-window text-clipping assertion), fail-closed marker checker, negative controls and the non-proof production build all pass when reproduced. The CR-01 production-build defect remains fixed and independently reproduced (`native-production-build PASS`, proof=0). The text-clipping verification gap that prompted this re-verification is closed: the refusal and loading copy are measured with the production attributes at the live minimum-window field width, with a negative control proving the detector is non-vacuous.
 
-One must-have truth remains unverified: roadmap SC1's requirement that "Automation exercises the native single-file selection flow." The production `NSOpenPanel` exists and is wired, and the app-side seam exercises the same production configuration and completion path, but XCUITest cannot drive the rendered system panel's descendants on this host, so the gate reports `rendered-panel=unsupported`. Recording that as a labelled platform limitation (`.planning/WINDOWS.md` item 6) is the honest choice under this project's evidence discipline and is not a missing or broken implementation; however, it is not a verified pass and the phase cannot be marked `passed`. The item is routed to human/owner decision as `human_needed`.
+One must-have truth remains unverified: roadmap SC1's requirement that "Automation exercises the native single-file selection flow." The production `NSOpenPanel` exists and is wired, and the app-side seam exercises the same production configuration and completion path, but XCUITest cannot drive the rendered system panel's descendants on this host, so the gate reports `rendered-panel=unsupported`. Recording that as a labelled platform limitation (`.planning/WINDOWS.md` #6) is the honest choice under this project's evidence discipline and is not a missing or broken implementation; it is the sole behavior-unverified truth, and it is owner-waived per `.planning/WINDOWS.md` #6 and covered by the recorded override. The phase is therefore `passed` with 25/26 verified plus 1 override.
 
 A separate robustness warning: the `native-host` stage's `lifecycle_device_callback` assertion is timing-sensitive and failed once (`callbacks=0`) before passing on re-run. It is a test race, not a must-have failure, but it makes the gate non-deterministic and is worth stabilizing (e.g., wait for the first callback separately from the first frame, or classify a sustained missing device callback as a typed harness error).
 
