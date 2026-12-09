@@ -4,18 +4,18 @@ milestone: v1.4
 milestone_name: Native macOS Local Play
 current_phase: 12
 current_phase_name: Native macOS Local Play
-current_plan: 3 of 5
+current_plan: 4
 status: executing
-stopped_at: Completed Phase 12 plan 12-02; continue with plan 12-03
-last_updated: "2026-12-06T00:41:45.875Z"
-last_activity: 2026-12-06
-last_activity_desc: Phase 12 roadmap and requirements traceability written
-state_head: 7d5e79f387be7f6e28972cc964c9223e6b2d3276
+stopped_at: Completed 12-03-PLAN.md
+last_updated: "2026-12-09T03:39:46.026Z"
+last_activity: 2026-12-08
+last_activity_desc: Phase 12 execution started
+state_head: 52a518ff025dc74d8d0587a8b06c50d1b72ff48e
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 5
-  completed_plans: 2
+  completed_plans: 3
   percent: 0
 ---
 
@@ -26,15 +26,15 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-05)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** Phase 12, Native macOS Local Play. Exercise the installed C package in a native host with the owned 0BSD fixture and automated verification.
+**Current focus:** Phase 12 — Native macOS Local Play
 
 ## Current Position
 
-Phase: 12 (Native macOS Local Play) — READY TO EXECUTE
-Current Plan: 3 of 5
+Phase: 12 (Native macOS Local Play) — EXECUTING
+Current Plan: 4
 Total Plans in Phase: 5
 Status: Ready to execute
-Last activity: 2026-12-06 — Phase 12 plan 12-02 implementation and verification completed
+Last activity: 2026-12-08 — Phase 12 execution started
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -191,6 +191,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 11 P05 | 42min | 2 tasks | 3 files |
 | Phase 11 P06 | 92min | 3 tasks | 7 files |
 | Phase 12 P02 | not captured | 2 tasks | 10 files |
+| Phase 12 P03 | not captured | 2 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -479,6 +480,8 @@ Recent decisions affecting current work:
 - [Phase 11]: The existing fixture build and package install are reused; measured local cost does not justify a dependency, cache, CI job, or hosted timing projection.
 - [v1.4 recommendation under standing delegation]: Deliver the native local-play workflow as one phase, with acceptance limited to the owned fixture. Keep the installed input and video semantics provisional and verify host behavior by automation.
 - [Phase 12]: Agent recommendation under autonomous phase delegation: keep NSOpenPanel in production; test its app-side configuration and completion path with a scratch-only seam, and leave rendered-panel interaction explicitly unverified because XCTest cannot control the system panel window on this host.
+- [Phase 12]: 12-03: the worker input FIFO is generation-scoped, order-preserving, repeat-deduping and newest-reconciling; focus loss is a distinct signal that clears abandoned masks and forces zero
+- [Phase 12]: 12-03: the fixture oracle stubs only the audio device; production session, FIFO, peeks and frame assembly are unchanged, and device audio evidence stays with 12-04/12-05
 
 ### Pending Todos
 
@@ -503,8 +506,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-06T00:41:45.851Z
-Stopped at: Completed Phase 12 plan 12-02; continue with plan 12-03
+Last session: 2026-12-09T03:39:46.006Z
+Stopped at: Completed 12-03-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
