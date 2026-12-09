@@ -5,6 +5,7 @@
 #import <AppKit/AppKit.h>
 
 #include <errno.h>
+#include <math.h>
 #include <signal.h>
 #include <time.h>
 #include <unistd.h>
@@ -453,6 +454,52 @@
     return CGRectContainsRect(windowFrame, statusFrame) && statusFrame.size.width > 0.0 && statusFrame.size.height > 0.0;
 }
 
+/* Mirror the production status attributes exactly (PlayerApp.m setStatusText:,
+ * lines 736-743): [NSFont systemFontOfSize:11.0 weight:NSFontWeightRegular] with
+ * an NSMutableParagraphStyle that wraps by word and uses a 1.4 line-height
+ * multiple. The field itself keeps maximumNumberOfLines = 4 and
+ * NSLineBreakByWordWrapping (PlayerApp.m lines 446-449). A change to that code
+ * must change this measurement too or review will catch the drift. */
+- (NSDictionary<NSAttributedStringKey, id> *)statusTextAttributes
+{
+    NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
+    paragraph.lineBreakMode = NSLineBreakByWordWrapping;
+    paragraph.lineHeightMultiple = 1.4;
+    return @{
+        NSFontAttributeName: [NSFont systemFontOfSize:11.0 weight:NSFontWeightRegular],
+        NSParagraphStyleAttributeName: paragraph,
+    };
+}
+
+- (CGRect)measureStatusText:(NSString *)text width:(CGFloat)width
+{
+    NSAttributedString *attributed = [[NSAttributedString alloc] initWithString:text
+                                                                     attributes:[self statusTextAttributes]];
+    return [attributed boundingRectWithSize:CGSizeMake(width, CGFLOAT_MAX)
+                                    options:(NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading)];
+}
+
+/* Frame containment is only the precondition; the production copy must also
+ * render unclipped. The live accessibility value must be the full string, the
+ * wrapped bounding rect measured at the live field width with the production
+ * attributes must fit the field height (1.0 pt rounding tolerance), and the
+ * wrapped line count must stay within the field's four-line maximum so the text
+ * is neither vertically clipped nor ellipsis-truncated. */
+- (BOOL)statusCopyRendersUnclipped:(NSString *)expectedText caseName:(NSString *)caseName app:(XCUIApplication *)app
+{
+    if (![self statusFitsWindow:app]) return [self require:NO caseName:caseName];
+    CGRect statusFrame = [self statusField:app].frame;
+    NSString *liveValue = [[self statusField:app].value description] ?: @"";
+    NSFont *font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightRegular];
+    CGRect textRect = [self measureStatusText:expectedText width:statusFrame.size.width];
+    CGFloat lineHeight = (font.ascender - font.descender + font.leading) * 1.4;
+    NSUInteger lineCount = lineHeight > 0.0 ? (NSUInteger)ceil(textRect.size.height / lineHeight) : 0u;
+    BOOL valueMatches = [liveValue isEqualToString:expectedText];
+    BOOL heightFits = textRect.size.height <= statusFrame.size.height + 1.0;
+    BOOL linesFit = lineCount <= 4u;
+    return [self require:(valueMatches && heightFits && linesFit) caseName:caseName];
+}
+
 - (BOOL)waitForAppToQuit:(XCUIApplication *)app
 {
     pid_t pid = self.lastAppPID;
@@ -672,6 +719,17 @@
     (void)[NSFileManager.defaultManager removeItemAtPath:fixturePath error:nil];
     [app typeKey:@"r" modifierFlags:XCUIKeyModifierCommand];
     if (![self require:[self waitForStatus:refusal app:app timeout:15.0] caseName:@"lifecycle_reset_refusal"]) return;
+    /* This is the gate's only exercised refusal-display point. At the 560x420
+     * minimum the full refusal copy must render unclipped with the production
+     * attributes, not merely fit its frame. The narrow-width measurement is a
+     * negative control: if it does not exceed the live field height, the
+     * detector is vacuous. */
+    if (![self require:[self resizeWindowToMinimum:app] caseName:@"lifecycle_refusal_minimum_window"] ||
+        ![self statusCopyRendersUnclipped:refusal caseName:@"lifecycle_refusal_unclipped" app:app]) return;
+    CGRect refusalStatusFrame = [self statusField:app].frame;
+    CGRect narrowRefusalRect = [self measureStatusText:refusal width:200.0];
+    if (![self require:narrowRefusalRect.size.height > refusalStatusFrame.size.height
+            caseName:@"lifecycle_refusal_clipping_detector"]) return;
     NSString *refusalState = [self waitForStateField:@"result" equals:@"file_open_failed" timeout:5.0];
     if (![self require:refusalState.length != 0u caseName:@"lifecycle_reset_refusal_state"] ||
         ![self require:[[self observationValue:@"machine_active" fromRecord:refusalState] isEqualToString:@"0"]
@@ -803,7 +861,7 @@
         ![self require:[self waitForStatus:@"Opening image…" app:app timeout:2.0] caseName:@"fixture_loading_visible"] ||
         ![self require:!openButton.isEnabled && !resetButton.isEnabled caseName:@"fixture_loading_controls_disabled"] ||
         ![self require:[self resizeWindowToMinimum:app] caseName:@"minimum_window_resize_responsive"] ||
-        ![self require:[self statusFitsWindow:app] caseName:@"minimum_window_loading_layout"]) return;
+        ![self statusCopyRendersUnclipped:@"Opening image…" caseName:@"minimum_window_loading_layout" app:app]) return;
     [app typeKey:@"o" modifierFlags:XCUIKeyModifierCommand];
     if (![self require:![[app.buttons matchingPredicate:[NSPredicate predicateWithFormat:@"label == %@", @"Cancel"]] firstMatch].exists
             caseName:@"no_second_picker_while_loading"]) return;
@@ -829,7 +887,7 @@
         ![self require:[[[self guestScreen:app].value description] isEqualToString:@"Guest image"] caseName:@"cancel_preserves_frame"]) return;
 
     if (![self require:[self refuseFile:@"malformed-empty.bin" app:app] caseName:@"empty_content_refused"] ||
-        ![self require:[self statusFitsWindow:app] caseName:@"refusal_copy_fits_minimum_window"] ||
+        ![self statusCopyRendersUnclipped:refusal caseName:@"refusal_copy_fits_minimum_window" app:app] ||
         ![self require:[self recoverWithFixture:app] caseName:@"recover_after_empty_content"] ||
         ![self require:[self refuseFile:@"malformed-short.bin" app:app] caseName:@"short_content_refused"] ||
         ![self require:[self recoverWithFixture:app] caseName:@"recover_after_short_content"] ||
@@ -845,12 +903,12 @@
         ![self require:[self waitForCompletionBarrier] caseName:@"unsupported_completion_barrier"] ||
         ![self require:[self waitForStatus:@"Opening image…" app:app timeout:3.0] caseName:@"unsupported_loading_responsive"] ||
         ![self require:!openButton.isEnabled && !resetButton.isEnabled caseName:@"unsupported_loading_controls_disabled"] ||
-        ![self require:[self statusFitsWindow:app] caseName:@"unsupported_loading_minimum_layout"]) return;
+        ![self statusCopyRendersUnclipped:@"Opening image…" caseName:@"unsupported_loading_minimum_layout" app:app]) return;
     [self releaseCompletionBarrier];
     if (![self require:[self waitForStatus:refusal app:app timeout:8.0] caseName:@"unsupported_bounded_refusal"] ||
         ![self require:openButton.isEnabled && !resetButton.isEnabled caseName:@"unsupported_recovery_controls"] ||
         ![self require:[[[self guestScreen:app].value description] isEqualToString:@""] caseName:@"unsupported_guest_cleared"] ||
-        ![self require:[self statusFitsWindow:app] caseName:@"unsupported_refusal_layout"]) return;
+        ![self statusCopyRendersUnclipped:refusal caseName:@"unsupported_refusal_layout" app:app]) return;
     NSString *unsupportedObservation = [self waitForObservationResult:@"load.size_unsupported"
                                                     generationGreater:runningGeneration timeout:5.0];
     if (![self require:unsupportedObservation.length != 0u caseName:@"installed_boot_refusal_observed"] ||
