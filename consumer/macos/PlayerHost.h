@@ -14,8 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 enum {
     DSHostVideoBytes = 96 * 1024,
     DSHostFrameMaxLines = 263,
-    DSHostFrameMaxWidth = 682,
-    DSHostFrameAssemblerBytes = 768 * 1024
+    DSHostFrameMaxWidth = 682
 };
 
 typedef struct DSVideoCursor {
@@ -25,7 +24,6 @@ typedef struct DSVideoCursor {
     uint16_t nextLine;
     uint64_t originMclk;
     uint64_t nextOriginMclk;
-    uint32_t recordCount;
 } DSVideoCursor;
 
 typedef struct DSFrameAssembler {
@@ -36,8 +34,6 @@ typedef struct DSFrameAssembler {
     uint16_t maxWidth;
     uint32_t publishedFrames;
     uint64_t lostRecords;
-    uint64_t refusedBatches;
-    uint32_t resyncs;
 } DSFrameAssembler;
 
 typedef struct DSFrameSnapshot {
