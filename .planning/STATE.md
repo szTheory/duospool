@@ -21,10 +21,10 @@ current_phase: 12
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-05)
+See: .planning/PROJECT.md (updated 2026-12-09)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** Phase 12 — Native macOS Local Play
+**Current focus:** Awaiting next milestone — run `/gsd-new-milestone`
 
 ## Current Position
 
@@ -497,8 +497,8 @@ Recent decisions affecting current work:
 - `LED-AUD-0006` remains assumed and `psg_tick_divisor` remains open. Phase 8 evidence is bounded to the named host-model test conditions; it is not hardware qualification.
 - Open timing fields and access to the current LibFuturo contract remain outside v1.1 scope. The [v1 archive](milestones/v1-ROADMAP.md) records the earlier decisions and gates.
 - v1.2 is complete. The exact owner image, provenance, declarations, named action, expected response, and time bound remain prerequisites for any later owner-content acceptance. See [the rolling roadmap](ROLLING-ROADMAP.md) for the recommended next candidate and evidence limits.
-- v1.3 verification and audit are complete. Phase 12 uses the installed consumer seam proven in Phase 11.
-- Phase 12 has no owner-input blocker. Owner-content acceptance, external content use, physical capture and qualification, signing, notarization, distribution packaging, publication, and release require separate authority.
+- v1.3 verification and audit are complete. v1.4 is complete and archived: Phase 12 shipped a native macOS AppKit host over the installed C package. The milestone audit recorded tech debt but no blocker — rendered system `NSOpenPanel` automation waived as a platform limitation, a `native-host` device-callback timing flake, host/image refusal-copy conflation, an unasserted no-copy/no-bookmark property, and an opt-in app-seam proof mode not gate-run. See [the v1.4 audit](milestones/v1.4-MILESTONE-AUDIT.md).
+- No owner-input blocker is open. Owner-content acceptance, external content use, physical capture and qualification, signing, notarization, distribution packaging, publication, and release require separate authority.
 
 ### Quick Tasks Completed
 
