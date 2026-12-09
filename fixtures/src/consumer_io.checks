@@ -1,8 +1,19 @@
 # SPDX-License-Identifier: 0BSD
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
-# One neutral-pad readiness byte from consumer_io.s. The logical mask 0 is
-# defined by CDBIOS-p28; raw port-K scan and latch behavior is assumed by
-# LED-IO-0002. d6 and d7 are fixed to 1 by the installed consumer request.
+# The one DSV1 check remains a neutral-pad readiness byte from consumer_io.s.
+# Logical mask 0 and Button I mask 1 use the CDBIOS-p28 layout; active-low
+# port-K nibble/latch behavior is a fixture-model assumption under LED-IO-0002.
+# d6 and d7 are fixed to 1 by the installed consumer request. Raw buttons are
+# at work-RAM $0410 and the complete SEL=1 direction read is at $0412.
+# Host-proof outcomes are separately authored at $0411: $10 initial neutral,
+# $11 Button I only (raw buttons $FE, directions $FF), $12 another nonzero
+# mask, $13 release after a held result (both low nibbles $F). Entry 15 colors
+# are $0166/$0038/$0007/$01C0 for those states; the palette-index and scan
+# readings are fixture-model assumptions, not hardware claims.
+# The software tone loads 16 $00 then 16 $1F wave words into channel 0, F=$0100
+# (256 * 192 model mclk per 32-word cycle), R1=$DD, R5=$DD, R4=$9D. The latter
+# literals provide a nonzero, attenuated model cue; no physical loudness or
+# frequency qualification is claimed.
 id=30
 checks=1
 1	neutral-pad-before-poll	ASSUMED:LED-IO-0002	At readiness the fixture reads with SEL=CLR=0 and no buttons held; the assumed active-low model and d6=d7=1 binding yield raw byte $FF.
