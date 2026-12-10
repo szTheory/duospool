@@ -12,7 +12,7 @@
 ## Phases
 
 - [x] **Phase 13: Adapter-Ready Hygiene** - Close v1.4 gate gaps and refresh stale records so the two adapters build on a trustworthy, consistent gate (completed 2026-12-09)
-- [ ] **Phase 14: Libretro Core** - A loadable libretro core boots the owned fixture from memory and emits deterministic frames, audio, and input with no save states
+- [x] **Phase 14: Libretro Core** - A loadable libretro core boots the owned fixture from memory and emits deterministic frames, audio, and input with no save states (completed 2026-12-09)
 - [ ] **Phase 15: LibFuturo Adapter Fit** - A bounded LibFuturo adapter fit-check against the pinned contract, reporting media and snapshots unsupported
 - [ ] **Phase 16: Evidence and Documentation** - Integration evidence report plus README/ledger, rights, and dependency/CI-neutrality records
 
@@ -51,7 +51,7 @@ Plans:
   3. Raw DSVR video is presented as XRGB8888 and PCM as s16 interleaved stereo at a declared frontend rate, streamed through the batch callback without the core ever blocking
   4. A 2-button pad (D-pad, I, II, RUN, SELECT) drives the game, polling once per `retro_run` and releasing to a zero mask, with no multitap, turbo, or core options
   5. Reset re-boots from the saved content and unload releases all state, while `retro_serialize_size` returns 0 so save states, rewind, and run-ahead are off; a project-owned headless harness proves non-black active pixels, deterministic frame/audio digests, reset, and unload as a fast-gate stage
-**Plans**: 4/4 plans executed
+**Plans**: 4/4 plans complete
 
 Plans:
 **Wave 1**
@@ -93,7 +93,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 13. Adapter-Ready Hygiene | 4/4 | Complete    | 2026-12-09 |
-| 14. Libretro Core | 4/4 | In Progress | - |
+| 14. Libretro Core | 4/4 | Complete    | 2026-12-09 |
 | 15. LibFuturo Adapter Fit | 0/0 | Not started | - |
 | 16. Evidence and Documentation | 0/0 | Not started | - |
 
