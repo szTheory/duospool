@@ -23,6 +23,10 @@
 #                              documentary comparison and not a hardware measurement. Skipped when ROOT has no ledger/entries.
 #     DOCS_PROFILE_SUPPORT     when ROOT has profiles/pce-hucard-2btn/r1.toml, the Status section names that profile, links the existing
 #                              claim inventory, and states the bounded evidence and support clauses for the published scope.
+#     DOCS_REPORT_CLAIM_WORD   ROOT/docs/integration/v1.5-integration-report.md contains a withheld claim word under the same expression
+#                              and boundaries as DOCS_CLAIM_WORD, with no quoted allowance. Skipped when ROOT has no report.
+#     DOCS_REPORT_E0_LABEL     an existing ROOT/docs/integration/v1.5-integration-report.md lacks a Tier header, a Does not prove cell, or
+#                              an E0 evidence row, so the E0-only label is not gate-checked. Skipped when ROOT has no report.
 #     LFM_SHAPE LFM_DUP_ID LFM_STATUS LFM_VERDICT LFM_VERIFIED_NO_REF LFM_SOURCE LFM_PIN_UNRESOLVED LFM_ARITH LFM_CLAIM_WORD LFM_NO_DISCLAIMER
 #                              the mismatch record docs/integration/libfuturo/MISMATCHES.tsv (plan 06-10, D-262, D-263): one TAB row of eleven fields per area, pins resolved
 #                              against api/duospool.api, tests/conformance/REQUIRED and the private constant sources, stated integer arithmetic recomputed. Skipped when ROOT
@@ -350,6 +354,14 @@ if [ -f "$lfm" ]; then
     done
   fi
 fi
+
+# the v1.5 integration report (plan 16-01; EVID-05): the report is E0-only prose, so it may hold no withheld claim word and an existing
+# report must carry a Tier header, a Does not prove cell and at least one E0 evidence row. Each rule is one shell line, not a loop body,
+# so the mutation selftest can delete it alone without leaving an empty block; both are skipped when ROOT has no report, so every docs
+# mini-root keeps passing (the report is optional in a mini-root).
+rpt_rel=docs/integration/v1.5-integration-report.md
+if [ -f "$root/$rpt_rel" ]; then awk -v re="$claim_re" -v rel="$rpt_rel" 'tolower($0) ~ re { printf "%s\tDOCS_REPORT_CLAIM_WORD\t%d\t%s\n", rel, NR, "a withheld claim word" }' "$root/$rpt_rel" >> "$viol0"; fi # rule-report-claim
+if [ -f "$root/$rpt_rel" ]; then { grep -qF 'Tier' "$root/$rpt_rel" && grep -qF 'Does not prove' "$root/$rpt_rel" && grep -qF '| E0 |' "$root/$rpt_rel"; } || addv "$rpt_rel" DOCS_REPORT_E0_LABEL 0 "the report lacks a Tier/Does not prove header or an E0 row"; fi # rule-report-e0
 
 sort -u "$viol0" > "$viol"
 
