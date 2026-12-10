@@ -45,6 +45,8 @@
 #define DS_LF_AUDIO_SAMPLES (2u * DS_LF_PCM_FRAMES)
 /* the profile's declared per-call ceiling: 2 * 1871, the safe top of one 263-line frame (1869 or 1870 PCM frames) */
 #define DS_LF_AUDIO_MAX_SAMPLES 3742u
+/* the declared session bound (one guest unit per advance): ds_lf_fill_profile states it and lf_advance enforces it (WR-01) */
+#define DS_LF_MAX_GUEST_UNITS 1000000u
 
 /* the profile and capability identifiers (static, read-only; the API is string-keyed) */
 static const char LF_PROFILE_ID[] = "duospool-pce-hucard-2btn-v1";
@@ -61,11 +63,14 @@ static const duospool_binding ds_lf_bindings[7] = {
 /* every mutable byte of one machine lives here; lf_create allocates it and lf_destroy frees it */
 struct ds_lf_instance {
     int loaded;
+    void *machine_alloc; /* the caller-allocator base of machine_mem (the aligned pointer may be later in the block) */
     void *machine_mem;
     size_t machine_mem_size;
     duospool_machine *machine;
     uint8_t *content;
     size_t content_len;
+    void *video_alloc; /* the caller-allocator base of video_sink */
+    void *pcm_alloc;   /* the caller-allocator base of pcm_sink */
     uint8_t *video_sink;
     uint8_t *pcm_sink;
     uint8_t *frame;
@@ -200,9 +205,32 @@ static void ds_lf_present_record(uint8_t *surface, size_t stride, const uint8_t 
     }
 }
 
-/* the machine block is host memory: size and alignment come from the API, and aligned_alloc needs a multiple of the alignment.
- * The caller allocator is not used here because it does not promise the declared alignment the core requires. */
-static void *ds_lf_alloc_machine(size_t *out_size)
+/* allocate `bytes` through the caller allocator and return a pointer aligned to `align`, storing the allocation base in *base so
+ * the matching deallocation frees the exact block the allocator returned. The caller allocator is not required to honour the
+ * core's declared alignment, so over-allocate by align - 1 and align within the block (WR-02). */
+static void *ds_lf_alloc_aligned(const struct ds_lf_instance *st, size_t bytes, size_t align, void **base)
+{
+    uintptr_t raw;
+    uintptr_t aligned;
+    void *mem;
+
+    *base = NULL;
+    if (align == 0u || (align & (align - 1u)) != 0u || bytes > SIZE_MAX - (align - 1u)) {
+        return NULL;
+    }
+    mem = ds_lf_alloc(st, bytes + align - 1u);
+    if (mem == NULL) {
+        return NULL;
+    }
+    raw = (uintptr_t)mem;
+    aligned = (raw + (uintptr_t)align - 1u) & ~((uintptr_t)align - 1u);
+    *base = mem;
+    return (void *)aligned;
+}
+
+/* the machine block is host memory: size and alignment come from the API. It is taken through the caller allocator and aligned
+ * inside the over-allocated block, so a host that bounds, pools or accounts its memory sees the largest allocation too (WR-02). */
+static void *ds_lf_alloc_machine(const struct ds_lf_instance *st, size_t *out_size, void **out_base)
 {
     size_t size = duospool_machine_size();
     size_t align = duospool_machine_align();
@@ -213,7 +241,7 @@ static void *ds_lf_alloc_machine(size_t *out_size)
         return NULL;
     }
     rounded = ((size + align - 1u) / align) * align;
-    mem = aligned_alloc(align, rounded);
+    mem = ds_lf_alloc_aligned(st, rounded, align, out_base);
     if (mem == NULL) {
         return NULL;
     }
@@ -284,11 +312,14 @@ static void ds_lf_release(struct ds_lf_instance *st)
     st->frame = NULL;
     ds_lf_free(st, st->pcm_buf);
     st->pcm_buf = NULL;
-    free(st->video_sink);
+    ds_lf_free(st, st->video_alloc);
+    st->video_alloc = NULL;
     st->video_sink = NULL;
-    free(st->pcm_sink);
+    ds_lf_free(st, st->pcm_alloc);
+    st->pcm_alloc = NULL;
     st->pcm_sink = NULL;
-    free(st->machine_mem);
+    ds_lf_free(st, st->machine_alloc);
+    st->machine_alloc = NULL;
     st->machine_mem = NULL;
     st->machine_mem_size = 0u;
     st->machine = NULL;
@@ -318,7 +349,7 @@ static void ds_lf_fill_profile(lf_profile *p)
     p->behavior_revision = 1u;
     p->input_mask = 0xFFu;
     p->max_work_units = 1u;
-    p->max_guest_units = 1000000u;
+    p->max_guest_units = DS_LF_MAX_GUEST_UNITS;
     p->atomic_quantum_units = 1u;
     p->max_overshoot_units = 0u;
     p->time_unit = LF_TIME_FRAME;
@@ -346,6 +377,11 @@ static void ds_lf_fill_profile(lf_profile *p)
 lf_status lf_get_profile(const char *profile_id, const char *configuration_id, lf_profile *out)
 {
     if (out == NULL) {
+        return LF_INVALID_ARGUMENT;
+    }
+    /* like every other input struct, the caller declares the output size it was compiled against (IN-02); a host built against a
+     * different header revision gets a refusal instead of a silent overwrite */
+    if (out->struct_size != sizeof(lf_profile)) {
         return LF_INVALID_ARGUMENT;
     }
     if (!ds_lf_known(profile_id, configuration_id)) {
@@ -415,7 +451,7 @@ lf_status lf_create(const char *profile_id, const lf_create_options *options, lf
         st->deallocate = options->deallocate;
         st->allocator_context = options->allocator_context;
     }
-    st->machine_mem = ds_lf_alloc_machine(&machine_size);
+    st->machine_mem = ds_lf_alloc_machine(st, &machine_size, &st->machine_alloc);
     if (st->machine_mem == NULL) {
         ds_lf_free(st, st);
         return LF_RESOURCE_EXHAUSTED;
@@ -424,9 +460,10 @@ lf_status lf_create(const char *profile_id, const lf_create_options *options, lf
     st->content = (uint8_t *)ds_lf_alloc(st, (size_t)DS_LIBFUTURO_MAX_CONTENT);
     st->frame = (uint8_t *)ds_lf_alloc(st, DS_LF_FRAME_BYTES);
     st->pcm_buf = (int16_t *)ds_lf_alloc(st, (size_t)DS_LF_AUDIO_SAMPLES * sizeof(int16_t));
-    /* the core requires the sink data pointer to be 8-byte aligned; a generic allocator does not promise that */
-    st->video_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, (size_t)DS_LF_VIDEO_CAP);
-    st->pcm_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, DS_LF_PCM_BYTES);
+    /* the core requires the sink data pointer to be 8-byte aligned; the caller allocator does not promise that, so align inside
+     * the over-allocated block and keep the base for the matching deallocation (WR-02) */
+    st->video_sink = (uint8_t *)ds_lf_alloc_aligned(st, (size_t)DS_LF_VIDEO_CAP, DUOSPOOL_SINK_ALIGN, &st->video_alloc);
+    st->pcm_sink = (uint8_t *)ds_lf_alloc_aligned(st, DS_LF_PCM_BYTES, DUOSPOOL_SINK_ALIGN, &st->pcm_alloc);
     if (st->content == NULL || st->frame == NULL || st->pcm_buf == NULL || st->video_sink == NULL || st->pcm_sink == NULL) {
         lf_deallocate_fn dealloc = st->deallocate;
         void *actx = st->allocator_context;
@@ -500,6 +537,7 @@ lf_status lf_load(lf_instance *instance, const lf_load_request *request, lf_load
     duospool_boot_result boot_result;
     uint8_t *new_content;
     void *new_mem;
+    void *new_mem_base = NULL;
     size_t new_mem_size = 0u;
     uint8_t carry[DS_LF_CARRY_MAX];
     size_t carry_len = 0u;
@@ -530,7 +568,7 @@ lf_status lf_load(lf_instance *instance, const lf_load_request *request, lf_load
         return LF_RESOURCE_EXHAUSTED;
     }
     memcpy(new_content, request->content_data, request->content_size_bytes);
-    new_mem = ds_lf_alloc_machine(&new_mem_size);
+    new_mem = ds_lf_alloc_machine(st, &new_mem_size, &new_mem_base);
     if (new_mem == NULL) {
         ds_lf_free(st, new_content);
         return LF_RESOURCE_EXHAUSTED;
@@ -552,7 +590,7 @@ lf_status lf_load(lf_instance *instance, const lf_load_request *request, lf_load
         const char *refusal = duospool_refusal_name(status);
 
         ds_lf_free(st, new_content);
-        free(new_mem);
+        ds_lf_free(st, new_mem_base);
         /* size faults are limits; every other refusal is an argument or request fault (research: lf_load mapping) */
         if (refusal != NULL && (strcmp(refusal, "load.too_large") == 0 || strcmp(refusal, "load.size_unsupported") == 0 ||
                                 strcmp(refusal, "load.size_not_bank_multiple") == 0)) {
@@ -563,13 +601,14 @@ lf_status lf_load(lf_instance *instance, const lf_load_request *request, lf_load
     /* skip the boot frame on the candidate machine before committing, so a refused load keeps the previous session (LC-LOAD-01) */
     if (!ds_lf_skip_boot_frame(st, boot_result.machine, &machine_time, carry, &carry_len)) {
         ds_lf_free(st, new_content);
-        free(new_mem);
+        ds_lf_free(st, new_mem_base);
         return LF_INVALID_ARGUMENT;
     }
     ds_lf_free(st, st->content);
     st->content = new_content;
     st->content_len = request->content_size_bytes;
-    free(st->machine_mem);
+    ds_lf_free(st, st->machine_alloc);
+    st->machine_alloc = new_mem_base;
     st->machine_mem = new_mem;
     st->machine_mem_size = new_mem_size;
     st->machine = boot_result.machine;
@@ -602,6 +641,7 @@ lf_status lf_advance(lf_instance *instance, const lf_run_request *request, lf_ru
     uint32_t pcm_frames;
     uint32_t i;
     size_t row;
+    size_t video_extent;
     int video_ok;
     int pcm_ok;
 
@@ -623,6 +663,10 @@ lf_status lf_advance(lf_instance *instance, const lf_run_request *request, lf_ru
     if (request->work_units > 1u) {
         return LF_LIMIT_EXCEEDED;
     }
+    /* the declared session bound is enforced before guest work (WR-01); the profile states the same value */
+    if (st->cumulative_units >= (uint64_t)DS_LF_MAX_GUEST_UNITS) {
+        return LF_LIMIT_EXCEEDED;
+    }
     /* preflight every output span before any guest work (T-15-03, LC-LIMIT-01) */
     if (request->video_data == NULL || request->audio_data == NULL) {
         return LF_INVALID_ARGUMENT;
@@ -630,7 +674,13 @@ lf_status lf_advance(lf_instance *instance, const lf_run_request *request, lf_ru
     if (request->video_stride_bytes < (size_t)DS_LF_WIDTH * 3u) {
         return LF_INVALID_ARGUMENT;
     }
-    if (request->video_capacity_bytes < request->video_stride_bytes * (size_t)DS_LF_HEIGHT) {
+    /* a host-supplied stride whose row extent cannot be represented must be refused before it is multiplied: on a 64-bit host a
+     * stride near 2^60 wraps the product to 0, which would pass a capacity check and drive wild row writes (CR-01) */
+    if (request->video_stride_bytes > SIZE_MAX / (size_t)DS_LF_HEIGHT) {
+        return LF_LIMIT_EXCEEDED;
+    }
+    video_extent = request->video_stride_bytes * (size_t)DS_LF_HEIGHT;
+    if (request->video_capacity_bytes < video_extent) {
         return LF_BUFFER_TOO_SMALL;
     }
     if (request->audio_capacity_samples < (size_t)DS_LF_AUDIO_MAX_SAMPLES) {
@@ -710,7 +760,7 @@ lf_status lf_advance(lf_instance *instance, const lf_run_request *request, lf_ru
         }
     }
     /* copy the internal surface into the caller's span at the host stride; padding beyond 768 bytes per row stays black */
-    memset(request->video_data, 0, request->video_stride_bytes * (size_t)DS_LF_HEIGHT);
+    memset(request->video_data, 0, video_extent);
     for (row = 0u; row < (size_t)DS_LF_HEIGHT; row++) {
         memcpy(request->video_data + row * request->video_stride_bytes, st->frame + row * ((size_t)DS_LF_WIDTH * 3u),
                (size_t)DS_LF_WIDTH * 3u);
@@ -751,7 +801,7 @@ lf_status lf_advance(lf_instance *instance, const lf_run_request *request, lf_ru
     out->audio_rate_denominator = 1u;
     out->audio_channels = 2u;
     out->video_stride_bytes = request->video_stride_bytes;
-    out->video_extent_bytes = request->video_stride_bytes * (size_t)DS_LF_HEIGHT;
+    out->video_extent_bytes = video_extent;
     out->audio_produced_samples = (size_t)pcm_frames * 2u;
     return LF_OK;
 }

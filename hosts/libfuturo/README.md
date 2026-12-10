@@ -36,6 +36,15 @@ One content span up to 1 MiB (1048576 bytes), profile `pce-hucard-2btn` revision
 1. No disc, CD-ROM², SuperGrafx, firmware, or persistent media. Media import and
 snapshots report `LF_UNSUPPORTED`.
 
+## Allocator
+
+When `lf_create_options.allocate` is supplied, every adapter allocation is
+taken through it: the instance, the content copy, the machine block, the RGB24
+surface, the PCM scratch, and the two sink buffers. The machine block and the
+sink buffers are aligned inside an over-allocated caller block so the core's
+alignment requirement is met while the caller keeps control of the memory.
+With no allocator supplied, the adapter uses the C library allocator.
+
 ## No stable ABI (local/unpushed pin)
 
 The vendored header `hosts/libfuturo/libfuturo.h` is the local/unpushed pin
