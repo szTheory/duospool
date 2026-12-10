@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
 milestone: v1.5
-milestone_name: Host Integration Breadth
 status: Awaiting next milestone
 stopped_at: Phase 16 complete — all phases complete
-last_updated: "2026-12-10T20:28:19.828Z"
+last_updated: "2026-12-10T23:18:43.721Z"
 last_activity: 2026-12-10
 last_activity_desc: Milestone v1.5 completed and archived
-state_head: 9e1fb208a190f6f016bf964e06fad7ee0a7abd6b
+state_head: 407ddedf79c4d4c8ddf3d5a0984f2d294b0cbc5a
+milestone_name: Host Integration Breadth
+current_phase: 16
 progress:
   total_phases: 4
   completed_phases: 4
   total_plans: 15
   completed_plans: 15
-current_phase: 16
 ---
 
 # Project State
@@ -555,8 +555,6 @@ Recent decisions affecting current work:
 
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
-| 261209-db2 | Add automated text-clipping and minimum-window layout assertion to the Phase 12 native UI test | 2026-12-09 | 91187aa | [261209-db2-add-automated-text-clipping-and-minimum-](./quick/261209-db2-add-automated-text-clipping-and-minimum-/) |
-| 261209-w3w | De-flake the native-host lifecycle_idle UI assertion with a fresh-idle wait and a fail-closed idle contract control | 2026-12-09 | 647b35f | [261209-w3w-de-flake-the-native-host-lifecycle-idle-](./quick/261209-w3w-de-flake-the-native-host-lifecycle-idle-/) |
 
 ## Deferred Items
 
