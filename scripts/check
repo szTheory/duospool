@@ -3050,6 +3050,136 @@ stage_libfuturo() {
   return 0
 }
 
+# libfuturo-negatives (plan 15-03; LF-01, LF-02, LF-03, LF-04; T-15-10, T-15-11):
+# the marker checker, the source mutation, and the README claim-word rule are
+# shown able to fail. Seven log mutations each make scripts/libfuturo-check exit
+# nonzero with a typed reason; one source mutation (the fixed width constant)
+# rebuilds a scratch adapter, runs the fit-check, and must fail on geometry; the
+# README control appends a withheld claim word to a scratch copy and requires
+# libfuturo_readme_ok to reject it. A control that passes is broken, never a
+# pass; a missing artifact or checker is a harness error (2).
+stage_libfuturo_negatives() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  lf_neg="$tmp/libfuturo-neg"
+  rm -rf "$lf_neg"
+  mkdir -p "$lf_neg/home" "$lf_neg/tmp" || {
+    echo "HARNESS_ERROR cannot create the libfuturo negatives scratch"
+    return 2
+  }
+  if [ ! -x build/gate/hosts/libfuturo/libfuturo_fitcheck ] || [ ! -f build/gate/fixtures/consumer-io.pce ]; then
+    echo "HARNESS_ERROR build/gate/hosts/libfuturo/libfuturo_fitcheck or the consumer-io fixture is missing after the build"
+    return 2
+  fi
+  if [ ! -f build/gate/libduospool.a ] || [ ! -f scripts/libfuturo-check ]; then
+    echo "HARNESS_ERROR build/gate/libduospool.a or scripts/libfuturo-check is missing"
+    return 2
+  fi
+  # Use the real log when it passes the checker; a focused --stage run falls
+  # back to the checker's canonical sample so the log controls still run.
+  if [ -f build/gate/libfuturo.out ] && sh "$here/libfuturo-check" build/gate/libfuturo.out > /dev/null 2>&1; then
+    lf_log=build/gate/libfuturo.out
+  else
+    lf_log=$lf_neg/sample.out
+    sh "$here/libfuturo-check" --sample > "$lf_log"
+  fi
+  if ! sh "$here/libfuturo-check" "$lf_log" > "$lf_neg/valid.out" 2>&1; then
+    cat "$lf_neg/valid.out"
+    echo "HARNESS_ERROR the libfuturo log does not pass its own checker"
+    return 2
+  fi
+  lf_bad=0
+  # 1. remove the refusal line
+  grep -v '^LF_REFUSAL ' "$lf_log" > "$lf_neg/no-refusal.out"
+  if sh "$here/libfuturo-check" "$lf_neg/no-refusal.out" > "$lf_neg/no-refusal.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-no-refusal"; fi
+  # 2. geometry 256x240 -> 255x240 in the profile line
+  sed 's/geometry=256x240/geometry=255x240/' "$lf_log" > "$lf_neg/geometry.out"
+  if sh "$here/libfuturo-check" "$lf_neg/geometry.out" > "$lf_neg/geometry.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-geometry"; fi
+  # 3. one hex character changed in the adapter frame 0 digest
+  awk '/^LF_FRAME frame=0 digest=/ { if ($0 ~ /digest=0/) sub(/digest=0/, "digest=1"); else sub(/digest=[1-9a-f]/, "digest=0") } { print }' "$lf_log" > "$lf_neg/frame-digest.out"
+  if sh "$here/libfuturo-check" "$lf_neg/frame-digest.out" > "$lf_neg/frame-digest.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-frame-digest"; fi
+  # 4. a duplicate frame line
+  { cat "$lf_log"; grep -m1 '^LF_FRAME frame=0 ' "$lf_log"; } > "$lf_neg/duplicate-frame.out"
+  if sh "$here/libfuturo-check" "$lf_neg/duplicate-frame.out" > "$lf_neg/duplicate-frame.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-duplicate-frame"; fi
+  # 5. audio_digest_match 1 -> 0
+  sed 's/audio_digest_match=1/audio_digest_match=0/' "$lf_log" > "$lf_neg/audio-match.out"
+  if sh "$here/libfuturo-check" "$lf_neg/audio-match.out" > "$lf_neg/audio-match.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-audio-match"; fi
+  # 6. remove the capability line
+  grep -v '^LF_CAPABILITY ' "$lf_log" > "$lf_neg/no-capability.out"
+  if sh "$here/libfuturo-check" "$lf_neg/no-capability.out" > "$lf_neg/no-capability.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-no-capability"; fi
+  # 7. the audio min and max out of the 1862..1872 window
+  sed 's/^LF_AUDIO ok frames=\([0-9][0-9]*\) min=[0-9][0-9]* max=[0-9][0-9]* digest=/LF_AUDIO ok frames=\1 min=1 max=1 digest=/' "$lf_log" > "$lf_neg/audio-window.out"
+  if sh "$here/libfuturo-check" "$lf_neg/audio-window.out" > "$lf_neg/audio-window.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-audio-window"; fi
+  for lf_ctl in no-refusal geometry frame-digest duplicate-frame audio-match no-capability audio-window; do
+    if ! grep -q '^LIBFUTURO_RESULTS FAIL reason=' "$lf_neg/$lf_ctl.check"; then
+      lf_bad=1
+      echo "CONTROL BROKEN libfuturo-$lf_ctl-reason"
+    fi
+  done
+  # 8. the source mutation: the unmutated fit-check must pass first, then the
+  # fixed width constant is 255 in a scratch copy, the scratch adapter is
+  # compiled with the gate flags against the built archive, and the fit-check
+  # observes the wrong geometry. A compile failure or a crash is broken.
+  if env -i PATH="$PATH" HOME="$lf_neg/home" TMPDIR="$lf_neg/tmp" build/gate/hosts/libfuturo/libfuturo_fitcheck \
+      --rom build/gate/fixtures/consumer-io.pce --frames 60 > "$lf_neg/baseline.out" 2>&1; then lf_bm=0; else lf_bm=$?; fi
+  if [ "$lf_bm" -ne 0 ] || ! sh "$here/libfuturo-check" "$lf_neg/baseline.out" > "$lf_neg/baseline.check" 2>&1; then
+    cat "$lf_neg/baseline.out"
+    cat "$lf_neg/baseline.check" 2>/dev/null || true
+    echo "HARNESS_ERROR the unmutated libfuturo baseline does not pass"
+    return 2
+  fi
+  lf_mut_src="$lf_neg/libfuturo.mutated.c"
+  if sh "$here/control-mutate" tests/gate/libfuturo/source-mutation.rule "$lf_mut_src" > "$lf_neg/mutate.out" 2>&1; then lf_m=0; else lf_m=$?; fi
+  if [ "$lf_m" -ne 0 ]; then
+    cat "$lf_neg/mutate.out"
+    lf_bad=1
+    echo "CONTROL BROKEN libfuturo-source-mutate"
+  else
+    if "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv \
+        -I "$root/include" -I "$root/hosts/libfuturo" -I "$root/src/core" \
+        "$lf_mut_src" "$root/hosts/libfuturo/fitcheck.c" "$root/src/core/sha256.c" \
+        build/gate/libduospool.a -o "$lf_neg/libfuturo.mutated" > "$lf_neg/mutate-build.out" 2>&1; then lf_mb=0; else lf_mb=$?; fi
+    if [ "$lf_mb" -ne 0 ]; then
+      cat "$lf_neg/mutate-build.out"
+      lf_bad=1
+      echo "CONTROL BROKEN libfuturo-source-compile"
+    else
+      if env -i PATH="$PATH" HOME="$lf_neg/home" TMPDIR="$lf_neg/tmp" "$lf_neg/libfuturo.mutated" \
+          --rom build/gate/fixtures/consumer-io.pce --frames 60 > "$lf_neg/source-run.out" 2>&1; then lf_sr=0; else lf_sr=$?; fi
+      if [ "$lf_sr" -ge 128 ] || [ "$lf_sr" -eq 2 ]; then
+        cat "$lf_neg/source-run.out"
+        lf_bad=1
+        echo "CONTROL BROKEN libfuturo-source-harness (exit $lf_sr)"
+      fi
+      if sh "$here/libfuturo-check" "$lf_neg/source-run.out" > "$lf_neg/source.check" 2>&1; then
+        lf_bad=1
+        echo "CONTROL BROKEN libfuturo-source-passes"
+      fi
+      if ! grep -qx 'LIBFUTURO_RESULTS FAIL reason=geometry' "$lf_neg/source.check"; then
+        cat "$lf_neg/source.check"
+        lf_bad=1
+        echo "CONTROL BROKEN libfuturo-source-reason"
+      fi
+    fi
+  fi
+  # 9. the README control: the unmutated README passes the helper, and a scratch
+  # copy with one withheld claim word appended is rejected.
+  cp hosts/libfuturo/README.md "$lf_neg/README.md"
+  if ! libfuturo_readme_ok "$lf_neg/README.md" > "$lf_neg/readme-ok.out" 2>&1; then
+    cat "$lf_neg/readme-ok.out"
+    lf_bad=1
+    echo "CONTROL BROKEN libfuturo-readme-baseline"
+  fi
+  { cat "$lf_neg/README.md"; echo "This adapter is compatible with the profile."; } > "$lf_neg/README-claim.md"
+  if libfuturo_readme_ok "$lf_neg/README-claim.md" > "$lf_neg/readme-claim.out" 2>&1; then
+    lf_bad=1
+    echo "CONTROL BROKEN libfuturo-readme-claim"
+  fi
+  [ "$lf_bad" -eq 0 ] || return 1
+  echo "LIBFUTURO_NEG_RESULT ok controls=9 evidence=E0-repeatability-only"
+  return 0
+}
+
 # native-production-build (CR-01, phase 12 fix): the documented non-proof build
 # path is compiled and linked by the gate so it cannot silently rot again.
 # `build-macos.sh --build` with DS_HOST_PROOF unset is exactly the README's
@@ -6029,6 +6159,7 @@ run_stage native-host-negatives stage_native_host_negatives
 run_stage libretro stage_libretro
 run_stage libretro-negatives stage_libretro_negatives
 run_stage libfuturo stage_libfuturo
+run_stage libfuturo-negatives stage_libfuturo_negatives
 run_stage native-production-build stage_native_production_build
 
 if [ -n "$only_stage" ]; then
