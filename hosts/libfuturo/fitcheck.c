@@ -804,6 +804,12 @@ int main(int argc, char **argv)
             code = 1;
             goto done;
         }
+        /* the adapter's copy bound and the declared per-call ceiling must agree on every advance (WR-01) */
+        if (run_result.audio_produced_samples > profile.max_audio_samples_per_call) {
+            printf("LF_RESULT FAIL reason=audio_over_max\n");
+            code = 1;
+            goto done;
+        }
         if (i == 0u) {
             printf("LF_RUN ok requested=%u actual=%u cumulative=%llu overshoot=%u sampled=%u stop=%s time-unit=%s core-ticks-valid=%u "
                    "video=%s %ux%u stride=%zu extent=%zu audio=%s rate=%u/%u channels=%u samples=%zu\n",

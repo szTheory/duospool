@@ -126,9 +126,10 @@ direct_count=$(grep -c '^LF_DIRECT_FRAME ' "$file" || true)
 distinct=$(grep '^LF_FRAME ' "$file" | sed 's/.*digest=//' | sort -u | wc -l | tr -d ' ')
 [ "$distinct" -ge 2 ] || fail frame_digest_distinct
 
-# the audio line: min and max in 1862..1872, a positive frame count in the
-# 60-frame window, and a digest that is not 64 zeros
-grep -Eq '^LF_AUDIO ok frames=[0-9]+ min=(186[2-9]|187[0-2]) max=(186[2-9]|187[0-2]) digest=[0-9a-f]{64}$' "$file" || fail audio_shape
+# the audio line: min and max in 1862..1871 (the declared 1871-frame per-call
+# ceiling, WR-01), a positive frame count in the 60-frame window, and a digest
+# that is not 64 zeros
+grep -Eq '^LF_AUDIO ok frames=[0-9]+ min=(186[2-9]|187[01]) max=(186[2-9]|187[01]) digest=[0-9a-f]{64}$' "$file" || fail audio_shape
 audio_frames=$(sed -n 's/^LF_AUDIO ok frames=\([0-9][0-9]*\) min=.*$/\1/p' "$file")
 [ -n "$audio_frames" ] && [ "$audio_frames" -ge 111720 ] && [ "$audio_frames" -le 112320 ] || fail audio_frames
 audio_digest=$(sed -n 's/^LF_AUDIO ok .* digest=\([0-9a-f]\{64\}\)$/\1/p' "$file")
