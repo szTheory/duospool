@@ -8,6 +8,14 @@ job: the `workflow` gate forbids write permissions, secret references, and any
 action other than `actions/checkout`, so the release path stays outside the
 least-privilege CI definition.
 
+## Cadence
+
+A preview release is cut at the end of each milestone, after the milestone audit
+and archive, from the merged `main` commit. This is the owner-recorded policy in
+`docs/decisions/0010-release-policy.md`. While the project is experimental the
+tag is `vX.Y-preview.N`; a rebuild of the same milestone gets a new `N`, and a
+stable release is a separate owner decision.
+
 ## Command
 
 ```
