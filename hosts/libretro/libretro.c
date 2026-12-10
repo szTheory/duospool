@@ -19,7 +19,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* the module hides every symbol (C_VISIBILITY_PRESET hidden); this one is the harness-only input diagnostic and keeps default visibility */
+/* The module hides every symbol except its public surface: the 25 retro_* entry points (RETRO_API sets default visibility) and the
+ * nine duospool_* public API functions (DUOSPOOL_API sets default visibility). The harness-only input diagnostic below is compiled
+ * only in the test build (DS_LIBRETRO_TEST, set by the gate and sanitize presets), so a product module exports no diagnostic. */
 #if defined(__GNUC__) || defined(__clang__)
 #define DS_LIBRETRO_EXPORT extern __attribute__((visibility("default")))
 #else
@@ -339,10 +341,12 @@ static void ds_poll_input(void)
 
 /* harness-only diagnostic: the last absolute pad mask the adapter pushed, or 0 before any accepted push. Not part of the public core API;
  * the harness resolves it by dlsym to prove the host-side mapping without reading core internals. */
+#ifdef DS_LIBRETRO_TEST
 DS_LIBRETRO_EXPORT uint32_t duospool_libretro_last_input_mask(void)
 {
     return g.have_last_mask ? g.last_mask : 0u;
 }
+#endif
 
 /* ---- setters ---- */
 

@@ -271,6 +271,9 @@ endforeach()
 # when the option is on (the gate preset turns it on). It links the public archive duospool and adds no dependency; the harness links
 # only ${CMAKE_DL_LIBS} and the project-owned src/core/sha256.c and never the core or the module, so dlopen is the loadability proof.
 set(DUOSPOOL_BUILD_LIBRETRO OFF CACHE BOOL "Build the libretro core and its headless harness (hosts/libretro)")
+# The harness and the adapter's harness-only input diagnostic are test artifacts: the gate and sanitize presets turn this on. A product
+# build that sets DUOSPOOL_BUILD_LIBRETRO without it gets the module only, exporting the public API and no diagnostic.
+set(DUOSPOOL_LIBRETRO_TEST OFF CACHE BOOL "Build the libretro harness and its adapter diagnostic (test builds only)")
 if(DUOSPOOL_BUILD_LIBRETRO)
   add_subdirectory(hosts/libretro)
 endif()
