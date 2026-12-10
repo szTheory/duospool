@@ -294,6 +294,7 @@ cadence.
 | Libretro core (v1.5 Phase 14) | A loadable core over the installed C package: 25 `retro_*` entry points, 256×240 XRGB8888, 111,862 Hz s16 stereo, 2-button pad, no save states, a dlopen harness and fail-closed gate stages; E0 integration evidence only | ✓ Phase 14 complete |
 | LibFuturo adapter fit (v1.5 Phase 15) | A thin adapter over the public C API against the pinned non-durable `f13f3a8` contract; media/snapshot `LF_UNSUPPORTED`; fit-check matches direct runs; E0 only, no adoption claim | ✓ Phase 15 complete |
 | Evidence and documentation (v1.5 Phase 16) | One durable v1.5 integration report indexes both adapters' evidence, limits, and owner gates under the E0 label; README and docs describe them without a support claim; the vendored notices are enforced in the existing stages; the added stage cost is measured (13 of 599 s) and no CI job or dependency was added | ✓ Phase 16 complete |
+| Release policy | Owner-recorded cadence: a preview release at the end of each milestone, after the audit and archive, from the merged `main` commit, as a `vX.Y-preview.N` GitHub pre-release; built and published locally by `scripts/release-preview`; no CI release job; E0 only | → docs/decisions/0010-release-policy.md (owner-recorded 2026-12-10) |
 
 ## Evolution
 
