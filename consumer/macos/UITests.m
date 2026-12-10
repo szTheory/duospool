@@ -66,7 +66,8 @@
         if (![NSFileManager.defaultManager fileExistsAtPath:[self proofPath:@"assertion-failed"]]) {
             [self writeProofFile:@"assertion-failed" contents:[NSString stringWithFormat:@"case=%@\n", caseName]];
         }
-        if ([caseName hasPrefix:@"lifecycle_"] || [caseName hasPrefix:@"cycle_"]) {
+        if (([caseName hasPrefix:@"lifecycle_"] || [caseName hasPrefix:@"cycle_"]) &&
+            ![NSFileManager.defaultManager fileExistsAtPath:[self proofPath:@"lifecycle-diagnostic"]]) {
             [self writeProofFile:@"lifecycle-diagnostic" contents:[self readProofFile:@"native-ui-state"]];
         }
         if ([caseName hasPrefix:@"seam_"] && self.diagnosticApp != nil &&
@@ -412,6 +413,63 @@
     return @"";
 }
 
+/* The single idle acceptance rule: a fresh idle app publishes no state record,
+ * so an empty record is idle; otherwise the record must show a stopped session.
+ * A running record (running=1 or result=running) is never idle. */
+- (BOOL)stateRecordIsIdle:(NSString *)record
+{
+    if (record.length == 0u) return YES;
+    return [[self observationValue:@"running" fromRecord:record] isEqualToString:@"0"] &&
+           [[self observationValue:@"machine_active" fromRecord:record] isEqualToString:@"0"] &&
+           [[self observationValue:@"result" fromRecord:record] isEqualToString:@"idle"];
+}
+
+/* Wait for the post-launch idle state deterministically: clear a stale non-idle
+ * state record once (no picker command has run in this launch, so the new app
+ * cannot be running), then require both the UI status and an idle-or-absent
+ * live state record within the caller's existing bound. */
+- (NSString *)waitForFreshIdleState:(XCUIApplication *)app timeout:(NSTimeInterval)timeout
+{
+    NSString *staleRecord = [self readProofFile:@"native-ui-state"];
+    if (staleRecord.length != 0u && ![self stateRecordIsIdle:staleRecord]) {
+        [self writeProofFile:@"lifecycle-diagnostic"
+                    contents:[NSString stringWithFormat:@"stale=%@", staleRecord]];
+        (void)[NSFileManager.defaultManager removeItemAtPath:[self proofPath:@"native-ui-state"] error:nil];
+    }
+    uint64_t start = [self monotonicNanoseconds];
+    uint64_t duration = (uint64_t)(timeout * 1000000000.0);
+    XCUIElement *status = [self statusField:app];
+    NSString *lastStatus = @"";
+    NSString *lastRecord = @"";
+    while (start != 0u && [self monotonicNanoseconds] - start < duration) {
+        lastStatus = status.exists ? ([[status value] description] ?: @"") : @"";
+        lastRecord = [self readProofFile:@"native-ui-state"];
+        if ([lastStatus isEqualToString:@"Ready to play"] &&
+            (lastRecord.length == 0u || [self stateRecordIsIdle:lastRecord])) return @"idle";
+        struct timespec pause = {.tv_sec = 0, .tv_nsec = 20000000L};
+        (void)nanosleep(&pause, NULL);
+    }
+    lastStatus = status.exists ? ([[status value] description] ?: @"") : @"";
+    lastRecord = [self readProofFile:@"native-ui-state"];
+    [self writeProofFile:@"lifecycle-diagnostic"
+                contents:[NSString stringWithFormat:@"reason=idle_status_timeout status=%@\nrecord=%@\n",
+                          lastStatus, lastRecord]];
+    return @"";
+}
+
+/* Prove the idle predicate can fail on every gate UI run: a running record is
+ * rejected while idle and absent records are accepted. Deterministic, no file
+ * or clock dependency. */
+- (BOOL)requireIdlePredicateLive:(NSString *)caseName
+{
+    NSString *runningRecord = @"generation=1 result=running running=1 machine_active=1 frame_published=1";
+    NSString *idleRecord = @"generation=0 result=idle running=0 machine_active=0 frame_published=0";
+    BOOL rejectsRunning = ![self stateRecordIsIdle:runningRecord];
+    BOOL acceptsIdle = [self stateRecordIsIdle:idleRecord];
+    BOOL acceptsAbsent = [self stateRecordIsIdle:@""];
+    return [self require:(rejectsRunning && acceptsIdle && acceptsAbsent) caseName:caseName];
+}
+
 - (NSString *)waitForObservationResult:(NSString *)result
                      generationGreater:(uint64_t)minimumGeneration
                                timeout:(NSTimeInterval)timeout
@@ -618,6 +676,7 @@
 
 - (void)testNativeLocalPlayLifecycle
 {
+    if (![self requireIdlePredicateLive:@"lifecycle_idle_control"]) return;
     NSString *refusal = @"This image cannot be opened. Choose a supported HuCard image.";
     NSString *sequence = @"fixture,fixture,fixture,fixture,fixture,fixture,fixture,fixture,fixture,fixture";
     XCUIApplication *app = [self launchPlayerWithPickerSequence:sequence];
@@ -625,7 +684,7 @@
     XCUIElement *openButton = [self button:@"open-hucard" app:app];
     XCUIElement *resetButton = [self button:@"reset-guest" app:app];
 
-    if (![self require:[self waitForStatus:@"Ready to play" app:app timeout:8.0] caseName:@"lifecycle_idle"] ||
+    if (![self require:[self waitForFreshIdleState:app timeout:8.0].length != 0u caseName:@"lifecycle_idle"] ||
         ![self require:[self openAppPickerSeamWithKeyboard:app] caseName:@"lifecycle_open"] ||
         ![self require:[self waitForRunningState:app timeout:15.0] caseName:@"lifecycle_running"] ||
         ![self require:resetButton.isEnabled caseName:@"lifecycle_reset_enabled"]) return;
@@ -759,7 +818,7 @@
     /* A proof-only audio-start failure traverses the real cleanup path. */
     XCUIApplication *failedApp = [self launchPlayerWithPickerSequence:@"fixture" failAudio:YES];
     if (failedApp == nil) return;
-    if (![self require:[self waitForStatus:@"Ready to play" app:failedApp timeout:8.0] caseName:@"lifecycle_fail_idle"] ||
+    if (![self require:[self waitForFreshIdleState:failedApp timeout:8.0].length != 0u caseName:@"lifecycle_fail_idle"] ||
         ![self require:[self openAppPickerSeamWithKeyboard:failedApp] caseName:@"lifecycle_fail_open"] ||
         ![self require:[self waitForStatus:refusal app:failedApp timeout:15.0] caseName:@"lifecycle_fail_refusal"]) return;
     NSString *failedState = [self waitForStateField:@"result" equals:@"audio_start_failed" timeout:5.0];
@@ -777,7 +836,7 @@
      * reset reread. Each ends the volatile session without a stale completion. */
     XCUIApplication *quitApp = [self launchPlayerWithPickerSequence:@"fixture,fixture,fixture"];
     if (quitApp == nil) return;
-    if (![self require:[self waitForStatus:@"Ready to play" app:quitApp timeout:8.0] caseName:@"quit_idle"] ||
+    if (![self require:[self waitForFreshIdleState:quitApp timeout:8.0].length != 0u caseName:@"quit_idle"] ||
         ![self require:[self openAppPickerSeamWithKeyboard:quitApp] caseName:@"quit_during_selection_open"]) return;
     [self requestQuit];
     if (![self require:[self waitForAppToQuit:quitApp] caseName:@"lifecycle_quit_selection"] ||
@@ -786,7 +845,7 @@
     quitApp = [self launchPlayerWithPickerSequence:@"fixture,fixture,fixture"];
     if (quitApp == nil) return;
     [self prepareCompletionBarrier];
-    if (![self require:[self waitForStatus:@"Ready to play" app:quitApp timeout:8.0] caseName:@"quit_barrier_idle"] ||
+    if (![self require:[self waitForFreshIdleState:quitApp timeout:8.0].length != 0u caseName:@"quit_barrier_idle"] ||
         ![self require:[self openAppPickerSeamWithKeyboard:quitApp] caseName:@"quit_barrier_open"] ||
         ![self require:[self waitForCompletionBarrier] caseName:@"quit_barrier_entered"]) return;
     [self requestQuit];
@@ -796,7 +855,7 @@
 
     quitApp = [self launchPlayerWithPickerSequence:@"fixture,fixture,fixture"];
     if (quitApp == nil) return;
-    if (![self require:[self waitForStatus:@"Ready to play" app:quitApp timeout:8.0] caseName:@"quit_reset_idle"] ||
+    if (![self require:[self waitForFreshIdleState:quitApp timeout:8.0].length != 0u caseName:@"quit_reset_idle"] ||
         ![self require:[self openAppPickerSeamWithKeyboard:quitApp] caseName:@"quit_reset_open"] ||
         ![self require:[self waitForRunningState:quitApp timeout:15.0] caseName:@"quit_reset_running"]) return;
     [self prepareCompletionBarrier];
@@ -814,7 +873,7 @@
     for (NSUInteger cycle = 0u; cycle < 3u; cycle++) {
         XCUIApplication *cycleApp = [self launchPlayerWithPickerSequence:@"fixture"];
         if (cycleApp == nil) return;
-        if (![self require:[self waitForStatus:@"Ready to play" app:cycleApp timeout:8.0] caseName:@"cycle_idle"] ||
+        if (![self require:[self waitForFreshIdleState:cycleApp timeout:8.0].length != 0u caseName:@"cycle_idle"] ||
             ![self require:[self openAppPickerSeamWithKeyboard:cycleApp] caseName:@"cycle_open"] ||
             ![self require:[self waitForRunningState:cycleApp timeout:15.0] caseName:@"cycle_running"]) return;
         NSString *cycleState = [self readProofFile:@"native-ui-state"];
@@ -944,7 +1003,7 @@
     NSString *selectedFixture = @"response=fixture stage=completed\n";
     NSString *selectedUnsupported = @"response=unsupported stage=completed\n";
 
-    if (![self require:[self waitForStatus:@"Ready to play" app:app timeout:8.0] caseName:@"seam_idle_status"] ||
+    if (![self require:[self waitForFreshIdleState:app timeout:8.0].length != 0u caseName:@"seam_idle_status"] ||
         ![self require:[self openAppPickerSeamWithKeyboard:app] caseName:@"seam_cancel_idle_open"] ||
         ![self require:!openButton.isEnabled && !resetButton.isEnabled caseName:@"seam_cancel_idle_pending_controls"]) return;
     if (![self require:[self waitForStatus:@"Ready to play" app:app timeout:5.0]
