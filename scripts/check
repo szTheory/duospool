@@ -821,6 +821,7 @@ stage_sanitizers() {
   fixture_build_run || return $?
   checker sh "$here/conformance-run" sanitize || return $?
   libretro_sanitize_smoke
+  libfuturo_sanitize_smoke
 }
 
 # libretro_sanitize_smoke (phase 14; WR-03): the sanitize preset builds the libretro module and harness (DUOSPOOL_BUILD_LIBRETRO is on
@@ -863,6 +864,42 @@ libretro_sanitize_smoke() {
     return 2
   fi
   echo "LIBRETRO_SAN ok frames=10 evidence=E0-repeatability-only"
+  return 0
+}
+
+# libfuturo_sanitize_smoke (phase 15; IN-03): the sanitize preset builds the libfuturo adapter and its fit-check (DUOSPOOL_BUILD_LIBFUTURO
+# and DUOSPOOL_LIBFUTURO_TEST are on there). The fit-check's contract mode loads the owned fixture and exercises the content copy, the
+# DSVR parser, the sink handling and the span preflight (including a wrapping stride) under ASan and UBSan; a sanitizer finding fails
+# the stage. The full 60-frame contract stays in stage_libfuturo. Not a stage_* function: it runs inside stage_sanitizers and must
+# not appear in the stage inventory.
+libfuturo_sanitize_smoke() {
+  pa_sanitize_build libfuturo_fitcheck || return $?
+  if [ ! -x build/sanitize/hosts/libfuturo/libfuturo_fitcheck ]; then
+    echo "HARNESS_ERROR build/sanitize/hosts/libfuturo/libfuturo_fitcheck is missing after the build"
+    return 2
+  fi
+  if [ ! -f build/gate/fixtures/consumer-io.pce ]; then
+    echo "HARNESS_ERROR build/gate/fixtures/consumer-io.pce is missing after the fixture build"
+    return 2
+  fi
+  lf_san_home="$tmp/libfuturo-san-home"
+  lf_san_tmp="$tmp/libfuturo-san-tmp"
+  mkdir -p "$lf_san_home" "$lf_san_tmp" || {
+    echo "HARNESS_ERROR cannot create the libfuturo sanitize scratch"
+    return 2
+  }
+  if env -i PATH="$PATH" HOME="$lf_san_home" TMPDIR="$lf_san_tmp" build/sanitize/hosts/libfuturo/libfuturo_fitcheck \
+      --rom build/gate/fixtures/consumer-io.pce --check-contract > "$tmp/libfuturo-san.out" 2>&1; then lf_san_r=0; else lf_san_r=$?; fi
+  cat "$tmp/libfuturo-san.out"
+  if [ "$lf_san_r" -ne 0 ]; then
+    echo "HARNESS_ERROR the sanitize libfuturo contract run failed (exit $lf_san_r)"
+    return 2
+  fi
+  if ! grep -q '^LF_CONTRACT ok ' "$tmp/libfuturo-san.out"; then
+    echo "HARNESS_ERROR the sanitize libfuturo contract run printed no LF_CONTRACT ok line"
+    return 2
+  fi
+  echo "LIBFUTURO_SAN ok contract=1 evidence=E0-repeatability-only"
   return 0
 }
 
