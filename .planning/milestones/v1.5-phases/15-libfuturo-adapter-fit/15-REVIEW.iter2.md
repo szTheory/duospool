@@ -145,7 +145,7 @@ Alternatively declare `max_guest_units = UINT32_MAX` (as the upstream real profi
 ### IN-09: `PROVENANCE.md` records an absolute local path
 
 **File:** `PROVENANCE.md:34`
-**Issue:** PROV-0002's `source-url` is `local clone /Users/jon/projects/libfuturo (no remotes, unpushed; read 2026-12-09)`. The absolute path is not reproducible for another contributor and embeds the author's home directory in a committed file. The integration record already states that the clone has no remotes, so the path adds no provenance value.
+**Issue:** PROV-0002's `source-url` is `local clone <libfuturo-clone> (no remotes, unpushed; read 2026-12-09)`. The absolute path is not reproducible for another contributor and embeds the author's home directory in a committed file. The integration record already states that the clone has no remotes, so the path adds no provenance value.
 **Fix:** Record `local clone (no remotes, unpushed)` without the absolute path, or add a separate non-installed `local-path` field and keep `source-url` to a durable reference when one exists.
 
 ---
