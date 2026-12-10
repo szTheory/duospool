@@ -1,0 +1,172 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# release-preview - build and publish a Linux x86_64 libretro preview release.
+# usage: release-preview <version> [--build-only]
+#   <version> must look like vX.Y-preview.N (a GitHub pre-release tag).
+#   --build-only builds and packages under a temp dir; it does not tag or publish.
+# The build runs in ubuntu:24.04 so the module is a Linux ELF, not the owner's macOS dylib.
+# The release attaches the module, .info, fixture, SHA256SUMS, REVISION and PREVIEW.md.
+# The release is a GitHub pre-release and states E0 evidence only; no game is included.
+# Requires: git, docker, gh (authenticated) when publishing, tar, a SHA-256 tool.
+set -eu
+LC_ALL=C; export LC_ALL
+
+usage() { echo "usage: release-preview <version> [--build-only]" >&2; exit 2; }
+[ $# -ge 1 ] || usage
+version=$1; shift
+build_only=0
+for arg in "$@"; do
+  case $arg in
+    --build-only) build_only=1 ;;
+    *) usage ;;
+  esac
+done
+case $version in
+  v[0-9]*-preview.[0-9]*) ;;
+  *) echo "version must look like vX.Y-preview.N: $version" >&2; exit 2 ;;
+esac
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/.." && pwd)
+cd "$root"
+
+for tool in git docker tar; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "missing tool: $tool" >&2; exit 2; }
+done
+if [ "$build_only" -eq 0 ]; then
+  command -v gh >/dev/null 2>&1 || { echo "missing tool: gh" >&2; exit 2; }
+  gh auth status >/dev/null 2>&1 || { echo "gh is not authenticated" >&2; exit 2; }
+fi
+
+if [ -n "$(git status --porcelain)" ]; then
+  echo "working tree is not clean; commit or stash before releasing" >&2
+  exit 2
+fi
+rev=$(git rev-parse HEAD)
+short=$(git rev-parse --short=12 HEAD)
+if git rev-parse -q --verify "refs/tags/$version" >/dev/null 2>&1; then
+  tag_rev=$(git rev-parse "$version^{commit}")
+  [ "$tag_rev" = "$rev" ] || { echo "tag $version points at $tag_rev, not HEAD $rev" >&2; exit 2; }
+fi
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/duospool-release.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/src" "$tmp/out"
+git archive "$rev" | tar -x -C "$tmp/src"
+
+echo "building $version at $short in ubuntu:24.04 ..."
+docker run --rm -v "$tmp/src:/src" -w /src ubuntu:24.04 sh -eu -c '
+  apt-get update -qq
+  apt-get install -y -qq build-essential cmake ninja-build cc65 pkgconf >/dev/null
+  cmake --preset gate >/dev/null
+  cmake --build --preset gate --target duospool_libretro >/dev/null
+  sh scripts/fixture-build >/dev/null
+'
+
+so="$tmp/src/build/gate/hosts/libretro/duospool_libretro.so"
+fixture="$tmp/src/build/gate/fixtures/consumer-io.pce"
+[ -f "$so" ] || { echo "missing $so" >&2; exit 2; }
+[ -f "$fixture" ] || { echo "missing $fixture" >&2; exit 2; }
+cp "$so" "$tmp/out/duospool_libretro.so"
+cp "$root/hosts/libretro/duospool_libretro.info" "$tmp/out/duospool_libretro.info"
+cp "$fixture" "$tmp/out/consumer-io.pce"
+
+cat > "$tmp/out/REVISION" <<EOF
+tag: $version
+revision: $rev
+short: $short
+built: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+build: ubuntu-24.04, gcc, CMake/Ninja, gate preset
+scope: HuCard only; 256x240 XRGB8888; 59.826 fps; 111862 Hz s16 stereo; 2-button pad; no save states
+evidence: E0 integration/repeatability only; no accuracy, compatibility or support claim
+EOF
+
+cat > "$tmp/out/PREVIEW.md" <<EOF
+# DuoSpool $version — libretro preview (Linux x86_64)
+
+Experimental libretro core for RetroArch on Linux x86_64 (including Steam Deck).
+Every result is E0 integration/repeatability evidence only. This is not an
+accuracy, compatibility, or support claim, and no game is included.
+
+**Source revision:** \`$rev\` (\`$short\`)
+
+## Scope
+
+- HuCard only: one content span up to 1 MiB.
+- Fixed 256x240 XRGB8888 video, 59.826 fps.
+- s16 interleaved stereo audio at 111,862 Hz; the frontend resamples.
+- 2-button pad: D-pad, I, II, RUN, SELECT.
+- Reset re-boots the content. No save states, rewind, run-ahead, or core options.
+- Not supported: CD-ROM², SuperGrafx, firmware, multitap, turbo, persistent media.
+
+## Install (RetroArch)
+
+Copy \`duospool_libretro.so\` into RetroArch's \`cores/\` directory and
+\`duospool_libretro.info\` into \`info/\`. Flatpak paths:
+
+    ~/.var/app/org.libretro.RetroArch/config/retroarch/cores/
+    ~/.var/app/org.libretro.RetroArch/config/retroarch/info/
+
+Steam RetroArch uses its own \`cores/\` and \`info/\` directories.
+
+## Fixture test card
+
+Load \`consumer-io.pce\`. The fixture is a solid full-screen colour that changes
+with input:
+
+| State | Colour |
+|-------|--------|
+| no input | lavender, about RGB 182,146,219 |
+| Button I held | green, RGB 0,255,0 |
+| any other mapped button | blue, RGB 0,0,255 |
+| release after a held button | red, RGB 255,0,0 |
+
+The core maps RetroPad B to Button I, A to II, START to RUN, SELECT to SELECT,
+and the D-pad to directions. Check Quick Menu -> Controls if your Deck mapping
+differs. The fixture also programs a PSG tone; if you hear a steady low tone,
+audio is working.
+
+## Limits
+
+- Only the project-authored 0BSD \`consumer-io.pce\` fixture is exercised here.
+- No commercial ROM, firmware, system card, disc image, or save is included.
+- No accuracy, compatibility, or hardware-qualification claim is made.
+- The LibFuturo adapter is not part of this release.
+
+## Rights
+
+Code is MIT OR Apache-2.0. The fixture and its source are 0BSD. See the repository
+licence files and \`PROVENANCE.md\`.
+EOF
+
+if command -v sha256sum >/dev/null 2>&1; then hash_cmd="sha256sum"; else hash_cmd="shasum -a 256"; fi
+sums() {
+  ( cd "$tmp/out" && find . -maxdepth 1 -type f ! -name SHA256SUMS -exec $hash_cmd {} \; | sed 's#  \./#  #' | sort -k2 > SHA256SUMS )
+}
+sums
+tarball="duospool-$version-linux-x86_64.tar.gz"
+( cd "$tmp/out" && tar -czf "$tmp/$tarball" . )
+cp "$tmp/$tarball" "$tmp/out/$tarball"
+sums
+
+echo "artifacts: $tmp/out"
+if [ "$build_only" -eq 1 ]; then
+  echo "build-only: not tagging or publishing"
+  exit 0
+fi
+
+if ! git rev-parse -q --verify "refs/tags/$version" >/dev/null 2>&1; then
+  git tag -a "$version" -m "DuoSpool $version: Linux x86_64 libretro preview"
+fi
+git push origin "refs/tags/$version"
+
+assets="$tmp/out/duospool_libretro.so $tmp/out/duospool_libretro.info $tmp/out/consumer-io.pce $tmp/out/SHA256SUMS $tmp/out/REVISION $tmp/out/PREVIEW.md $tmp/out/$tarball"
+if gh release view "$version" >/dev/null 2>&1; then
+  gh release upload "$version" $assets --clobber
+  gh release edit "$version" --prerelease --title "DuoSpool $version — libretro preview (Linux x86_64)" --notes-file "$tmp/out/PREVIEW.md"
+else
+  gh release create "$version" $assets --prerelease --title "DuoSpool $version — libretro preview (Linux x86_64)" --notes-file "$tmp/out/PREVIEW.md"
+fi
+echo "published: $(gh release view "$version" --json url --jq .url)"
