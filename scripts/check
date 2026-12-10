@@ -4855,11 +4855,12 @@ selftest() {
   # control, run with its own --expect code, is met on an unmutated copy of scripts/ (exit 0, EXPECT_OK); with the one line tagged rule-claim-word,
   # rule-supported-list, rule-supported-meaning, rule-report-claim or rule-report-e0 deleted from the copy the code is no longer reported, so the
   # same run must exit 1. One line per rule; every pair must flip. report-e0-hidden is the HTML-comment control: its only table is inside a comment,
-  # so the visible-table rule must reject it.
+  # so the visible-table rule must reject it. report-e0-split is the separated-table control: its Tier/Does not prove header table has no E0 row and the
+  # only E0 cell is in a later, unrelated table, so the same-block rule must reject it.
   if st_want mutation-docs-claim-word; then
     st_ran=1
     cw_bad=0
-    for cw_pair in claim-word:DOCS_CLAIM_WORD:rule-claim-word claim-word-quoted:DOCS_CLAIM_WORD:rule-claim-word supported-list:DOCS_SUPPORTED_LIST:rule-supported-list supported-meaning:DOCS_SUPPORTED_MEANING:rule-supported-meaning report-claim-word:DOCS_REPORT_CLAIM_WORD:rule-report-claim report-no-e0:DOCS_REPORT_E0_LABEL:rule-report-e0 report-e0-hidden:DOCS_REPORT_E0_LABEL:rule-report-e0; do
+    for cw_pair in claim-word:DOCS_CLAIM_WORD:rule-claim-word claim-word-quoted:DOCS_CLAIM_WORD:rule-claim-word supported-list:DOCS_SUPPORTED_LIST:rule-supported-list supported-meaning:DOCS_SUPPORTED_MEANING:rule-supported-meaning report-claim-word:DOCS_REPORT_CLAIM_WORD:rule-report-claim report-no-e0:DOCS_REPORT_E0_LABEL:rule-report-e0 report-e0-hidden:DOCS_REPORT_E0_LABEL:rule-report-e0 report-e0-split:DOCS_REPORT_E0_LABEL:rule-report-e0; do
       cw_case=${cw_pair%%:*}
       cw_rest=${cw_pair#*:}
       cw_code=${cw_rest%%:*}
