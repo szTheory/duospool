@@ -204,6 +204,7 @@ Progress: [███░░░░░░░] 25%
 
 ### Decisions
 
+- [Research 2026-12-09]: A four-agent survey of 12 sibling emulators produced [SIBLING-LESSONS.md](research/SIBLING-LESSONS.md) — transfer notes for the libretro core (audio batch return value, video descriptor validation, total `retro_*` functions, headless `dlopen` + two-instance isolation, executable `.info` claims) and v2 save states (single state visitor, versioned envelope with per-section hashes, field ledger, restore resets derived state). Advisory; each item is a hypothesis until reproduced locally and earns a roadmap slot.
 - The owner approved local play of a HuCard image they are entitled to use as the primary v1.2 scenario. The exact host, content source, and handling limits are Phase 10 discovery questions.
 - Phase 10 delivers a downstream consumer recommendation. Subsequent implementation and any owner-gated action require their own scope and authority.
 - v1.1 evaluated evidence for `pce-hucard-2btn@r1` within its selected values and open fields, with hardware capture and expansion deferred.
