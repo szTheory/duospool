@@ -5,16 +5,16 @@ milestone_name: Host Integration Breadth
 current_phase: 15
 current_phase_name: LibFuturo Adapter Fit
 status: executing
-stopped_at: Completed 15-01-PLAN.md
-last_updated: "2026-12-10T05:40:52.183Z"
+stopped_at: Completed 15-02-PLAN.md
+last_updated: "2026-12-10T05:58:36.210Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 15 execution started
-state_head: 5044868fab0e1dd554afe2cbf883bf1679455eba
+state_head: a2e34fb7b057ca923ca2a1c7090714fa48fe84e0
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 11
-  completed_plans: 9
+  completed_plans: 10
 ---
 
 # Project State
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 ## Current Position
 
 Phase: 15 (LibFuturo Adapter Fit) — EXECUTING
-Plan: 2 of 3
+Plan: 3 of 3
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 15 execution started
 
@@ -204,6 +204,7 @@ Progress: [█████░░░░░] 50%
 | Phase 14 P03 | 3 min | 2 tasks | 2 files |
 | Phase 14 P04 | 15 min | 3 tasks | 4 files |
 | Phase 15 P01 | 8min | 3 tasks | 8 files |
+| Phase 15 P02 | 17min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -519,6 +520,8 @@ Recent decisions affecting current work:
 - [Phase 15]: Vendored the pinned LibFuturo header body after a fixed three-line notice; the body hash f02dfea3... is re-checked in the gate.
 - [Phase 15]: The lf_* adapter keeps every mutable byte in the per-instance lf_instance it allocates; no writable global.
 - [Phase 15]: The fit-check keeps independent adapter and direct duospool_* conversion paths; media and snapshot operations return LF_UNSUPPORTED.
+- [Phase 15]: 15-02: the 60-frame fit-check drives both paths from one fixed schedule table, pushes only on a mask change, and compares every paired frame digest plus the whole audio digest
+- [Phase 15]: 15-02: scripts/libfuturo-check validates the full profile shape first and pairs frame digests before counts; stage_libfuturo re-verifies the PROV-0002 body hash and runs the fit-check under env -i
 
 ### Pending Todos
 
@@ -550,8 +553,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T05:40:52.089Z
-Stopped at: Completed 15-01-PLAN.md
+Last session: 2026-12-10T05:58:36.055Z
+Stopped at: Completed 15-02-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
