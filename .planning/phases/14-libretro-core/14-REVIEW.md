@@ -1,8 +1,8 @@
 ---
 phase: 14-libretro-core
-reviewed: 2026-12-10T02:52:34Z
+reviewed: 2026-12-10T03:32:23Z
 depth: standard
-files_reviewed: 12
+files_reviewed: 13
 files_reviewed_list:
   - CMakeLists.txt
   - CMakePresets.json
@@ -13,122 +13,118 @@ files_reviewed_list:
   - hosts/libretro/libretro.c
   - hosts/libretro/libretro.h
   - hosts/libretro/libretro_harness.c
+  - hosts/libretro/ds_libretro_limits.h
   - scripts/check
   - scripts/libretro-check
   - tests/gate/libretro/source-mutation.rule
 findings:
   critical: 0
-  warning: 3
-  info: 7
-  total: 10
+  warning: 0
+  info: 9
+  total: 9
   necessity: 0
-status: issues_found
+status: clean
 ---
 
-# Phase 14: Code Review Report
+# Phase 14: Code Review Report (iteration 2)
 
-**Reviewed:** 2026-12-10T02:52:34Z
+**Reviewed:** 2026-12-10T03:32:23Z
 **Depth:** standard
-**Files Reviewed:** 12
-**Status:** issues_found
+**Files Reviewed:** 13
+**Status:** clean (no critical or warning findings; 9 advisory Info items)
 
 ## Summary
 
-The libretro adapter is a thin, well-structured host layer over the public C API. The DSVR parser validates version, record size, `active_w`, the record bounds and the reserved word before any payload read; the frame boundary + carry slicing is consistent with the documented `+1` fold rule; the XRGB8888 and PCM conversions are integer-only; the harness resolves all 25 entry points and exercises load/run/unload/deinit, reset, input and the contract refusals; and the gate stage is genuinely fail-closed (marker inventory, exact counts, cross-checks, and a compiled source mutation that fails on `reason=geometry`). The vendored `libretro.h` hash and size in `PROVENANCE.md` match the checked-in file (`4abe7890…`, 384,355 bytes), and no new dependency is added.
+This is the iteration-2 re-review after the fixes for WR-01..03 and IN-01..07. All ten fixes are present in the current source and were verified by reading the code and by running the gate:
 
-No crash, out-of-bounds read, or data-loss defect was found in the reviewed code. The findings below are one real input-mapping correctness bug, one lifecycle state-consistency defect, a sanitizer-coverage gap, and several maintainability/quality items.
+- `sh scripts/check --stage libretro` → `CHECK libretro PASS`, `LIBRETRO_STAGE ok frames=60 evidence=E0-repeatability-only`.
+- `sh scripts/check --stage libretro-negatives` → `CHECK libretro-negatives PASS`, `LIBRETRO_NEG_RESULT ok controls=8`.
+- `sh scripts/check --stage sanitizers` → `CHECK sanitizers PASS` (the stage's last command is the new `libretro_sanitize_smoke`; a direct sanitize-harness run also exited 0).
+- `sh scripts/libretro-check` exit codes: missing file → 2, empty file → 2, `--sample` → 0, a marker violation → 1.
+- A product-style configure (`DUOSPOOL_BUILD_LIBRETRO=ON`, `DUOSPOOL_LIBRETRO_TEST=OFF`) builds a module exporting exactly the 25 `retro_*` entry points and the 9 `duospool_*` public functions (34 total) and **not** `duospool_libretro_last_input_mask`; the test build does export it.
+- The gate harness prints `LIBRETRO_AV_INFO ... aspect=0.000`, `LIBRETRO_INPUT ok polls=31 runs=31`, and `LIBRETRO_INPUT_CONTRADICTORY ok mask=01 color=0038`.
 
-**Necessity:** no necessity finding is recorded (`necessity: 0`). The DSVR record and sink-counter validation, and the load-refusal checks, are deliberate defense-in-depth on the adapter's documented binary/API contract (threat T-14-04) and on frontend-owned memory, not guards against a state the stack rules out. The redundant-looking `bytes <= capacity` / `count <= capacity` checks are cheap contract checks at a module boundary, and removing them is a scope decision rather than a defect.
+No crash, out-of-bounds read, data-loss defect, or security issue was found. The record parser still validates version, size, `active_w`, bounds and the reserved word before any payload read, and `ds_present_record` re-checks the payload bounds before indexing the fixed surface. The frame-boundary/carry logic is consistent with the `+1` fold rule. The content cap is now shared (`ds_libretro_limits.h`) and compile-time asserted against `DS_ROM_CAP`.
 
-## Warnings
+**Necessity:** `necessity: 0`. The DSVR/sink validation is defense-in-depth on the adapter's documented binary contract (threat T-14-04), the libretro NULL/size refusals sit at the frontend trust boundary, and the alignment/capacity checks are cheap public-API contract checks. None is a guard against a state the stack provably rules out, so no necessity finding is recorded.
 
-### WR-01: Contradictory D-pad directions make the core refuse the whole pad mask
+## Fix Verification (iteration 2)
 
-**File:** `hosts/libretro/libretro.c:285-331` (mask build 305-316, push 320-331)
-**Issue:** `ds_poll_input` copies the eight libretro joypad bits straight into the r1 mask. The core refuses any mask that presses UP and DOWN together (`0x50`) or LEFT and RIGHT together (`0xA0`) with `input.bits` (`src/core/io.c:114`, `src/core/input_refusals.def:13`). Libretro joypad bits are independent, so a frontend can legitimately report both (keyboard, analog stick, a controller hat). When it does, `duospool_input_push` returns a refusal, `g.last_mask`/`g.have_last_mask` are not updated, and the whole mask — including any valid button in it — is dropped. Because the adapter keeps retrying the same refused mask, a button held from the previous accepted mask stays held in the core after the user releases it, and a newly pressed valid button is never registered while the contradictory pair is held.
-**Fix:** Sanitize the mask into a state the core accepts before pushing (and cover it in the input probe):
+| Finding | Fix in source | Verification |
+|---------|---------------|--------------|
+| WR-01 contradictory D-pad | `libretro.c:317-325` clears `0x50` and `0xA0` pairs before `duospool_input_push` | `LIBRETRO_INPUT_CONTRADICTORY ok mask=01 color=0038`; stage passes |
+| WR-02 failed reset fails closed | `libretro.c:449-455` calls `ds_release()` on a boot/skip failure | Correct by inspection; the boot zeroes the whole instance (`src/core/boot.c:347`), so the reuse path is deterministic. No automated control (see IN-04) |
+| WR-03 sanitizer coverage | `CMakePresets.json:36-37`; `scripts/check:820-867` | `CHECK sanitizers PASS`; direct ASan/UBSan harness run exit 0 |
+| IN-01 release on init | `libretro.c:386-391` calls `ds_release()` | Correct by inspection (frees then clears) |
+| IN-02 withheld aspect | `libretro.c:433` `aspect_ratio = 0.0f`; checker line requires it | `LIBRETRO_AV_INFO ... aspect=0.000`; stage passes |
+| IN-03 dead state | `can_dupe`/`ds_audio`/`log` removed; `poll_count` asserted in `run_frames` | Gate passes; the assertion runs on every run |
+| IN-04 shared content cap | `ds_libretro_limits.h`; `libretro_harness.c:32` static assert vs `DS_ROM_CAP` | Harness compiles; gate passes |
+| IN-05 checker exit 2 | `libretro-check:85-88,99-100` `file_error()` | Direct runs: missing 2, empty 2, marker violation 1 |
+| IN-06 `.info` gating | `scripts/check:2784-2790` now checks `input_descriptors`, `libretro_saves`, `memory_descriptors` | Stage passes against the current `.info` |
+| IN-07 test-only diagnostic | `DS_LIBRETRO_TEST` gates the export and the harness target; `scripts/check:2888` passes `-DDS_LIBRETRO_TEST` | Product module exports no diagnostic; test module exports it |
 
-```c
-/* the core refuses opposite directions; resolve each pair before the push */
-if ((mask & 0x50u) == 0x50u) mask &= ~0x50u;
-if ((mask & 0xA0u) == 0xA0u) mask &= ~0xA0u;
-```
+## Narrative Findings (AI reviewer)
 
-Add a harness case that holds UP+DOWN+B for one frame and asserts the pushed mask is `0x01` (or the chosen resolution), so the regression is gated.
+No critical or warning findings. The following are advisory quality and test-evidence improvements; none reflects incorrect current behavior.
 
-### WR-02: A failed reset leaves the singleton's frame state stale
+### Info
 
-**File:** `hosts/libretro/libretro.c:441-453`
-**Issue:** `retro_reset` returns early if `ds_boot_machine()` or `ds_skip_boot_frame()` fails, without touching `g.frame_index`, `g.machine_time` or `g.carry_len`. The machine has nonetheless been re-booted (and possibly advanced to `FRAME_MCLK + 1` by the failed skip). The next `retro_run` then computes `boundary = (stale_frame_index + 1) * FRAME_MCLK` and runs the fresh machine forward by that many frames in one call: the 1 MiB video sink overflows (`lost != 0`), `video_ok` is false (one black frame), the PCM sink overflows, and audio is lost for that frame. The frame index only resynchronises after that one oversized call. The load path is fail-closed; the reset path is not.
-**Fix:** On any reset failure, either fail closed (release and clear `g.loaded`, so the frontend must reload) or restore a consistent state before returning:
+#### IN-01: The LEFT+RIGHT sanitization branch has no regression probe
 
-```c
-if (!ds_boot_machine() || !ds_skip_boot_frame()) {
-    g.frame_index = 0u;
-    g.machine_time = 0u;
-    g.carry_len = 0u;
-    return;
-}
-```
+**File:** `hosts/libretro/libretro_harness.c:453-474` (probe), `hosts/libretro/libretro.c:323-325` (branch)
+**Issue:** The WR-01 probe holds UP+DOWN+B and asserts the sanitized mask is `0x01`. The symmetric LEFT+RIGHT branch (`mask &= ~0xA0u`) is never exercised: a typo in that branch, or its removal, would pass the gate. The per-button loop tests LEFT and RIGHT only one at a time.
+**Fix:** Add a second contradictory case holding LEFT+RIGHT+B for three frames and assert `mask=01 color=0038` (or generalize the probe over both pairs).
 
-### WR-03: The new adapter and harness are never built or run under the sanitizers
+#### IN-02: Private core limits are restated with no compile-time check
 
-**File:** `CMakePresets.json:28-36`, `CMakeLists.txt:273-276`
-**Issue:** `DUOSPOOL_BUILD_LIBRETRO` is set only in the `gate` preset. The `sanitize` preset (ASan/UBSan, no recover) leaves it OFF, and `stage_sanitizers` builds only the sanitize preset. The phase adds a new binary-format parser (`ds_record_valid`/`ds_present_record`), a content copy bounded by a hardcoded cap, and pointer-heavy harness code, and none of it is exercised under a sanitizer. The gate's own evidence culture treats sanitizer coverage as a failure class the fast gate should not silently skip.
-**Fix:** Add `"DUOSPOOL_BUILD_LIBRETRO": "ON"` to the `sanitize` preset and run the libretro stage (or at least the 60-frame harness) in the sanitize configuration; alternatively add a dedicated sanitize invocation of `libretro_harness` to `stage_sanitizers`.
+**File:** `hosts/libretro/libretro.c:34-45`, `hosts/libretro/ds_libretro_limits.h:13`
+**Issue:** The adapter hardcodes private core facts: the frame is `358995` mclk (263 x 1365), the longest DSVR record is `2792`, `active_w` is capped at `682`, and the PCM amplitude is `6094848`. The IN-04 fix established the shared-header + `_Static_assert` pattern only for `DS_ROM_CAP`. A core change to `DS_CONST_line_mclk`, `DS_VID_MAX_REC_BYTES`, `DS_VID_MAX_DOTS` or the PSG volume maximum would silently break frame timing, reject valid records, or clip audio, with no build failure.
+**Fix:** Extend the `ds_libretro_limits.h` / harness static-assert pattern (the harness already includes `ds_core.h`; include `ds_obs.h` and expose a PSG sample-max constant in `ds_psg.h`) so the adapter's restated values are checked at compile time.
 
-## Info
+#### IN-03: The sanitizer smoke can be deleted without failing the gate
 
-### IN-01: `retro_init` discards the singleton without releasing it
+**File:** `scripts/check:820-867` (`stage_sanitizers`, `libretro_sanitize_smoke`)
+**Issue:** The WR-03 smoke is deliberately not a `stage_*` function, so the stage inventory and `--selftest` do not notice if its call at line 823 is removed. `run_stage` also only surfaces `*_STAGE ok` / `*_NEG_RESULT ok` markers, so a full gate run never prints `LIBRETRO_SAN ok`. The sanitizer coverage can regress silently.
+**Fix:** Register the smoke as its own stage (`stage_libretro_sanitize` plus a `run_stage` line), or make `stage_sanitizers` require the `LIBRETRO_SAN ok` line from its captured output.
 
-**File:** `hosts/libretro/libretro.c:377`
-**Issue:** `retro_init` does `memset(&g, 0, sizeof g)`. If a frontend calls `retro_init` again without a preceding `retro_deinit`/`retro_unload_game` (or calls it after a load without unload), the four heap pointers (`machine_mem`, `content`, `video_sink`, `pcm_sink`) are lost. The libretro contract says init is called once, so this is a robustness item rather than a live leak in the gate.
-**Fix:** Call `ds_release()` instead of `memset`; it frees the buffers and then clears `g`, which is exactly the desired idempotent reset.
+#### IN-04: The fail-closed reset path is unverified by an automated control
 
-### IN-02: The AV info declares a 4:3 aspect ratio that the claim inventory withholds
+**File:** `hosts/libretro/libretro.c:449-455`
+**Issue:** WR-02's `ds_release()` on a reset failure is correct by inspection, but the owned fixture cannot make `ds_boot_machine`/`ds_skip_boot_frame` fail, so no gate control exercises the path. The fix report flags it as requiring human verification; a regression back to a stale-state return would still pass the gate.
+**Fix:** Add a test seam (a harness mode or build-time fault injection that forces the boot/skip failure) and assert that the next `retro_run` is a no-op and a reload succeeds.
 
-**File:** `hosts/libretro/libretro.c:430`
-**Issue:** `info->geometry.aspect_ratio = 4.0f / 3.0f;` is a frontend-visible presentation claim. `docs/claim-inventory/pce-hucard-2btn-r1.md:86` (LED-VID-0018) explicitly lists "Withheld: aspect". The research recorded this as flagged assumption A1, so it is deliberate, but it is the only claim in the phase that is not backed by the evidence tier and not reconciled with the ledger. A future Phase 16 claim update must either adopt it or drop it.
-**Fix:** Either set `aspect_ratio = 0.0f` (the frontend then uses 256/240, a presentation-only default) or record the 4:3 choice against LED-VID-0018 and in the `.info` description so the withheld aspect is not contradicted.
+#### IN-05: The sanitizer smoke collapses a failed check into a harness error
 
-### IN-03: Dead state and dead code
+**File:** `scripts/check:851-864`
+**Issue:** `libretro_sanitize_smoke` returns 2 for any nonzero harness exit, so a failed harness check (exit 1, e.g. a sanitizer-detected defect that aborts a check) is reported as a stage ERROR rather than FAIL. `stage_libretro` distinguishes exit 1 (failure) from 2 (harness error).
+**Fix:** Return 1 for a harness exit 1 and 2 only for exit 2 or a missing artifact, matching `stage_libretro`.
 
-**Files:** `hosts/libretro/libretro.c:82,89,379-383`; `hosts/libretro/libretro_harness.c:71,231,573,583`
-**Issue:** Several values are written but never read:
-- `g.can_dupe` is set from `RETRO_ENVIRONMENT_GET_CAN_DUPE` (`libretro.c:82,385-386`) and never used; the core always supplies a frame.
-- `ds_audio` (the single-sample callback) is stored (`libretro.c:353-356`) and never used; only the batch callback is called.
-- `struct retro_log_callback log` is filled by `GET_LOG_INTERFACE` and then ignored (`libretro.c:379-383`).
-- `h.poll_count` is incremented (`libretro_harness.c:231`) and never read (the quiet probe uses `quiet_polls`).
-- `null_game` is declared and memset (`libretro_harness.c:573,583`) but the refusal check passes the literal `NULL` (`libretro_harness.c:594`).
+#### IN-06: The aspect change leaves the plan's A1 acceptance criterion unmet
 
-**Fix:** Remove the unused state and calls, or use them (for example, log through the retrieved interface, or assert `poll_count == frames` in `run_frames`).
+**File:** `hosts/libretro/libretro.c:431-433`, `hosts/libretro/README.md:13`
+**Issue:** The IN-02 fix sets `aspect_ratio = 0.0f` and the README now states only `Geometry: 256x240, XRGB8888`. That is defensible against `LED-VID-0018` ("Withheld: aspect"), but the phase plan records the resolved decision A1 as `4.0/3.0` with an acceptance criterion that the `.info` and README state it fixed (`14-01-PLAN.md:147,238`), and the research still recommends it. The planning artifacts and the README are now inconsistent with the code.
+**Fix:** Reconcile the plan/research and README with the withheld-aspect decision (state that the frontend applies its own presentation default), or record the 4:3 choice against `LED-VID-0018`.
 
-### IN-04: The 1 MiB content cap is duplicated and not tied to the core constant
+#### IN-07: The checker's canonical sample no longer matches the probe
 
-**Files:** `hosts/libretro/libretro.c:34`, `hosts/libretro/libretro_harness.c:32`
-**Issue:** `DS_LIBRETRO_MAX_CONTENT` and `DS_HARNESS_ROM_CAP` both hardcode 1048576, the private `src/core/ds_core.h` `DS_ROM_CAP`. The comment acknowledges the duplication. If the core cap changes, the adapter silently accepts more than the core can boot (a boot refusal) or refuses valid content, and no test fails because the fixture is far below the cap. The harness cap must stay in sync with the adapter cap for the `oversize` refusal check to remain meaningful.
-**Fix:** Expose the cap in the public header (it is a host-facing limit), or add a compile-time/CI check that the three values agree; at minimum assert the relationship in a test that reads `ds_core.h`.
+**File:** `scripts/libretro-check:55`
+**Issue:** The `--sample` log prints `LIBRETRO_INPUT ok polls=25 runs=25`, but the WR-01 contradictory case added six runs, so the real gate output is `polls=31 runs=31` (confirmed by a direct harness run). The checker accepts any positive equal pair, so this is not a functional failure, but the sample is stale.
+**Fix:** Update the sample to `polls=31 runs=31`, or have the sample state a placeholder that the checker normalizes.
 
-### IN-05: `libretro-check` documents exit 2 for a file error but exits 1
+#### IN-08: `library_version` is a hardcoded literal that can drift from the ABI version
 
-**File:** `scripts/libretro-check:16-17,90-91`
-**Issue:** The header contract says "1 a marker is missing, duplicated or wrong | 2 a usage or file error", but `fail missing_file` and `fail empty_file` print `LIBRETRO_RESULTS FAIL reason=...` and exit 1. `stage_libretro` distinguishes a checker exit 1 (stage failure) from 2 (harness error); a missing log is reported as a stage failure instead of a harness error. This mirrors `scripts/native-host-check`, so it is a project-wide pattern rather than a new regression.
-**Fix:** Use a separate `usage_error`/`file_error` path that exits 2 for the missing/empty file cases, or change the header to document exit 1 for them.
+**File:** `hosts/libretro/libretro.c:416`
+**Issue:** `info->library_version = "0.3.0"` must track the package version `0.${DUOSPOOL_ABI_VERSION}.0` (currently 3 → 0.3.0). A future ABI bump would leave the frontend-visible core version stale; no check ties them.
+**Fix:** Derive the string from `DUOSPOOL_ABI_VERSION` (a generated header or compile definition) or add a check that the literal matches the package version.
 
-### IN-06: The gate does not verify the `.info` `input_descriptors` claim
+#### IN-09: The harness retains two now-dead frontend handlers
 
-**File:** `scripts/check:2740-2745`
-**Issue:** `stage_libretro` asserts only `savestate = "false"`, `core_options = "false"` and `needs_fullpath = "false"`. The `.info` also advertises `input_descriptors = "true"`, `memory_descriptors = "false"` and `libretro_saves = "false"`. The harness's `LIBRETRO_INPUT_DESCRIPTORS ok count=8` proves the core calls `SET_INPUT_DESCRIPTORS`, but the advertised line itself is ungated: a future edit to `input_descriptors = "false"` would pass the stage.
-**Fix:** Add `'input_descriptors = "true"'` (and optionally the other no-feature lines) to the `lr_info_line` loop so the advertised contract is checked exactly.
-
-### IN-07: The shipped module always exports the harness-only diagnostic
-
-**File:** `hosts/libretro/libretro.c:21-26,336-339`
-**Issue:** `duospool_libretro_last_input_mask` is compiled with default visibility in every build, including a release module. The file comment says "the module hides every symbol", but the archive's nine `duospool_*` functions also keep default visibility (from `DUOSPOOL_API`), so the module exports both the diagnostic and the public API. This is harmless for the gate but is extra exported surface and an inaccurate comment for a shipped core.
-**Fix:** Guard the diagnostic with a build definition used only by the gate (for example `#ifdef DS_LIBRETRO_HARNESS`), or state in the comment which symbols are intentionally exported.
+**File:** `hosts/libretro/libretro_harness.c:126-135`
+**Issue:** After IN-03 removed the adapter's `GET_LOG_INTERFACE` and `GET_CAN_DUPE` requests, the harness's `env_cb` still handles both. They are unreachable test-frontend branches.
+**Fix:** Remove the two cases (the default already returns false) or comment that they are retained only for a future adapter.
 
 ---
 
-_Reviewed: 2026-12-10T02:52:34Z_
+_Reviewed: 2026-12-10T03:32:23Z_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
