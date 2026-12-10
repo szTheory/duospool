@@ -2671,6 +2671,90 @@ stage_native_host_negatives() {
   return 0
 }
 
+# libretro (LR-06; phase 14 plan 04; T-14-08, T-14-09): build the libretro core
+# module and its headless harness, run the owned fixture for 60 frames in two
+# cycles under env -i, run the contract mode, and judge the combined log with
+# scripts/libretro-check. The harness is the gate (RetroArch is an optional
+# smoke, never a result). A missing artifact, a path leak, or a missing .info
+# contract line is a harness error (2); a harness or checker violation is a
+# failure (1).
+stage_libretro() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  lr_core=""
+  for lr_cand in build/gate/hosts/libretro/duospool_libretro.dylib build/gate/hosts/libretro/duospool_libretro.so; do
+    if [ -f "$lr_cand" ]; then
+      lr_core=$lr_cand
+      break
+    fi
+  done
+  if [ -z "$lr_core" ]; then
+    echo "HARNESS_ERROR build/gate/hosts/libretro/duospool_libretro.dylib (or .so) is missing after the build"
+    return 2
+  fi
+  if [ ! -x build/gate/hosts/libretro/libretro_harness ]; then
+    echo "HARNESS_ERROR build/gate/hosts/libretro/libretro_harness is missing after the build"
+    return 2
+  fi
+  if [ ! -f build/gate/fixtures/consumer-io.pce ]; then
+    echo "HARNESS_ERROR build/gate/fixtures/consumer-io.pce is missing after the fixture build"
+    return 2
+  fi
+  lr_home="$tmp/libretro-home"
+  lr_tmp="$tmp/libretro-tmp"
+  mkdir -p "$lr_home" "$lr_tmp" || {
+    echo "HARNESS_ERROR cannot create the libretro scratch HOME and TMPDIR"
+    return 2
+  }
+  if env -i PATH="$PATH" HOME="$lr_home" TMPDIR="$lr_tmp" build/gate/hosts/libretro/libretro_harness \
+      --core "$lr_core" --rom build/gate/fixtures/consumer-io.pce --frames 60 --cycles 2 > build/gate/libretro.out 2>&1; then lr_r=0; else lr_r=$?; fi
+  cat build/gate/libretro.out
+  if [ "$lr_r" -ne 0 ]; then
+    [ "$lr_r" -eq 2 ] && return 2
+    return 1
+  fi
+  if env -i PATH="$PATH" HOME="$lr_home" TMPDIR="$lr_tmp" build/gate/hosts/libretro/libretro_harness \
+      --core "$lr_core" --rom build/gate/fixtures/consumer-io.pce --frames 60 --cycles 2 --check-contract > build/gate/libretro-contract.out 2>&1; then lr_c=0; else lr_c=$?; fi
+  cat build/gate/libretro-contract.out
+  if [ "$lr_c" -ne 0 ]; then
+    [ "$lr_c" -eq 2 ] && return 2
+    return 1
+  fi
+  cat build/gate/libretro-contract.out >> build/gate/libretro.out
+  if sh "$here/libretro-check" build/gate/libretro.out > "$tmp/libretro-check.out" 2>&1; then lr_check=0; else lr_check=$?; fi
+  if [ "$lr_check" -ne 0 ]; then
+    cat "$tmp/libretro-check.out"
+    if [ "$lr_check" -eq 1 ]; then
+      return 1
+    fi
+    echo "HARNESS_ERROR scripts/libretro-check could not run"
+    return 2
+  fi
+  lr_leak=0
+  if grep -Fq -e "$root" -e "$tmp" -e "$lr_home" -e "$lr_tmp" build/gate/libretro.out; then lr_leak=1; fi
+  if [ -n "$pkg_dir" ] && grep -Fq -e "$pkg_dir" build/gate/libretro.out; then lr_leak=1; fi
+  if [ "$lr_leak" -ne 0 ]; then
+    echo "HARNESS_ERROR libretro output contains a repository or scratch path"
+    return 2
+  fi
+  for lr_info_line in 'savestate = "false"' 'core_options = "false"' 'needs_fullpath = "false"'; do
+    if ! grep -qxF "$lr_info_line" hosts/libretro/duospool_libretro.info; then
+      echo "HARNESS_ERROR hosts/libretro/duospool_libretro.info lacks: $lr_info_line"
+      return 2
+    fi
+  done
+  echo "LIBRETRO_STAGE ok frames=60 evidence=E0-repeatability-only"
+  return 0
+}
+
+# libretro-negatives (plan 14-04 task 3): the marker checker and the source
+# mutation are shown able to fail. The body lands in the same plan; until then
+# the stage fails closed rather than passing vacuously.
+stage_libretro_negatives() {
+  echo "HARNESS_ERROR libretro-negatives is not implemented yet"
+  return 2
+}
+
 # native-production-build (CR-01, phase 12 fix): the documented non-proof build
 # path is compiled and linked by the gate so it cannot silently rot again.
 # `build-macos.sh --build` with DS_HOST_PROOF unset is exactly the README's
@@ -5527,6 +5611,12 @@ run_stage() {
     echo "TIMING $name $secs"
     if [ "$secs" -gt 20 ]; then echo "TIMING_WARN $name"; fi
   fi
+  if [ "$rc" -eq 0 ]; then
+    # surface a passing stage's own summary marker (NAME_STAGE ok / NAME_NEG_RESULT ok)
+    # so a focused --stage run and the plan verifies can read the evidence line; the
+    # full run stays one CHECK line per stage, because only these summary lines print.
+    grep -E '^[A-Z][A-Z0-9_]*_(STAGE|NEG_RESULT) ok ' "$tmp/out" || true
+  fi
   if [ "$rc" -ne 0 ]; then
     sed 's/^/    /' "$tmp/out"
   fi
@@ -5641,6 +5731,8 @@ run_stage consumer-proof stage_consumer_proof
 run_stage consumer-negatives stage_consumer_negatives
 run_stage native-host stage_native_host
 run_stage native-host-negatives stage_native_host_negatives
+run_stage libretro stage_libretro
+run_stage libretro-negatives stage_libretro_negatives
 run_stage native-production-build stage_native_production_build
 
 if [ -n "$only_stage" ]; then
