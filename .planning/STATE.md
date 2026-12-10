@@ -5,16 +5,16 @@ milestone_name: Host Integration Breadth
 current_phase: 16
 current_phase_name: Evidence and Documentation
 status: executing
-stopped_at: Completed 16-02-PLAN.md
-last_updated: "2026-12-10T17:18:24.060Z"
+stopped_at: Completed 16-03-PLAN.md
+last_updated: "2026-12-10T17:25:00.735Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 16 execution started
-state_head: 62777cacb09967a79d6c96ec17aa5cc4cd1481c1
+state_head: e0eaec59f2e50042f1e93c4935c5dad93a5128df
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 15
-  completed_plans: 13
+  completed_plans: 14
 ---
 
 # Project State
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 ## Current Position
 
 Phase: 16 (Evidence and Documentation) — EXECUTING
-Plan: 3 of 4
+Plan: 4 of 4
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 16 execution started
 
@@ -209,6 +209,7 @@ Progress: [████████░░] 75%
 | Phase 15 P03 | 18min | 2 tasks | 4 files |
 | Phase 16 P01 | 13min | 3 tasks | 19 files |
 | Phase 16 P02 | 2 min | 2 tasks | 1 files |
+| Phase 16 P03 | 3 min | 2 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -535,6 +536,7 @@ Recent decisions affecting current work:
 - [Phase 16]: Fixed a rights-check iconv false positive on valid UTF-8 by confirming a failed iconv with a strict perl decode.
 - [Phase 16]: 16-02: README links the gate-enforced adapter READMEs for contract detail instead of restating geometry, rates or hashes.
 - [Phase 16]: 16-02: README states the adapter ledger and claim-inventory omission as deliberate; E0 adapter results cannot qualify for supported and are host integration, not a named hardware behaviour.
+- [Phase 16]: 16-03: vendored libretro.h MIT and libfuturo.h Apache-2.0 notices are enforced fail-closed by libretro_notice_ok/libfuturo_notice_ok in the existing adapter stages; body hash after the fixed notice lines is the drift detector, with four mutation controls (controls=10 and 12).
 
 ### Pending Todos
 
@@ -566,8 +568,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T17:18:14.658Z
-Stopped at: Completed 16-02-PLAN.md
+Last session: 2026-12-10T17:25:00.547Z
+Stopped at: Completed 16-03-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
