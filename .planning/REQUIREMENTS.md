@@ -35,7 +35,7 @@ Requirements for milestone v1.5 Host Integration Breadth. Each maps to a roadmap
 - [x] **EVID-05**: A v1.5 integration report records each adapter's evidence, limits, and owner gates; every result is labelled E0 repeatability/integration, not accuracy.
 - [x] **DOC-02**: README and ledger/docs are updated to describe the two adapters and their limits without adding a support or compatibility claim.
 - [x] **RIGHTS-03**: The vendored `libretro.h` preserves its MIT notice, no GPL core code is copied, LibFuturo's Apache-2.0 notice is preserved, and only the owned 0BSD fixture is used.
-- [ ] **BUILD-01**: The new host targets and gate stages add no third-party dependency to the core and no recurring CI job; the added stage cost is measured and recorded.
+- [x] **BUILD-01**: The new host targets and gate stages add no third-party dependency to the core and no recurring CI job; the added stage cost is measured and recorded.
 
 ## v2 Requirements
 
@@ -94,7 +94,7 @@ Which phases cover which requirements. Filled during roadmap creation.
 | EVID-05 | Phase 16 | Complete |
 | DOC-02 | Phase 16 | Complete |
 | RIGHTS-03 | Phase 16 | Complete |
-| BUILD-01 | Phase 16 | Pending |
+| BUILD-01 | Phase 16 | Complete |
 
 **Coverage:**
 - v1 requirements: 18 total

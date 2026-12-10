@@ -4,17 +4,17 @@ milestone: v1.5
 milestone_name: Host Integration Breadth
 current_phase: 16
 current_phase_name: Evidence and Documentation
-status: executing
-stopped_at: Completed 16-03-PLAN.md
-last_updated: "2026-12-10T17:25:00.735Z"
+status: verifying
+stopped_at: Completed 16-04-PLAN.md
+last_updated: "2026-12-10T17:41:11.906Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 16 execution started
-state_head: e0eaec59f2e50042f1e93c4935c5dad93a5128df
+state_head: 6fba93b29f2dee462b6ee8bdae1e7be19b4917e9
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 15
-  completed_plans: 14
+  completed_plans: 15
 ---
 
 # Project State
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 
 Phase: 16 (Evidence and Documentation) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-10 — Phase 16 execution started
 
 Progress: [████████░░] 75%
@@ -210,6 +210,7 @@ Progress: [████████░░] 75%
 | Phase 16 P01 | 13min | 3 tasks | 19 files |
 | Phase 16 P02 | 2 min | 2 tasks | 1 files |
 | Phase 16 P03 | 3 min | 2 tasks | 1 files |
+| Phase 16 P04 | 16min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -537,6 +538,7 @@ Recent decisions affecting current work:
 - [Phase 16]: 16-02: README links the gate-enforced adapter READMEs for contract detail instead of restating geometry, rates or hashes.
 - [Phase 16]: 16-02: README states the adapter ledger and claim-inventory omission as deliberate; E0 adapter results cannot qualify for supported and are host integration, not a named hardware behaviour.
 - [Phase 16]: 16-03: vendored libretro.h MIT and libfuturo.h Apache-2.0 notices are enforced fail-closed by libretro_notice_ok/libfuturo_notice_ok in the existing adapter stages; body hash after the fixed notice lines is the drift detector, with four mutation controls (controls=10 and 12).
+- [Phase 16]: 16-04: one warm full sh scripts/check --timing at b3789da measured the four adapter stages at 2/3/3/4 s (sum 12); recorded as a local-not-CI measurement of record in docs/ci-timings.md and cited by the report, with no CI row, projection, cache, dependency or workflow change.
 
 ### Pending Todos
 
@@ -568,8 +570,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T17:25:00.547Z
-Stopped at: Completed 16-03-PLAN.md
+Last session: 2026-12-10T17:41:11.793Z
+Stopped at: Completed 16-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
