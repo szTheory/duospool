@@ -4659,13 +4659,14 @@ selftest() {
     fi
   fi
 
-  # (w2) the three README wording rules of docs-check (ER-6, plan 03-33) are what turn their controls red: each control, run with its own --expect code, is met on an
-  # unmutated copy of scripts/ (exit 0, EXPECT_OK); with the one line tagged rule-claim-word, rule-supported-list or rule-supported-meaning deleted from the copy
-  # the code is no longer reported, so the same run must exit 1. One line per rule (the first three controls name the codes); all three must flip.
+  # (w2) the README wording rules of docs-check (ER-6, plan 03-33) and the v1.5 report rules (plan 16-01) are what turn their controls red: each
+  # control, run with its own --expect code, is met on an unmutated copy of scripts/ (exit 0, EXPECT_OK); with the one line tagged rule-claim-word,
+  # rule-supported-list, rule-supported-meaning, rule-report-claim or rule-report-e0 deleted from the copy the code is no longer reported, so the
+  # same run must exit 1. One line per rule; every pair must flip.
   if st_want mutation-docs-claim-word; then
     st_ran=1
     cw_bad=0
-    for cw_pair in claim-word:DOCS_CLAIM_WORD:rule-claim-word claim-word-quoted:DOCS_CLAIM_WORD:rule-claim-word supported-list:DOCS_SUPPORTED_LIST:rule-supported-list supported-meaning:DOCS_SUPPORTED_MEANING:rule-supported-meaning; do
+    for cw_pair in claim-word:DOCS_CLAIM_WORD:rule-claim-word claim-word-quoted:DOCS_CLAIM_WORD:rule-claim-word supported-list:DOCS_SUPPORTED_LIST:rule-supported-list supported-meaning:DOCS_SUPPORTED_MEANING:rule-supported-meaning report-claim-word:DOCS_REPORT_CLAIM_WORD:rule-report-claim report-no-e0:DOCS_REPORT_E0_LABEL:rule-report-e0; do
       cw_case=${cw_pair%%:*}
       cw_rest=${cw_pair#*:}
       cw_code=${cw_rest%%:*}
