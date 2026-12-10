@@ -2781,7 +2781,8 @@ stage_libretro() {
     echo "HARNESS_ERROR libretro output contains a repository or scratch path"
     return 2
   fi
-  for lr_info_line in 'savestate = "false"' 'core_options = "false"' 'needs_fullpath = "false"'; do
+  for lr_info_line in 'savestate = "false"' 'libretro_saves = "false"' 'memory_descriptors = "false"' 'core_options = "false"' \
+      'needs_fullpath = "false"' 'input_descriptors = "true"'; do
     if ! grep -qxF "$lr_info_line" hosts/libretro/duospool_libretro.info; then
       echo "HARNESS_ERROR hosts/libretro/duospool_libretro.info lacks: $lr_info_line"
       return 2
