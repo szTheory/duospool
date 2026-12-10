@@ -2698,6 +2698,30 @@ stage_native_host_negatives() {
   # broken or unsupported media judge
   grep -v '^NATIVE_MEDIA_VIDEO_RESULT ' "$nh_log" > "$nh_neg/broken-media.out"
   if sh "$here/native-host-check" "$nh_neg/broken-media.out" > "$nh_neg/broken-media.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-broken-media"; fi
+  # idle contract: the checker's --selftest-idle mode must reject a running
+  # record, accept idle and absent records, and lose its rejection when the
+  # tagged rule line is removed (the XCTest applies the same rule behaviorally).
+  printf 'generation=1 result=running running=1 machine_active=1\n' > "$nh_neg/idle-running.record"
+  printf 'generation=0 result=idle running=0 machine_active=0\n' > "$nh_neg/idle-idle.record"
+  : > "$nh_neg/idle-empty.record"
+  if sh "$here/native-host-check" --selftest-idle "$nh_neg/idle-running.record" > "$nh_neg/idle-running.check" 2>&1 ||
+     ! grep -q 'NATIVE_HOST_IDLE FAIL' "$nh_neg/idle-running.check"; then
+    nh_bad=1
+    echo "CONTROL BROKEN native-host-idle-running"
+  fi
+  if ! sh "$here/native-host-check" --selftest-idle "$nh_neg/idle-idle.record" > "$nh_neg/idle-idle.check" 2>&1; then
+    nh_bad=1
+    echo "CONTROL BROKEN native-host-idle-idle"
+  fi
+  if ! sh "$here/native-host-check" --selftest-idle "$nh_neg/idle-empty.record" > "$nh_neg/idle-empty.check" 2>&1; then
+    nh_bad=1
+    echo "CONTROL BROKEN native-host-idle-empty"
+  fi
+  grep -Fv 'rule-idle-reject-running' "$here/native-host-check" > "$nh_neg/native-host-check.mutated"
+  if ! sh "$nh_neg/native-host-check.mutated" --selftest-idle "$nh_neg/idle-running.record" > "$nh_neg/idle-mutation.check" 2>&1; then
+    nh_bad=1
+    echo "CONTROL BROKEN native-host-idle-mutation"
+  fi
   # planted disallowed callback call, and the unmutated source still passes
   awk -v begin='/* DS_AUDIO_RENDER_LEAF_BEGIN */' '{ print } index($0, begin) { print "    malloc(1);" }' \
     consumer/macos/AudioRender.c > "$nh_neg/AudioRender.mutated.c"
@@ -2711,7 +2735,7 @@ stage_native_host_negatives() {
   done
   grep -q 'HARNESS_ERROR NATIVE_BUILD reason=callback_safety_failed' "$nh_neg/callback.check" || { nh_bad=1; echo "CONTROL BROKEN native-host-callback-reason"; }
   [ "$nh_bad" -eq 0 ] || return 1
-  echo "NATIVE_HOST_NEG_RESULT ok controls=8 evidence=E0-repeatability-only"
+  echo "NATIVE_HOST_NEG_RESULT ok controls=11 evidence=E0-repeatability-only"
   return 0
 }
 
