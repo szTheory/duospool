@@ -1,0 +1,67 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors -->
+
+# DuoSpool libretro core
+
+The libretro host adapter under `hosts/libretro/` loads as a shared library,
+starts the owned 0BSD `consumer_io` HuCard fixture from an in-memory copy, and
+presents one fixed frame per `retro_run`. It is a host layer over the public C
+API only; it does no file I/O, never blocks, and spawns no thread.
+
+## Fixed frontend contract
+
+- Geometry: 256x240, XRGB8888.
+- Timing: 59.826 fps and 111,862 Hz native audio, both declared to the frontend.
+- Audio: s16 interleaved stereo through the batch callback; resampling is the
+  frontend's job.
+- Input: a 2-button pad. D-pad, I, II, RUN, and SELECT map to the r1 pad; the
+  pad is polled once per run and an absolute mask is pushed only when it
+  changes, releasing to a zero mask.
+- Reset: re-starts from the saved content copy.
+- Not provided: save states (`retro_serialize_size` returns 0), rewind,
+  run-ahead, and core options. Serialize and unserialize refuse.
+
+## Build and gate
+
+The gate preset turns the target on:
+
+```
+sh scripts/check --stage libretro
+```
+
+That stage builds the module and the harness, runs the fixture for 60 frames in
+two cycles plus the contract mode, and judges the combined log with
+`scripts/libretro-check`.
+
+## Headless harness
+
+The project-owned harness loads the built module with `dlopen`, resolves all 25
+`retro_*` entry points by name, and prints one typed marker per check:
+
+```
+build/gate/hosts/libretro/libretro_harness \
+  --core build/gate/hosts/libretro/duospool_libretro.dylib \
+  --rom build/gate/fixtures/consumer-io.pce \
+  --frames 60 --cycles 2
+```
+
+Add `--check-contract` to run the load-refusal, save-state refusal, and region
+checks instead of the frame run. Exit 0 is a pass, 1 a failed check, 2 a usage
+or missing-artifact error.
+
+## Optional RetroArch smoke
+
+Loading the module in RetroArch is an optional manual smoke. It is not a gate
+result and the headless harness is the gate.
+
+## Concurrency
+
+One process-wide core instance. The module is a singleton and is not reentrant;
+a frontend must drive it from one thread.
+
+## Evidence limit
+
+Every result here is E0 repeatability and integration evidence only. The gate
+shows that a fresh, deterministic, headless run loads the module, presents the
+fixed frame, and produces the same frame and audio digests across two cycles. It
+does not state accuracy, compatibility, or a support claim.
