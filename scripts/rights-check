@@ -178,7 +178,14 @@ inspect() {
   text=1
   if [ "$size" -ne "$n_nonul" ]; then hit "$f" NUL; text=0; printf '%s\n' "$f" >> "$tmp/nulfiles"; fi
   if [ "$n_nonul" -ne "$n_noctl" ]; then hit "$f" CTRL; text=0; fi
-  if ! iconv -f UTF-8 -t UTF-8 < "$f" > /dev/null 2>&1; then hit "$f" UTF8; text=0; fi
+  if ! iconv -f UTF-8 -t UTF-8 < "$f" > /dev/null 2>&1; then
+    # The host iconv (macOS libiconv) reports a false failure when a multibyte sequence straddles its 1024-byte read buffer,
+    # which would flag a valid file (a planning note with an em dash, for example). A failed iconv is therefore confirmed with
+    # a strict perl decode before it is reported: perl is already a declared gate tool, and only a file both reject is invalid.
+    if ! perl -e 'use Encode; local $/; my $d = <>; eval { Encode::decode("UTF-8", $d, Encode::FB_CROAK); 1 } or exit 1' < "$f"; then
+      hit "$f" UTF8; text=0
+    fi
+  fi
   if [ "$size" -ge 1024 ] && [ $(( (size - n_ascii) * 5 )) -ge "$size" ]; then hit "$f" "NONASCII $((size - n_ascii)) of $size"; fi
   if [ "$text" -eq 0 ] && [ "$size" -ge 4096 ]; then
     rem=$((size % 8192))
