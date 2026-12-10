@@ -156,6 +156,28 @@ it reads the `duospool.pc` file of the installed package), and the cc65 assemble
 also links the compiler's AddressSanitizer and UndefinedBehaviorSanitizer runtimes: gcc ships them with its libraries, while
 Ubuntu's clang needs the separate package `libclang-rt-18-dev` (a link error naming `libclang_rt.asan` means it is missing).
 
+## Host adapters
+
+Two host adapters sit over the public C API, both under `hosts/`, both limited to
+the project-owned 0BSD `consumer_io` fixture. Each is a host layer: it does no
+file I/O, never blocks, and spawns no thread.
+
+- `hosts/libretro/` is a loadable libretro core that presents one complete video
+  frame per `retro_run` and declares its geometry, frame rate and audio rate to
+  the frontend. Its fixed contract, harness and evidence limit are in
+  [hosts/libretro/README.md](hosts/libretro/README.md).
+- `hosts/libfuturo/` is a fit-check adapter for the local/unpushed LibFuturo pin
+  `f13f3a8`, presenting one fixed frame per `lf_advance`. It is not adoption and
+  it has no stable ABI. Its contract, limits and evidence limit are in
+  [hosts/libfuturo/README.md](hosts/libfuturo/README.md).
+
+Every adapter result is E0 repeatability and integration evidence only. A
+matching digest, a complete frame or a gate PASS does not establish accuracy,
+compatibility or a support claim. The ledger gains no entry and the claim
+inventory gains no row, because an E0 result cannot qualify an entry for
+`supported` and an adapter result is host integration, not a named hardware
+behaviour. That omission is deliberate.
+
 ## Where things are
 
 - `docs/decisions/` holds the decision records and their index.
