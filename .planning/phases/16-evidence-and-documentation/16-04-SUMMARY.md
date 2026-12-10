@@ -34,7 +34,7 @@ key-files:
     - docs/integration/v1.5-integration-report.md
 
 key-decisions:
-  - "The four adapter stages measured 2/3/3/4 s (sum 12) in one warm full gate at b3789da."
+  - "The four adapter stages measured 2/3/3/4 s (sum 12) in one warm full gate at b3789da; the durable record was later refreshed on the final tree at bdd28f9 to 3/3/3/4 (sum 13 of 599 s)."
   - "The report cites the ci-timings Phase 16 section as the measurement of record and repeats the same table."
   - "No hosted run includes the stages; no CI row, projection, cache, dependency or workflow change is added."
 
@@ -71,7 +71,7 @@ plan_head_after: 6fba93b
 
 # Phase 16 Plan 04: Local v1.5 adapter stage cost and the report snapshot Summary
 
-**One warm full `sh scripts/check --timing` run measured the four adapter stages at 2/3/3/4 s (sum 12) and recorded it as a local-not-CI measurement of record cited by the integration report.**
+**One warm full `sh scripts/check --timing` run measured the four adapter stages at 2/3/3/4 s (sum 12) at b3789da and recorded it as a local-not-CI measurement; after the review fixes the record was refreshed on the final tree at bdd28f9 to 3/3/3/4 (sum 13 of 599 s), and that refreshed value is the measurement of record cited by the integration report.**
 
 ## Performance
 
@@ -83,7 +83,7 @@ plan_head_after: 6fba93b
 
 ## Accomplishments
 
-- Ran one full timed gate on a warm tree at `b3789da`; it ended `CHECK RESULT PASS` with 74 stages and 743 summed stage seconds.
+- Ran one full timed gate on a warm tree at `b3789da`; it ended `CHECK RESULT PASS` with 74 stages and 743 summed stage seconds. The final-tree refresh at `bdd28f9` ended `CHECK RESULT PASS` with 74 stages and 599 summed stage seconds.
 - Appended `## Phase 16 v1.5 adapter stages (local, not CI)` to `docs/ci-timings.md` with the date, commit, machine, start load, command, whole-second resolution, the four stage rows and the sum row.
 - Added the matching `| Stage | Seconds | Note |` table to the report's `## Measured gate-cost snapshot`, citing the ci-timings section as the measurement of record.
 - Confirmed `core-boundary`, `public-api` and `workflow` are PASS and `.github/workflows/gate.yml` is unchanged at `4f5ab92`; the report already recorded the `nm -u`/`otool -L` link surface (system C library only).
@@ -104,8 +104,8 @@ Each task was committed atomically:
 
 ## Decisions Made
 
-- The measurement is one warm full gate run at `b3789da` (load 11.94 / 13.62 / 15.43 at start), not a focused `--stage` run, so no cold build or package install is counted.
-- Readings are whole seconds from the gate's own clock: `libretro` 2, `libretro-negatives` 3, `libfuturo` 3, `libfuturo-negatives` 4, sum 12.
+- The measurement is one warm full gate run at `b3789da` (load 11.94 / 13.62 / 15.43 at start), later refreshed at `bdd28f9` (load not recorded), not a focused `--stage` run, so no cold build or package install is counted.
+- Readings are whole seconds from the gate's own clock. At `b3789da`: `libretro` 2, `libretro-negatives` 3, `libfuturo` 3, `libfuturo-negatives` 4, sum 12. At the final tree `bdd28f9` (measurement of record): `libretro` 3, `libretro-negatives` 3, `libfuturo` 3, `libfuturo-negatives` 4, sum 13 of 599.
 - No CI row, projection, cache, dependency or workflow change is added; `native-host` is macOS-only and is not quoted as a CI cost.
 - The phase-summary 2/4/3/5 readings are named as not mixed into this run.
 

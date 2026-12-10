@@ -22,7 +22,7 @@ created: "2026-12-10"
 | **Framework** | The project gate: POSIX-sh checkers run by `sh scripts/check` (no pytest/Jest) |
 | **Config file** | none — the stage list is `scripts/check:6164-6237` |
 | **Quick run command** | `sh scripts/docs-check` plus the focused `sh scripts/check --stage <name>` for each touched stage |
-| **Full suite command** | `sh scripts/check` (74 stages; 743 summed stage seconds in the Phase 16 run) |
+| **Full suite command** | `sh scripts/check` (74 stages; 599 summed stage seconds in the final Phase 16 run) |
 | **Estimated runtime** | ~12 minutes full on this host; under ~10 seconds for the focused docs and adapter stages |
 
 ---

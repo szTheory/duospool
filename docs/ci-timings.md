@@ -1719,7 +1719,7 @@ Measured on 2026-12-10 on the shared Darwin arm64 development host: macOS 26.6.2
 | Stage | Seconds | Note |
 |-------|---------|------|
 | `libretro` | 3 | builds the module and harness and runs the 60-frame two-cycle and contract modes |
-| `libretro-negatives` | 3 | eleven log, source and README mutations, including the notice controls |
+| `libretro-negatives` | 3 | twelve log, source and README mutations, including the notice and refused-feature controls |
 | `libfuturo` | 3 | re-verifies the vendored body hash and runs the 60-frame fit-check under `env -i` |
 | `libfuturo-negatives` | 4 | twelve log, source and README mutations |
 | the four | 13 | of the gate's 599 summed stage seconds |
