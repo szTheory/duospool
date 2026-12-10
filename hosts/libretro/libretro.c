@@ -4,7 +4,7 @@
  * libretro.c - the libretro host adapter of DuoSpool (phase 14; LR-01, LR-02). One process-wide core: a libretro frontend dlopens the
  * module, resolves the 25 retro_* entry points by name, and drives it with one retro_run per video frame. The adapter is a host layer
  * over the public C API only (include/duospool/duospool.h); it includes no private src/core header, does no file or network I/O, never
- * blocks, and holds no float in machine behaviour. All evidence is E0 repeatability/integration, never an accuracy or support claim.
+ * blocks, and keeps machine behaviour integer-only. All evidence is E0 repeatability/integration, never an accuracy or support claim.
  *
  * The frame contract: one retro_run advances to the next complete video-frame boundary with a carry-over of the next frame's line-0
  * record. The core binds the pce-hucard-2btn r1 profile with lines_per_frame 263 (59.826 fps) and presents a fixed 256x240 XRGB8888
@@ -30,6 +30,11 @@
 /* the longest DSVR v1 line record, 64-byte header + 2728-byte payload; one next-frame line-0 record is carried */
 #define DS_LIBRETRO_CARRY_MAX 2792u
 #define DS_LIBRETRO_VIDEO_HEADER 64u
+/* the PCM sink: one 8-byte frame (u32 left, then u32 right) per 192 master clocks; 2048 frames covers one 263-line frame plus overshoot */
+#define DS_LIBRETRO_PCM_FRAMES 2048u
+#define DS_LIBRETRO_PCM_BYTES ((size_t)DS_LIBRETRO_PCM_FRAMES * (size_t)DUOSPOOL_PCM_FRAME_BYTES)
+/* the plain unsigned sum of the six PSG channels (src/core/ds_psg.h): the top of the s16 map */
+#define DS_LIBRETRO_PCM_MAX_AMPLITUDE UINT64_C(6094848)
 
 /* the pce-hucard-2btn r1 bindings; lines_per_frame is 263 for the libretro 59.826 fps contract */
 static const duospool_binding ds_bindings[7] = {
@@ -58,7 +63,9 @@ struct ds_libretro_state {
     uint8_t *content;
     size_t content_len;
     uint8_t *video_sink;
+    uint8_t *pcm_sink;
     uint32_t frame[DS_LIBRETRO_WIDTH * DS_LIBRETRO_HEIGHT];
+    int16_t pcm_buf[2u * DS_LIBRETRO_PCM_FRAMES];
     uint8_t carry[DS_LIBRETRO_CARRY_MAX];
     size_t carry_len;
     uint64_t frame_index;
@@ -105,12 +112,19 @@ static uint32_t ds_xrgb8888(uint16_t colour)
     return (r << 16u) | (gr << 8u) | b;
 }
 
+/* the unipolar integer map 0 -> 0, 6,094,848 -> 32767; DC removal and the high-pass stay with the frontend (integer-only here) */
+static int16_t ds_pcm_s16(uint32_t sample)
+{
+    return (int16_t)(((uint64_t)sample * 32767u) / DS_LIBRETRO_PCM_MAX_AMPLITUDE);
+}
+
 /* release every buffer the singleton owns and clear it; idempotent, used by unload, deinit and every load refusal */
 static void ds_release(void)
 {
     free(g.machine_mem);
     free(g.content);
     free(g.video_sink);
+    free(g.pcm_sink);
     memset(&g, 0, sizeof g);
 }
 
@@ -422,11 +436,14 @@ void retro_run(void)
 {
     duospool_run_request request;
     duospool_run_result result;
-    duospool_sink sink;
+    duospool_sink sinks[2];
     uint64_t boundary;
     uint64_t offset;
     uint32_t status;
+    uint32_t pcm_frames;
+    uint32_t i;
     int video_ok;
+    int pcm_ok;
 
     if (!g.loaded) {
         return;
@@ -434,21 +451,28 @@ void retro_run(void)
     ds_poll_input();
     /* the run boundary is the end of the frame being presented, plus one master clock to force the next line-0 fold into this call */
     boundary = (g.frame_index + UINT64_C(1)) * DS_LIBRETRO_FRAME_MCLK;
-    memset(&sink, 0, sizeof sink);
-    sink.struct_size = (uint32_t)sizeof sink;
-    sink.kind = DUOSPOOL_SINK_VIDEO;
-    sink.capacity = DS_LIBRETRO_VIDEO_CAP;
-    sink.data = g.video_sink;
+    memset(sinks, 0, sizeof sinks);
+    sinks[0].struct_size = (uint32_t)sizeof sinks[0];
+    sinks[0].kind = DUOSPOOL_SINK_VIDEO;
+    sinks[0].capacity = DS_LIBRETRO_VIDEO_CAP;
+    sinks[0].data = g.video_sink;
+    sinks[1].struct_size = (uint32_t)sizeof sinks[1];
+    sinks[1].kind = DUOSPOOL_SINK_PCM;
+    sinks[1].capacity = DS_LIBRETRO_PCM_FRAMES;
+    sinks[1].data = g.pcm_sink;
     memset(&request, 0, sizeof request);
     request.struct_size = (uint32_t)sizeof request;
     request.until_mclk = boundary + UINT64_C(1);
-    request.sink_count = 1u;
-    request.sinks = &sink;
+    request.sink_count = 2u;
+    request.sinks = sinks;
     memset(&result, 0, sizeof result);
     status = duospool_run(g.machine, &request, &result);
     /* a black surface is the fallback: a failed run, a lost record or a malformed record never reads past the sink */
     memset(g.frame, 0, sizeof g.frame);
-    video_ok = status == DUOSPOOL_OK && result.reason == DUOSPOOL_RUN_UNTIL && sink.lost == 0u && sink.bytes <= (uint64_t)DS_LIBRETRO_VIDEO_CAP;
+    video_ok = status == DUOSPOOL_OK && result.reason == DUOSPOOL_RUN_UNTIL && sinks[0].lost == 0u && sinks[0].bytes <= (uint64_t)DS_LIBRETRO_VIDEO_CAP;
+    pcm_ok = status == DUOSPOOL_OK && result.reason == DUOSPOOL_RUN_UNTIL && sinks[1].lost == 0u &&
+             sinks[1].bytes == (uint64_t)sinks[1].count * (uint64_t)DUOSPOOL_PCM_FRAME_BYTES && sinks[1].count <= DS_LIBRETRO_PCM_FRAMES &&
+             sinks[1].seq == (uint64_t)sinks[1].count + (uint64_t)sinks[1].lost;
     if (status == DUOSPOOL_OK && result.reason == DUOSPOOL_RUN_UNTIL) {
         g.machine_time = result.machine_time;
     }
@@ -458,13 +482,13 @@ void retro_run(void)
             g.carry_len = 0u;
         }
         offset = 0u;
-        while (offset + (uint64_t)DS_LIBRETRO_VIDEO_HEADER <= sink.bytes) {
+        while (offset + (uint64_t)DS_LIBRETRO_VIDEO_HEADER <= sinks[0].bytes) {
             const uint8_t *record = g.video_sink + (size_t)offset;
             uint32_t record_bytes;
             uint32_t frame_field;
             uint32_t line;
 
-            if (!ds_record_valid(record, sink.bytes - offset)) {
+            if (!ds_record_valid(record, sinks[0].bytes - offset)) {
                 video_ok = 0;
                 break;
             }
@@ -485,6 +509,17 @@ void retro_run(void)
     }
     if (ds_video != NULL) {
         ds_video(g.frame, DS_LIBRETRO_WIDTH, DS_LIBRETRO_HEIGHT, (size_t)DS_LIBRETRO_WIDTH * 4u);
+    }
+    /* one s16 interleaved stereo batch per run; a short return is ignored, never retried in a loop (T-14-05) */
+    if (pcm_ok && ds_audio_batch != NULL) {
+        pcm_frames = sinks[1].count;
+        for (i = 0u; i < pcm_frames; i++) {
+            const uint8_t *frame = g.pcm_sink + (size_t)i * (size_t)DUOSPOOL_PCM_FRAME_BYTES;
+
+            g.pcm_buf[2u * i] = ds_pcm_s16(ds_u32(frame));
+            g.pcm_buf[2u * i + 1u] = ds_pcm_s16(ds_u32(frame + 4u));
+        }
+        (void)ds_audio_batch(g.pcm_buf, (size_t)pcm_frames);
     }
     if (status == DUOSPOOL_OK && result.reason == DUOSPOOL_RUN_UNTIL) {
         g.frame_index++;
@@ -546,6 +581,11 @@ bool retro_load_game(const struct retro_game_info *game)
     }
     g.video_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, (size_t)DS_LIBRETRO_VIDEO_CAP);
     if (g.video_sink == NULL) {
+        ds_release();
+        return false;
+    }
+    g.pcm_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, DS_LIBRETRO_PCM_BYTES);
+    if (g.pcm_sink == NULL) {
         ds_release();
         return false;
     }
