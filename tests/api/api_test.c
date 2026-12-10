@@ -26,6 +26,10 @@
 #define RUN_SHORT 1200000u
 #define RUN_PROTO 4000000u
 #define RUN_TONE 3000000u
+#define VIDEO_FULL_CAPACITY (8u * 1024u * 1024u)
+#define VIDEO_LIMITED_CAPACITY 16384u
+#define VIDEO_PCM_CAPACITY 32768u
+#define VIDEO_GUARD_BYTES 8u
 
 static unsigned char *g_proto;
 static size_t g_proto_len;
@@ -110,6 +114,92 @@ struct sinks {
     unsigned char *pcm;
 };
 
+struct video_buffer {
+    unsigned char *raw;
+    unsigned char *data;
+    size_t capacity;
+    size_t allocation;
+};
+
+static int video_buffer_new(struct video_buffer *v, size_t capacity)
+{
+    uintptr_t aligned;
+
+    memset(v, 0, sizeof *v);
+    if (capacity > SIZE_MAX - (2u * VIDEO_GUARD_BYTES + DUOSPOOL_SINK_ALIGN)) {
+        return 0;
+    }
+    v->allocation = capacity + 2u * VIDEO_GUARD_BYTES + DUOSPOOL_SINK_ALIGN;
+    v->raw = (unsigned char *)malloc(v->allocation);
+    if (v->raw == NULL) {
+        return 0;
+    }
+    memset(v->raw, (int)POISON, v->allocation);
+    aligned = (uintptr_t)(v->raw + VIDEO_GUARD_BYTES);
+    aligned += ((uintptr_t)DUOSPOOL_SINK_ALIGN - aligned % (uintptr_t)DUOSPOOL_SINK_ALIGN) % (uintptr_t)DUOSPOOL_SINK_ALIGN;
+    v->data = (unsigned char *)aligned;
+    v->capacity = capacity;
+    return 1;
+}
+
+static void video_buffer_free(struct video_buffer *v)
+{
+    free(v->raw);
+    memset(v, 0, sizeof *v);
+}
+
+static int video_guards_ok(const struct video_buffer *v, uint64_t written)
+{
+    size_t i;
+
+    if (written > (uint64_t)v->capacity) {
+        return 0;
+    }
+    for (i = 0u; i < VIDEO_GUARD_BYTES; i++) {
+        if (v->data[-(ptrdiff_t)VIDEO_GUARD_BYTES + (ptrdiff_t)i] != POISON || v->data[v->capacity + i] != POISON) {
+            return 0;
+        }
+    }
+    for (i = (size_t)written; i < v->capacity; i++) {
+        if (v->data[i] != POISON) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static uint16_t video_le16(const unsigned char *p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8u));
+}
+
+static int video_stream_ok(const unsigned char *bytes, uint64_t length, uint32_t count)
+{
+    uint64_t offset = 0u;
+    uint32_t records = 0u;
+
+    while (offset < length) {
+        const unsigned char *record;
+        uint32_t record_bytes;
+        uint32_t active_w;
+        uint32_t expected;
+
+        if (length - offset < 64u) {
+            return 0;
+        }
+        record = bytes + (size_t)offset;
+        record_bytes = (uint32_t)video_le16(record + 16u);
+        active_w = (uint32_t)video_le16(record + 24u);
+        expected = 64u + ((4u * active_w + 7u) & ~7u);
+        if (record[35] != 1u || record_bytes != expected || record_bytes > length - offset || (record_bytes & 7u) != 0u) {
+            return 0;
+        }
+        offset += (uint64_t)record_bytes;
+        records++;
+    }
+    return offset == length && records == count;
+}
+
 static const struct sinks sinks_zero; /* all zero: a static object */
 
 static int sinks_new(struct sinks *k)
@@ -184,7 +274,7 @@ static int load_file(const char *dir, const char *name, unsigned char **buf, siz
 static int t_abi_version_matches_macro(char *why, size_t cap)
 {
     REQUIRE(duospool_abi_version() == DUOSPOOL_ABI_VERSION, "duospool_abi_version differs from the header macro");
-    REQUIRE(DUOSPOOL_ABI_VERSION == 1u, "the pinned manifest says abi 1");
+    REQUIRE(DUOSPOOL_ABI_VERSION == 3u, "the pinned manifest says abi 3");
     return 1;
 }
 
@@ -753,6 +843,301 @@ done:
     return ok;
 }
 
+static int t_run_video_sink_bounds(char *why, size_t cap)
+{
+    struct mach adequate_machine = mach_zero;
+    struct mach limited_machine = mach_zero;
+    struct mach empty_machine = mach_zero;
+    struct mach paired_machine = mach_zero;
+    struct video_buffer adequate = {0};
+    struct video_buffer limited = {0};
+    struct video_buffer empty = {0};
+    struct video_buffer paired = {0};
+    duospool_sink adequate_sink;
+    duospool_sink limited_sink;
+    duospool_sink empty_sink;
+    duospool_sink paired_sinks[2];
+    duospool_run_result adequate_result;
+    duospool_run_result limited_result;
+    duospool_run_result empty_result;
+    duospool_run_result paired_result;
+    unsigned char *pcm = NULL;
+    int ok = 0;
+
+    if (!video_buffer_new(&adequate, VIDEO_FULL_CAPACITY) || !video_buffer_new(&limited, VIDEO_LIMITED_CAPACITY) || !video_buffer_new(&empty, 0u) ||
+        !video_buffer_new(&paired, VIDEO_LIMITED_CAPACITY)) {
+        FAIL("out of memory for the video buffers");
+    }
+    if (mach_boot(&adequate_machine, g_proto, g_proto_len) != DUOSPOOL_OK || mach_boot(&limited_machine, g_proto, g_proto_len) != DUOSPOOL_OK ||
+        mach_boot(&empty_machine, g_proto, g_proto_len) != DUOSPOOL_OK || mach_boot(&paired_machine, g_proto, g_proto_len) != DUOSPOOL_OK) {
+        FAIL("a fresh ds-proto machine was refused");
+    }
+    memset(&adequate_sink, 0, sizeof adequate_sink);
+    adequate_sink.struct_size = (uint32_t)sizeof adequate_sink;
+    adequate_sink.kind = DUOSPOOL_SINK_VIDEO;
+    adequate_sink.capacity = (uint32_t)adequate.capacity;
+    adequate_sink.data = adequate.data;
+    if (run_to(adequate_machine.m, RUN_PROTO, &adequate_sink, 1u, &adequate_result) != DUOSPOOL_OK) {
+        FAIL("the adequate video run was refused");
+    }
+    if (adequate_sink.count == 0u || adequate_sink.lost != 0u || adequate_sink.seq != adequate_sink.count || adequate_sink.bytes == 0u ||
+        adequate_sink.bytes > adequate.capacity || adequate_sink.first != 0u || !video_stream_ok(adequate.data, adequate_sink.bytes, adequate_sink.count) ||
+        !video_guards_ok(&adequate, adequate_sink.bytes)) {
+        FAIL("the adequate video run has invalid counters, framing, or canaries");
+    }
+
+    memset(&limited_sink, 0, sizeof limited_sink);
+    limited_sink.struct_size = (uint32_t)sizeof limited_sink;
+    limited_sink.kind = DUOSPOOL_SINK_VIDEO;
+    limited_sink.capacity = (uint32_t)limited.capacity;
+    limited_sink.data = limited.data;
+    if (run_to(limited_machine.m, RUN_PROTO, &limited_sink, 1u, &limited_result) != DUOSPOOL_OK) {
+        FAIL("the limited video run was refused");
+    }
+    if (limited_sink.count == 0u || limited_sink.lost == 0u || limited_sink.seq != (uint64_t)limited_sink.count + limited_sink.lost || limited_sink.bytes == 0u ||
+        limited_sink.bytes >= limited.capacity || limited_sink.bytes > adequate_sink.bytes || limited_sink.first != 0u ||
+        !video_stream_ok(limited.data, limited_sink.bytes, limited_sink.count) || !video_guards_ok(&limited, limited_sink.bytes) ||
+        memcmp(limited.data, adequate.data, (size_t)limited_sink.bytes) != 0) {
+        FAIL("the limited video run did not store the adequate run's complete prefix with loss and intact guards");
+    }
+
+    memset(&empty_sink, 0, sizeof empty_sink);
+    empty_sink.struct_size = (uint32_t)sizeof empty_sink;
+    empty_sink.kind = DUOSPOOL_SINK_VIDEO;
+    if (run_to(empty_machine.m, RUN_SHORT, &empty_sink, 1u, &empty_result) != DUOSPOOL_OK || empty_sink.data != NULL || empty_sink.capacity != 0u ||
+        empty_sink.count != 0u || empty_sink.lost == 0u || empty_sink.seq != empty_sink.lost || empty_sink.bytes != 0u || empty_sink.first != 0u) {
+        FAIL("a zero-capacity video sink did not count loss without a buffer");
+    }
+
+    pcm = (unsigned char *)malloc((size_t)VIDEO_PCM_CAPACITY * DUOSPOOL_PCM_FRAME_BYTES);
+    if (pcm == NULL) {
+        FAIL("out of memory for the paired PCM sink");
+    }
+    memset(pcm, (int)POISON, (size_t)VIDEO_PCM_CAPACITY * DUOSPOOL_PCM_FRAME_BYTES);
+    memset(paired_sinks, 0, sizeof paired_sinks);
+    paired_sinks[0].struct_size = (uint32_t)sizeof paired_sinks[0];
+    paired_sinks[0].kind = DUOSPOOL_SINK_VIDEO;
+    paired_sinks[0].capacity = (uint32_t)paired.capacity;
+    paired_sinks[0].data = paired.data;
+    paired_sinks[1].struct_size = (uint32_t)sizeof paired_sinks[1];
+    paired_sinks[1].kind = DUOSPOOL_SINK_PCM;
+    paired_sinks[1].capacity = VIDEO_PCM_CAPACITY;
+    paired_sinks[1].data = pcm;
+    if (run_to(paired_machine.m, RUN_PROTO, paired_sinks, 2u, &paired_result) != DUOSPOOL_OK || paired_sinks[0].count == 0u || paired_sinks[0].lost == 0u ||
+        paired_sinks[0].seq != (uint64_t)paired_sinks[0].count + paired_sinks[0].lost || paired_sinks[0].bytes > paired.capacity || paired_sinks[0].first != 0u ||
+        !video_stream_ok(paired.data, paired_sinks[0].bytes, paired_sinks[0].count) || !video_guards_ok(&paired, paired_sinks[0].bytes) || paired_sinks[1].count == 0u ||
+        paired_sinks[1].seq != (uint64_t)paired_sinks[1].count + paired_sinks[1].lost ||
+        paired_sinks[1].bytes != (uint64_t)paired_sinks[1].count * DUOSPOOL_PCM_FRAME_BYTES || paired_sinks[1].first != 0u) {
+        FAIL("video and PCM did not use their documented byte and frame units together");
+    }
+    ok = 1;
+done:
+    free(pcm);
+    video_buffer_free(&adequate);
+    video_buffer_free(&limited);
+    video_buffer_free(&empty);
+    video_buffer_free(&paired);
+    mach_free(&adequate_machine);
+    mach_free(&limited_machine);
+    mach_free(&empty_machine);
+    mach_free(&paired_machine);
+    return ok;
+}
+
+struct watched_memory {
+    const unsigned char *data;
+    size_t bytes;
+};
+
+static int video_run_refused(duospool_machine *machine, duospool_run_request *request, duospool_run_result *result, const char *name, const struct watched_memory *watched,
+                             size_t watched_count, char *why, size_t cap)
+{
+    duospool_run_request request_before = *request;
+    duospool_sink sinks_before[2];
+    duospool_run_result result_before;
+    uint8_t digest_before[DUOSPOOL_DIGEST_BYTES];
+    uint8_t digest_after[DUOSPOOL_DIGEST_BYTES];
+    unsigned char *copies[2] = {NULL, NULL};
+    uint32_t st;
+    size_t i;
+    uint32_t n = request->sink_count;
+    int valid = 0;
+
+    if (n > 2u || watched_count > 2u || (n != 0u && request->sinks == NULL)) {
+        snprintf(why, cap, "%s", "invalid refusal-test setup");
+        return 0;
+    }
+    if (n != 0u) {
+        memcpy(sinks_before, request->sinks, (size_t)n * sizeof sinks_before[0]);
+    }
+    memset(result, (int)POISON, sizeof *result);
+    memcpy(&result_before, result, sizeof result_before);
+    if (duospool_digest(machine, digest_before) != DUOSPOOL_OK) {
+        snprintf(why, cap, "%s", "the refusal test could not digest the machine before the call");
+        return 0;
+    }
+    for (i = 0u; i < watched_count; i++) {
+        copies[i] = (unsigned char *)malloc(watched[i].bytes);
+        if (copies[i] == NULL) {
+            snprintf(why, cap, "%s", "out of memory for refusal buffer snapshots");
+            goto done;
+        }
+        memcpy(copies[i], watched[i].data, watched[i].bytes);
+    }
+    st = duospool_run(machine, request, result);
+    if (!status_is(st, name)) {
+        snprintf(why, cap, "the run was not refused as %.40s (status %lx)", name, (unsigned long)st);
+        goto done;
+    }
+    if (memcmp(request, &request_before, sizeof request_before) != 0 || memcmp(result, &result_before, sizeof result_before) != 0 ||
+        (n != 0u && memcmp(request->sinks, sinks_before, (size_t)n * sizeof sinks_before[0]) != 0)) {
+        snprintf(why, cap, "%s", "a refused run changed its public request, result, or sink descriptors");
+        goto done;
+    }
+    for (i = 0u; i < watched_count; i++) {
+        if (memcmp(watched[i].data, copies[i], watched[i].bytes) != 0) {
+            snprintf(why, cap, "%s", "a refused run changed a watched buffer");
+            goto done;
+        }
+    }
+    if (duospool_digest(machine, digest_after) != DUOSPOOL_OK || memcmp(digest_before, digest_after, sizeof digest_before) != 0) {
+        snprintf(why, cap, "%s", "a refused run changed the machine digest");
+        goto done;
+    }
+    valid = 1;
+done:
+    for (i = 0u; i < watched_count; i++) {
+        free(copies[i]);
+    }
+    return valid;
+}
+
+static void set_video_sink(duospool_sink *sink, void *data, uint32_t capacity)
+{
+    memset(sink, 0, sizeof *sink);
+    sink->struct_size = (uint32_t)sizeof *sink;
+    sink->kind = DUOSPOOL_SINK_VIDEO;
+    sink->capacity = capacity;
+    sink->data = data;
+}
+
+static void set_video_request(duospool_run_request *request, duospool_sink *sinks, uint32_t count)
+{
+    memset(request, 0, sizeof *request);
+    request->struct_size = (uint32_t)sizeof *request;
+    request->until_mclk = RUN_SHORT;
+    request->sink_count = count;
+    request->sinks = sinks;
+}
+
+static int t_run_video_sink_refusals(char *why, size_t cap)
+{
+    struct mach k = mach_zero;
+    struct video_buffer first = {0};
+    struct video_buffer second = {0};
+    unsigned char *audio = NULL;
+    duospool_run_request request;
+    duospool_run_result result;
+    duospool_sink sinks[2];
+    struct watched_memory watch[2];
+    uintptr_t wrapping;
+    int ok = 0;
+
+    if (!video_buffer_new(&first, 128u) || !video_buffer_new(&second, 128u) || mach_boot(&k, g_proto, g_proto_len) != DUOSPOOL_OK) {
+        FAIL("out of memory or ds-proto boot refusal");
+    }
+    set_video_sink(&sinks[0], NULL, 128u);
+    set_video_request(&request, sinks, 1u);
+    if (!video_run_refused(k.m, &request, &result, "run.memory_invalid", NULL, 0u, why, cap)) {
+        goto done;
+    }
+
+    set_video_sink(&sinks[0], first.data + 1u, 128u);
+    set_video_request(&request, sinks, 1u);
+    watch[0].data = first.raw;
+    watch[0].bytes = first.allocation;
+    if (!video_run_refused(k.m, &request, &result, "run.memory_invalid", watch, 1u, why, cap)) {
+        goto done;
+    }
+
+    set_video_sink(&sinks[0], NULL, DS_VID_SINK_MAX_BYTES + 1u);
+    set_video_request(&request, sinks, 1u);
+    if (!video_run_refused(k.m, &request, &result, "run.sink_unsupported", NULL, 0u, why, cap)) {
+        goto done;
+    }
+
+    wrapping = UINTPTR_MAX - (uintptr_t)7u;
+    set_video_sink(&sinks[0], (void *)wrapping, 16u);
+    set_video_request(&request, sinks, 1u);
+    if (!video_run_refused(k.m, &request, &result, "run.memory_invalid", NULL, 0u, why, cap)) {
+        goto done;
+    }
+
+    set_video_sink(&sinks[0], k.mem, 8u);
+    set_video_request(&request, sinks, 1u);
+    if (!video_run_refused(k.m, &request, &result, "run.memory_invalid", NULL, 0u, why, cap)) {
+        goto done;
+    }
+
+    set_video_sink(&sinks[0], (void *)&request, (uint32_t)sizeof request);
+    set_video_request(&request, sinks, 1u);
+    /* set_video_request rewrote the overlapped request, so restore the intentionally overlapping pointer after initialization. */
+    sinks[0].data = &request;
+    if (!video_run_refused(k.m, &request, &result, "run.memory_invalid", NULL, 0u, why, cap)) {
+        goto done;
+    }
+
+    set_video_sink(&sinks[0], &result, (uint32_t)sizeof result);
+    set_video_request(&request, sinks, 1u);
+    sinks[0].data = &result;
+    if (!video_run_refused(k.m, &request, &result, "run.memory_invalid", NULL, 0u, why, cap)) {
+        goto done;
+    }
+
+    set_video_sink(&sinks[0], &sinks[0], (uint32_t)sizeof sinks[0]);
+    set_video_request(&request, sinks, 1u);
+    sinks[0].data = &sinks[0];
+    if (!video_run_refused(k.m, &request, &result, "run.memory_invalid", NULL, 0u, why, cap)) {
+        goto done;
+    }
+
+    audio = (unsigned char *)malloc(128u);
+    if (audio == NULL) {
+        FAIL("out of memory for the overlapping audio/video range");
+    }
+    memset(audio, (int)POISON, 128u);
+    set_video_sink(&sinks[0], audio, 64u);
+    memset(&sinks[1], 0, sizeof sinks[1]);
+    sinks[1].struct_size = (uint32_t)sizeof sinks[1];
+    sinks[1].kind = DUOSPOOL_SINK_PCM;
+    sinks[1].capacity = 8u;
+    sinks[1].data = audio;
+    set_video_request(&request, sinks, 2u);
+    watch[0].data = audio;
+    watch[0].bytes = 128u;
+    if (!video_run_refused(k.m, &request, &result, "run.memory_invalid", watch, 1u, why, cap)) {
+        goto done;
+    }
+
+    set_video_sink(&sinks[0], first.data, 64u);
+    set_video_sink(&sinks[1], second.data, 64u);
+    set_video_request(&request, sinks, 2u);
+    watch[0].data = first.raw;
+    watch[0].bytes = first.allocation;
+    watch[1].data = second.raw;
+    watch[1].bytes = second.allocation;
+    if (!video_run_refused(k.m, &request, &result, "run.sink_unsupported", watch, 2u, why, cap)) {
+        goto done;
+    }
+    ok = 1;
+done:
+    free(audio);
+    video_buffer_free(&first);
+    video_buffer_free(&second);
+    mach_free(&k);
+    return ok;
+}
+
 static int t_digest_equals_core_digest(char *why, size_t cap)
 {
     struct mach k = mach_zero;
@@ -784,35 +1169,77 @@ done:
 static int t_input_push_late_and_state(char *why, size_t cap)
 {
     struct mach ka = mach_zero;
-    struct mach kb = mach_zero;
+    struct mach kv = mach_zero;
+    struct video_buffer video = {0};
+    duospool_sink video_sink;
+    duospool_run_request video_request;
+    duospool_run_result video_result;
     duospool_input_event ev[2] = {{1000u, 1u, 0x01u}, {5000u, 1u, 0x08u}};
     duospool_input_event *big = (duospool_input_event *)calloc(1025u, sizeof big[0]);
     duospool_run_result r;
+    uint8_t before[DUOSPOOL_DIGEST_BYTES];
+    uint8_t after[DUOSPOOL_DIGEST_BYTES];
     int ok = 0;
 
     REQUIRE(big != NULL, "out of memory");
-    if (mach_boot(&ka, g_proto, g_proto_len) != DUOSPOOL_OK || mach_boot(&kb, g_proto, g_proto_len) != DUOSPOOL_OK || duospool_input_push(ka.m, ev, 2u) != DUOSPOOL_OK) {
+    if (mach_boot(&ka, g_proto, g_proto_len) != DUOSPOOL_OK || duospool_input_push(ka.m, ev, 2u) != DUOSPOOL_OK) {
         FAIL("a boot was refused, or a valid schedule was refused");
     }
-    if (!status_is(duospool_input_push(ka.m, ev, 2u), "input.state")) {
-        FAIL("a second push was not refused as input.state");
+    if (run_to(ka.m, RUN_SHORT, NULL, 0u, &r) != DUOSPOOL_OK || r.machine_time < RUN_SHORT || r.machine_time == 0u) {
+        FAIL("the run did not return its actual nonzero machine time");
     }
-    if (run_to(kb.m, RUN_SHORT, NULL, 0u, &r) != DUOSPOOL_OK || !status_is(duospool_input_push(kb.m, ev, 2u), "input.late")) {
-        FAIL("a push after the first step was not refused as input.late");
+    ev[0].at = r.machine_time;
+    ev[0].mask = 0x08u;
+    if (duospool_input_push(ka.m, ev, 1u) != DUOSPOOL_OK) {
+        FAIL("an event at the returned machine_time was refused");
     }
+    ev[0].at = r.machine_time - 1u;
+    if (duospool_digest(ka.m, before) != DUOSPOOL_OK || !status_is(duospool_input_push(ka.m, ev, 1u), "input.late") ||
+        duospool_digest(ka.m, after) != DUOSPOOL_OK || memcmp(before, after, sizeof before) != 0) {
+        FAIL("an event one clock before returned machine_time was not refused without changing state");
+    }
+    ev[0].at = 1000u;
+    ev[0].port = 1u;
+    ev[0].mask = 0x01u;
+    ev[1].at = 5000u;
+    ev[1].port = 1u;
+    ev[1].mask = 0x08u;
     if (!status_is(duospool_input_push(NULL, ev, 2u), "input.state") || !status_is(duospool_input_push(ka.m, big, 1025u), "input.queue_full") ||
         !status_is(duospool_input_push(ka.m, NULL, 1u), "input.queue_full")) {
         FAIL("a NULL machine or an oversized list was not refused with the core's code");
     }
-    ev[1].port = 2u; /* the profile populates port 1 only */
-    if (!status_is(duospool_input_push(ka.m, ev, 2u), "input.port")) {
+    ev[0].at = r.machine_time;
+    ev[0].port = 2u; /* the profile populates port 1 only */
+    if (!status_is(duospool_input_push(ka.m, ev, 1u), "input.port")) {
         FAIL("an event on an empty port was not refused as input.port");
+    }
+    if (!video_buffer_new(&video, VIDEO_LIMITED_CAPACITY) || mach_boot(&kv, g_proto, g_proto_len) != DUOSPOOL_OK) {
+        FAIL("out of memory or a fresh video-input machine was refused");
+    }
+    set_video_sink(&video_sink, video.data, (uint32_t)video.capacity);
+    set_video_request(&video_request, &video_sink, 1u);
+    video_request.until_mclk = RUN_PROTO;
+    if (run_to(kv.m, video_request.until_mclk, &video_sink, 1u, &video_result) != DUOSPOOL_OK || video_result.machine_time < video_request.until_mclk ||
+        video_sink.count == 0u || video_sink.bytes > (uint64_t)video.capacity || !video_guards_ok(&video, video_sink.bytes)) {
+        FAIL("a bounded run with a video sink did not return past its requested bound safely");
+    }
+    ev[0].at = video_result.machine_time;
+    ev[0].port = 1u;
+    ev[0].mask = 0x02u;
+    if (duospool_input_push(kv.m, ev, 1u) != DUOSPOOL_OK) {
+        FAIL("a video-observed run's returned machine_time was not accepted for input");
+    }
+    ev[0].at = video_result.machine_time - 1u;
+    if (duospool_digest(kv.m, before) != DUOSPOOL_OK || !status_is(duospool_input_push(kv.m, ev, 1u), "input.late") ||
+        duospool_digest(kv.m, after) != DUOSPOOL_OK || memcmp(before, after, sizeof before) != 0) {
+        FAIL("one-clock-earlier input after a video run was not refused without changing state");
     }
     ok = 1;
 done:
     free(big);
     mach_free(&ka);
-    mach_free(&kb);
+    mach_free(&kv);
+    video_buffer_free(&video);
     return ok;
 }
 
@@ -877,6 +1304,8 @@ static const struct tcase cases[] = {
     {"peek_ram_bounds", t_peek_ram_bounds},
     {"peek_ram_reads_dsv1_block", t_peek_ram_reads_dsv1_block},
     {"run_pcm_first_index", t_run_pcm_first_index},
+    {"run_video_sink_bounds", t_run_video_sink_bounds},
+    {"run_video_sink_refusals", t_run_video_sink_refusals},
     {"digest_equals_core_digest", t_digest_equals_core_digest},
     {"input_push_late_and_state", t_input_push_late_and_state},
     {"refusal_names_round_trip", t_refusal_names_round_trip},

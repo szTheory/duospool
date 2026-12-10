@@ -15,8 +15,8 @@
  * The accept record prints, in order, the tables record, core, profile (id, rev and the resolved sha256 from ds_profile_hash), the 13
  * field_NAME tables, withheld (the sorted ledger ids that bound the run, one row per id), content, power_on, the model_NAME tables, stimulus (the declared IRQ test stimulus), input (the declared input script's identity), constants, run, limits and
  * machine (the machine time in the unit master-clocks, and the state digest from ds_digest). The refusal record prints record, core and refusal (reason,
- * requested_id, requested_rev) and nothing after: a run that was refused has no machine. Every value is read from the instance through
- * the core's accessors; there is no struct that repackages them. A digest and a profile hash are evidence of repeatability only.
+ * requested_id, requested_rev) and nothing after: a run that was refused has no machine. Machine values are read from the instance through
+ * the core's accessors; declared input identity comes from the caller-owned schedule in ds_text_run. A digest and a profile hash are evidence of repeatability only.
  */
 #ifndef DS_TEXT_H
 #define DS_TEXT_H
@@ -45,11 +45,13 @@ enum ds_text_status {
 
 /*
  * What the record says about the run that produced the instance, none of which the instance itself holds: the result of the last ds_run call (NULL when no run is named: the [run] table then prints reason none, overshoot 0, steps 0)
- * and which model parameters a run-request key set (bit i is row i of model_params.def; a clear bit prints bound_by default). A NULL struct says no run and no binding. Plain data, copied by the caller from its own request.
+ * and which model parameters a run-request key set (bit i is row i of model_params.def; a clear bit prints bound_by default), plus the original declared input schedule. The schedule pointer may be NULL only when its count is zero; the bounded caller-owned list is validated before it is printed. A NULL struct says no run, no binding and no input.
  */
 struct ds_text_run {
     const struct ds_run_result *result;
     uint32_t model_bound;
+    const struct ds_input_event *input_events;
+    uint32_t input_event_count;
 };
 
 /*

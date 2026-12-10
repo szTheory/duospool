@@ -184,7 +184,13 @@ static void ir_refused(struct ctx *c, struct ds_instance *inst, const struct ds_
         memcpy(copy, inst, size);
     }
     got = ds_input_push(inst, ev, count);
-    check(c, got == want, "ds_input_push returned a code other than the one the case names");
+    if (got != want) {
+        char msg[160];
+
+        snprintf(msg, sizeof msg, "ds_input_push returned %s (%u), expected %s (%u)", ds_input_refusal_name(got) != NULL ? ds_input_refusal_name(got) : "unknown",
+                 got, ds_input_refusal_name(want) != NULL ? ds_input_refusal_name(want) : "unknown", want);
+        check(c, 0, msg);
+    }
     check(c, ds_input_refusal_name(got) != NULL && (got == 0u || strncmp(ds_input_refusal_name(got), "input.", 6u) == 0), "an input refusal does not print as input.NAME");
     if (inst != NULL) {
         check(c, memcmp(copy, inst, size) == 0, "a refused ds_input_push changed the instance");
@@ -269,13 +275,27 @@ static const char *ir_boot(const struct kase *k, const char *rom, struct booted 
     return err;
 }
 
-/* the proofs that a core which refused everything would fail (on fresh boots): an empty list is accepted and may be pushed again, a valid list is accepted and copied whole with every unused slot zero and then frozen (a second push is state),
- * two events at one time on two populated ports are accepted, and the level a read sees follows the events (RUN at its own stamp, with SEL 0 and CLR 0; the stamps are the plan's own literals) */
+/* Positive input controls: empty batches are no-ops; pre-run and post-step events merge into a pending queue; accepted runs fold due values into held levels; and equal-time events on two populated ports remain ordered. These are test input assumptions, not hardware evidence. */
 static void ir_accepts(const struct kase *k, struct ctx *c, const char *rom)
 {
     struct booted b;
     struct ds_instance *wr = NULL;
     struct ds_input_event ev[4];
+    struct ds_input_event post;
+    struct ds_input_event stale;
+    struct ds_input_event earlier;
+    struct ds_input_event later;
+    struct ds_input_event release;
+    struct ds_input_event bad_bits[2];
+    struct ds_input_event bad_late[2];
+    struct ds_input_event duplicate[2];
+    struct ds_input_event due;
+    struct ds_run_request rq;
+    struct ds_run_result res;
+    unsigned late_calls = 0u;
+    unsigned atomic_calls = 0u;
+    unsigned char *run_copy = NULL;
+    uint64_t now;
     const char *err;
     uint32_t i;
     int zero_tail = 1;
@@ -299,7 +319,116 @@ static void ir_accepts(const struct kase *k, struct ctx *c, const char *rom)
     check(c, ds_io_read(wr, 9u) == 0xFFu && ds_io_read(wr, 10u) == 0xFFu && ds_io_read(wr, 20u) == 0xFEu, "the directions read at the stamps of the events are not nothing, nothing and UP");
     ds_io_write(wr, 0x02u); /* CLR 1: the nibble is 0 whatever is held */
     check(c, ds_io_read(wr, 20u) == 0xF0u, "a read with CLR 1 is not the nibble 0");
-    check(c, ds_input_push(wr, ev, 2u) == (uint32_t)DS_INPUTREF_state, "a second valid push onto a frozen schedule was not refused as state");
+    memset(&rq, 0, sizeof rq);
+    memset(&res, 0, sizeof res);
+    rq.struct_size = (uint32_t)sizeof rq;
+    rq.until_mclk = UINT64_C(20);
+    check(c, ds_run(wr, &rq, &res) == (uint32_t)DS_RUN_REASON_UNTIL && res.machine_time >= UINT64_C(20), "the bounded input run did not return an actual time past its bound");
+    check(c, wr->input_count == 0u && wr->input_held[0] == 0x11u, "the accepted run did not fold due input levels and free their slots");
+    post.at = res.machine_time;
+    post.port = 1u;
+    post.mask = 0x08u;
+    stale = post;
+    stale.at--;
+    check(c, ds_input_push(wr, &post, 1u) == (uint32_t)DS_INPUTREF_NONE, "an event at the actual returned machine_time was refused");
+    ds_io_write(wr, 0x00u);
+    check(c, ds_io_read(wr, res.machine_time) == 0xF7u, "the level at the accepted post-step timestamp is not usable by the next pad read");
+    ir_refused(c, wr, &stale, 1u, (uint32_t)DS_INPUTREF_late, &late_calls);
+    check(c, ds_input_push(wr, NULL, 0u) == (uint32_t)DS_INPUTREF_NONE, "an empty batch was not accepted as a no-op on a running instance");
+
+    now = wr->machine_time;
+    rq.until_mclk = now; /* an accepted zero-step run also folds an event exactly at this returned boundary */
+    memset(&res, 0, sizeof res);
+    check(c, ds_run(wr, &rq, &res) == (uint32_t)DS_RUN_REASON_UNTIL && res.steps == 0u && res.machine_time == now, "an equal-time run did not return without stepping");
+    zero_tail = 1;
+    for (i = 0u; i < DS_INPUT_MAX; i++) {
+        zero_tail = zero_tail && wr->input_ev[i].at == 0u && wr->input_ev[i].port == 0u && wr->input_ev[i].mask == 0u;
+    }
+    check(c, wr->input_count == 0u && wr->input_held[0] == 0x08u && zero_tail, "the zero-step run did not fold the due level and leave every queue slot zero");
+
+    /* Insert an earlier future event in front of the already queued later level, then preserve both through compaction. Pad reads are model-dependent logical checks, not hardware qualification. */
+    later.at = now + UINT64_C(1000000);
+    later.port = 1u;
+    later.mask = 0x02u;
+    earlier.at = now + UINT64_C(500000);
+    earlier.port = 1u;
+    earlier.mask = 0x01u;
+    release.at = now + UINT64_C(1500000);
+    release.port = 1u;
+    release.mask = 0u;
+    check(c, ds_input_push(wr, &later, 1u) == (uint32_t)DS_INPUTREF_NONE && ds_input_push(wr, &earlier, 1u) == (uint32_t)DS_INPUTREF_NONE,
+          "a valid earlier future event could not be inserted ahead of an existing later event");
+    check(c, wr->input_count == 2u && wr->input_ev[0].at == earlier.at && wr->input_ev[0].mask == earlier.mask && wr->input_ev[1].at == later.at &&
+                  wr->input_ev[1].mask == later.mask,
+          "the merged pending queue is not in strict (at, port) order");
+    check(c, ds_input_push(wr, &release, 1u) == (uint32_t)DS_INPUTREF_NONE && wr->input_count == 3u, "a zero level release was not accepted after future events");
+    ds_io_write(wr, 0x00u);
+    check(c, ds_io_read(wr, earlier.at - 1u) == 0xF7u && ds_io_read(wr, earlier.at) == 0xFEu && ds_io_read(wr, later.at - 1u) == 0xFEu &&
+                  ds_io_read(wr, later.at) == 0xFDu && ds_io_read(wr, release.at - 1u) == 0xFDu && ds_io_read(wr, release.at) == 0xFFu,
+          "the intermediate level, preserved later level, or zero-mask release was not visible at its timestamp");
+    rq.until_mclk = earlier.at;
+    memset(&res, 0, sizeof res);
+    check(c, ds_run(wr, &rq, &res) == (uint32_t)DS_RUN_REASON_UNTIL && res.machine_time >= earlier.at && res.machine_time < later.at,
+          "the bounded run did not return between the earlier and later input events");
+    check(c, wr->input_count == 2u && wr->input_ev[0].at == later.at && wr->input_ev[1].at == release.at && wr->input_held[0] == 0x01u,
+          "compaction did not consume only the due event while preserving later keys and its held level");
+    zero_tail = 1;
+    for (i = wr->input_count; i < DS_INPUT_MAX; i++) {
+        zero_tail = zero_tail && wr->input_ev[i].at == 0u && wr->input_ev[i].port == 0u && wr->input_ev[i].mask == 0u;
+    }
+    check(c, zero_tail, "compaction did not zero the vacated event slots");
+
+    bad_bits[0].at = wr->machine_time + UINT64_C(100000);
+    bad_bits[0].port = 1u;
+    bad_bits[0].mask = 0x04u;
+    bad_bits[1].at = wr->machine_time + UINT64_C(200000);
+    bad_bits[1].port = 1u;
+    bad_bits[1].mask = 0x100u;
+    ir_refused(c, wr, bad_bits, 2u, (uint32_t)DS_INPUTREF_bits, &atomic_calls);
+    bad_late[0].at = wr->machine_time + UINT64_C(100000);
+    bad_late[0].port = 1u;
+    bad_late[0].mask = 0x04u;
+    bad_late[1].at = wr->machine_time - UINT64_C(1);
+    bad_late[1].port = 1u;
+    bad_late[1].mask = 0x08u;
+    ir_refused(c, wr, bad_late, 2u, (uint32_t)DS_INPUTREF_late, &atomic_calls);
+    duplicate[0].at = wr->machine_time + UINT64_C(250000);
+    duplicate[0].port = 1u;
+    duplicate[0].mask = 0x04u;
+    duplicate[1] = later;
+    ir_refused(c, wr, duplicate, 2u, (uint32_t)DS_INPUTREF_order, &atomic_calls);
+
+    due.at = wr->machine_time;
+    due.port = 1u;
+    due.mask = 0u;
+    check(c, ds_input_push(wr, &due, 1u) == (uint32_t)DS_INPUTREF_NONE && wr->input_count == 3u, "a due release could not be queued before refusal testing");
+    run_copy = (unsigned char *)malloc(ds_instance_size());
+    if (run_copy == NULL) {
+        harness_error(c, "out of memory for refused-run state preservation");
+        release_boot(&b);
+        return;
+    }
+    memcpy(run_copy, wr, ds_instance_size());
+    rq.struct_size = 0u;
+    rq.until_mclk = wr->machine_time;
+    memset(&res, 0, sizeof res);
+    check(c, ds_run(wr, &rq, &res) == (uint32_t)DS_RUN_REASON_REFUSED && res.refusal == (uint32_t)DS_RUNREF_struct_size,
+          "the malformed run request was not refused before the due event could be folded");
+    check(c, memcmp(run_copy, wr, ds_instance_size()) == 0 && wr->input_count == 3u && wr->input_ev[0].at == due.at && wr->input_held[0] == 0x01u,
+          "a refused run folded its due event or changed the pending queue");
+    free(run_copy);
+    run_copy = NULL;
+    rq.struct_size = (uint32_t)sizeof rq;
+    rq.until_mclk = wr->machine_time;
+    memset(&res, 0, sizeof res);
+    check(c, ds_run(wr, &rq, &res) == (uint32_t)DS_RUN_REASON_UNTIL && res.steps == 0u && wr->input_count == 2u && wr->input_held[0] == 0u &&
+                  wr->input_ev[0].at == later.at && wr->input_ev[1].at == release.at,
+          "the accepted zero-step run did not fold the due release and retain only future events");
+    zero_tail = 1;
+    for (i = wr->input_count; i < DS_INPUT_MAX; i++) {
+        zero_tail = zero_tail && wr->input_ev[i].at == 0u && wr->input_ev[i].port == 0u && wr->input_ev[i].mask == 0u;
+    }
+    check(c, zero_tail, "the due-release compaction did not clear its vacated tail slots");
     release_boot(&b);
 
     err = ir_boot(k, rom, &b, &wr);
@@ -387,13 +516,7 @@ void input_refuse(const struct kase *k, struct ctx *c, const struct guest_expect
                 big[i].mask = (i & 1u) != 0u ? 0x11u : 0x08u;
             }
             check(c, ds_input_push(wr, big, (uint32_t)DS_INPUT_MAX) == (uint32_t)DS_INPUTREF_NONE && wr->input_count == (uint32_t)DS_INPUT_MAX, "a list of exactly 1024 events was not accepted");
-            release_boot(&b);
-            err = ir_boot(k, rom, &b, &wr);
-            if (err != NULL) {
-                free(big);
-                harness_error(c, err);
-                return;
-            }
+            ir_refused(c, wr, &big[DS_INPUT_MAX], 1u, (uint32_t)DS_INPUTREF_queue_full, &calls); /* a valid single event that would exceed pending capacity */
             ir_refused(c, wr, big, (uint32_t)DS_INPUT_MAX + 1u, (uint32_t)DS_INPUTREF_queue_full, &calls);
             ir_refused(c, wr, NULL, 1u, (uint32_t)DS_INPUTREF_queue_full, &calls);
             ir_refused(c, wr, big, 0xFFFFFFFFu, (uint32_t)DS_INPUTREF_queue_full, &calls);
@@ -410,11 +533,7 @@ void input_refuse(const struct kase *k, struct ctx *c, const struct guest_expect
         ir_valid(ev, 2u);
         ir_refused(c, NULL, ev, 2u, (uint32_t)DS_INPUTREF_state, &calls); /* an instance that is not booted */
         ir_refused(c, NULL, NULL, 0u, (uint32_t)DS_INPUTREF_state, &calls);
-        check(c, ds_input_push(wr, ev, 2u) == (uint32_t)DS_INPUTREF_NONE, "the valid list before the state refusals was not accepted");
-        ir_refused(c, wr, ev, 2u, (uint32_t)DS_INPUTREF_state, &calls); /* a schedule that is already frozen */
-        ir_valid(ev, 1u);
-        ir_refused(c, wr, ev, 1u, (uint32_t)DS_INPUTREF_state, &calls);
-        ir_refused(c, wr, NULL, 0u, (uint32_t)DS_INPUTREF_state, &calls);
+        check(c, ds_input_push(wr, NULL, 0u) == (uint32_t)DS_INPUTREF_NONE, "an empty batch on a valid instance was not accepted");
         release_boot(&b);
     }
     if (ir_name_is(ex->reason, "late")) {
@@ -436,7 +555,7 @@ void input_refuse(const struct kase *k, struct ctx *c, const struct guest_expect
         check(c, reason == (uint32_t)DS_RUN_REASON_UNTIL && res.steps >= 1u && wr->machine_time != 0u, "the run before the late refusal took no step");
         ir_valid(ev, 2u);
         ir_refused(c, wr, ev, 2u, (uint32_t)DS_INPUTREF_late, &calls);
-        ir_refused(c, wr, NULL, 0u, (uint32_t)DS_INPUTREF_late, &calls); /* an empty list is a push too */
+        check(c, ds_input_push(wr, NULL, 0u) == (uint32_t)DS_INPUTREF_NONE, "an empty batch after a run was not accepted as a no-op");
         release_boot(&b);
     }
     check(c, calls >= 1u, "the refuse case made no refused call");

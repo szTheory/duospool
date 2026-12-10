@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: 0BSD
+id	area	ds_side	ds_ref	lf_side	lf_source	verdict	status	contract_ref	reproducer	revisit
+LFM-01	input-mask-width	mask is u32	header:duospool_input_push;const:DS_PORT_COUNT=5;calc:5*12=60	one maskxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	secondhand:README.md#Status	candidate-mismatch	assumed		case:input_refusal_rows	decision 7; fit is not accuracy, compatibility or qualification

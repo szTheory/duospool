@@ -1,0 +1,144 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# libfuturo-check FILE - validate the complete LibFuturo fit-check marker
+# inventory (phase 15 plan 02; LF-02, LF-03; T-15-06, T-15-08). The gate stage
+# libfuturo writes one log from libfuturo_fitcheck (the 60-frame adapter and
+# direct comparison plus the observed capability and refusal exercises); this
+# checker is the one place that decides whether that log carries every required
+# positive exactly once. A missing, silent, duplicated or wrong result is a
+# failure, never a pass. The profile line is checked first, before the
+# unique-marker count, so a geometry mutation is attributed to geometry even
+# when the mutated harness stops before it can print its run markers.
+#
+# usage: libfuturo-check FILE
+#        libfuturo-check --sample
+# exit  : 0 every required marker is present and unique | 1 a marker is missing,
+#         duplicated or wrong | 2 a usage or file error
+set -eu
+LC_ALL=C; export LC_ALL
+
+profile_regex='^LF_PROFILE ok profile=duospool-pce-hucard-2btn-v1 core=duospool build=duospool-libfuturo-fit-v1 api=1 behavior=1 config=duospool-hucard-default geometry=256x240 format=rgb24 bytes-per-pixel=3 audio=s16-native-interleaved rate=111862/1 channels=2 fps=59826/1000 input-mask=255 input-sampling=advance-start work/call=1 guest/session=1000000 quantum=1 overshoot=0 min-stride=768 max-audio-samples=3742 media-extent=0 max-content=1048576$'
+run_regex='^LF_RUN ok requested=1 actual=1 cumulative=1 overshoot=0 sampled=0 stop=budget-reached time-unit=frame core-ticks-valid=0 video=rgb24 256x240 stride=768 extent=184320 audio=s16-native-interleaved rate=111862/1 channels=2 samples=[1-9][0-9]*$'
+
+required_lines='LF_CAPABILITY ok logical_input=1 bounded_execution=1 software_video=1 audio=1 media=0 snapshot=0 hardware_video=0 concurrent=0
+LF_LOAD ok loaded=1 bytes=262144 config=duospool-hucard-default
+LF_REFUSAL ok copy_media=unsupported import_media=unsupported snapshot_size=unsupported capture=unsupported restore=unsupported
+LF_UNLOADED ok snapshot_size=invalid_argument capture=invalid_argument restore=invalid_argument
+LF_INPUT ok neutral_color=0166 held_color=0038 released_color=01C0
+LF_COMPARE ok frames=60 frame_digest_match=1 audio_digest_match=1
+LF_RESULT ok frames=60 evidence=E0-repeatability-only'
+
+unique_markers='LF_PROFILE LF_CAPABILITY LF_LOAD LF_RUN LF_REFUSAL LF_UNLOADED LF_INPUT LF_AUDIO LF_COMPARE LF_RESULT'
+
+# the canonical sample log: every required positive exactly once, 60 paired
+# adapter and direct frame lines with two distinct digests, and a non-zero audio
+# digest with nonzero PCM evidence. The negatives stage mutates copies of this
+# log, so it must be valid.
+sample() {
+  d0=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  d1=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+  echo "LF_PROFILE ok profile=duospool-pce-hucard-2btn-v1 core=duospool build=duospool-libfuturo-fit-v1 api=1 behavior=1 config=duospool-hucard-default geometry=256x240 format=rgb24 bytes-per-pixel=3 audio=s16-native-interleaved rate=111862/1 channels=2 fps=59826/1000 input-mask=255 input-sampling=advance-start work/call=1 guest/session=1000000 quantum=1 overshoot=0 min-stride=768 max-audio-samples=3742 media-extent=0 max-content=1048576"
+  echo "LF_CAPABILITY ok logical_input=1 bounded_execution=1 software_video=1 audio=1 media=0 snapshot=0 hardware_video=0 concurrent=0"
+  echo "LF_LOAD ok loaded=1 bytes=262144 config=duospool-hucard-default"
+  echo "LF_RUN ok requested=1 actual=1 cumulative=1 overshoot=0 sampled=0 stop=budget-reached time-unit=frame core-ticks-valid=0 video=rgb24 256x240 stride=768 extent=184320 audio=s16-native-interleaved rate=111862/1 channels=2 samples=3740"
+  echo "LF_REFUSAL ok copy_media=unsupported import_media=unsupported snapshot_size=unsupported capture=unsupported restore=unsupported"
+  echo "LF_UNLOADED ok snapshot_size=invalid_argument capture=invalid_argument restore=invalid_argument"
+  i=0
+  while [ "$i" -lt 60 ]; do
+    if [ $((i % 2)) -eq 0 ]; then d=$d0; else d=$d1; fi
+    echo "LF_FRAME frame=$i digest=$d"
+    echo "LF_DIRECT_FRAME frame=$i digest=$d"
+    i=$((i + 1))
+  done
+  echo "LF_AUDIO ok frames=112186 min=1869 max=1870 digest=1111111111111111111111111111111111111111111111111111111111111111 nonzero=1"
+  echo "LF_INPUT ok neutral_color=0166 held_color=0038 released_color=01C0"
+  echo "LF_COMPARE ok frames=60 frame_digest_match=1 audio_digest_match=1"
+  echo "LF_RESULT ok frames=60 evidence=E0-repeatability-only"
+}
+
+usage() {
+  echo "usage: libfuturo-check FILE | libfuturo-check --sample" >&2
+  exit 2
+}
+
+fail() {
+  echo "LIBFUTURO_RESULTS FAIL reason=$1"
+  exit 1
+}
+
+# a missing or empty file is a file error (exit 2), not a marker violation, so
+# stage_libfuturo reports a harness error instead of a stage failure.
+file_error() {
+  echo "LIBFUTURO_RESULTS FAIL reason=$1"
+  exit 2
+}
+
+[ $# -eq 1 ] || usage
+case $1 in
+  --sample)
+    sample
+    exit 0
+    ;;
+  -*) usage ;;
+esac
+file=$1
+[ -f "$file" ] || file_error missing_file
+[ -s "$file" ] || file_error empty_file
+
+# The geometry line is the fixed frontend-visible contract and is checked before
+# the unique-marker count: a mutated harness that stops early or prints a wrong
+# width is attributed to geometry.
+grep -Eq "$profile_regex" "$file" || fail geometry
+
+for marker in $unique_markers; do
+  count=$(grep -c "^$marker " "$file" || true)
+  [ "$count" -eq 1 ] || fail "marker_${marker}_count_$count"
+done
+
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  count=$(grep -Fxc "$line" "$file" || true)
+  [ "$count" -eq 1 ] || fail "line_${line%% *}_count_$count"
+done <<EOF
+$required_lines
+EOF
+
+# the run line is a full shape: every field, requested=1, a positive sample count
+grep -Eq "$run_regex" "$file" || fail run_shape
+
+# exactly 60 adapter frame lines and 60 direct frame lines, indices 0..59, and
+# every pair must carry the same 64-lowercase-hex digest. The pairing runs
+# before the count so a missing direct line is attributed to frame-digest.
+i=0
+while [ "$i" -lt 60 ]; do
+  adapter_digest=$(sed -n "s/^LF_FRAME frame=$i digest=\([0-9a-f]\{64\}\)$/\1/p" "$file")
+  direct_digest=$(sed -n "s/^LF_DIRECT_FRAME frame=$i digest=\([0-9a-f]\{64\}\)$/\1/p" "$file")
+  [ -n "$adapter_digest" ] && [ -n "$direct_digest" ] && [ "$adapter_digest" = "$direct_digest" ] || fail frame-digest
+  i=$((i + 1))
+done
+frame_count=$(grep -c '^LF_FRAME ' "$file" || true)
+[ "$frame_count" -eq 60 ] || fail "frame_count_$frame_count"
+direct_count=$(grep -c '^LF_DIRECT_FRAME ' "$file" || true)
+[ "$direct_count" -eq 60 ] || fail "direct_frame_count_$direct_count"
+
+# at least two distinct adapter digests, so an all-black or all-one-frame run is refused
+distinct=$(grep '^LF_FRAME ' "$file" | sed 's/.*digest=//' | sort -u | wc -l | tr -d ' ')
+[ "$distinct" -ge 2 ] || fail frame_digest_distinct
+
+# the audio line: min and max in 1862..1871 (the declared 1871-frame per-call
+# ceiling, WR-01), a positive frame count in the 60-frame window, and a digest
+# that is not 64 zeros
+grep -Eq '^LF_AUDIO ok frames=[0-9]+ min=(186[2-9]|187[01]) max=(186[2-9]|187[01]) digest=[0-9a-f]{64} nonzero=1$' "$file" || fail audio_shape
+audio_frames=$(sed -n 's/^LF_AUDIO ok frames=\([0-9][0-9]*\) min=.*$/\1/p' "$file")
+[ -n "$audio_frames" ] && [ "$audio_frames" -ge 111720 ] && [ "$audio_frames" -le 112320 ] || fail audio_frames
+audio_digest=$(sed -n 's/^LF_AUDIO ok .* digest=\([0-9a-f]\{64\}\) nonzero=1$/\1/p' "$file")
+[ "$audio_digest" != "0000000000000000000000000000000000000000000000000000000000000000" ] || fail audio_digest_zero
+
+# the compare line is required exactly once above; cross-check the result count
+result_frames=$(sed -n 's/^LF_RESULT ok frames=\([0-9][0-9]*\) evidence=.*$/\1/p' "$file")
+[ "$result_frames" = "60" ] || fail result_frames
+
+echo "LIBFUTURO_RESULTS ok"
+exit 0

@@ -27,6 +27,8 @@ run_chunk_equivalence
 peek_ram_bounds
 peek_ram_reads_dsv1_block
 run_pcm_first_index
+run_video_sink_bounds
+run_video_sink_refusals
 digest_equals_core_digest
 input_push_late_and_state
 refusal_names_round_trip

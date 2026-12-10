@@ -267,6 +267,29 @@ foreach(rule IN LISTS DS_CONTROL_RULES)
   endif()
 endforeach()
 
+# The libretro host adapter (phase 14; LR-01, LR-02): a loadable core module and its headless harness under hosts/libretro, built only
+# when the option is on (the gate preset turns it on). It links the public archive duospool and adds no dependency; the harness links
+# only ${CMAKE_DL_LIBS} and the project-owned src/core/sha256.c and never the core or the module, so dlopen is the loadability proof.
+set(DUOSPOOL_BUILD_LIBRETRO OFF CACHE BOOL "Build the libretro core and its headless harness (hosts/libretro)")
+# The harness and the adapter's harness-only input diagnostic are test artifacts: the gate and sanitize presets turn this on. A product
+# build that sets DUOSPOOL_BUILD_LIBRETRO without it gets the module only, exporting the public API and no diagnostic.
+set(DUOSPOOL_LIBRETRO_TEST OFF CACHE BOOL "Build the libretro harness and its adapter diagnostic (test builds only)")
+if(DUOSPOOL_BUILD_LIBRETRO)
+  add_subdirectory(hosts/libretro)
+endif()
+
+# The LibFuturo host adapter (phase 15; LF-01): a static adapter over the public archive and its headless fit-check under
+# hosts/libfuturo, built only when the option is on (the gate and sanitize presets turn it on). It links the public archive
+# duospool and adds no dependency; the fit-check links the project-owned src/core/sha256.c and never a private core header for
+# the adapter itself.
+set(DUOSPOOL_BUILD_LIBFUTURO OFF CACHE BOOL "Build the LibFuturo adapter and its fit-check (hosts/libfuturo)")
+# The fit-check is a test artifact: the gate and sanitize presets turn this on. A product build that sets
+# DUOSPOOL_BUILD_LIBFUTURO without it gets the adapter library only.
+set(DUOSPOOL_LIBFUTURO_TEST OFF CACHE BOOL "Build the LibFuturo fit-check (test builds only)")
+if(DUOSPOOL_BUILD_LIBFUTURO)
+  add_subdirectory(hosts/libfuturo)
+endif()
+
 # Planted canaries (D-55, D-83): ds_canary has three modes, each a defect that a live sanitizer must report (a heap overflow, a signed
 # overflow, a signed left shift). It is built only when DS_SANITIZE is on, never links the core, and is run by conformance-run
 # sanitize, which requires a non-zero exit and the sanitizer's own message from each mode.

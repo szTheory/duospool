@@ -1,0 +1,65 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors -->
+# Preview releases
+
+`scripts/release-preview` builds and publishes a Linux x86_64 libretro preview
+for RetroArch and Steam Deck. It is a local, owner-authenticated action, not a CI
+job: the `workflow` gate forbids write permissions, secret references, and any
+action other than `actions/checkout`, so the release path stays outside the
+least-privilege CI definition.
+
+## Cadence
+
+A preview release is cut at the end of each milestone, after the milestone audit
+and archive, from the merged `main` commit. This is the owner-recorded policy in
+`docs/decisions/0010-release-policy.md`. While the project is experimental the
+tag is `vX.Y-preview.N`; a rebuild of the same milestone gets a new `N`, and a
+stable release is a separate owner decision.
+
+## Command
+
+```
+sh scripts/release-preview v1.5-preview.1
+sh scripts/release-preview v1.5-preview.2 --build-only
+```
+
+- `<version>` must look like `vX.Y-preview.N`.
+- The working tree must be clean.
+- If the tag already exists it must point at `HEAD`; otherwise the script creates
+  and pushes the tag at `HEAD`.
+- `--build-only` builds and packages under a temp directory without tagging or
+  publishing, so the artifacts can be inspected first.
+- Rerunning the same version uploads with `--clobber` and refreshes the notes.
+
+## What it builds
+
+The build runs in `ubuntu:24.04` with `build-essential`, CMake, Ninja, cc65 and
+pkgconf. It configures the `gate` preset, builds `duospool_libretro`, and runs
+`scripts/fixture-build` for the owned 0BSD `consumer-io.pce` fixture.
+
+## Assets
+
+| Asset | Purpose |
+|-------|---------|
+| `duospool_libretro.so` | Linux x86_64 libretro module |
+| `duospool_libretro.info` | RetroArch core metadata |
+| `consumer-io.pce` | The owned 0BSD HuCard fixture |
+| `SHA256SUMS` | SHA-256 of every other asset |
+| `REVISION` | Tag, full commit, build environment, scope, evidence tier |
+| `PREVIEW.md` | Release notes and fixture test card |
+| `duospool-<version>-linux-x86_64.tar.gz` | All of the above in one file |
+
+## Scope and limits
+
+The release is HuCard only, one content span up to 1 MiB, 256x240 XRGB8888 at
+59.826 fps, s16 stereo at 111,862 Hz, and a 2-button pad. Save states, rewind,
+run-ahead, core options, CD-ROM², SuperGrafx, firmware and persistent media are
+not supported. Every result is E0 integration/repeatability evidence only; the
+release makes no accuracy, compatibility, or support claim and includes no game
+content.
+
+## Versioning
+
+Use `vX.Y-preview.N` for previews of milestone `vX.Y`. A new build gets a new
+`N`; do not reuse a published preview number for different source. A stable
+release, if one is ever made, is a separate owner decision.

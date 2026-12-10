@@ -35,7 +35,7 @@
 extern "C" {
 #endif
 
-#define DUOSPOOL_ABI_VERSION 1u
+#define DUOSPOOL_ABI_VERSION 3u
 
 #if defined(__GNUC__) || defined(__clang__)
 #define DUOSPOOL_API extern __attribute__((visibility("default")))
@@ -68,15 +68,20 @@ extern "C" {
 #define DUOSPOOL_RUN_UNTIL 1u /* the only reason a successful run reports: the machine time reached the bound */
 
 /*
- * Sinks. A sink is host memory that one run fills with whole records. Two kinds exist.
+ * Sinks. A sink is host memory that one run fills with whole records. Three kinds exist.
  * PSG: one 24-byte record per write to a PSG register, in the DSPE layout. PCM: one 8-byte frame (left, then right, each a little-endian u32) for every 192
- * master clocks of machine time, sample s at the instant s * 192. The data pointer is 8-byte aligned (DUOSPOOL_SINK_ALIGN) and holds capacity records.
- * After a successful run the counters hold: count (records stored), lost (records dropped because the buffer was full, never a gap), seq (records
- * offered, count + lost), bytes (count times the record size) and first (the index of the first PCM sample of this run, the ceiling of the start time
- * over 192, and 0 for the PSG kind). The same kind may appear at most once in one run.
+ * master clocks of machine time, sample s at the instant s * 192. VIDEO: a provisional DSVR v1 stream of byte-encoded line records, without a file header.
+ * Each video record has a 64-byte little-endian header; its u16 record size is at offset 16, active_w is at offset 24, and its version byte is at offset 35.
+ * The payload is u16 index[active_w], then u16 colour[active_w], followed by zero padding; its length is 4 * active_w rounded up to 8 bytes. The record size
+ * is 64 plus that payload length. These video fields and the public format remain provisional.
+ * The data pointer is 8-byte aligned (DUOSPOOL_SINK_ALIGN). Capacity is measured in records for PSG, frames for PCM, and bytes for VIDEO. After a successful
+ * run the counters hold: count (records or frames stored), lost (whole records or frames dropped because the buffer was full), seq (offered, count + lost),
+ * bytes (stored bytes) and first (the index of the first PCM sample of this run, the ceiling of the start time over 192, and 0 for PSG and VIDEO). Video
+ * storage contains records only, with no file header. The same kind may appear at most once in one run.
  */
 #define DUOSPOOL_SINK_PSG 1u
 #define DUOSPOOL_SINK_PCM 2u
+#define DUOSPOOL_SINK_VIDEO 4u
 #define DUOSPOOL_SINK_ALIGN 8u
 #define DUOSPOOL_PSG_RECORD_BYTES 24u
 #define DUOSPOOL_PCM_FRAME_BYTES 8u
@@ -122,14 +127,14 @@ typedef struct duospool_boot_result {
     duospool_machine *machine;
 } duospool_boot_result;
 
-/* one change of the pad on a port (1-based; the profile populates port 1) from machine time at, in master clocks, on: mask is an absolute level, bit 0 I, 1 II, 2 SELECT, 3 RUN, 4 UP, 5 RIGHT, 6 DOWN, 7 LEFT, 1 = pressed */
+/* one change of the pad on a port (1-based; the profile populates port 1) from machine time at, in master clocks. mask is an absolute level; zero releases the pad. Bits are I, II, SELECT, RUN, UP, RIGHT, DOWN, LEFT from bit 0 to 7, 1 = pressed. */
 typedef struct duospool_input_event {
     uint64_t at;
     uint32_t port;
     uint32_t mask;
 } duospool_input_event;
 
-/* one sink of a run: struct_size and reserved as in the requests, then the kind, the capacity in records, the data and, written by a successful run, the counters */
+/* one sink of a run: struct_size and reserved as in the requests, then the kind, capacity in records/frames for PSG/PCM or bytes for VIDEO, the data and counters */
 typedef struct duospool_sink {
     uint32_t struct_size;
     uint32_t reserved;
@@ -171,9 +176,9 @@ DUOSPOOL_API size_t duospool_machine_size(void);
 DUOSPOOL_API size_t duospool_machine_align(void);
 /* boot a machine in the host memory (memory, memory_size), or refuse: a short, misaligned, NULL or overlapping block, or a request that does not declare everything. A refusal never writes the block */
 DUOSPOOL_API uint32_t duospool_boot(void *memory, size_t memory_size, const duospool_boot_request *request, duospool_boot_result *result);
-/* declare the whole input schedule before the first run: at most 1024 events, once, never after the machine has taken a step */
+/* merge up to 1024 pending events, ordered by (at, port), at or after the latest returned machine_time. A zero mask releases a pad; duplicate pending keys and earlier times are refused. Empty batches are no-ops. Each accepted run folds events at or before its returned machine_time into held levels and frees their slots. */
 DUOSPOOL_API uint32_t duospool_input_push(duospool_machine *machine, const duospool_input_event *events, uint32_t count);
-/* run in whole instructions to the absolute bound until_mclk, filling the sinks of the request; run(N) and then run(M) equals run(M) from the start */
+/* run in whole instructions to the absolute bound until_mclk, filling the sinks of the request; result.machine_time is authoritative for subsequent input timestamps. run(N) and then run(M) equals run(M) from the start */
 DUOSPOOL_API uint32_t duospool_run(duospool_machine *machine, const duospool_run_request *request, duospool_run_result *result);
 /* read length bytes of the 8 KiB work RAM from offset into out, with no bus side effect: how a host reads a guest-progress block */
 DUOSPOOL_API uint32_t duospool_peek_ram(const duospool_machine *machine, uint32_t offset, uint8_t *out, uint32_t length);
