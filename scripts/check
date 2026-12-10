@@ -2747,12 +2747,128 @@ stage_libretro() {
   return 0
 }
 
-# libretro-negatives (plan 14-04 task 3): the marker checker and the source
-# mutation are shown able to fail. The body lands in the same plan; until then
-# the stage fails closed rather than passing vacuously.
+# libretro-negatives (plan 14-04; T-14-08): the marker checker and the source
+# mutation are shown able to fail. Seven log mutations each make
+# scripts/libretro-check exit nonzero with a typed reason; one source mutation
+# (the fixed width constant) rebuilds a scratch module, runs the harness, and
+# must fail on geometry. A control that passes is broken, never a pass.
 stage_libretro_negatives() {
-  echo "HARNESS_ERROR libretro-negatives is not implemented yet"
-  return 2
+  fixture_build_run || return $?
+  stage_build || return $?
+  lr_neg="$tmp/libretro-neg"
+  rm -rf "$lr_neg"
+  mkdir -p "$lr_neg/home" "$lr_neg/tmp" || {
+    echo "HARNESS_ERROR cannot create the libretro negatives scratch"
+    return 2
+  }
+  if [ ! -x build/gate/hosts/libretro/libretro_harness ] || [ ! -f build/gate/fixtures/consumer-io.pce ]; then
+    echo "HARNESS_ERROR build/gate/hosts/libretro/libretro_harness or the consumer-io fixture is missing after the build"
+    return 2
+  fi
+  lr_base_core=""
+  for lr_cand in build/gate/hosts/libretro/duospool_libretro.dylib build/gate/hosts/libretro/duospool_libretro.so; do
+    if [ -f "$lr_cand" ]; then
+      lr_base_core=$lr_cand
+      break
+    fi
+  done
+  if [ -z "$lr_base_core" ]; then
+    echo "HARNESS_ERROR build/gate/hosts/libretro/duospool_libretro.dylib (or .so) is missing after the build"
+    return 2
+  fi
+  # Use the real combined log when it passes the checker; a focused --stage run
+  # falls back to the checker's canonical sample so the log controls still run.
+  if [ -f build/gate/libretro.out ] && sh "$here/libretro-check" build/gate/libretro.out > /dev/null 2>&1; then
+    lr_log=build/gate/libretro.out
+  else
+    lr_log=$lr_neg/sample.out
+    sh "$here/libretro-check" --sample > "$lr_log"
+  fi
+  if ! sh "$here/libretro-check" "$lr_log" > "$lr_neg/valid.out" 2>&1; then
+    cat "$lr_neg/valid.out"
+    echo "HARNESS_ERROR the libretro log does not pass its own checker"
+    return 2
+  fi
+  lr_bad=0
+  # 1. remove the serialize line
+  grep -v '^LIBRETRO_SERIALIZE ok size=0$' "$lr_log" > "$lr_neg/no-serialize.out"
+  if sh "$here/libretro-check" "$lr_neg/no-serialize.out" > "$lr_neg/no-serialize.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-no-serialize"; fi
+  # 2. width 256 -> 255 in the geometry line
+  sed 's/^LIBRETRO_GEOMETRY ok width=256 height=240$/LIBRETRO_GEOMETRY ok width=255 height=240/' "$lr_log" > "$lr_neg/geometry.out"
+  if sh "$here/libretro-check" "$lr_neg/geometry.out" > "$lr_neg/geometry.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-geometry"; fi
+  # 3. the first frame nonblack 61440 -> 0
+  awk 'BEGIN { done = 0 } /^LIBRETRO_FRAME frame=0 nonblack=61440$/ && !done { print "LIBRETRO_FRAME frame=0 nonblack=0"; done = 1; next } { print }' "$lr_log" > "$lr_neg/frame-nonblack.out"
+  if sh "$here/libretro-check" "$lr_neg/frame-nonblack.out" > "$lr_neg/frame-nonblack.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-frame-nonblack"; fi
+  # 4. a duplicate frame line
+  { cat "$lr_log"; echo 'LIBRETRO_FRAME frame=0 nonblack=61440'; } > "$lr_neg/duplicate-frame.out"
+  if sh "$here/libretro-check" "$lr_neg/duplicate-frame.out" > "$lr_neg/duplicate-frame.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-duplicate-frame"; fi
+  # 5. one hex character changed in cycle 1 frame_digest
+  awk '/^LIBRETRO_CYCLE ok index=1 / { if ($0 ~ /frame_digest=0/) sub(/frame_digest=0/, "frame_digest=1"); else sub(/frame_digest=[1-9a-f]/, "frame_digest=0") } { print }' "$lr_log" > "$lr_neg/cycle-digest.out"
+  if sh "$here/libretro-check" "$lr_neg/cycle-digest.out" > "$lr_neg/cycle-digest.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-cycle-digest"; fi
+  # 6. digest_match 1 -> 0
+  sed 's/^LIBRETRO_RESET ok digest_match=1$/LIBRETRO_RESET ok digest_match=0/' "$lr_log" > "$lr_neg/reset.out"
+  if sh "$here/libretro-check" "$lr_neg/reset.out" > "$lr_neg/reset.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-reset"; fi
+  # 7. api version 1 -> 2
+  sed 's/^LIBRETRO_API ok version=1$/LIBRETRO_API ok version=2/' "$lr_log" > "$lr_neg/api-version.out"
+  if sh "$here/libretro-check" "$lr_neg/api-version.out" > "$lr_neg/api-version.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-api-version"; fi
+  for lr_ctl in no-serialize geometry frame-nonblack duplicate-frame cycle-digest reset api-version; do
+    if ! grep -q '^LIBRETRO_RESULTS FAIL reason=' "$lr_neg/$lr_ctl.check"; then
+      lr_bad=1
+      echo "CONTROL BROKEN libretro-$lr_ctl-reason"
+    fi
+  done
+  # 8. the source mutation: the unmutated harness must pass first, then the fixed
+  # width constant is 255 in a scratch copy, the scratch module is compiled with
+  # the gate flags against the built archive, and the harness observes the wrong
+  # geometry. A compile failure or a harness crash is broken, not a passing control.
+  if env -i PATH="$PATH" HOME="$lr_neg/home" TMPDIR="$lr_neg/tmp" build/gate/hosts/libretro/libretro_harness \
+      --core "$lr_base_core" --rom build/gate/fixtures/consumer-io.pce --frames 60 --cycles 2 > "$lr_neg/baseline.out" 2>&1; then lr_bm=0; else lr_bm=$?; fi
+  if env -i PATH="$PATH" HOME="$lr_neg/home" TMPDIR="$lr_neg/tmp" build/gate/hosts/libretro/libretro_harness \
+      --core "$lr_base_core" --rom build/gate/fixtures/consumer-io.pce --frames 60 --cycles 2 --check-contract > "$lr_neg/baseline-contract.out" 2>&1; then lr_bc=0; else lr_bc=$?; fi
+  cat "$lr_neg/baseline-contract.out" >> "$lr_neg/baseline.out"
+  if [ "$lr_bm" -ne 0 ] || [ "$lr_bc" -ne 0 ] || ! sh "$here/libretro-check" "$lr_neg/baseline.out" > "$lr_neg/baseline.check" 2>&1; then
+    cat "$lr_neg/baseline.out"
+    cat "$lr_neg/baseline.check" 2>/dev/null || true
+    echo "HARNESS_ERROR the unmutated libretro baseline does not pass"
+    return 2
+  fi
+  lr_mut_src="$lr_neg/libretro.mutated.c"
+  if sh "$here/control-mutate" tests/gate/libretro/source-mutation.rule "$lr_mut_src" > "$lr_neg/mutate.out" 2>&1; then lr_m=0; else lr_m=$?; fi
+  if [ "$lr_m" -ne 0 ]; then
+    cat "$lr_neg/mutate.out"
+    lr_bad=1
+    echo "CONTROL BROKEN libretro-source-mutate"
+  else
+    lr_mut_core="$lr_neg/duospool_libretro.mutated.dylib"
+    if "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv -fPIC -shared \
+        -I "$root/include" -I "$root/hosts/libretro" -I "$root/src/core" \
+        "$lr_mut_src" build/gate/libduospool.a -o "$lr_mut_core" > "$lr_neg/mutate-build.out" 2>&1; then lr_mb=0; else lr_mb=$?; fi
+    if [ "$lr_mb" -ne 0 ]; then
+      cat "$lr_neg/mutate-build.out"
+      lr_bad=1
+      echo "CONTROL BROKEN libretro-source-compile"
+    else
+      if env -i PATH="$PATH" HOME="$lr_neg/home" TMPDIR="$lr_neg/tmp" build/gate/hosts/libretro/libretro_harness \
+          --core "$lr_mut_core" --rom build/gate/fixtures/consumer-io.pce --frames 60 --cycles 2 > "$lr_neg/source-run.out" 2>&1; then lr_sr=0; else lr_sr=$?; fi
+      if [ "$lr_sr" -ge 128 ] || [ "$lr_sr" -eq 2 ]; then
+        cat "$lr_neg/source-run.out"
+        lr_bad=1
+        echo "CONTROL BROKEN libretro-source-harness (exit $lr_sr)"
+      fi
+      if sh "$here/libretro-check" "$lr_neg/source-run.out" > "$lr_neg/source.check" 2>&1; then
+        lr_bad=1
+        echo "CONTROL BROKEN libretro-source-passes"
+      fi
+      if ! grep -qx 'LIBRETRO_RESULTS FAIL reason=geometry' "$lr_neg/source.check"; then
+        cat "$lr_neg/source.check"
+        lr_bad=1
+        echo "CONTROL BROKEN libretro-source-reason"
+      fi
+    fi
+  fi
+  [ "$lr_bad" -eq 0 ] || return 1
+  echo "LIBRETRO_NEG_RESULT ok controls=8 evidence=E0-repeatability-only"
+  return 0
 }
 
 # native-production-build (CR-01, phase 12 fix): the documented non-proof build

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The one source mutation of the libretro negatives stage (plan 14-04): the
+# fixed surface width is wrong in a scratch copy of the live adapter. The
+# harness must observe the wrong geometry and scripts/libretro-check must fail
+# with reason=geometry. The anchor occurs exactly once in hosts/libretro/libretro.c.
+tag=rule-libretro-width
+file=hosts/libretro/libretro.c
+anchor=#define DS_LIBRETRO_WIDTH 256u
+replace=#define DS_LIBRETRO_WIDTH 255u
