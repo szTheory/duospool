@@ -1,5 +1,24 @@
 # Milestones
 
+## v1.5 Host Integration Breadth (Shipped: 2026-12-10)
+
+**Phases completed:** 4 phases, 15 plans, 36 tasks
+
+**Key accomplishments:**
+- Removed dead frame-assembler state, initialized the ring's stale atomics, guarded multi-buffer channels, made the observation record atomic, and replaced the fixture case literal with a computed, shape-checked count.
+- LibFuturo fit rows pinned and verified against local header `f13f3a8` with a non-durable `local:` contract_ref, gate-tested through docs-check
+- Closed WINDOWS #5 on confirmed `src/core/vdc.c` LENR/DVSSR and `ds_vdc_flag` call sites (open_count 1→0) and brought `12-VERIFICATION.md` to one consistent `passed` record: an `overrides_applied: 1` owner waiver, archived `covered_files`, and a recomputed `v4` digest.
+- Carry-over frame slicing hardened with DSVR validation and a boot-frame skip, plus integer PCM to s16 interleaved stereo delivered one batch per run, with equal per-cycle frame and audio digests over 60 frames.
+- One poll per run with the exact r1 2-button pad map proven by the fixture palette, plus reset-by-reboot and an idempotent unload/deinit lifecycle that repeats a deterministic 60-frame run.
+- A fail-closed libretro gate: a marker checker with a canonical sample, a 60-frame stage that also runs the contract mode, and eight negative controls including a compiled source mutation.
+- A 60-frame adapter-vs-direct fit-check with a fixed input schedule, observed media/snapshot refusals, a fail-closed marker checker, and a registered `libfuturo` gate stage.
+- The adapter limits are documented and enforced, and a registered `libfuturo-negatives` stage proves the checker, the `DS_LF_WIDTH` source mutation, and the README claim-word rule all fail closed.
+- README `## Host adapters` section and updated `Where things are` bullets describe both adapters and the shared E0 limit without adding a support or compatibility claim
+- The vendored libretro.h MIT notice and libfuturo.h Apache-2.0 notice are now enforced fail-closed inside the existing adapter gate stages, with four negative controls proving each assertion can reject a mutated header.
+- One warm full `sh scripts/check --timing` run measured the four adapter stages at 2/3/3/4 s (sum 12) at b3789da and recorded it as a local-not-CI measurement; after the review fixes the record was refreshed on the final tree at bdd28f9 to 3/3/3/4 (sum 13 of 599 s), and that refreshed value is the measurement of record cited by the integration report.
+
+---
+
 ## v1.4 Native macOS Local Play (Shipped: 2026-12-09)
 
 **Phases completed:** 1 phases, 5 plans, 9 tasks

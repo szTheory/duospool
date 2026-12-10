@@ -16,3 +16,4 @@ files are not fixed here).
 
 The two new stages are green in the same full run: `CHECK libretro PASS`,
 `CHECK libretro-negatives PASS`, and no `CHECK_STAGE_NOT_RUN` line is printed.
+  status: acknowledged

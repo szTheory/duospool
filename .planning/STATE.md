@@ -2,19 +2,18 @@
 gsd_state_version: "1.0"
 milestone: v1.5
 milestone_name: Host Integration Breadth
-current_phase: 16
-status: completed
+status: Awaiting next milestone
 stopped_at: Phase 16 complete — all phases complete
-last_updated: "2026-12-10T18:47:14.837Z"
+last_updated: "2026-12-10T20:28:19.828Z"
 last_activity: 2026-12-10
-last_activity_desc: Phase 16 complete
-state_head: ee82536ca7dace5991a0c75b198bdd4559aecfd8
+last_activity_desc: Milestone v1.5 completed and archived
+state_head: 9e1fb208a190f6f016bf964e06fad7ee0a7abd6b
 progress:
   total_phases: 4
   completed_phases: 4
   total_plans: 15
   completed_plans: 15
-  percent: 100
+current_phase: 16
 ---
 
 # Project State
@@ -28,12 +27,10 @@ See: .planning/PROJECT.md (updated 2026-12-10)
 
 ## Current Position
 
-Phase: 16
-Plan: 4/4 complete
-Status: All phases complete
-Last activity: 2026-12-10 — Phase 16 complete
-
-Progress: [██████████] 100%
+Phase: Milestone v1.5 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-12-10 — Milestone v1.5 completed and archived
 
 
 ## Performance Metrics
@@ -577,8 +574,8 @@ Resume file: None
 
 ## Operator Next Steps
 
-- v1.5 is complete. Run `/gsd-autonomous` to run the milestone lifecycle (audit → complete → cleanup), or `/gsd-new-milestone` once the next milestone is chosen.
-- Phases 13 and 15 still carry stale verification from before Phase 16's shared-gate edits; the milestone audit will surface them.
+
+- Start the next milestone with /gsd-new-milestone
 
 
 ## OpenGSD Model Profile
