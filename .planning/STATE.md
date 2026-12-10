@@ -4,17 +4,17 @@ milestone: v1.5
 milestone_name: Host Integration Breadth
 current_phase: 15
 current_phase_name: LibFuturo Adapter Fit
-status: executing
-stopped_at: Completed 15-02-PLAN.md
-last_updated: "2026-12-10T05:58:36.210Z"
+status: verifying
+stopped_at: Completed 15-03-PLAN.md
+last_updated: "2026-12-10T06:14:20.570Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 15 execution started
-state_head: a2e34fb7b057ca923ca2a1c7090714fa48fe84e0
+state_head: 025af4e293d903fd210fb0c63ff6a045c62aa73a
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 11
-  completed_plans: 10
+  completed_plans: 11
 ---
 
 # Project State
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 
 Phase: 15 (LibFuturo Adapter Fit) — EXECUTING
 Plan: 3 of 3
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-10 — Phase 15 execution started
 
 Progress: [█████░░░░░] 50%
@@ -205,6 +205,7 @@ Progress: [█████░░░░░] 50%
 | Phase 14 P04 | 15 min | 3 tasks | 4 files |
 | Phase 15 P01 | 8min | 3 tasks | 8 files |
 | Phase 15 P02 | 17min | 2 tasks | 3 files |
+| Phase 15 P03 | 18min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -522,6 +523,8 @@ Recent decisions affecting current work:
 - [Phase 15]: The fit-check keeps independent adapter and direct duospool_* conversion paths; media and snapshot operations return LF_UNSUPPORTED.
 - [Phase 15]: 15-02: the 60-frame fit-check drives both paths from one fixed schedule table, pushes only on a mask change, and compares every paired frame digest plus the whole audio digest
 - [Phase 15]: 15-02: scripts/libfuturo-check validates the full profile shape first and pairs frame digests before counts; stage_libfuturo re-verifies the PROV-0002 body hash and runs the fit-check under env -i
+- [Phase 15]: 15-03: hosts/libfuturo/README.md states the fixed contract, frame-boundary input limit, HuCard-only content limit, no-stable-ABI pin, and E0 limit; libfuturo_readme_ok enforces it in stage_libfuturo
+- [Phase 15]: 15-03: the libfuturo-negatives stage proves seven log mutations, a DS_LF_WIDTH 256u->255u source mutation failing reason=geometry, and a README compatible claim-word control all fail closed
 
 ### Pending Todos
 
@@ -553,8 +556,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T05:58:36.055Z
-Stopped at: Completed 15-02-PLAN.md
+Last session: 2026-12-10T06:14:20.358Z
+Stopped at: Completed 15-03-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

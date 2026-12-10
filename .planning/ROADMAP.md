@@ -75,7 +75,7 @@ Plans:
   2. Media and snapshot capabilities report `LF_UNSUPPORTED`, and the fit-check exercises those refusals so they are observed, not just declared
   3. A fit-check harness runs the adapter against the owned fixture and reports frame and audio observations that match direct DuoSpool runs, recorded as E0 integration evidence
   4. The adapter documents the frame-boundary input limit, the HuCard-only content limit, and the no-stable-ABI pin, with no LibFuturo adoption or compatibility claim
-**Plans**: 2/3 plans executed
+**Plans**: 3/3 plans executed
 
 Plans:
 **Wave 1**
@@ -85,7 +85,7 @@ Plans:
 - [x] 15-02-PLAN.md — Full 60-frame comparison, input schedule, observed refusals, marker checker, and the `libfuturo` gate stage (LF-02, LF-03)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 15-03-PLAN.md — Negatives, adapter README limits, LF-04 enforcement, and the corrected integration note (LF-04)
+- [x] 15-03-PLAN.md — Negatives, adapter README limits, LF-04 enforcement, and the corrected integration note (LF-04)
 
 ### Phase 16: Evidence and Documentation
 **Goal**: The milestone's integration evidence, documentation, and rights/dependency records are complete and honest, without adding claims or recurring CI
@@ -104,7 +104,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 13. Adapter-Ready Hygiene | 4/4 | Complete    | 2026-12-09 |
 | 14. Libretro Core | 4/4 | Complete    | 2026-12-09 |
-| 15. LibFuturo Adapter Fit | 2/3 | In Progress | - |
+| 15. LibFuturo Adapter Fit | 3/3 | In Progress | - |
 | 16. Evidence and Documentation | 0/0 | Not started | - |
 
 ## Completed Phases

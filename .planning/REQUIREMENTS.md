@@ -28,7 +28,7 @@ Requirements for milestone v1.5 Host Integration Breadth. Each maps to a roadmap
 - [x] **LF-01**: A DuoSpool LibFuturo adapter implements the basic profile (`lf_create`, `lf_destroy`, `lf_load`, `lf_set_input`, `lf_advance`, `lf_get_profile`, `lf_get_capability`) against the pinned local contract (`f13f3a8`, re-verified before use) and builds against the matching header.
 - [x] **LF-02**: The adapter reports media and snapshot capabilities unsupported (`LF_UNSUPPORTED`), and the fit-check exercises those refusals.
 - [x] **LF-03**: A fit-check harness runs the adapter against the owned fixture and compares its frame and audio observations with direct DuoSpool runs, recording the result as E0 integration evidence.
-- [ ] **LF-04**: The adapter documents the frame-boundary input limit, the HuCard-only content limit, and the no-stable-ABI pin; no LibFuturo adoption or compatibility claim is made.
+- [x] **LF-04**: The adapter documents the frame-boundary input limit, the HuCard-only content limit, and the no-stable-ABI pin; no LibFuturo adoption or compatibility claim is made.
 
 ### Evidence and Documentation
 
@@ -90,7 +90,7 @@ Which phases cover which requirements. Filled during roadmap creation.
 | LF-01 | Phase 15 | Complete |
 | LF-02 | Phase 15 | Complete |
 | LF-03 | Phase 15 | Complete |
-| LF-04 | Phase 15 | Pending |
+| LF-04 | Phase 15 | Complete |
 | EVID-05 | Phase 16 | Pending |
 | DOC-02 | Phase 16 | Pending |
 | RIGHTS-03 | Phase 16 | Pending |
