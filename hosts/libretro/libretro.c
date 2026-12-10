@@ -18,6 +18,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* the module hides every symbol (C_VISIBILITY_PRESET hidden); this one is the harness-only input diagnostic and keeps default visibility */
+#if defined(__GNUC__) || defined(__clang__)
+#define DS_LIBRETRO_EXPORT extern __attribute__((visibility("default")))
+#else
+#define DS_LIBRETRO_EXPORT extern
+#endif
+
 /* the fixed libretro surface (a frontend-visible contract) */
 #define DS_LIBRETRO_WIDTH 256u
 #define DS_LIBRETRO_HEIGHT 240u
@@ -308,11 +315,9 @@ static void ds_poll_input(void)
             mask |= 1u << 7;
         }
     }
-    if (!g.have_last_mask) {
-        g.last_mask = 0u;
-        g.have_last_mask = 1;
-    }
-    if (mask != g.last_mask) {
+    /* a push is needed only when the pad level changes: from an unknown (released) state to a held mask, or between two levels. The last
+     * mask and the have-mask flag advance only after duospool_input_push accepts the event, so a refusal leaves the next poll to retry. */
+    if ((!g.have_last_mask && mask != 0u) || (g.have_last_mask && mask != g.last_mask)) {
         duospool_input_event event;
 
         memset(&event, 0, sizeof event);
@@ -321,8 +326,16 @@ static void ds_poll_input(void)
         event.mask = mask;
         if (duospool_input_push(g.machine, &event, 1u) == DUOSPOOL_OK) {
             g.last_mask = mask;
+            g.have_last_mask = 1;
         }
     }
+}
+
+/* harness-only diagnostic: the last absolute pad mask the adapter pushed, or 0 before any accepted push. Not part of the public core API;
+ * the harness resolves it by dlsym to prove the host-side mapping without reading core internals. */
+DS_LIBRETRO_EXPORT uint32_t duospool_libretro_last_input_mask(void)
+{
+    return g.have_last_mask ? g.last_mask : 0u;
 }
 
 /* ---- setters ---- */

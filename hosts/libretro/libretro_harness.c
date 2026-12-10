@@ -1,13 +1,19 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
- * libretro_harness.c - the project-owned headless libretro harness (phase 14; LR-01, LR-02, LR-06). It dlopens the built core module,
- * resolves all 25 retro_* entry points by exact name, installs the frontend callbacks, boots the owned fixture from an in-memory copy
- * and prints one typed marker per check. It links only ${CMAKE_DL_LIBS} and the project-owned src/core/sha256.c, never the core or the
- * module, so a green run proves frontend-style loadability. Every line is E0 repeatability/integration evidence, never an accuracy claim.
+ * libretro_harness.c - the project-owned headless libretro harness (phase 14; LR-01, LR-02, LR-04, LR-05, LR-06). It dlopens the built core
+ * module, resolves all 25 retro_* entry points by exact name, installs the frontend callbacks, boots the owned fixture from an in-memory copy
+ * and prints one typed marker per check. It links only ${CMAKE_DL_LIBS} and the project-owned src/core/sha256.c, never the core or the module,
+ * so a green run proves frontend-style loadability. Every line is E0 repeatability/integration evidence, never an accuracy claim.
  *
- * usage: libretro_harness --core PATH --rom PATH [--frames N] [--check-contract]
- *   --check-contract  runs the save-state/region/load-refusal contract checks instead of the frame run
+ * The run has three separate paths. The input check loads, runs 3 neutral frames, holds B for 3 frames, releases for 3 frames, matches the
+ * active pixel against the fixture colour table, then holds each declared button alone for one frame and reads the adapter's pushed mask.
+ * The reset probe loads, runs one frame, resets, runs one frame and compares the two frame digests. The main cycles then run the bounded
+ * frame count as load/run/unload cycles, with an unload, a double deinit and a fresh load between the first and second cycle. The input check
+ * and the reset probe are quiet: they emit only their own markers and advance none of the main run/refresh/batch counters.
+ *
+ * usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--check-contract]
+ *   --check-contract  runs the save-state/region/load-refusal contract checks instead of the run
  * exit : 0 pass | 1 a check failed | 2 usage or a missing artifact
  */
 #include "libretro.h"
@@ -22,8 +28,10 @@
 #define DS_HARNESS_WIDTH 256u
 #define DS_HARNESS_HEIGHT 240u
 #define DS_HARNESS_PITCH 1024u
+#define DS_HARNESS_ROW 120u
 #define DS_HARNESS_ROM_CAP 1048576u
 #define DS_HARNESS_DESCRIPTORS 8u
+#define DS_HARNESS_KEYS 16u
 
 struct retro_api {
     void (*set_environment)(retro_environment_t);
@@ -74,9 +82,21 @@ struct harness {
     unsigned audio_min;
     unsigned audio_max;
     int have_audio_min;
+
+    /* the quiet input and reset probes: their frames and audio never touch the main counters */
+    int quiet;
+    unsigned quiet_polls;
+    unsigned quiet_runs;
+    int capture_hash;
+    uint32_t capture_pixel;
+    struct ds_sha256 capture_hasher;
+    int key[DS_HARNESS_KEYS];
 };
 
 static struct harness h;
+
+/* the harness-only adapter diagnostic resolved by dlsym; it is not a retro_* entry point */
+static uint32_t (*ds_last_input_mask)(void);
 
 static bool env_cb(unsigned cmd, void *data)
 {
@@ -124,6 +144,19 @@ static void video_cb(const void *data, unsigned width, unsigned height, size_t p
     unsigned index = h.video_count;
     unsigned nonblack = 0u;
 
+    if (h.quiet) {
+        /* the probes capture one pixel and, for the reset probe, one frame digest; they emit no marker and touch no main counter */
+        if (data != NULL && width == DS_HARNESS_WIDTH && height == DS_HARNESS_HEIGHT && pitch == DS_HARNESS_PITCH) {
+            const uint8_t *bytes = (const uint8_t *)data;
+            const uint32_t *row = (const uint32_t *)(const void *)(bytes + (size_t)DS_HARNESS_ROW * pitch);
+
+            h.capture_pixel = row[0];
+            if (h.capture_hash) {
+                ds_sha256_update(&h.capture_hasher, bytes, (size_t)pitch * (size_t)height);
+            }
+        }
+        return;
+    }
     h.video_count++;
     if (!h.have_geometry) {
         h.video_width = width;
@@ -167,6 +200,9 @@ static void audio_cb(int16_t left, int16_t right)
 
 static size_t audio_batch_cb(const int16_t *data, size_t frames)
 {
+    if (h.quiet) {
+        return frames;
+    }
     h.audio_batches++;
     h.audio_frames += (unsigned long long)frames;
     if (!h.have_audio_min || frames < (size_t)h.audio_min) {
@@ -188,6 +224,10 @@ static size_t audio_batch_cb(const int16_t *data, size_t frames)
 
 static void input_poll_cb(void)
 {
+    if (h.quiet) {
+        h.quiet_polls++;
+        return;
+    }
     h.poll_count++;
 }
 
@@ -196,8 +236,56 @@ static int16_t input_state_cb(unsigned port, unsigned device, unsigned index, un
     (void)port;
     (void)device;
     (void)index;
-    (void)id;
-    return 0;
+    if (id >= DS_HARNESS_KEYS) {
+        return 0;
+    }
+    return (int16_t)(h.key[id] != 0 ? 1 : 0);
+}
+
+/* one retro_run on a quiet probe path; the poll callback counts the frame's single poll */
+static void harness_run(struct retro_api *api)
+{
+    api->run();
+    if (h.quiet) {
+        h.quiet_runs++;
+    }
+}
+
+static void install_callbacks(struct retro_api *api)
+{
+    api->set_environment(env_cb);
+    api->set_video_refresh(video_cb);
+    api->set_audio_sample(audio_cb);
+    api->set_audio_sample_batch(audio_batch_cb);
+    api->set_input_poll(input_poll_cb);
+    api->set_input_state(input_state_cb);
+}
+
+/* the 9-bit VCE colour expanded exactly as the adapter does, so a captured XRGB8888 pixel maps back to a fixture colour */
+static uint32_t fixture_xrgb(uint16_t colour)
+{
+    uint32_t red = ((uint32_t)colour >> 6u) & 7u;
+    uint32_t green = ((uint32_t)colour >> 3u) & 7u;
+    uint32_t blue = (uint32_t)colour & 7u;
+    uint32_t r = (red * 255u + 3u) / 7u;
+    uint32_t g = (green * 255u + 3u) / 7u;
+    uint32_t b = (blue * 255u + 3u) / 7u;
+
+    return (r << 16u) | (g << 8u) | b;
+}
+
+/* the fixture colour table: neutral 0166, I-only 0038, any other nonzero mask 0007, released-after-held 01C0 */
+static int colour_code(uint32_t pixel)
+{
+    static const uint16_t colours[4] = {0x0166u, 0x0038u, 0x0007u, 0x01C0u};
+    unsigned i;
+
+    for (i = 0u; i < 4u; i++) {
+        if (pixel == fixture_xrgb(colours[i])) {
+            return (int)colours[i];
+        }
+    }
+    return -1;
 }
 
 static int load_symbols(void *handle, struct retro_api *api)
@@ -283,6 +371,127 @@ static int read_rom(const char *path, uint8_t **data, size_t *size)
     return 1;
 }
 
+/* the input check: a separate load/run/unload path that proves the pad mapping through the fixture's palette and the adapter's pushed mask */
+static int check_input(struct retro_api *api, const struct retro_game_info *game)
+{
+    static const struct {
+        const char *name;
+        unsigned id;
+        uint32_t mask;
+    } buttons[8] = {
+        {"UP", RETRO_DEVICE_ID_JOYPAD_UP, 0x10u},
+        {"DOWN", RETRO_DEVICE_ID_JOYPAD_DOWN, 0x40u},
+        {"LEFT", RETRO_DEVICE_ID_JOYPAD_LEFT, 0x80u},
+        {"RIGHT", RETRO_DEVICE_ID_JOYPAD_RIGHT, 0x20u},
+        {"II", RETRO_DEVICE_ID_JOYPAD_A, 0x02u},
+        {"I", RETRO_DEVICE_ID_JOYPAD_B, 0x01u},
+        {"RUN", RETRO_DEVICE_ID_JOYPAD_START, 0x08u},
+        {"SELECT", RETRO_DEVICE_ID_JOYPAD_SELECT, 0x04u},
+    };
+    uint32_t observed[8];
+    unsigned p0;
+    unsigned r0;
+    unsigned p;
+    unsigned r;
+    unsigned i;
+    int neutral;
+    int held;
+    int released;
+
+    h.quiet = 1;
+    h.capture_hash = 0;
+    memset(h.key, 0, sizeof h.key);
+    if (api->load_game(game) != true) {
+        printf("LIBRETRO_RESULT FAIL reason=input_load\n");
+        h.quiet = 0;
+        return 1;
+    }
+    p0 = h.quiet_polls;
+    r0 = h.quiet_runs;
+    for (i = 0u; i < 3u; i++) {
+        harness_run(api);
+    }
+    neutral = colour_code(h.capture_pixel);
+    h.key[RETRO_DEVICE_ID_JOYPAD_B] = 1;
+    for (i = 0u; i < 3u; i++) {
+        harness_run(api);
+    }
+    held = colour_code(h.capture_pixel);
+    h.key[RETRO_DEVICE_ID_JOYPAD_B] = 0;
+    for (i = 0u; i < 3u; i++) {
+        harness_run(api);
+    }
+    released = colour_code(h.capture_pixel);
+    if (neutral != 0x0166 || held != 0x0038 || released != 0x01C0) {
+        printf("LIBRETRO_RESULT FAIL reason=input_colour\n");
+        api->unload_game();
+        h.quiet = 0;
+        return 1;
+    }
+    /* each declared button alone for one frame, then a release frame; the observed mask is the adapter's pushed absolute level */
+    for (i = 0u; i < 8u; i++) {
+        memset(h.key, 0, sizeof h.key);
+        h.key[buttons[i].id] = 1;
+        harness_run(api);
+        observed[i] = ds_last_input_mask();
+        h.key[buttons[i].id] = 0;
+        harness_run(api);
+        if (observed[i] != buttons[i].mask) {
+            printf("LIBRETRO_RESULT FAIL reason=input_mask_%s\n", buttons[i].name);
+            api->unload_game();
+            h.quiet = 0;
+            return 1;
+        }
+    }
+    p = h.quiet_polls - p0;
+    r = h.quiet_runs - r0;
+    if (p == 0u || p != r) {
+        printf("LIBRETRO_RESULT FAIL reason=input_polls\n");
+        api->unload_game();
+        h.quiet = 0;
+        return 1;
+    }
+    api->unload_game();
+    h.quiet = 0;
+    printf("LIBRETRO_INPUT ok polls=%u runs=%u outcome_color=0038 released_color=01C0\n", p, r);
+    for (i = 0u; i < 8u; i++) {
+        printf("LIBRETRO_INPUT button=%s mask=%02x\n", buttons[i].name, (unsigned)observed[i]);
+    }
+    return 0;
+}
+
+/* the reset probe: a separate load/run/reset/run/unload path; the first post-reset frame digest must equal the first post-load digest */
+static int check_reset(struct retro_api *api, const struct retro_game_info *game)
+{
+    uint8_t first[32];
+    uint8_t again[32];
+
+    h.quiet = 1;
+    memset(h.key, 0, sizeof h.key);
+    if (api->load_game(game) != true) {
+        printf("LIBRETRO_RESULT FAIL reason=reset_load\n");
+        h.quiet = 0;
+        return 1;
+    }
+    h.capture_hash = 1;
+    ds_sha256_init(&h.capture_hasher);
+    harness_run(api);
+    ds_sha256_final(&h.capture_hasher, first);
+    api->reset();
+    ds_sha256_init(&h.capture_hasher);
+    harness_run(api);
+    ds_sha256_final(&h.capture_hasher, again);
+    h.capture_hash = 0;
+    api->unload_game();
+    h.quiet = 0;
+    if (memcmp(first, again, 32u) != 0) {
+        printf("LIBRETRO_RESULT FAIL reason=reset_digest\n");
+        return 1;
+    }
+    printf("LIBRETRO_RESET ok digest_match=1\n");
+    return 0;
+}
+
 static int run_frames(struct retro_api *api, const struct retro_game_info *game, unsigned frames, unsigned cycles)
 {
     unsigned per_cycle;
@@ -302,6 +511,11 @@ static int run_frames(struct retro_api *api, const struct retro_game_info *game,
         char audio_hex[65];
         uint8_t digest[32];
 
+        if (c > 0u) {
+            /* a fresh frontend session after deinit: re-install the callbacks, then init */
+            install_callbacks(api);
+            api->init();
+        }
         if (api->load_game(game) != true) {
             printf("LIBRETRO_RESULT FAIL reason=load_game\n");
             return 1;
@@ -327,6 +541,13 @@ static int run_frames(struct retro_api *api, const struct retro_game_info *game,
                frame_hex, audio_hex);
         api->unload_game();
         refreshes_total += per_cycle;
+        if (c == 0u) {
+            /* the lifecycle proof: a second unload and a second deinit are no-ops, and the next cycle loads after a full teardown */
+            api->unload_game();
+            api->deinit();
+            api->deinit();
+            printf("LIBRETRO_UNLOAD ok\n");
+        }
     }
     {
         char audio_hex[65];
@@ -458,12 +679,13 @@ int main(int argc, char **argv)
         dlclose(handle);
         return 2;
     }
-    api.set_environment(env_cb);
-    api.set_video_refresh(video_cb);
-    api.set_audio_sample(audio_cb);
-    api.set_audio_sample_batch(audio_batch_cb);
-    api.set_input_poll(input_poll_cb);
-    api.set_input_state(input_state_cb);
+    *(void **)(&ds_last_input_mask) = dlsym(handle, "duospool_libretro_last_input_mask");
+    if (ds_last_input_mask == NULL) {
+        fprintf(stderr, "missing symbol duospool_libretro_last_input_mask\n");
+        dlclose(handle);
+        return 2;
+    }
+    install_callbacks(&api);
     api.init();
     if (api.api_version() != RETRO_API_VERSION) {
         printf("LIBRETRO_RESULT FAIL reason=api_version\n");
@@ -488,7 +710,13 @@ int main(int argc, char **argv)
         game.path = rom_path;
         game.data = rom;
         game.size = rom_size;
-        code = run_frames(&api, &game, frames, cycles);
+        code = check_input(&api, &game);
+        if (code == 0) {
+            code = check_reset(&api, &game);
+        }
+        if (code == 0) {
+            code = run_frames(&api, &game, frames, cycles);
+        }
     } else {
         code = check_contract(&api);
     }
