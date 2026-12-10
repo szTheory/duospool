@@ -31,7 +31,7 @@ covered_files:
   - tests/docs/lfm-over-length/EXPECT
   - tests/docs/lfm-over-length/docs/integration/libfuturo/MISMATCHES.tsv
   - tests/docs/ok-lfm-local-verified/docs/integration/libfuturo/MISMATCHES.tsv
-covered_digest: "v4:sha256:5c7616cb8b27db20a8cc0c8c96f06ba6db613c9868957bcb4ee0f6e1737113ad"
+covered_digest: "v4:sha256:c49093e445584f4185378aefe3da09257801650de97d957d8303b4c12e04d084"
 behavior_unverified: 0
 overrides_applied: 0
 advisory:
