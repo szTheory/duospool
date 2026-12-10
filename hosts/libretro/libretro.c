@@ -1,0 +1,504 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
+/*
+ * libretro.c - the libretro host adapter of DuoSpool (phase 14; LR-01, LR-02). One process-wide core: a libretro frontend dlopens the
+ * module, resolves the 25 retro_* entry points by name, and drives it with one retro_run per video frame. The adapter is a host layer
+ * over the public C API only (include/duospool/duospool.h); it includes no private src/core header, does no file or network I/O, never
+ * blocks, and holds no float in machine behaviour. All evidence is E0 repeatability/integration, never an accuracy or support claim.
+ *
+ * The frame contract: one retro_run advances to the next complete video-frame boundary with a carry-over of the next frame's line-0
+ * record. The core binds the pce-hucard-2btn r1 profile with lines_per_frame 263 (59.826 fps) and presents a fixed 256x240 XRGB8888
+ * surface; a DSVR display-line record fills the row named by its active_k field, left-aligned at column 0, with the rest black.
+ */
+#include "libretro.h"
+
+#include <duospool/duospool.h>
+
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* the fixed libretro surface (a frontend-visible contract) */
+#define DS_LIBRETRO_WIDTH 256u
+#define DS_LIBRETRO_HEIGHT 240u
+/* 263 lines * 1365 master clocks per line, the 59.826 fps binding */
+#define DS_LIBRETRO_FRAME_MCLK UINT64_C(358995)
+/* the loader content cap (src/core/ds_core.h DS_ROM_CAP, not in the public header): the adapter bounds the copy itself */
+#define DS_LIBRETRO_MAX_CONTENT 1048576u
+/* one frame of DSVR records: (frame_lines + 1) * max record (2792) is 737088; 1 MiB is the stated sink size */
+#define DS_LIBRETRO_VIDEO_CAP (1024u * 1024u)
+/* the longest DSVR v1 line record, 64-byte header + 2728-byte payload; one next-frame line-0 record is carried */
+#define DS_LIBRETRO_CARRY_MAX 2792u
+#define DS_LIBRETRO_VIDEO_HEADER 64u
+
+/* the pce-hucard-2btn r1 bindings; lines_per_frame is 263 for the libretro 59.826 fps contract */
+static const duospool_binding ds_bindings[7] = {
+    {"io_1000_d6_value", "1"}, {"io_1000_d7_value", "1"}, {"lines_per_frame", "263"}, {"psg_tick_divisor", "6"},
+    {"content_byte_order", "pce"}, {"content_copier_header", "refuse"}, {"powerup_policy", "zero"},
+};
+
+/* the 2-button pad descriptors: B = I, A = II, SELECT, START = RUN, then the D-pad; a NULL description terminates the array */
+static struct retro_input_descriptor ds_input_descriptors[9] = {
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_B, "I"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_A, "II"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_SELECT, "Select"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_START, "Run"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_UP, "Up"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Right"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_DOWN, "Down"},
+    {0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_LEFT, "Left"},
+    {0u, 0u, 0u, 0u, NULL},
+};
+
+struct ds_libretro_state {
+    int loaded;
+    void *machine_mem;
+    size_t machine_mem_size;
+    duospool_machine *machine;
+    uint8_t *content;
+    size_t content_len;
+    uint8_t *video_sink;
+    uint32_t frame[DS_LIBRETRO_WIDTH * DS_LIBRETRO_HEIGHT];
+    uint8_t carry[DS_LIBRETRO_CARRY_MAX];
+    size_t carry_len;
+    uint64_t frame_index;
+    uint64_t machine_time;
+    uint32_t last_mask;
+    int have_last_mask;
+};
+
+static struct ds_libretro_state g;
+
+static retro_environment_t ds_environ;
+static retro_video_refresh_t ds_video;
+static retro_audio_sample_t ds_audio;
+static retro_audio_sample_batch_t ds_audio_batch;
+static retro_input_poll_t ds_input_poll;
+static retro_input_state_t ds_input_state;
+
+static uint16_t ds_u16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8u));
+}
+
+static uint32_t ds_u32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8u) | ((uint32_t)p[2] << 16u) | ((uint32_t)p[3] << 24u);
+}
+
+/* the 9-bit VCE colour RRRGGGBBB expanded by the native host's integer rule (v * 255 + 3) / 7, into XRGB8888 */
+static uint32_t ds_xrgb8888(uint16_t colour)
+{
+    uint32_t red = ((uint32_t)colour >> 6u) & 7u;
+    uint32_t green = ((uint32_t)colour >> 3u) & 7u;
+    uint32_t blue = (uint32_t)colour & 7u;
+    uint32_t r = (red * 255u + 3u) / 7u;
+    uint32_t gr = (green * 255u + 3u) / 7u;
+    uint32_t b = (blue * 255u + 3u) / 7u;
+
+    return (r << 16u) | (gr << 8u) | b;
+}
+
+/* release every buffer the singleton owns and clear it; idempotent, used by unload, deinit and every load refusal */
+static void ds_release(void)
+{
+    free(g.machine_mem);
+    free(g.content);
+    free(g.video_sink);
+    memset(&g, 0, sizeof g);
+}
+
+/* boot the saved content into the allocated machine block; the content copy is the adapter's, never the frontend pointer */
+static int ds_boot_machine(void)
+{
+    duospool_boot_request request;
+    duospool_boot_result boot;
+    uint32_t status;
+
+    memset(&request, 0, sizeof request);
+    request.struct_size = (uint32_t)sizeof request;
+    request.profile_id = "pce-hucard-2btn";
+    request.profile_rev = 1u;
+    request.binding_count = (uint32_t)(sizeof ds_bindings / sizeof ds_bindings[0]);
+    request.bindings = ds_bindings;
+    request.mapper = "plain";
+    request.byte_order = DUOSPOOL_BYTE_ORDER_PCE;
+    request.header = DUOSPOOL_HEADER_NONE;
+    request.content = g.content;
+    request.length = g.content_len;
+    memset(&boot, 0, sizeof boot);
+    status = duospool_boot(g.machine_mem, g.machine_mem_size, &request, &boot);
+    if (status != DUOSPOOL_OK || boot.machine == NULL) {
+        return 0;
+    }
+    g.machine = boot.machine;
+    return 1;
+}
+
+/* the machine block is host memory: size and alignment come from the API, and aligned_alloc needs a multiple of the alignment */
+static int ds_alloc_machine(void)
+{
+    size_t size = duospool_machine_size();
+    size_t align = duospool_machine_align();
+    size_t rounded;
+
+    if (size == 0u || align == 0u || (align & (align - 1u)) != 0u || size > SIZE_MAX - (align - 1u)) {
+        return 0;
+    }
+    rounded = ((size + align - 1u) / align) * align;
+    g.machine_mem = aligned_alloc(align, rounded);
+    if (g.machine_mem == NULL) {
+        return 0;
+    }
+    memset(g.machine_mem, 0, rounded);
+    g.machine_mem_size = rounded;
+    return 1;
+}
+
+/* one DSVR v1 line record into the fixed surface: row = active_k (0..239), colours at columns 0..min(active_w,256)-1, rest black */
+static void ds_present_record(const uint8_t *record, size_t length)
+{
+    uint32_t active_w;
+    uint32_t active_k;
+    const uint8_t *colours;
+    uint32_t j;
+
+    if (length < DS_LIBRETRO_VIDEO_HEADER || record[35] != 1u) {
+        return;
+    }
+    active_w = (uint32_t)ds_u16(record + 24u);
+    active_k = (uint32_t)ds_u16(record + 28u);
+    if (active_k == 0xFFFFu || active_k >= DS_LIBRETRO_HEIGHT) {
+        return;
+    }
+    if (active_w > DS_LIBRETRO_WIDTH) {
+        active_w = DS_LIBRETRO_WIDTH;
+    }
+    if ((size_t)DS_LIBRETRO_VIDEO_HEADER + (size_t)active_w * 4u > length) {
+        return;
+    }
+    colours = record + DS_LIBRETRO_VIDEO_HEADER + (size_t)active_w * 2u;
+    for (j = 0u; j < active_w; j++) {
+        g.frame[active_k * DS_LIBRETRO_WIDTH + j] = ds_xrgb8888(ds_u16(colours + (size_t)j * 2u));
+    }
+}
+
+/* one input poll per retro_run; an absolute pad level is pushed only when it changes, at the last returned machine time */
+static void ds_poll_input(void)
+{
+    uint32_t mask = 0u;
+
+    if (ds_input_poll != NULL) {
+        ds_input_poll();
+    }
+    if (ds_input_state != NULL) {
+        if (ds_input_state(0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_B) != 0) {
+            mask |= 1u << 0;
+        }
+        if (ds_input_state(0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_A) != 0) {
+            mask |= 1u << 1;
+        }
+        if (ds_input_state(0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_SELECT) != 0) {
+            mask |= 1u << 2;
+        }
+        if (ds_input_state(0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_START) != 0) {
+            mask |= 1u << 3;
+        }
+        if (ds_input_state(0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_UP) != 0) {
+            mask |= 1u << 4;
+        }
+        if (ds_input_state(0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_RIGHT) != 0) {
+            mask |= 1u << 5;
+        }
+        if (ds_input_state(0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_DOWN) != 0) {
+            mask |= 1u << 6;
+        }
+        if (ds_input_state(0u, RETRO_DEVICE_JOYPAD, 0u, RETRO_DEVICE_ID_JOYPAD_LEFT) != 0) {
+            mask |= 1u << 7;
+        }
+    }
+    if (!g.have_last_mask) {
+        g.last_mask = 0u;
+        g.have_last_mask = 1;
+    }
+    if (mask != g.last_mask) {
+        duospool_input_event event;
+
+        memset(&event, 0, sizeof event);
+        event.at = g.machine_time;
+        event.port = 1u;
+        event.mask = mask;
+        if (duospool_input_push(g.machine, &event, 1u) == DUOSPOOL_OK) {
+            g.last_mask = mask;
+        }
+    }
+}
+
+/* ---- setters ---- */
+
+void retro_set_environment(retro_environment_t cb)
+{
+    ds_environ = cb;
+}
+
+void retro_set_video_refresh(retro_video_refresh_t cb)
+{
+    ds_video = cb;
+}
+
+void retro_set_audio_sample(retro_audio_sample_t cb)
+{
+    ds_audio = cb;
+}
+
+void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb)
+{
+    ds_audio_batch = cb;
+}
+
+void retro_set_input_poll(retro_input_poll_t cb)
+{
+    ds_input_poll = cb;
+}
+
+void retro_set_input_state(retro_input_state_t cb)
+{
+    ds_input_state = cb;
+}
+
+/* ---- lifecycle ---- */
+
+void retro_init(void)
+{
+    memset(&g, 0, sizeof g);
+    if (ds_environ != NULL) {
+        struct retro_log_callback log;
+
+        memset(&log, 0, sizeof log);
+        (void)ds_environ(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log);
+    }
+}
+
+void retro_deinit(void)
+{
+    ds_release();
+}
+
+unsigned retro_api_version(void)
+{
+    return RETRO_API_VERSION;
+}
+
+void retro_get_system_info(struct retro_system_info *info)
+{
+    if (info == NULL) {
+        return;
+    }
+    memset(info, 0, sizeof *info);
+    info->library_name = "duospool";
+    info->library_version = "0.3.0";
+    info->valid_extensions = "pce";
+    info->need_fullpath = false;
+}
+
+void retro_get_system_av_info(struct retro_system_av_info *info)
+{
+    if (info == NULL) {
+        return;
+    }
+    memset(info, 0, sizeof *info);
+    info->geometry.base_width = DS_LIBRETRO_WIDTH;
+    info->geometry.base_height = DS_LIBRETRO_HEIGHT;
+    info->geometry.max_width = DS_LIBRETRO_WIDTH;
+    info->geometry.max_height = DS_LIBRETRO_HEIGHT;
+    info->geometry.aspect_ratio = 4.0f / 3.0f;
+    info->timing.fps = 59.826;
+    info->timing.sample_rate = 111862.0;
+}
+
+void retro_set_controller_port_device(unsigned port, unsigned device)
+{
+    (void)port;
+    (void)device;
+}
+
+void retro_reset(void)
+{
+    if (!g.loaded) {
+        return;
+    }
+    if (!ds_boot_machine()) {
+        return;
+    }
+    g.frame_index = 1u;
+    g.machine_time = 0u;
+    g.carry_len = 0u;
+    g.last_mask = 0u;
+    g.have_last_mask = 0;
+}
+
+void retro_run(void)
+{
+    duospool_run_request request;
+    duospool_run_result result;
+    duospool_sink sink;
+    uint64_t boundary;
+    uint64_t offset;
+    uint32_t status;
+
+    if (!g.loaded) {
+        return;
+    }
+    ds_poll_input();
+    boundary = (g.frame_index + UINT64_C(1)) * DS_LIBRETRO_FRAME_MCLK;
+    memset(&sink, 0, sizeof sink);
+    sink.struct_size = (uint32_t)sizeof sink;
+    sink.kind = DUOSPOOL_SINK_VIDEO;
+    sink.capacity = DS_LIBRETRO_VIDEO_CAP;
+    sink.data = g.video_sink;
+    memset(&request, 0, sizeof request);
+    request.struct_size = (uint32_t)sizeof request;
+    request.until_mclk = boundary + UINT64_C(1);
+    request.sink_count = 1u;
+    request.sinks = &sink;
+    memset(&result, 0, sizeof result);
+    status = duospool_run(g.machine, &request, &result);
+    if (status != DUOSPOOL_OK || result.reason != DUOSPOOL_RUN_UNTIL || sink.lost != 0u) {
+        return;
+    }
+    g.machine_time = result.machine_time;
+    memset(g.frame, 0, sizeof g.frame);
+    if (g.carry_len > 0u) {
+        ds_present_record(g.carry, g.carry_len);
+        g.carry_len = 0u;
+    }
+    offset = 0u;
+    while (offset + (uint64_t)DS_LIBRETRO_VIDEO_HEADER <= sink.bytes) {
+        const uint8_t *record = g.video_sink + (size_t)offset;
+        uint32_t record_bytes = (uint32_t)ds_u16(record + 16u);
+        uint32_t frame_field = ds_u32(record + 8u);
+        uint32_t line = (uint32_t)ds_u16(record + 12u);
+
+        if (record_bytes < DS_LIBRETRO_VIDEO_HEADER || (uint64_t)record_bytes > sink.bytes - offset) {
+            break;
+        }
+        if (frame_field == (uint32_t)g.frame_index) {
+            ds_present_record(record, (size_t)record_bytes);
+        } else if (frame_field == (uint32_t)(g.frame_index + UINT64_C(1)) && line == 0u && (size_t)record_bytes <= sizeof g.carry) {
+            memcpy(g.carry, record, (size_t)record_bytes);
+            g.carry_len = (size_t)record_bytes;
+        }
+        offset += (uint64_t)record_bytes;
+    }
+    if (ds_video != NULL) {
+        ds_video(g.frame, DS_LIBRETRO_WIDTH, DS_LIBRETRO_HEIGHT, (size_t)DS_LIBRETRO_WIDTH * 4u);
+    }
+    g.frame_index++;
+}
+
+size_t retro_serialize_size(void)
+{
+    return 0u;
+}
+
+bool retro_serialize(void *data, size_t len)
+{
+    (void)data;
+    (void)len;
+    return false;
+}
+
+bool retro_unserialize(const void *data, size_t len)
+{
+    (void)data;
+    (void)len;
+    return false;
+}
+
+void retro_cheat_reset(void)
+{
+}
+
+void retro_cheat_set(unsigned index, bool enabled, const char *code)
+{
+    (void)index;
+    (void)enabled;
+    (void)code;
+}
+
+bool retro_load_game(const struct retro_game_info *game)
+{
+    enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
+
+    if (game == NULL || game->data == NULL || game->size == 0u || game->size > (size_t)DS_LIBRETRO_MAX_CONTENT) {
+        return false;
+    }
+    if (g.loaded) {
+        return false;
+    }
+    g.content = (uint8_t *)malloc((size_t)game->size);
+    if (g.content == NULL) {
+        ds_release();
+        return false;
+    }
+    memcpy(g.content, game->data, (size_t)game->size);
+    g.content_len = (size_t)game->size;
+    if (!ds_alloc_machine()) {
+        ds_release();
+        return false;
+    }
+    g.video_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, (size_t)DS_LIBRETRO_VIDEO_CAP);
+    if (g.video_sink == NULL) {
+        ds_release();
+        return false;
+    }
+    if (!ds_boot_machine()) {
+        ds_release();
+        return false;
+    }
+    if (ds_environ == NULL || !ds_environ(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt)) {
+        ds_release();
+        return false;
+    }
+    (void)ds_environ(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void *)ds_input_descriptors);
+    /* DSVR frame 0 is the boot frame: the fixture enables its background during it and its 240-line display window spans the frame
+     * boundary, so frame 0 has only 225 display rows and is black. The first complete frame is frame 1, which the first retro_run
+     * presents; the frontend's own frame counter still starts at 0. */
+    g.frame_index = 1u;
+    g.machine_time = 0u;
+    g.carry_len = 0u;
+    g.last_mask = 0u;
+    g.have_last_mask = 0;
+    g.loaded = 1;
+    return true;
+}
+
+bool retro_load_game_special(unsigned type, const struct retro_game_info *info, size_t num_info)
+{
+    (void)type;
+    (void)info;
+    (void)num_info;
+    return false;
+}
+
+void retro_unload_game(void)
+{
+    ds_release();
+}
+
+unsigned retro_get_region(void)
+{
+    return RETRO_REGION_NTSC;
+}
+
+void *retro_get_memory_data(unsigned id)
+{
+    (void)id;
+    return NULL;
+}
+
+size_t retro_get_memory_size(unsigned id)
+{
+    (void)id;
+    return 0u;
+}
