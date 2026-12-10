@@ -29,3 +29,19 @@ maintenance-owner: owner
 why-copy-not-dependency: the libretro ABI is one MIT header file, so a hash-verified copy keeps the fast gate free of a network fetch and adds no package dependency
 sync-policy: frozen
 licence-decision: MIT is on the project licence allowlist
+
+id: PROV-0002
+source-url: local clone <libfuturo-clone> (no remotes, unpushed; read 2026-12-09)
+upstream-ref: f13f3a8
+upstream-path: include/libfuturo/libfuturo.h
+license-spdx: Apache-2.0
+license-url: https://www.apache.org/licenses/LICENSE-2.0 (the upstream repository also ships LICENSE-APACHE)
+upstream-notice: the upstream header carries no copyright line of its own; the upstream repository LICENSE is Apache-2.0
+local-paths: hosts/libfuturo/libfuturo.h
+modifications: three-line notice prepended (provenance marker, Apache-2.0 SPDX line, pin pointer line); remainder byte-identical to upstream, upstream SHA-256 f02dfea378c724a1ba752ec262604d2c937cb6140f155889e5314dcc18d4bc9c (16264 bytes), measured local SHA-256 941f2120826b544f7ca85a92386dfa6af545379679d5ebb588da3b8c19958561 (16505 bytes)
+copied-on: 2026-12-09
+copied-by: The DuoSpool Authors
+maintenance-owner: owner
+why-copy-not-dependency: the LibFuturo source API is one Apache-2.0 header file, so a hash-verified copy keeps the fast gate free of a network fetch and adds no package dependency
+sync-policy: frozen
+licence-decision: Apache-2.0 is on the project licence allowlist
