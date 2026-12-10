@@ -1,6 +1,6 @@
 ---
 phase: 12-native-macos-local-play
-verified: 2026-12-09T15:15:26Z
+verified: 2026-12-10T19:04:40Z
 status: passed
 score: 25/26 must-haves verified + 1 override
 covered_files:
@@ -32,7 +32,7 @@ covered_files:
   - scripts/check
   - scripts/consumer-proof
   - scripts/native-host-check
-covered_digest: "v4:sha256:85a0e977d6ec37ce9a59eb863c480bf318c087187470728329853c1e0fb39e68"
+covered_digest: "v4:sha256:3b85015e076dff93dfe9b308987c4b7025b6d45b74351fb490eb77ca431b3396"
 behavior_unverified: 1
 overrides_applied: 1
 overrides:
@@ -41,12 +41,11 @@ overrides:
     accepted_by: "owner"
     accepted_at: "2026-12-09T15:36:43.069Z"
 re_verification:
-  previous_status: human_needed
-  previous_score: 24/26
-  gaps_closed:
-    - "Minimum-window footer/refusal text clipping now has a passing behavioral assertion enforced on the gate-run lifecycle refusal path, with a 200 pt negative control proving the detector is non-vacuous."
+  previous_status: passed
+  previous_score: 25/26 must-haves verified + 1 override
+  gaps_closed: []
   gaps_remaining:
-    - "Rendered system NSOpenPanel selection remains unverified on this host; the app-side completion seam is exercised, the rendered panel is not."
+    - "Rendered system NSOpenPanel selection remains unverified on this host; the app-side completion seam is exercised, the rendered panel is not (owner-waived per .planning/WINDOWS.md #6)."
   regressions: []
 behavior_unverified_items:
   - truth: "Automation exercises the rendered native NSOpenPanel single-file selection flow (ROADMAP SC1)."
@@ -56,30 +55,34 @@ behavior_unverified_items:
 human_verification:
   - test: "Rendered system NSOpenPanel selection"
     expected: "The real one-file panel opens and its Cancel/Open/Go-to-Folder controls drive the production completion handler; a supported fixture boots and a malformed/oversized/unsupported image shows the bounded refusal and recovers."
-    why_human: "XCUIAutomation cannot control the system panel's descendants on this host; the gate exercises only the production app-side configuration and completion path and explicitly reports rendered-panel=unsupported. The owner has chosen to record this as a labelled platform limitation in .planning/WINDOWS.md rather than run manual UAT; that is honest documentation but not a verified pass, so roadmap SC1's 'Automation exercises the native single-file selection flow' remains unmet."
+    why_human: "XCUIAutomation cannot control the system panel's descendants on this host; the gate exercises only the production app-side configuration and completion path and explicitly reports rendered-panel=unsupported. The owner has chosen to record this as a labelled platform limitation in .planning/WINDOWS.md rather than run manual UAT; that is honest documentation but not a verified pass, so roadmap SC1's 'Automation exercises the native single-file selection flow' remains unmet and is owner-waived per .planning/WINDOWS.md #6, covered by the recorded override."
   - test: "Dynamic appearance adaptation of the command row and footer chrome"
     expected: "The command row and footer backgrounds re-resolve NSColor.controlBackgroundColor when macOS appearance changes while the app is open."
-    why_human: "The UI review records layer CGColors resolved once at build time (PlayerApp.m:415, 456); this is a UI-SPEC color-role warning, not an explicit plan must-have truth. The minimum-window text-clipping part of the former layout item is now automated and passing; only appearance adaptation remains visual."
+    why_human: "The UI review records layer CGColors resolved once at build time (PlayerApp.m:415, 456); this is a UI-SPEC color-role warning, not an explicit plan must-have truth. The minimum-window text-clipping part of the former layout item is automated and passing; only appearance adaptation remains visual."
 ---
 
 # Phase 12: Native macOS Local Play Verification Report
 
 **Phase Goal:** A user can select one local HuCard image, see the guest run, control it with a keyboard, hear its audio, and reset or quit from a responsive native macOS host.
-**Verified:** 2026-12-09T15:15:26Z
+**Verified:** 2026-12-10T19:04:40Z
 **Status:** passed
-**Re-verification:** Yes — after the text-clipping verification-gap fix (commit 91187aa)
+**Re-verification:** Yes — at v1.5 close-out (digest refresh after README/scripts-check movement)
 
-## Re-verification Summary
+## Re-verification at v1.5 close-out
 
-The prior report (`human_needed`, 24/26) left two behavior-unverified truths: minimum-window text clipping and rendered system `NSOpenPanel` selection. Since then, quick task 261209-db2 (commit `91187aa`) added a real text-clipping detector to `consumer/macos/UITests.m`:
+This report refreshes the archived v1.4 Phase 12 record against the current tree on 2026-12-10. The prior record (`passed`, 25/26 + 1 override, verified 2026-12-09) had gone `stale`: `gsd_run query verification.status` reported moved files `README.md` and `scripts/check`. Both moves are v1.5 Phases 14-16 work and touch no Phase 12 must-have:
 
-- `statusCopyRendersUnclipped:caseName:app:` keeps `statusFitsWindow:` as the containment precondition, then requires the live accessibility value to equal the full expected string, a wrapped bounding rect measured at the live field width with the production font/paragraph attributes to fit the live field height (1.0 pt tolerance), and ≤ 4 wrapped lines (matching `maximumNumberOfLines`).
-- It is enforced on the gate-run lifecycle refusal path, folded into `case-lifecycle-reset-refusal`, with a 200 pt-width negative control proving the detector is non-vacuous.
-- `PlayerApp.m` is untouched by the change; the last production edit remains the WR-02 fix (`133b120`).
+- **`README.md`** — the `## Host adapters` section (libretro/libfuturo) and two `Where things are` bullets were added by `b7e925a`/`62777ca`. The `## Native macOS local play (installed-only)` section is byte-identical to the verified state (confirmed by `git diff 75c70b1..HEAD -- README.md`, which reports no changes to any native-section line).
+- **`scripts/check`** — Phases 13-16 added the libretro/libfuturo stages, the report/notice rules, and further hardened the native gate (the negatives stage grew from 6 to 11 controls; the marker selftest from 3 to 4 rule flips). None of these edits weaken a Phase 12 stage; `stage_native_host`, `stage_native_host_negatives` and `stage_native_production_build` are present, registered, and green.
 
-I reproduced the phase-relevant stages on this macOS host: `native-production-build PASS` (6 s), `native-host PASS` (123 s, second run), `native-host-negatives PASS`, and `--selftest native-host-results PASS`. The text-clipping truth is now behaviorally verified and the score is 25/26. The rendered system `NSOpenPanel` remains the sole `behavior_unverified` truth; it is owner-waived per `.planning/WINDOWS.md` #6 and covered by the recorded override, so the phase is `passed` (25/26 verified + 1 override).
+No implementation file under `consumer/`, `fixtures/`, `scripts/consumer-proof` or `scripts/native-host-check` changed since the last digest refresh (`git log 98089cd..HEAD` over those paths is empty), so the host behavior itself is identical to what was verified. I reproduced the phase-relevant stages on this macOS host against the current tree:
 
-One independent `native-host` run failed on `lifecycle_device_callback` (`callbacks=0`, `consumed=0`) before a re-run passed all markers. This is recorded below as a flakiness warning, not a must-have failure: the tracer and media stages independently observe the device callback, and the failing assertion is a boot-state timing race, not a missing implementation.
+- `native-production-build PASS` (4 s) — non-proof `proof=0` build still compiles and links.
+- `native-host PASS` (135 s) — tracer, fixture, media-video, media, ui-shell and ui from one relocated install; `NATIVE_FIXTURE_RESULT ok cases=13`, `NATIVE_MEDIA_VIDEO_RESULT ok cases=7`, `NATIVE_MEDIA_AUDIO_RESULT ok cases=11`, `NATIVE_UI_RESULT ok cases=9 … rendered-panel=unsupported`, and `CONSUMER_PROOF_NATIVE_RESULT ok mode=all steps=44`.
+- `native-host-negatives PASS` (1 s) — `NATIVE_HOST_NEG_RESULT ok controls=11`.
+- `--selftest native-host-results PASS`.
+
+The one owner-waived limitation is preserved unchanged: automation cannot drive the rendered system `NSOpenPanel` on this host; the app-side picker seam is proven (`NATIVE_APP_PICKER_CONFIG ok`, `NATIVE_APP_PICKER_RESULT ok cases=5 coverage=app-side-only rendered-panel=unsupported`), the rendered panel is not, and the truth remains `PRESENT_BEHAVIOR_UNVERIFIED` under the recorded override (`.planning/WINDOWS.md` #6, owner-accepted 2026-12-09). No Phase 12 must-have regressed.
 
 ## Goal Achievement
 
@@ -88,31 +91,31 @@ One independent `native-host` run failed on `lifecycle_device_callback` (`callba
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|
 | 1 | Separate ObjC/AppKit host builds and runs through the relocated installed C package with source/build trees absent (HOST-02, SC1) | ✓ VERIFIED | `native-production-build PASS` (non-proof `NATIVE_BUILD ... proof=0`); `native-host.out` carries `CONSUMER_PROOF native-relocated-package/sources-absent/dependencies-contained ok`. |
-| 2 | Idle window accepts a selected URL at the shared panel-completion boundary; guest advances to a complete frame and PCM submitted to `AVAudioSourceNode` (SC1) | ✓ VERIFIED | `native-host.out`: `NATIVE_GUEST_READY`, `NATIVE_FRAME_PRESENTED`, `NATIVE_RAW_PCM`, `NATIVE_AUDIO_CALLBACK`; second run passed all nine lifecycle markers. Device-callback timing flake noted below. |
+| 2 | Idle window accepts a selected URL at the shared panel-completion boundary; guest advances to a complete frame and PCM submitted to `AVAudioSourceNode` (SC1) | ✓ VERIFIED | `native-host.out`: `NATIVE_GUEST_READY`, `NATIVE_FRAME_PRESENTED`, `NATIVE_RAW_PCM`, `NATIVE_AUDIO_CALLBACK`; all nine lifecycle markers passed this run. |
 | 3 | Follow-up clocks come from `duospool_run` and the main thread remains available while the worker advances (HOST-04) | ✓ VERIFIED | `MachineSession.m` uses absolute `machine_time + 32768` bounds, checks `DUOSPOOL_RUN_UNTIL`/forward progress, paces on the worker; input `event.at = machine_time`; UI lifecycle runs AppKit/XCTest concurrently. |
 | 4 | Gate distinguishes macOS execution, harness errors, and a non-macOS skip (GATE-02) | ✓ VERIFIED | `stage_native_host` returns 77 `NATIVE_HOST_SKIP platform=non-macOS`, `HARNESS_ERROR` for a missing harness, and PASS on macOS. |
 | 5 | Idle view shows `Ready to play` and `Open a HuCard image to begin.` (12-02) | ✓ VERIFIED | `PlayerApp.m` `showIdleMessage`/`drawRect:`; lifecycle `waitForStatus:@"Ready to play"` and idle accessibility value. |
 | 6 | While selecting/booting/rereading: Open+Reset disabled, indeterminate progress, correct status, Quit available, waits for complete frame (HOST-03, HOST-04) | ✓ VERIFIED | `acceptSelectedURL:`/`resetGuest:` disable both actions and set `Opening image…`/`Restarting guest…`; lifecycle boot/reset markers. |
 | 7 | A refused selection shows the refusal copy, leaves Open available, clears guest and queued output (HOST-03) | ✓ VERIFIED | `applyObservation:` refusal branch clears the guest, re-enables Open, disables Reset; lifecycle `NATIVE_UI_LIFECYCLE_REFUSAL` asserts `machine_active=0`, `frame_published=0`, `pcm_queued=0`. |
-| 8 | Footer wraps fixed status/refusal copy at minimum window size without clipping and keeps paths/parser output out (12-02) | ✓ VERIFIED | New `statusCopyRendersUnclipped:` checks full accessibility value, wrapped height vs live field height, and ≤ 4 lines at the 560×420 minimum; 200 pt negative control proves non-vacuity; enforced on the gate-run refusal path (`NATIVE_UI_LIFECYCLE_REFUSAL ok`). |
+| 8 | Footer wraps fixed status/refusal copy at minimum window size without clipping and keeps paths/parser output out (12-02) | ✓ VERIFIED | `statusCopyRendersUnclipped:` checks full accessibility value, wrapped height vs live field height, and ≤ 4 lines at the 560×420 minimum; 200 pt negative control proves non-vacuity; enforced on the gate-run refusal path (`NATIVE_UI_LIFECYCLE_REFUSAL ok`). |
 | 9 | Controls and status text stay fixed and concise across selections and minimum window size (12-02) | ✓ VERIFIED | Fixed strings and Auto Layout constraints in `PlayerApp.m`; no dynamic labels. |
 | 10 | Native accessible Open/Reset/guest names, accessible status/refusal announcements, visible keyboard focus (12-02) | ✓ VERIFIED | `PlayerApp.m` sets `Open HuCard`, `Reset Guest`, `Guest screen`, `Host status` labels and posts `NSAccessibilityAnnouncementRequestedNotification`; standard AppKit focus rings. (The label assertions live in the opt-in picker test, not the gate.) |
 | 11 | A second Open cannot queue another picker/boot; Cancel makes no state change; quit during selection/load invalidates completion (12-02, HOST-05) | ✓ VERIFIED | `openImage` guards `_panelOpen || _operationInFlight`; `_panelGeneration` invalidates stale completions; lifecycle `QUIT_PHASES`/`QUIT` markers. |
 | 12 | Fresh `consumer_io` exposes distinct no-input, correct-I, wrong-button, release-after-hold states (INPUT-03, SC3) | ✓ VERIFIED | `fixtures/src/consumer_io.s` outcomes `$10/$11/$12/$13`; `FixtureTests.m` asserts each. |
 | 13 | Guest state and raw palette/PCM cues are distinct and authored; Phase 11 neutral literals remain reproducible (EVID-03, RIGHTS-02) | ✓ VERIFIED | Palette `$0166/$0038/$0007/$01C0`, PSG cue in source/manifest; gate `fixtures` and `consumer-proof` stages PASS. |
-| 14 | Empty/irrelevant input stays neutral; one key produces one bit; repeat holds; chord combines; release removes only the affected bit (INPUT-03, SC3) | ✓ VERIFIED | `FixtureTests.m` neutral/i-only/ii-other/chord/released cases; `NATIVE_FIXTURE_RESULT ok cases=10`. |
+| 14 | Empty/irrelevant input stays neutral; one key produces one bit; repeat holds; chord combines; release removes only the affected bit (INPUT-03, SC3) | ✓ VERIFIED | `FixtureTests.m` neutral/i-only/ii-other/chord/released cases; `NATIVE_FIXTURE_RESULT ok cases=13`. |
 | 15 | Same-boundary masks apply in arrival order, one port-1 event per positive run; focus-loss zero supersedes (INPUT-03, HOST-04) | ✓ VERIFIED | 64-entry generation-scoped FIFO in `MachineSession.m`; `takeInputMaskForGeneration` focus-loss priority; FixtureTests ordering/queue/focus cases. |
-| 16 | Only a validated complete DSVR frame with preserved dimensions is presented, aspect-fit nearest-neighbor, black letterbox (VIDEO-02, SC4) | ✓ VERIFIED | `ds_video_record_validate` bounds/order checks; `DSGuestView drawRect:` uses `MIN` scale, `kCGInterpolationNone`, black fill; `NATIVE_MEDIA_VIDEO_RESULT ok`. |
+| 16 | Only a validated complete DSVR frame with preserved dimensions is presented, aspect-fit nearest-neighbor, black letterbox (VIDEO-02, SC4) | ✓ VERIFIED | `ds_video_record_validate` bounds/order checks; `DSGuestView drawRect:` uses `MIN` scale, `kCGInterpolationNone`, black fill; `NATIVE_MEDIA_VIDEO_RESULT ok cases=7`. |
 | 17 | Unknown-version/truncated/malformed/oversized/out-of-order/lost input never publishes a partial image (VIDEO-02) | ✓ VERIFIED | Three-pass whole-batch validation before staging; `MediaTests.m` malformed/order/loss/canary cases; sanitizer build passes. |
-| 18 | Raw PCM counters, converted samples, consumed device frames, underrun/overflow are independently observable (AUD-04, SC4) | ✓ VERIFIED | `AudioRender.c` counters; `NATIVE_AUDIO_CALLBACK` marker; media suite `audio-counters/ring/overfill/wrapped`. |
+| 18 | Raw PCM counters, converted samples, consumed device frames, underrun/overflow are independently observable (AUD-04, SC4) | ✓ VERIFIED | `AudioRender.c` counters; `NATIVE_AUDIO_CALLBACK` marker; media suite `audio-counters/ring/overfill/wrapped`; `NATIVE_MEDIA_AUDIO_RESULT ok cases=11`. |
 | 19 | The render callback only copies/silences ready bounded audio and cannot outlive its storage (AUD-04) | ✓ VERIFIED | `DSAudioRender` uses lock-free atomics only, zero-fills, latches generation; quiescence before clear; callback whitelist rejects planted `malloc`/`dispatch_async`. |
 | 20 | Real app has bounded UI response and guest progress; fresh generations clear held keys, video and audio on reset (HOST-04, SC2) | ✓ VERIFIED | Lifecycle boot/keyboard/reset markers; reset asserts new generation, neutral outcome `$10`, no old delivery/stale callback. |
 | 21 | Quit during selection/boot/execution/reset/startup failure releases all owned resources; repeated cycles fresh; invalidated work cannot publish (HOST-05, SC2) | ✓ VERIFIED | Ownership counters (`fd_open=0`, `temp_buffer=0`, `scoped_access=0`, `worker_running=0`, `frame_published=0`, `pcm_queued=0`) in quit/startup-failure/repeat markers. |
 | 22 | Mac proof records distinguish guest result, machine time, raw DSVR, raw PCM, actual draw, device callback, ring loss and AppKit responsiveness (EVID-03, SC5) | ✓ VERIFIED | Distinct `NATIVE_*` markers in `native-host.out`; checker requires each exactly once. |
 | 23 | Concurrent proof invocations have isolated work paths and results; GUI serializes or reports bounded contention; interruption cannot touch another run's files (SC5) | ✓ VERIFIED | Per-run `mktemp -d` roots, run-owned `/private/tmp/duospool-macos-ui-lock` with `desktop_lock_timeout`, trap cleanup limited to owned paths. Structural; no concurrent stress test. |
 | 24 | Repeat fixture runs verify the same manifest-linked identity without changing source; parallel/interrupted runs leak no path/payload/credential/result (RIGHTS-02, SC5) | ✓ VERIFIED | `consumer-proof` checks `native-fixture-identity`, `native-source-isolation`, `native-payload-free`, `native-output-sanitized`; gate PASS. |
-| 25 | macOS native-host passes only if all positives/negatives have unique required markers; missing harness is separate from refusal; non-macOS SKIP establishes zero coverage (GATE-02, SC5) | ✓ VERIFIED | `scripts/native-host-check` exact-once inventory; `native-host-negatives PASS` (6 controls); `--selftest native-host-results PASS`. |
-| 26 | Automation exercises the rendered native single-file selection flow (SC1) | ⚠️ PRESENT_BEHAVIOR_UNVERIFIED | Production `NSOpenPanel` is present and wired; the app-side seam exercises the production configuration/completion path, but the rendered system panel is not controllable by XCUIAutomation on this host. Recorded open in `.planning/WINDOWS.md`; gate reports `rendered-panel=unsupported`. |
+| 25 | macOS native-host passes only if all positives/negatives have unique required markers; missing harness is separate from refusal; non-macOS SKIP establishes zero coverage (GATE-02, SC5) | ✓ VERIFIED | `scripts/native-host-check` exact-once inventory; `native-host-negatives PASS` (11 controls); `--selftest native-host-results PASS`. |
+| 26 | Automation exercises the rendered native single-file selection flow (SC1) | ⚠️ PRESENT_BEHAVIOR_UNVERIFIED | Production `NSOpenPanel` is present and wired; the app-side seam exercises the production configuration/completion path (`NATIVE_APP_PICKER_RESULT ok cases=5 coverage=app-side-only rendered-panel=unsupported`), but the rendered system panel is not controllable by XCUIAutomation on this host. Recorded open in `.planning/WINDOWS.md`; gate reports `rendered-panel=unsupported`. |
 
 **Score:** 25/26 truths verified (1 present, behavior-unverified) + 1 override (WINDOWS.md #6 owner waiver)
 
@@ -122,16 +125,16 @@ One independent `native-host` run failed on `lifecycle_device_callback` (`callba
 |----------|----------|--------|---------|
 | `consumer/macos/PlayerApp.m` | AppKit entry, selection, state, keyboard, accessibility, quit | ✓ VERIFIED | Real `NSOpenPanel` + completion, key mapping, focus loss, generation guards, `NSTerminateLater` quit. |
 | `consumer/macos/MachineSession.m` | Sole worker, read-only boot, input FIFO, teardown | ✓ VERIFIED | O_RDONLY/O_CLOEXEC/O_NONBLOCK, fstat/S_ISREG, cap + 513 sentinel, absolute run bounds, FIFO, ownership counters. |
-| `consumer/macos/HostMedia.m` | DSVR assembly, frame publication, PCM producer, AVAudioEngine | ✓ VERIFIED | Whole-batch validation, complete-only publish, 20 Hz high-pass producer, source node. |
-| `consumer/macos/AudioRender.c` / `.h` | Pure C ring and render leaf | ✓ VERIFIED | Lock-free 8192-frame ring, generation latch, copy/silence, counters. |
-| `consumer/macos/PlayerHost.h` | Interfaces and constants | ✓ VERIFIED | Max lines 263, width 682, 96 KiB video; proof-only observation surface guarded. |
-| `consumer/macos/FixtureTests.m` | Installed fixture oracle | ✓ VERIFIED | Neutral/I/II/release/chord/ordering/queue/focus/reset + wrong-expected control. |
+| `consumer/macos/HostMedia.m` | DSVR assembly, frame publication, PCM producer, AVAudioEngine | ✓ VERIFIED | Whole-batch validation, complete-only publish, source node; high-pass producer in `AudioRender.c`. |
+| `consumer/macos/AudioRender.c` / `.h` | Pure C ring and render leaf | ✓ VERIFIED | Lock-free 8192-frame ring, generation latch, copy/silence, counters, bounded first-order high-pass (`DSHostAudioHighPassCutoffHz 20.0`). |
+| `consumer/macos/PlayerHost.h` | Interfaces and constants | ✓ VERIFIED | Max lines 263, width 682, 96 KiB video, 64-entry input FIFO; proof-only observation surface guarded. |
+| `consumer/macos/FixtureTests.m` | Installed fixture oracle | ✓ VERIFIED | Neutral/I/II/release/chord/ordering/queue/focus/reset + wrong-expected control; `cases=13`. |
 | `consumer/macos/MediaTests.m` | ASan/UBSan video and audio oracle | ✓ VERIFIED | Literal DSVR/PCM vectors, malformed/loss/ring/callback/teardown cases. |
 | `consumer/macos/UITests.m` | Native lifecycle, app-side picker seam, clipping assertion | ✓ VERIFIED | 9-case lifecycle; `statusCopyRendersUnclipped:` enforced on the gated refusal path with a negative control; rendered-panel test remains opt-in/unavailable. |
 | `consumer/macos/ui-proof.sh` | Bounded XCTest driver | ✓ VERIFIED | Mode selectors (`--run`, `--run-app-seam`, `--run-ui`), desktop lock, watchdog, scratch cleanup. |
 | `consumer/build-macos.sh` | Installed build, proof modes, callback whitelist | ✓ VERIFIED | `--build` proof=0 path verified independently. |
 | `scripts/consumer-proof` | Relocated native proof | ✓ VERIFIED | Modes tracer/fixture/media-video/media/ui-shell/ui/all; isolation and payload checks. |
-| `scripts/check` | Gate stages | ✓ VERIFIED | `native-host`, `native-host-negatives`, `native-production-build`, `--selftest native-host-results`. |
+| `scripts/check` | Gate stages | ✓ VERIFIED | `native-host`, `native-host-negatives`, `native-production-build`, `--selftest native-host-results` all present and registered. |
 | `scripts/native-host-check` | Combined marker checker | ✓ VERIFIED | Exact-once inventory + shape checks. |
 | `fixtures/src/consumer_io.s` / `.checks` / manifest | Authored 0BSD cues, identity, terms | ✓ VERIFIED | Outcomes/palette/tone; SHA-256 and recipe recorded; generated-not-committed. |
 
@@ -152,8 +155,8 @@ One independent `native-host` run failed on `lifecycle_device_callback` (`callba
 
 | Artifact | Data Variable | Source | Produces Real Data | Status |
 |----------|---------------|--------|--------------------|--------|
-| `DSGuestView` | `_guestImage` | `DSFrameAssemblerAppend` → `DSFrameSnapshot` → `observation.frameRGBA` | Yes (341×262 frame observed) | ✓ FLOWING |
-| `DSAudioOutput` | ring stereo frames | `duospool_run` PCM sink → `DSAudioPushPCM` | Yes (`raw_pcm` > 0, `pcm_nonzero=1`, `pcm_peak` > 0; device callback observed on passing run) | ✓ FLOWING |
+| `DSGuestView` | `_guestImage` | `DSFrameAssemblerAppend` → `DSFrameSnapshot` → `observation.frameRGBA` | Yes (`NATIVE_RAW_VIDEO records=265`) | ✓ FLOWING |
+| `DSAudioOutput` | ring stereo frames | `duospool_run` PCM sink → `DSAudioPushPCM` | Yes (`NATIVE_RAW_PCM frames=1878`, `NATIVE_AUDIO_CALLBACK` observed) | ✓ FLOWING |
 | `DSMachineSession` | `_inputFIFO` | `DSGuestView` key/focus handlers | Yes (ack log masks 1/2/16/32/64/128/0) | ✓ FLOWING |
 | `DSHostObservation` | `proofPadByte/outcomeByte/directionByte` | `duospool_peek_ram` on the owner | Yes (outcomes `$10–$13`) | ✓ FLOWING |
 
@@ -161,12 +164,12 @@ One independent `native-host` run failed on `lifecycle_device_callback` (`callba
 
 | Behavior | Command | Result | Status |
 |----------|---------|--------|--------|
-| Non-proof production build compiles and links (CR-01 re-check) | `sh scripts/check --stage native-production-build --timing` | `CHECK native-production-build PASS` (6 s) | ✓ PASS |
-| Full native evidence (tracer, fixture, media, UI lifecycle incl. clipping) from one relocated install | `sh scripts/check --stage native-host --timing` | `CHECK native-host PASS` (123 s) on re-run; all 9 lifecycle markers + `NATIVE_UI_LIFECYCLE_REFUSAL ok` | ✓ PASS (one prior run flaked on `lifecycle_device_callback`; see warnings) |
-| Native negative controls | `sh scripts/check --stage native-host-negatives --timing` | `CHECK native-host-negatives PASS` (1 s) | ✓ PASS |
+| Non-proof production build compiles and links (CR-01 re-check) | `sh scripts/check --stage native-production-build --timing` | `CHECK native-production-build PASS` (4 s) | ✓ PASS |
+| Full native evidence (tracer, fixture, media, UI lifecycle incl. clipping) from one relocated install | `sh scripts/check --stage native-host --timing` | `CHECK native-host PASS` (135 s); all 9 lifecycle markers + `NATIVE_UI_LIFECYCLE_REFUSAL ok` + `mode=all steps=44` | ✓ PASS |
+| Native negative controls | `sh scripts/check --stage native-host-negatives --timing` | `CHECK native-host-negatives PASS` (1 s); `controls=11` | ✓ PASS |
 | Marker-checker mutation selftest | `sh scripts/check --selftest native-host-results` | `SELFTEST RESULT PASS` | ✓ PASS |
 
-The full `sh scripts/check` was not re-run in this verification; the only changed file since the prior gate run is `consumer/macos/UITests.m`, which is exercised by the `native-host` stage reproduced above. The other stages are unaffected by that change.
+The full `sh scripts/check` was not re-run in this re-verification; the three native stages and the selftest above are the phase-relevant acceptance path and were reproduced against the current tree. The README/scripts-check movement is the only change since the last digest refresh, and the native stage bodies were re-exercised end to end.
 
 ### Probe Execution
 
@@ -178,7 +181,7 @@ No `scripts/*/tests/probe-*.sh` probes are declared for this phase. The native p
 |-------------|-------------|-------------|--------|----------|
 | HOST-02 | 12-01, 12-05 | Separate native host builds/runs through installed C package, no third-party UI/audio | ✓ SATISFIED | Relocated build proof; non-proof build reproduced; system frameworks only. |
 | FILE-01 | 12-01, 12-02, 12-05 | Native one-file panel, read-only, fresh machine, session-scoped, no bookmark/copy | ✓ SATISFIED | `NSOpenPanel` config, O_RDONLY read, `_activeURL` volatile, `restorable=NO`; rendered-panel interaction remains an unverified human item (truth 26). |
-| HOST-03 | 12-01, 12-02, 12-05 | Bounded visible refusal, no stale guest, responsive event loop | ✓ SATISFIED | Refusal path clears guest/output; media malformed cases; lifecycle responsive; clipping now asserted. |
+| HOST-03 | 12-01, 12-02, 12-05 | Bounded visible refusal, no stale guest, responsive event loop | ✓ SATISFIED | Refusal path clears guest/output; media malformed cases; lifecycle responsive; clipping asserted. |
 | INPUT-03 | 12-03, 12-05 | Keyboard→logical buttons, focus-loss zero, authored fixture outcomes | ✓ SATISFIED | Key map, focus loss, fixture `$10–$13`, FixtureTests. |
 | VIDEO-02 | 12-01, 12-04, 12-05 | Validate complete records; prepare complete frame; refuse malformed without partial/OOB | ✓ SATISFIED | Whole-batch validator, complete-only publish, MediaTests + sanitizers. |
 | AUD-04 | 12-01, 12-04, 12-05 | Bounded host storage, non-blocking callback, observable under/overflow | ✓ SATISFIED | Lock-free ring, C leaf, counters, callback whitelist. |
@@ -194,7 +197,7 @@ No orphaned requirements: REQUIREMENTS.md maps exactly these 11 IDs to Phase 12,
 
 | File | Line | Pattern | Severity | Impact |
 |------|------|---------|----------|--------|
-| `consumer/macos/UITests.m` | 651 (assertion), 619-660 | `lifecycle_device_callback` requires `callbacks > 0` at the first boot state | ⚠️ Warning | One independent `native-host` run failed here (`callbacks=0`, `consumed=0`, `result=running`); a re-run passed. A transient device-callback race is reported as a native assertion failure rather than a typed harness error. The tracer and media stages independently observe the device callback, so this is a test-timing flake, not a missing feature. |
+| `consumer/macos/UITests.m` | 651 (assertion), 619-660 | `lifecycle_device_callback` requires `callbacks > 0` at the first boot state | ⚠️ Warning | A prior independent `native-host` run failed here (`callbacks=0`, `consumed=0`, `result=running`) before a re-run passed; this re-verification's run passed cleanly. A transient device-callback race is reported as a native assertion failure rather than a typed harness error. The tracer and media stages independently observe the device callback, so this is a test-timing flake, not a missing feature. |
 | `MachineSession.m` | 1307-1308 | Any non-NULL refusal (incl. `audio_start_failed`, `reset_without_url`) shows the image-refusal copy | ⚠️ Warning | Host/device failure is mislabeled as a bad image; UI review recommends a distinct host-error string. Not a must-have truth failure. |
 | `PlayerApp.m` | 415, 456 | `layer.backgroundColor = NSColor.controlBackgroundColor.CGColor` resolved once | ⚠️ Warning | Chrome does not re-resolve on appearance change; UI review advisory (recorded in human verification). |
 | `PlayerApp.m` | 384-390 | Open lacks default-button/accent emphasis | ℹ️ Info | UI review advisory; no must-have requires it. |
@@ -215,19 +218,19 @@ No `TBD`/`FIXME`/`XXX` debt markers (the only `XXX` matches are `mktemp` `XXXXXX
 
 **Test:** Toggle macOS light/dark appearance with the app open while showing the idle, loading, running, and refusal states.
 **Expected:** The command row and footer backgrounds re-resolve `NSColor.controlBackgroundColor`; status/refusal text remains legible and unclipped.
-**Why human:** The UI review records layer `CGColor`s resolved once at build time (`PlayerApp.m:415, 456`). This is a UI-SPEC color-role warning, not an explicit plan must-have truth; the minimum-window text-clipping part is now automated and passing.
+**Why human:** The UI review records layer `CGColor`s resolved once at build time (`PlayerApp.m:415, 456`). This is a UI-SPEC color-role warning, not an explicit plan must-have truth; the minimum-window text-clipping part is automated and passing.
 
 ### Gaps Summary
 
-No blocking implementation gap was found. The phase goal is implemented and its automated acceptance is green on this macOS host: the relocated installed-package host, fixture input oracle, DSVR/audio media oracle, integrated UI lifecycle (now including a real minimum-window text-clipping assertion), fail-closed marker checker, negative controls and the non-proof production build all pass when reproduced. The CR-01 production-build defect remains fixed and independently reproduced (`native-production-build PASS`, proof=0). The text-clipping verification gap that prompted this re-verification is closed: the refusal and loading copy are measured with the production attributes at the live minimum-window field width, with a negative control proving the detector is non-vacuous.
+No blocking implementation gap was found. The phase goal is implemented and its automated acceptance is green on this macOS host: the relocated installed-package host, fixture input oracle, DSVR/audio media oracle, integrated UI lifecycle (including a real minimum-window text-clipping assertion), fail-closed marker checker, negative controls and the non-proof production build all pass when reproduced against the current tree. The CR-01 production-build defect remains fixed and independently reproduced (`native-production-build PASS`, proof=0). The text-clipping verification gap closed before this record was archived remains closed: the refusal and loading copy are measured with the production attributes at the live minimum-window field width, with a negative control proving the detector is non-vacuous.
 
 One must-have truth remains unverified: roadmap SC1's requirement that "Automation exercises the native single-file selection flow." The production `NSOpenPanel` exists and is wired, and the app-side seam exercises the same production configuration and completion path, but XCUITest cannot drive the rendered system panel's descendants on this host, so the gate reports `rendered-panel=unsupported`. Recording that as a labelled platform limitation (`.planning/WINDOWS.md` #6) is the honest choice under this project's evidence discipline and is not a missing or broken implementation; it is the sole behavior-unverified truth, and it is owner-waived per `.planning/WINDOWS.md` #6 and covered by the recorded override. The phase is therefore `passed` with 25/26 verified plus 1 override.
 
-A separate robustness warning: the `native-host` stage's `lifecycle_device_callback` assertion is timing-sensitive and failed once (`callbacks=0`) before passing on re-run. It is a test race, not a must-have failure, but it makes the gate non-deterministic and is worth stabilizing (e.g., wait for the first callback separately from the first frame, or classify a sustained missing device callback as a typed harness error).
+A separate robustness warning persists: the `native-host` stage's `lifecycle_device_callback` assertion is timing-sensitive and failed once in an earlier session before passing on re-run (and passed cleanly in this re-verification). It is a test race, not a must-have failure, but it makes the gate occasionally non-deterministic and is worth stabilizing (e.g., wait for the first callback separately from the first frame, or classify a sustained missing device callback as a typed harness error).
 
 Evidence remains E0 repeatability for one owned 0BSD fixture and the software/device render path; no accuracy, hardware, analog, compatibility, signing, or distribution claim is made.
 
 ---
 
-_Verified: 2026-12-09T15:15:26Z_
+_Verified: 2026-12-10T19:04:40Z_
 _Verifier: Claude (gsd-verifier)_
