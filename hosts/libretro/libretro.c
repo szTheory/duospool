@@ -453,6 +453,10 @@ void retro_reset(void)
         return;
     }
     if (!ds_boot_machine() || !ds_skip_boot_frame()) {
+        /* fail closed, exactly like the load path: the re-boot left the machine in an unknown state, so release every buffer and mark
+         * the core unloaded. The next retro_run is a no-op, and a stale frame index can never drive a huge catch-up run; the frontend
+         * must unload and reload to continue. */
+        ds_release();
         return;
     }
     /* the boot frame (DSVR frame 0) was skipped and its frame 1 line 0 is the first carry; the frontend frame counter starts at 0 */
