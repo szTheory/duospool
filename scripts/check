@@ -2975,8 +2975,27 @@ stage_libretro_negatives() {
       fi
     fi
   fi
+  # 9. the notice control: the unmutated header passes libretro_notice_ok, a copy
+  # with the PROV-0001 marker line removed is rejected, and a copy with one body
+  # byte changed on a non-notice line is rejected by the body hash.
+  cp hosts/libretro/libretro.h "$lr_neg/notice.h"
+  if ! libretro_notice_ok "$lr_neg/notice.h" > "$lr_neg/notice-ok.out" 2>&1; then
+    cat "$lr_neg/notice-ok.out"
+    lr_bad=1
+    echo "CONTROL BROKEN libretro-notice-baseline"
+  fi
+  tail -n +2 hosts/libretro/libretro.h > "$lr_neg/notice-no-marker.h"
+  if libretro_notice_ok "$lr_neg/notice-no-marker.h" > "$lr_neg/notice-no-marker.out" 2>&1; then
+    lr_bad=1
+    echo "CONTROL BROKEN libretro-notice-marker"
+  fi
+  awk 'NR==34 { sub(/stdint/, "stdInt") } { print }' hosts/libretro/libretro.h > "$lr_neg/notice-body.h"
+  if libretro_notice_ok "$lr_neg/notice-body.h" > "$lr_neg/notice-body.out" 2>&1; then
+    lr_bad=1
+    echo "CONTROL BROKEN libretro-notice-hash"
+  fi
   [ "$lr_bad" -eq 0 ] || return 1
-  echo "LIBRETRO_NEG_RESULT ok controls=8 evidence=E0-repeatability-only"
+  echo "LIBRETRO_NEG_RESULT ok controls=10 evidence=E0-repeatability-only"
   return 0
 }
 
@@ -3245,8 +3264,27 @@ stage_libfuturo_negatives() {
     lf_bad=1
     echo "CONTROL BROKEN libfuturo-readme-claim"
   fi
+  # 11. the notice control: the unmutated header passes libfuturo_notice_ok, a
+  # copy with the Apache-2.0 SPDX line changed is rejected, and a copy with the
+  # pin pointer changed is rejected.
+  cp hosts/libfuturo/libfuturo.h "$lf_neg/notice.h"
+  if ! libfuturo_notice_ok "$lf_neg/notice.h" > "$lf_neg/notice-ok.out" 2>&1; then
+    cat "$lf_neg/notice-ok.out"
+    lf_bad=1
+    echo "CONTROL BROKEN libfuturo-notice-baseline"
+  fi
+  awk 'NR==2 { sub(/Apache-2\.0/, "Apache-2.1") } { print }' hosts/libfuturo/libfuturo.h > "$lf_neg/notice-spdx.h"
+  if libfuturo_notice_ok "$lf_neg/notice-spdx.h" > "$lf_neg/notice-spdx.out" 2>&1; then
+    lf_bad=1
+    echo "CONTROL BROKEN libfuturo-notice-spdx"
+  fi
+  awk 'NR==3 { sub(/f13f3a8/, "f13f3a9") } { print }' hosts/libfuturo/libfuturo.h > "$lf_neg/notice-pin.h"
+  if libfuturo_notice_ok "$lf_neg/notice-pin.h" > "$lf_neg/notice-pin.out" 2>&1; then
+    lf_bad=1
+    echo "CONTROL BROKEN libfuturo-notice-pin"
+  fi
   [ "$lf_bad" -eq 0 ] || return 1
-  echo "LIBFUTURO_NEG_RESULT ok controls=10 evidence=E0-repeatability-only"
+  echo "LIBFUTURO_NEG_RESULT ok controls=12 evidence=E0-repeatability-only"
   return 0
 }
 
