@@ -63,10 +63,17 @@ struct harness {
     unsigned poll_count;
 
     struct ds_sha256 cycle_frame_hasher;
+    struct ds_sha256 cycle_audio_hasher;
+    struct ds_sha256 audio_hasher;
     unsigned long long frame_min;
     int have_frame_min;
     unsigned cycle_min_nonblack;
     int have_cycle_min;
+    unsigned audio_batches;
+    unsigned long long audio_frames;
+    unsigned audio_min;
+    unsigned audio_max;
+    int have_audio_min;
 };
 
 static struct harness h;
@@ -160,7 +167,22 @@ static void audio_cb(int16_t left, int16_t right)
 
 static size_t audio_batch_cb(const int16_t *data, size_t frames)
 {
-    (void)data;
+    h.audio_batches++;
+    h.audio_frames += (unsigned long long)frames;
+    if (!h.have_audio_min || frames < (size_t)h.audio_min) {
+        h.audio_min = (unsigned)frames;
+        h.have_audio_min = 1;
+    }
+    if (frames > (size_t)h.audio_max) {
+        h.audio_max = (unsigned)frames;
+    }
+    if (data != NULL && frames > 0u) {
+        size_t bytes = frames * 2u * sizeof(int16_t);
+
+        /* the per-cycle digest and the whole-run digest both hash the raw s16 interleaved stream */
+        ds_sha256_update(&h.cycle_audio_hasher, (const uint8_t *)data, bytes);
+        ds_sha256_update(&h.audio_hasher, (const uint8_t *)data, bytes);
+    }
     return frames;
 }
 
@@ -272,10 +294,12 @@ static int run_frames(struct retro_api *api, const struct retro_game_info *game,
         return 1;
     }
     per_cycle = frames / cycles;
+    ds_sha256_init(&h.audio_hasher);
     for (c = 0u; c < cycles; c++) {
         unsigned before;
         unsigned i;
-        char digest_hex[65];
+        char frame_hex[65];
+        char audio_hex[65];
         uint8_t digest[32];
 
         if (api->load_game(game) != true) {
@@ -283,6 +307,7 @@ static int run_frames(struct retro_api *api, const struct retro_game_info *game,
             return 1;
         }
         ds_sha256_init(&h.cycle_frame_hasher);
+        ds_sha256_init(&h.cycle_audio_hasher);
         h.cycle_min_nonblack = 0u;
         h.have_cycle_min = 0;
         before = h.video_count;
@@ -295,10 +320,22 @@ static int run_frames(struct retro_api *api, const struct retro_game_info *game,
             return 1;
         }
         ds_sha256_final(&h.cycle_frame_hasher, digest);
-        hex32(digest, digest_hex);
-        printf("LIBRETRO_CYCLE ok index=%u frames=%u nonblack=%u frame_digest=%s\n", c + 1u, per_cycle, h.cycle_min_nonblack, digest_hex);
+        hex32(digest, frame_hex);
+        ds_sha256_final(&h.cycle_audio_hasher, digest);
+        hex32(digest, audio_hex);
+        printf("LIBRETRO_CYCLE ok index=%u frames=%u nonblack=%u frame_digest=%s audio_digest=%s\n", c + 1u, per_cycle, h.cycle_min_nonblack,
+               frame_hex, audio_hex);
         api->unload_game();
         refreshes_total += per_cycle;
+    }
+    {
+        char audio_hex[65];
+        uint8_t digest[32];
+
+        ds_sha256_final(&h.audio_hasher, digest);
+        hex32(digest, audio_hex);
+        printf("LIBRETRO_AUDIO ok batches=%u frames=%llu min=%u max=%u digest=%s\n", h.audio_batches, h.audio_frames, h.audio_min, h.audio_max,
+               audio_hex);
     }
     printf("LIBRETRO_GEOMETRY ok width=%u height=%u\n", h.video_width, h.video_height);
     printf("LIBRETRO_INPUT_DESCRIPTORS ok count=%u\n", h.descriptors);
