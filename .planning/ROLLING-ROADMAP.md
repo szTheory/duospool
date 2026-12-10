@@ -263,6 +263,31 @@ These references constrain host integration only. They establish no PC Engine
 hardware behaviour, audio sample-rate claim, compatibility level, or packaging
 decision.
 
+## Process and evidence improvements (adopted 2026-12-09)
+
+Source: owner-supplied cross-project advice, verified by five read-only lenses and
+recorded in [CROSS-PROJECT-ADVICE.md](research/CROSS-PROJECT-ADVICE.md). These are
+adopted candidates, not milestone commitments; each still needs a roadmap slot.
+
+- **Real-time floor in the staged bench job:** derive `mclk/s ÷ 21,477,235` from the
+  existing bench data and assert a low floor (e.g. 2×). Never add wall-clock
+  thresholds to `bench-check` or the libretro fast-gate stage.
+- **Plan-count checkpoint at ~12 plans per phase:** split earlier than v1's Phase 03
+  (38 plans) and Phase 02 (22). Apply at Phase 15 planning.
+- **Re-baseline the gate budget:** the current gate is 72 stages and ~623 summed
+  stage-seconds (not the stale 67 / 505 s); keep focused-stage iteration and one full
+  run per commit.
+- **Hosted full gate once per milestone (owner-gated):** seven stages have zero
+  hosted evidence (`profile-inventory`, `profile-inventory-negatives`, `native-host`,
+  `native-host-negatives`, `native-production-build`, `libretro`, `libretro-negatives`).
+- **Owner-local diagnostic lane:** a sanctioned, uncommitted `evidence: none`
+  investigation that localizes a defect, with a rights-clean twin for any claim.
+  No new authority; it never counts as support evidence.
+- **Diagnostics:** carry first-fault PC/opcode/stage and keep the last N events, not
+  the first N.
+- **Routine hygiene:** refresh README and the stale handoff; prune `build/` (~360 MB,
+  regenerable). Push/merge of the unpushed line remains an owner decision.
+
 ## Near term
 
 - **Evidence hardening / claim promotion:** The strongest non-integration
