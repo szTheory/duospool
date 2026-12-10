@@ -5,16 +5,16 @@ milestone_name: Host Integration Breadth
 current_phase: 16
 current_phase_name: Evidence and Documentation
 status: executing
-stopped_at: Completed 16-01-PLAN.md
-last_updated: "2026-12-10T17:13:33.295Z"
+stopped_at: Completed 16-02-PLAN.md
+last_updated: "2026-12-10T17:18:24.060Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 16 execution started
-state_head: 55c48aa40bf4aa3fd9f4fa16c3df276b6f25b274
+state_head: 62777cacb09967a79d6c96ec17aa5cc4cd1481c1
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 15
-  completed_plans: 12
+  completed_plans: 13
 ---
 
 # Project State
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 ## Current Position
 
 Phase: 16 (Evidence and Documentation) — EXECUTING
-Plan: 2 of 4
+Plan: 3 of 4
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 16 execution started
 
@@ -208,6 +208,7 @@ Progress: [████████░░] 75%
 | Phase 15 P02 | 17min | 2 tasks | 3 files |
 | Phase 15 P03 | 18min | 2 tasks | 4 files |
 | Phase 16 P01 | 13min | 3 tasks | 19 files |
+| Phase 16 P02 | 2 min | 2 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -532,6 +533,8 @@ Recent decisions affecting current work:
 - [Phase 16]: Every evidence row carries Tier E0 and a Does not prove cell; no bare PASS row.
 - [Phase 16]: The E0-only label is gate-checked by DOCS_REPORT_E0_LABEL and DOCS_REPORT_CLAIM_WORD, each with a negative control and a selftest pair.
 - [Phase 16]: Fixed a rights-check iconv false positive on valid UTF-8 by confirming a failed iconv with a strict perl decode.
+- [Phase 16]: 16-02: README links the gate-enforced adapter READMEs for contract detail instead of restating geometry, rates or hashes.
+- [Phase 16]: 16-02: README states the adapter ledger and claim-inventory omission as deliberate; E0 adapter results cannot qualify for supported and are host integration, not a named hardware behaviour.
 
 ### Pending Todos
 
@@ -563,8 +566,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T17:13:33.173Z
-Stopped at: Completed 16-01-PLAN.md
+Last session: 2026-12-10T17:18:14.658Z
+Stopped at: Completed 16-02-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

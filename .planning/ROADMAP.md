@@ -96,12 +96,12 @@ Plans:
   2. README and ledger/docs describe the two adapters and their limits without adding a support or compatibility claim
   3. The vendored `libretro.h` preserves its MIT notice, no GPL core code is copied, LibFuturo's Apache-2.0 notice is preserved, and only the owned 0BSD fixture is used
   4. The new host targets and gate stages add no third-party dependency to the core and no recurring CI job, and the added stage cost is measured and recorded
-**Plans:** 1/4 plans executed
+**Plans:** 2/4 plans executed
 **Wave 1**
 - [x] 16-01-PLAN.md — v1.5 integration report, docs-check report rule, controls, and selftest
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 16-02-PLAN.md — README Host adapters section and index bullets
+- [x] 16-02-PLAN.md — README Host adapters section and index bullets
 - [ ] 16-03-PLAN.md — vendored notice helpers and negatives in the libretro and libfuturo stages
 
 **Wave 3** *(blocked on Wave 2 completion)*
@@ -114,7 +114,7 @@ Plans:
 | 13. Adapter-Ready Hygiene | 4/4 | Complete    | 2026-12-09 |
 | 14. Libretro Core | 4/4 | Complete    | 2026-12-09 |
 | 15. LibFuturo Adapter Fit | 3/3 | Complete    | 2026-12-10 |
-| 16. Evidence and Documentation | 1/4 | In Progress | - |
+| 16. Evidence and Documentation | 2/4 | In Progress | - |
 
 ## Completed Phases
 
