@@ -2105,9 +2105,10 @@ stage_workflow_negatives() {
 
 # docs-claims (TOOL-02, D-60): the documented gate command is true. scripts/docs-check reads README.md, AGENTS.md and the usage line of this script:
 # the command is stated in both files, the retired Phase 1 status sentence is gone, and every flag of the usage line is documented. Static, so it is
-# registered before the build.
+# registered before the build. --require-report makes the real tree require a regular, non-symlink v1.5 integration report, so deleting the
+# EVID-05 artifact cannot turn its rules green (phase 16 review WR-02); the docs mini-roots do not pass the flag and keep the report optional.
 stage_docs_claims() {
-  checker sh "$here/docs-check"
+  checker sh "$here/docs-check" --require-report
 }
 
 # docs-claims-negatives (TOOL-02): every tests/docs/<case>/ is a mini-root (README.md, AGENTS.md, a stub scripts/check usage line): ok-<case> must pass and
@@ -2281,6 +2282,77 @@ stage_docs_claims_negatives() {
     return "$dc_rc"
   fi
   echo "DOCS_PROFILE_SUPPORT_CONTROL link-omission PASS"
+
+  # the real-tree report guard (phase 16 review WR-02): --require-report turns a missing report into DOCS_REPORT_MISSING, and a report
+  # reached through a symlink is never treated as the real one, so deleting or externally linking the EVID-05 artifact cannot turn both
+  # report rules green. The ok-report root still passes with the flag set; the docs mini-roots never pass the flag.
+  dc_req_root="$tmp/docs-require-report"
+  dc_req_outside="$tmp/docs-require-report.outside.md"
+  rm -rf "$dc_req_root"
+  if cp -R tests/docs/ok-docs "$dc_req_root"; then :; else
+    echo "HARNESS_ERROR cannot prepare docs require-report missing root"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if sh "$here/docs-check" --root "$dc_req_root" --require-report --expect DOCS_REPORT_MISSING > "$dc_out" 2>&1; then dc_status=0; else dc_status=$?; fi
+  if [ "$dc_status" -eq 0 ] && grep -qx 'EXPECT_OK' "$dc_out" && [ "$(wc -l < "$dc_out" | tr -d ' ')" -eq 1 ]; then
+    echo "DOCS_REPORT_REQUIRE_CONTROL missing PASS"
+  elif [ "$dc_status" -eq 2 ]; then
+    echo "HARNESS_ERROR docs-check require-report missing control could not run"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  else
+    echo "CONTROL BROKEN docs require-report missing (exit $dc_status; wanted exactly DOCS_REPORT_MISSING)"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=1
+    return "$dc_rc"
+  fi
+
+  rm -rf "$dc_req_root"
+  if cp -R tests/docs/ok-report "$dc_req_root" \
+    && cp "$dc_req_root/docs/integration/v1.5-integration-report.md" "$dc_req_outside" \
+    && rm -f "$dc_req_root/docs/integration/v1.5-integration-report.md" \
+    && ln -s "$dc_req_outside" "$dc_req_root/docs/integration/v1.5-integration-report.md"; then :; else
+    echo "HARNESS_ERROR cannot prepare docs require-report symlink root"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if sh "$here/docs-check" --root "$dc_req_root" --require-report --expect DOCS_REPORT_MISSING > "$dc_out" 2>&1; then dc_status=0; else dc_status=$?; fi
+  if [ "$dc_status" -eq 0 ] && grep -qx 'EXPECT_OK' "$dc_out" && [ "$(wc -l < "$dc_out" | tr -d ' ')" -eq 1 ]; then
+    echo "DOCS_REPORT_REQUIRE_CONTROL symlink PASS"
+  elif [ "$dc_status" -eq 2 ]; then
+    echo "HARNESS_ERROR docs-check require-report symlink control could not run"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  else
+    echo "CONTROL BROKEN docs require-report symlink (exit $dc_status; wanted exactly DOCS_REPORT_MISSING)"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=1
+    return "$dc_rc"
+  fi
+
+  rm -rf "$dc_req_root"
+  if cp -R tests/docs/ok-report "$dc_req_root"; then :; else
+    echo "HARNESS_ERROR cannot prepare docs require-report present root"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if sh "$here/docs-check" --root "$dc_req_root" --require-report > "$dc_out" 2>&1; then dc_status=0; else dc_status=$?; fi
+  if [ "$dc_status" -eq 0 ] && grep -qx 'STATUS docs ok' "$dc_out"; then
+    echo "DOCS_REPORT_REQUIRE_CONTROL present PASS"
+  elif [ "$dc_status" -eq 2 ]; then
+    echo "HARNESS_ERROR docs-check require-report present control could not run"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  else
+    echo "CONTROL BROKEN docs require-report present (exit $dc_status; wanted STATUS docs ok)"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=1
+    return "$dc_rc"
+  fi
   return "$dc_rc"
 }
 
@@ -2782,9 +2854,9 @@ stage_native_host_negatives() {
 # module and its headless harness, run the owned fixture for 60 frames in two
 # cycles under env -i, run the contract mode, and judge the combined log with
 # scripts/libretro-check. The harness is the gate (RetroArch is an optional
-# smoke, never a result). A missing artifact, a path leak, or a missing .info
-# contract line is a harness error (2); a harness or checker violation is a
-# failure (1).
+# smoke, never a result). The adapter README and the vendored notice are checked
+# as well. A missing artifact, a path leak, or a missing .info contract line is
+# a harness error (2); a harness or checker violation is a failure (1).
 stage_libretro() {
   fixture_build_run || return $?
   stage_build || return $?
@@ -2851,6 +2923,7 @@ stage_libretro() {
       return 2
     fi
   done
+  libretro_readme_ok hosts/libretro/README.md || return 2
   libretro_notice_ok hosts/libretro/libretro.h || return 2
   echo "LIBRETRO_STAGE ok frames=60 evidence=E0-repeatability-only"
   return 0
@@ -2860,7 +2933,8 @@ stage_libretro() {
 # mutation are shown able to fail. Seven log mutations each make
 # scripts/libretro-check exit nonzero with a typed reason; one source mutation
 # (the fixed width constant) rebuilds a scratch module, runs the harness, and
-# must fail on geometry. A control that passes is broken, never a pass.
+# must fail on geometry; the README claim-word rule rejects a scratch copy with
+# a withheld claim word. A control that passes is broken, never a pass.
 stage_libretro_negatives() {
   fixture_build_run || return $?
   stage_build || return $?
@@ -2994,10 +3068,27 @@ stage_libretro_negatives() {
     lr_bad=1
     echo "CONTROL BROKEN libretro-notice-hash"
   fi
+  # 10. the README control (phase 16 review WR-03): the unmutated README passes the helper, and a scratch copy with one withheld claim
+  # word appended is rejected, so the gate-enforced README claim is load-bearing for the libretro adapter too.
+  cp hosts/libretro/README.md "$lr_neg/README.md"
+  if ! libretro_readme_ok "$lr_neg/README.md" > "$lr_neg/readme-ok.out" 2>&1; then
+    cat "$lr_neg/readme-ok.out"
+    lr_bad=1
+    echo "CONTROL BROKEN libretro-readme-baseline"
+  fi
+  { cat "$lr_neg/README.md"; echo "This core is compatible with the frontend."; } > "$lr_neg/README-claim.md"
+  if libretro_readme_ok "$lr_neg/README-claim.md" > "$lr_neg/readme-claim.out" 2>&1; then
+    lr_bad=1
+    echo "CONTROL BROKEN libretro-readme-claim"
+  fi
   [ "$lr_bad" -eq 0 ] || return 1
-  echo "LIBRETRO_NEG_RESULT ok controls=10 evidence=E0-repeatability-only"
+  echo "LIBRETRO_NEG_RESULT ok controls=11 evidence=E0-repeatability-only"
   return 0
 }
+
+# readme_claim_re: the withheld-claim expression both adapter README helpers and scripts/docs-check apply. One definition in this
+# file keeps the libfuturo and libretro README rules from drifting apart (phase 16 review IN-04; the docs-check copy is its own file).
+readme_claim_re='(^|[^a-z0-9_])(accurate|cycle-accurate|interrupt-accurate|pad-accurate|hardware-verified|compatible|supports tg-16|supports pc engine|boots|passes the cpu tests|renders correctly|displays correctly|plays games|band-limited|sounds correct|plays music|authentic sound)([^a-z0-9_]|$)'
 
 # libfuturo_readme_ok FILE (plan 15-03; LF-04; T-15-11): the adapter README must
 # state the fixed contract, the frame-boundary input limit, the HuCard-only
@@ -3038,10 +3129,45 @@ libfuturo_readme_ok() {
       return 2
     fi
   done
-  lf_claim_re='(^|[^a-z0-9_])(accurate|cycle-accurate|interrupt-accurate|pad-accurate|hardware-verified|compatible|supports tg-16|supports pc engine|boots|passes the cpu tests|renders correctly|displays correctly|plays games|band-limited|sounds correct|plays music|authentic sound)([^a-z0-9_]|$)'
-  lf_cw=$(awk -v re="$lf_claim_re" 'tolower($0) ~ re { print NR; exit }' "$lf_rm")
+  lf_cw=$(awk -v re="$readme_claim_re" 'tolower($0) ~ re { print NR; exit }' "$lf_rm")
   if [ -n "$lf_cw" ]; then
     echo "HARNESS_ERROR $lf_rm holds a withheld claim word on line $lf_cw"
+    return 2
+  fi
+  return 0
+}
+
+# libretro_readme_ok FILE (phase 16 review WR-03; LR-06): the adapter README must
+# state the fixed frontend contract, the headless-harness gate, the unsupported
+# features, and the E0 evidence limit, and it must hold no withheld claim word,
+# so README.md's "each with its own gate-enforced README" is true for both
+# adapters. A missing statement or a claim word is a harness error (2), never a
+# silent pass.
+libretro_readme_ok() {
+  lr_rm=$1
+  if [ ! -f "$lr_rm" ]; then
+    echo "HARNESS_ERROR $lr_rm is missing"
+    return 2
+  fi
+  for lr_req in \
+      'SPDX-License-Identifier: MIT OR Apache-2.0' \
+      'consumer_io' \
+      '256x240, XRGB8888' \
+      '59.826' \
+      '111,862' \
+      '2-button pad' \
+      'retro_serialize_size' \
+      'sh scripts/check --stage libretro' \
+      'headless harness is the gate' \
+      'E0 repeatability and integration evidence only'; do
+    if ! grep -Fq "$lr_req" "$lr_rm"; then
+      echo "HARNESS_ERROR $lr_rm lacks: $lr_req"
+      return 2
+    fi
+  done
+  lr_cw=$(awk -v re="$readme_claim_re" 'tolower($0) ~ re { print NR; exit }' "$lr_rm")
+  if [ -n "$lr_cw" ]; then
+    echo "HARNESS_ERROR $lr_rm holds a withheld claim word on line $lr_cw"
     return 2
   fi
   return 0
@@ -4728,11 +4854,12 @@ selftest() {
   # (w2) the README wording rules of docs-check (ER-6, plan 03-33) and the v1.5 report rules (plan 16-01) are what turn their controls red: each
   # control, run with its own --expect code, is met on an unmutated copy of scripts/ (exit 0, EXPECT_OK); with the one line tagged rule-claim-word,
   # rule-supported-list, rule-supported-meaning, rule-report-claim or rule-report-e0 deleted from the copy the code is no longer reported, so the
-  # same run must exit 1. One line per rule; every pair must flip.
+  # same run must exit 1. One line per rule; every pair must flip. report-e0-hidden is the HTML-comment control: its only table is inside a comment,
+  # so the visible-table rule must reject it.
   if st_want mutation-docs-claim-word; then
     st_ran=1
     cw_bad=0
-    for cw_pair in claim-word:DOCS_CLAIM_WORD:rule-claim-word claim-word-quoted:DOCS_CLAIM_WORD:rule-claim-word supported-list:DOCS_SUPPORTED_LIST:rule-supported-list supported-meaning:DOCS_SUPPORTED_MEANING:rule-supported-meaning report-claim-word:DOCS_REPORT_CLAIM_WORD:rule-report-claim report-no-e0:DOCS_REPORT_E0_LABEL:rule-report-e0; do
+    for cw_pair in claim-word:DOCS_CLAIM_WORD:rule-claim-word claim-word-quoted:DOCS_CLAIM_WORD:rule-claim-word supported-list:DOCS_SUPPORTED_LIST:rule-supported-list supported-meaning:DOCS_SUPPORTED_MEANING:rule-supported-meaning report-claim-word:DOCS_REPORT_CLAIM_WORD:rule-report-claim report-no-e0:DOCS_REPORT_E0_LABEL:rule-report-e0 report-e0-hidden:DOCS_REPORT_E0_LABEL:rule-report-e0; do
       cw_case=${cw_pair%%:*}
       cw_rest=${cw_pair#*:}
       cw_code=${cw_rest%%:*}

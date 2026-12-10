@@ -4,7 +4,7 @@
 #
 # docs-check - static assertions about the documented gate command (TOOL-02, D-60). A documented command that CI mirrors is only true
 # while the documentation cannot drift from it; this checker reads three files and never runs the gate.
-# usage: docs-check [--expect CODE[,CODE...]] [--root DIR]      (--root defaults to the repository root)
+# usage: docs-check [--expect CODE[,CODE...]] [--root DIR] [--require-report]   (--root defaults to the repository root)
 #   Codes (one rule each):
 #     DOC_NO_GATE_README       ROOT/README.md lacks the whole line  sh scripts/check  (the code block of the Local gate section)
 #     DOC_NO_GATE_AGENTS       ROOT/AGENTS.md does not contain the string  sh scripts/check
@@ -25,8 +25,10 @@
 #                              claim inventory, and states the bounded evidence and support clauses for the published scope.
 #     DOCS_REPORT_CLAIM_WORD   ROOT/docs/integration/v1.5-integration-report.md contains a withheld claim word under the same expression
 #                              and boundaries as DOCS_CLAIM_WORD, with no quoted allowance. Skipped when ROOT has no report.
-#     DOCS_REPORT_E0_LABEL     an existing ROOT/docs/integration/v1.5-integration-report.md lacks a Tier header, a Does not prove cell, or
-#                              an E0 evidence row, so the E0-only label is not gate-checked. Skipped when ROOT has no report.
+#     DOCS_REPORT_E0_LABEL     an existing ROOT/docs/integration/v1.5-integration-report.md lacks a visible table with a Tier/Does not prove
+#                              header line and an E0 evidence row (HTML comments are stripped first). Skipped when ROOT has no report.
+#     DOCS_REPORT_MISSING      --require-report is set and ROOT has no regular, non-symlink docs/integration/v1.5-integration-report.md
+#                              (the real tree sets the flag; the docs mini-roots do not)
 #     LFM_SHAPE LFM_DUP_ID LFM_STATUS LFM_VERDICT LFM_VERIFIED_NO_REF LFM_SOURCE LFM_PIN_UNRESOLVED LFM_ARITH LFM_CLAIM_WORD LFM_NO_DISCLAIMER
 #                              the mismatch record docs/integration/libfuturo/MISMATCHES.tsv (plan 06-10, D-262, D-263): one TAB row of eleven fields per area, pins resolved
 #                              against api/duospool.api, tests/conformance/REQUIRED and the private constant sources, stated integer arithmetic recomputed. Skipped when ROOT
@@ -39,17 +41,19 @@ LC_ALL=C; export LC_ALL
 here=$(cd "$(dirname "$0")" && pwd)
 
 usage() {
-  echo "usage: docs-check [--expect CODE[,CODE...]] [--root DIR]" >&2
+  echo "usage: docs-check [--expect CODE[,CODE...]] [--root DIR] [--require-report]" >&2
   exit 2
 }
 
 expect=""
 have_expect=0
+require_report=0
 root=$(cd "$here/.." && pwd)
 while [ $# -gt 0 ]; do
   case $1 in
     --expect) [ $# -ge 2 ] || usage; expect=$2; have_expect=1; shift 2 ;;
     --root) [ $# -ge 2 ] || usage; root=$2; shift 2 ;;
+    --require-report) require_report=1; shift ;;
     *) usage ;;
   esac
 done
@@ -356,12 +360,50 @@ if [ -f "$lfm" ]; then
 fi
 
 # the v1.5 integration report (plan 16-01; EVID-05): the report is E0-only prose, so it may hold no withheld claim word and an existing
-# report must carry a Tier header, a Does not prove cell and at least one E0 evidence row. Each rule is one shell line, not a loop body,
-# so the mutation selftest can delete it alone without leaving an empty block; both are skipped when ROOT has no report, so every docs
-# mini-root keeps passing (the report is optional in a mini-root).
+# report must carry a visible table with a Tier/Does not prove header line and at least one E0 evidence row. The report must be a regular
+# file reached without a symlink component (the same guard DOCS_PROFILE_SUPPORT applies to its inventory target), so a deleted or externally
+# symlinked report cannot turn both rules green. --require-report makes a missing or symlinked report a violation; the real tree sets it and
+# the docs mini-roots do not, so the report stays optional in a mini-root. Each rule is one shell line, not a loop body, so the mutation
+# selftest can delete it alone without leaving an empty block.
 rpt_rel=docs/integration/v1.5-integration-report.md
-if [ -f "$root/$rpt_rel" ]; then awk -v re="$claim_re" -v rel="$rpt_rel" 'tolower($0) ~ re { printf "%s\tDOCS_REPORT_CLAIM_WORD\t%d\t%s\n", rel, NR, "a withheld claim word" }' "$root/$rpt_rel" >> "$viol0"; fi # rule-report-claim
-if [ -f "$root/$rpt_rel" ]; then { grep -qF 'Tier' "$root/$rpt_rel" && grep -qF 'Does not prove' "$root/$rpt_rel" && grep -qF '| E0 |' "$root/$rpt_rel"; } || addv "$rpt_rel" DOCS_REPORT_E0_LABEL 0 "the report lacks a Tier/Does not prove header or an E0 row"; fi # rule-report-e0
+rpt_regular=0
+if [ -f "$root/$rpt_rel" ] && [ -r "$root/$rpt_rel" ]; then
+  rpt_regular=1
+  for rpt_component in docs docs/integration "$rpt_rel"; do
+    [ ! -L "$root/$rpt_component" ] || rpt_regular=0
+  done
+fi
+if [ "$require_report" -eq 1 ] && [ "$rpt_regular" -ne 1 ]; then addv "$rpt_rel" DOCS_REPORT_MISSING 0 "the real tree has no regular, non-symlink report"; fi # rule-report-required
+if [ "$rpt_regular" -eq 1 ]; then awk -v re="$claim_re" -v rel="$rpt_rel" 'tolower($0) ~ re { printf "%s\tDOCS_REPORT_CLAIM_WORD\t%d\t%s\n", rel, NR, "a withheld claim word" }' "$root/$rpt_rel" >> "$viol0"; fi # rule-report-claim
+rpt_table="$tmp/report-table"
+rpt_header=0
+rpt_row=0
+if [ "$rpt_regular" -eq 1 ]; then
+  awk -v out="$rpt_table" '
+    {
+      line = $0
+      visible = ""
+      while (length(line) > 0) {
+        if (in_comment) {
+          end = index(line, "-->")
+          if (end == 0) line = ""
+          else { line = substr(line, end + 3); in_comment = 0 }
+        } else {
+          start = index(line, "<!--")
+          if (start == 0) { visible = visible line; line = "" }
+          else { visible = visible substr(line, 1, start - 1); line = substr(line, start + 4); in_comment = 1 }
+        }
+      }
+      if (substr(visible, 1, 1) == "|") {
+        if (index(visible, "Tier") > 0 && index(visible, "Does not prove") > 0) header = 1
+        if (index(visible, "E0") > 0) row = 1
+      }
+    }
+    END { print header + 0, row + 0 > out; close(out) }
+  ' "$root/$rpt_rel" || { echo "HARNESS_AWK_FAILED docs-check (report table)" >&2; exit 2; }
+  read -r rpt_header rpt_row < "$rpt_table"
+fi
+if [ "$rpt_regular" -eq 1 ]; then { [ "$rpt_header" -eq 1 ] && [ "$rpt_row" -eq 1 ]; } || addv "$rpt_rel" DOCS_REPORT_E0_LABEL 0 "the report lacks a visible Tier/Does not prove header and E0 evidence row"; fi # rule-report-e0
 
 sort -u "$viol0" > "$viol"
 
