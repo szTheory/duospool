@@ -31,7 +31,7 @@ sync-policy: frozen
 licence-decision: MIT is on the project licence allowlist
 
 id: PROV-0002
-source-url: local clone <libfuturo-clone> (no remotes, unpushed; read 2026-12-09)
+source-url: local clone of libfuturo (no remotes, unpushed; read 2026-12-09)
 upstream-ref: f13f3a8
 upstream-path: include/libfuturo/libfuturo.h
 license-spdx: Apache-2.0
