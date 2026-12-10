@@ -1184,9 +1184,11 @@ static int io_proof(const struct options *o, struct host *h)
         return io_failure(o->io_proof, OUT_GUEST_FAILURE, "neutral_pad");
     }
     event_at = ready_run.machine_time;
+#if IO_EVENT_OFFSET_MCLK > 0
     if (IO_EVENT_OFFSET_MCLK > UINT64_MAX - event_at) {
         return io_failure(o->io_proof, OUT_HARNESS_FAILURE, "input_time_overflow");
     }
+#endif
     event_at += IO_EVENT_OFFSET_MCLK;
     if (strcmp(o->io_proof, "none") != 0) {
         memset(&event, 0, sizeof event);
