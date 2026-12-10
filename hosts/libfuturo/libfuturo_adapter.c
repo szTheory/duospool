@@ -65,12 +65,9 @@ static const duospool_binding ds_lf_bindings[7] = {
 /* every mutable byte of one machine lives here; lf_create allocates it and lf_destroy frees it */
 struct ds_lf_instance {
     int loaded;
-    void *machine_alloc; /* the caller-allocator base of machine_mem (the aligned pointer may be later in the block) */
-    void *machine_mem;
-    size_t machine_mem_size;
+    void *machine_alloc; /* the caller-allocator base of the machine block (the live pointer is st->machine) */
     duospool_machine *machine;
     uint8_t *content;
-    size_t content_len;
     void *video_alloc; /* the caller-allocator base of video_sink */
     void *pcm_alloc;   /* the caller-allocator base of pcm_sink */
     uint8_t *video_sink;
@@ -309,7 +306,6 @@ static void ds_lf_release(struct ds_lf_instance *st)
 {
     ds_lf_free(st, st->content);
     st->content = NULL;
-    st->content_len = 0u;
     ds_lf_free(st, st->frame);
     st->frame = NULL;
     ds_lf_free(st, st->pcm_buf);
@@ -322,8 +318,6 @@ static void ds_lf_release(struct ds_lf_instance *st)
     st->pcm_sink = NULL;
     ds_lf_free(st, st->machine_alloc);
     st->machine_alloc = NULL;
-    st->machine_mem = NULL;
-    st->machine_mem_size = 0u;
     st->machine = NULL;
     st->loaded = 0;
 }
@@ -453,12 +447,10 @@ lf_status lf_create(const char *profile_id, const lf_create_options *options, lf
         st->deallocate = options->deallocate;
         st->allocator_context = options->allocator_context;
     }
-    st->machine_mem = ds_lf_alloc_machine(st, &machine_size, &st->machine_alloc);
-    if (st->machine_mem == NULL) {
+    if (ds_lf_alloc_machine(st, &machine_size, &st->machine_alloc) == NULL) {
         ds_lf_free(st, st);
         return LF_RESOURCE_EXHAUSTED;
     }
-    st->machine_mem_size = machine_size;
     st->content = (uint8_t *)ds_lf_alloc(st, (size_t)DS_LIBFUTURO_MAX_CONTENT);
     st->frame = (uint8_t *)ds_lf_alloc(st, DS_LF_FRAME_BYTES);
     st->pcm_buf = (int16_t *)ds_lf_alloc(st, (size_t)DS_LF_AUDIO_SAMPLES * sizeof(int16_t));
@@ -608,11 +600,8 @@ lf_status lf_load(lf_instance *instance, const lf_load_request *request, lf_load
     }
     ds_lf_free(st, st->content);
     st->content = new_content;
-    st->content_len = request->content_size_bytes;
     ds_lf_free(st, st->machine_alloc);
     st->machine_alloc = new_mem_base;
-    st->machine_mem = new_mem;
-    st->machine_mem_size = new_mem_size;
     st->machine = boot_result.machine;
     memcpy(st->carry, carry, carry_len);
     st->carry_len = carry_len;
