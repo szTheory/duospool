@@ -24,7 +24,7 @@ and evidenced is not supported, regardless of how it looks in a frontend.
 
 ## Current State
 
-v1.4 (Native macOS Local Play) is complete and archived. Its single phase (Phase 12) passed goal-backward verification at 25/26 must-haves with one owner-waived platform limitation (rendered system `NSOpenPanel` automation), and the milestone audit recorded tech debt but no critical blocker. A small Objective-C/AppKit host now builds against the relocated installed C package and demonstrates fixture-bounded local play: one-file selection, bounded keyboard input with zero-mask focus-loss release, complete raw-video presentation, bounded audio through `AVAudioSourceNode`, and reset/quit lifecycle, all exercised by a fail-closed native gate using only the project-owned 0BSD fixture. This remains fixture-bounded software evidence, not a stable API/ABI promise, broad compatibility claim, or hardware qualification. See the [v1.4 audit](.planning/v1.4-MILESTONE-AUDIT.md), [archived roadmap](.planning/milestones/v1.4-ROADMAP.md), and `.planning/ROLLING-ROADMAP.md` for current direction. Recheck volatile branch, remote, and CI state before external actions.
+v1.5 (Host Integration Breadth) is complete. Its four phases delivered adapter-ready hygiene, a libretro core, a LibFuturo adapter fit-check, and the integration evidence and documentation that record both adapters under the E0 label. A libretro frontend can load the core and observe one fixed 256×240 XRGB8888 frame per `retro_run` with s16 stereo audio, a 2-button pad, and save states explicitly unsupported; a LibFuturo adapter implements the pinned basic profile over the public C API with media and snapshot refusals. The durable record is [the v1.5 integration report](docs/integration/v1.5-integration-report.md), with the measured local stage cost in `docs/ci-timings.md` and the vendored notices enforced by the gate. Every result remains E0 repeatability/integration evidence, not accuracy, compatibility, adoption, or hardware qualification; the LibFuturo pin `f13f3a8` is local and unpushed and must be re-verified before reliance. See the [archived v1.4 audit](.planning/v1.4-MILESTONE-AUDIT.md) and `.planning/ROLLING-ROADMAP.md` for current direction. Recheck volatile branch, remote, and CI state before external actions.
 
 ## Current Milestone: v1.5 Host Integration Breadth
 
@@ -153,13 +153,21 @@ v1.4 (Native macOS Local Play) is complete and archived. Its single phase (Phase
   system `NSOpenPanel` automation remains an owner-waived platform limitation.
   See the archived [requirements](.planning/milestones/v1.4-REQUIREMENTS.md) and
   [audit](.planning/v1.4-MILESTONE-AUDIT.md).
+- ✓ **GATE-03, EVID-04, DOC-01, CODE-01, LR-01..LR-06, LF-01..LF-04, EVID-05,
+  DOC-02, RIGHTS-03, BUILD-01:** v1.5 Host Integration Breadth delivered the
+  adapter-ready hygiene, the libretro core, the LibFuturo fit-check, and the
+  integration evidence and documentation. Every adapter result is E0
+  repeatability/integration evidence only; no support, compatibility, accuracy,
+  or adoption claim is made. See the
+  [integration report](docs/integration/v1.5-integration-report.md) and the
+  [requirements](.planning/REQUIREMENTS.md).
 
 ### Active
 
-v1.5 Host Integration Breadth is active. Its requirements are defined in
-`.planning/REQUIREMENTS.md` and mapped to phases in `.planning/ROADMAP.md`.
-Hardware qualification, owner-game acceptance, stable API/ABI policy, LibFuturo
-adoption, and publication remain separate gates.
+No milestone is active. v1.5 is complete; the next milestone is an owner
+decision (`/gsd-new-milestone`). Hardware qualification, owner-game acceptance,
+stable API/ABI policy, LibFuturo adoption, and publication remain separate
+gates.
 
 ### Out of Scope
 
@@ -285,6 +293,7 @@ cadence.
 | Adapter-ready hygiene (v1.5 Phase 13) | Closed the v1.4 gate/record gaps; LibFuturo local pin `f13f3a8` recorded as verified-but-non-durable (no public ref, re-verify before reliance) | ✓ Phase 13 complete |
 | Libretro core (v1.5 Phase 14) | A loadable core over the installed C package: 25 `retro_*` entry points, 256×240 XRGB8888, 111,862 Hz s16 stereo, 2-button pad, no save states, a dlopen harness and fail-closed gate stages; E0 integration evidence only | ✓ Phase 14 complete |
 | LibFuturo adapter fit (v1.5 Phase 15) | A thin adapter over the public C API against the pinned non-durable `f13f3a8` contract; media/snapshot `LF_UNSUPPORTED`; fit-check matches direct runs; E0 only, no adoption claim | ✓ Phase 15 complete |
+| Evidence and documentation (v1.5 Phase 16) | One durable v1.5 integration report indexes both adapters' evidence, limits, and owner gates under the E0 label; README and docs describe them without a support claim; the vendored notices are enforced in the existing stages; the added stage cost is measured (13 of 599 s) and no CI job or dependency was added | ✓ Phase 16 complete |
 
 ## Evolution
 
@@ -307,4 +316,4 @@ This document evolves at phase transitions and milestone boundaries.
    requirements and phase roadmap; a rolling-roadmap candidate is not approval
 
 ---
-*Last updated: 2026-12-10 after Phase 15 (LibFuturo Adapter Fit).*
+*Last updated: 2026-12-10 after Phase 16 (Evidence and Documentation).*

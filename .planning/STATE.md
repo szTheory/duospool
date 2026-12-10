@@ -21,15 +21,15 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-09)
+See: .planning/PROJECT.md (updated 2026-12-10)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** Phase 16 — Evidence and Documentation
+**Current focus:** No active milestone — v1.5 Host Integration Breadth is complete
 
 ## Current Position
 
 Phase: 16
-Plan: Not started
+Plan: 4/4 complete
 Status: All phases complete
 Last activity: 2026-12-10 — Phase 16 complete
 
@@ -577,7 +577,8 @@ Resume file: None
 
 ## Operator Next Steps
 
-- Run /gsd-discuss-phase 16 or /gsd-plan-phase 16 to start Evidence and Documentation
+- v1.5 is complete. Run `/gsd-autonomous` to run the milestone lifecycle (audit → complete → cleanup), or `/gsd-new-milestone` once the next milestone is chosen.
+- Phases 13 and 15 still carry stale verification from before Phase 16's shared-gate edits; the milestone audit will surface them.
 
 
 ## OpenGSD Model Profile
