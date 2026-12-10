@@ -388,9 +388,16 @@ void retro_init(void)
     }
 }
 
+/* release every buffer and clear the stored callbacks; idempotent, safe after retro_unload_game and safe to call twice */
 void retro_deinit(void)
 {
     ds_release();
+    ds_environ = NULL;
+    ds_video = NULL;
+    ds_audio = NULL;
+    ds_audio_batch = NULL;
+    ds_input_poll = NULL;
+    ds_input_state = NULL;
 }
 
 unsigned retro_api_version(void)
