@@ -16,8 +16,8 @@ Requirements for milestone v1.5 Host Integration Breadth. Each maps to a roadmap
 
 ### Libretro Core
 
-- [ ] **LR-01**: A libretro core target builds as a loadable shared library with a vendored MIT `libretro.h`, a `.info` file, and all required `retro_*` entry points; `retro_api_version` returns 1.
-- [ ] **LR-02**: `retro_load_game` boots the owned 0BSD HuCard fixture from memory and `retro_run` produces exactly one complete video frame per call in XRGB8888, with a documented fixed geometry and frame rate.
+- [x] **LR-01**: A libretro core target builds as a loadable shared library with a vendored MIT `libretro.h`, a `.info` file, and all required `retro_*` entry points; `retro_api_version` returns 1.
+- [x] **LR-02**: `retro_load_game` boots the owned 0BSD HuCard fixture from memory and `retro_run` produces exactly one complete video frame per call in XRGB8888, with a documented fixed geometry and frame rate.
 - [ ] **LR-03**: The core converts DSVR raw-video records to XRGB8888 and PCM to s16 interleaved stereo at a declared frontend rate; audio never blocks and the batch callback is used.
 - [ ] **LR-04**: The core polls input once per `retro_run` and maps D-pad, I/II, RUN, and SELECT to the r1 2-button pad, releasing to a zero mask; no multitap, turbo, or core options.
 - [ ] **LR-05**: `retro_reset` re-boots from the saved content and `retro_unload_game`/`retro_deinit` release all state; `retro_serialize_size` returns 0 so save states, rewind, and run-ahead are explicitly unsupported.
@@ -81,8 +81,8 @@ Which phases cover which requirements. Filled during roadmap creation.
 | EVID-04 | Phase 13 | Complete |
 | DOC-01 | Phase 13 | Complete |
 | CODE-01 | Phase 13 | Complete |
-| LR-01 | Phase 14 | Pending |
-| LR-02 | Phase 14 | Pending |
+| LR-01 | Phase 14 | Complete |
+| LR-02 | Phase 14 | Complete |
 | LR-03 | Phase 14 | Pending |
 | LR-04 | Phase 14 | Pending |
 | LR-05 | Phase 14 | Pending |

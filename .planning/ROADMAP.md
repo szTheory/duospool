@@ -51,11 +51,11 @@ Plans:
   3. Raw DSVR video is presented as XRGB8888 and PCM as s16 interleaved stereo at a declared frontend rate, streamed through the batch callback without the core ever blocking
   4. A 2-button pad (D-pad, I, II, RUN, SELECT) drives the game, polling once per `retro_run` and releasing to a zero mask, with no multitap, turbo, or core options
   5. Reset re-boots from the saved content and unload releases all state, while `retro_serialize_size` returns 0 so save states, rewind, and run-ahead are off; a project-owned headless harness proves non-black active pixels, deterministic frame/audio digests, reset, and unload as a fast-gate stage
-**Plans**: 4 plans
+**Plans**: 1/4 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 14-01-PLAN.md — Vendored MIT header, build target, 25 entry points, in-memory boot, and the one-frame end-to-end tracer (LR-01, LR-02)
+- [x] 14-01-PLAN.md — Vendored MIT header, build target, 25 entry points, in-memory boot, and the one-frame end-to-end tracer (LR-01, LR-02)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 14-02-PLAN.md — Boundary plus carry-over frame slicing, XRGB8888 assembly, deterministic frame digests, and PCM to s16 batch audio (LR-02, LR-03)
@@ -93,7 +93,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 13. Adapter-Ready Hygiene | 4/4 | Complete    | 2026-12-09 |
-| 14. Libretro Core | 0/4 | Planned | - |
+| 14. Libretro Core | 1/4 | In Progress | - |
 | 15. LibFuturo Adapter Fit | 0/0 | Not started | - |
 | 16. Evidence and Documentation | 0/0 | Not started | - |
 

@@ -5,16 +5,16 @@ milestone_name: Host Integration Breadth
 current_phase: 14
 current_phase_name: Libretro Core
 status: executing
-stopped_at: Phase 13 complete, ready to plan Phase 14
-last_updated: "2026-12-10T01:14:22.199Z"
+stopped_at: Completed 14-01-PLAN.md
+last_updated: "2026-12-10T01:30:13.872Z"
 last_activity: 2026-12-09
-last_activity_desc: Phase 13 complete, transitioned to Phase 14
-state_head: e320cbf793a698508b4204116a9f07dc3a2e4f17
+last_activity_desc: Phase 14 execution started
+state_head: 106908ecca70aaecb935ebaa85328a230d25d1b7
 progress:
   total_phases: 4
   completed_phases: 1
   total_plans: 8
-  completed_plans: 4
+  completed_plans: 5
 ---
 
 # Project State
@@ -28,10 +28,10 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 
 ## Current Position
 
-Phase: 14 (Libretro Core) — READY TO EXECUTE
-Plan: Not started
+Phase: 14 (Libretro Core) — EXECUTING
+Plan: 2 of 4
 Status: Ready to execute
-Last activity: 2026-12-09 — Phase 13 complete, transitioned to Phase 14
+Last activity: 2026-12-09 — Phase 14 execution started
 
 Progress: [███░░░░░░░] 25%
 
@@ -198,6 +198,7 @@ Progress: [███░░░░░░░] 25%
 | Phase 13 P03 | 15 min | 2 tasks | 32 files |
 | Phase 13 P02 | 26 min | 3 tasks | 9 files |
 | Phase 13 P04 | 6min | 2 tasks | 2 files |
+| Phase 14 P01 | 25 min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -501,6 +502,9 @@ Recent decisions affecting current work:
 - [Phase 13]: 13-02: the multi-buffer audio guard is a buffer-scope channels != 1u zero-fill (memset only, lock-free); the fixture case count is computed by ds_fixture_case and shape-checked exactly-once, with consumer-proof updated to match
 - [Phase 13]: Closed WINDOWS #5 via gsd_run windows fixed 5 on confirmed vdc.c LENR/DVSSR and ds_vdc_flag call sites; open_count 0
 - [Phase 13]: 12-VERIFICATION.md reconciled to passed with overrides_applied 1 naming the WINDOWS #6 owner waiver, score 25/26 + 1 override, archived covered_files and recomputed covered_digest
+- [Phase 14]: 14-01: the core presents the first complete DSVR frame (frame 1); the blank incomplete boot frame 0 is skipped and the harness labels received frames 0-based
+- [Phase 14]: 14-01: the vendored libretro.h is byte-identical to upstream except one PROV-0001 marker line; the MIT notice is preserved verbatim (upstream wraps the sentence)
+- [Phase 14]: 14-01: one retro_run presents one complete 256x240 XRGB8888 frame (61440 non-black pixels) at 59.826 fps / 111862 Hz; PCM audio is deferred to plan 14-02
 
 ### Pending Todos
 
@@ -531,8 +535,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T22:11:58.534Z
-Stopped at: Phase 13 complete, ready to plan Phase 14
+Last session: 2026-12-10T01:30:13.838Z
+Stopped at: Completed 14-01-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
