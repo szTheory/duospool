@@ -79,14 +79,12 @@ struct ds_libretro_state {
     uint64_t machine_time;
     uint32_t last_mask;
     int have_last_mask;
-    int can_dupe;
 };
 
 static struct ds_libretro_state g;
 
 static retro_environment_t ds_environ;
 static retro_video_refresh_t ds_video;
-static retro_audio_sample_t ds_audio;
 static retro_audio_sample_batch_t ds_audio_batch;
 static retro_input_poll_t ds_input_poll;
 static retro_input_state_t ds_input_state;
@@ -361,7 +359,8 @@ void retro_set_video_refresh(retro_video_refresh_t cb)
 
 void retro_set_audio_sample(retro_audio_sample_t cb)
 {
-    ds_audio = cb;
+    /* the adapter emits one interleaved batch per run; the single-sample callback is accepted for API completeness and unused */
+    (void)cb;
 }
 
 void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb)
@@ -386,17 +385,6 @@ void retro_init(void)
     /* idempotent reset: free any singleton left by a frontend that called init twice (or loaded without unloading) instead of
      * memsetting over live allocations, then clear the state. The libretro contract calls init once, so this is a robustness path. */
     ds_release();
-    if (ds_environ != NULL) {
-        struct retro_log_callback log;
-        bool can_dupe = false;
-
-        memset(&log, 0, sizeof log);
-        (void)ds_environ(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log);
-        /* the core always supplies a frame; record whether the frontend would accept a duplicate (GET_CAN_DUPE sets it true) */
-        if (ds_environ(RETRO_ENVIRONMENT_GET_CAN_DUPE, &can_dupe)) {
-            g.can_dupe = can_dupe ? 1 : 0;
-        }
-    }
 }
 
 /* release every buffer and clear the stored callbacks; idempotent, safe after retro_unload_game and safe to call twice */
@@ -405,7 +393,6 @@ void retro_deinit(void)
     ds_release();
     ds_environ = NULL;
     ds_video = NULL;
-    ds_audio = NULL;
     ds_audio_batch = NULL;
     ds_input_poll = NULL;
     ds_input_state = NULL;
