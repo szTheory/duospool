@@ -820,8 +820,10 @@ stage_excluded_mode_controls() {
 stage_sanitizers() {
   fixture_build_run || return $?
   checker sh "$here/conformance-run" sanitize || return $?
-  libretro_sanitize_smoke
-  libfuturo_sanitize_smoke
+  # CR-01: run_stage invokes this function in an `if`, so `set -e` is off inside it; every smoke must
+  # propagate its own status or a later success would mask an earlier sanitizer finding.
+  libretro_sanitize_smoke || return $?
+  libfuturo_sanitize_smoke || return $?
 }
 
 # libretro_sanitize_smoke (phase 14; WR-03): the sanitize preset builds the libretro module and harness (DUOSPOOL_BUILD_LIBRETRO is on
@@ -3425,6 +3427,38 @@ selftest() {
       echo "SELFTEST mutation-run-controls PASS"
     else
       echo "SELFTEST mutation-run-controls FAIL"; failed=1
+    fi
+  fi
+
+  # (f2) stage_sanitizers must propagate every smoke's status, not only the last one's (CR-01). A scratch
+  # copy of scripts/ stubs the build-heavy prefixes and the two smoke functions so the first smoke fails (2)
+  # and the second succeeds (0); the stage must be ERROR (exit 2), never PASS. A stage whose return value is
+  # the last command's would report PASS here, so this control proves the `|| return $?` on the first smoke.
+  if st_want mutation-sanitizer-smoke-status; then
+    st_ran=1
+    san_dir="$tmp/selftest/sanitizer-status"
+    rm -rf "$san_dir"
+    mkdir -p "$san_dir"
+    cp -R "$here" "$san_dir/scripts"
+    awk '
+      /^run_stage sanitizers stage_sanitizers$/ {
+        print "fixture_build_run() { return 0; }"
+        print "checker() { return 0; }"
+        print "libretro_sanitize_smoke() { return 2; }"
+        print "libfuturo_sanitize_smoke() { return 0; }"
+      }
+      { print }
+    ' "$san_dir/scripts/check" > "$san_dir/scripts/check.stubbed"
+    mv "$san_dir/scripts/check.stubbed" "$san_dir/scripts/check"
+    if ! grep -q '^libretro_sanitize_smoke() { return 2; }$' "$san_dir/scripts/check"; then
+      echo "SELFTEST mutation-sanitizer-smoke-status FAIL (stub insertion missed)"; failed=1
+    else
+      if sh "$san_dir/scripts/check" --stage sanitizers > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+      if [ "$r" -eq 2 ] && grep -qx 'CHECK sanitizers ERROR' "$tmp/st.out"; then
+        echo "SELFTEST mutation-sanitizer-smoke-status PASS"
+      else
+        echo "SELFTEST mutation-sanitizer-smoke-status FAIL (exit $r)"; failed=1
+      fi
     fi
   fi
 
