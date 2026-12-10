@@ -14,7 +14,7 @@
 - [x] **Phase 13: Adapter-Ready Hygiene** - Close v1.4 gate gaps and refresh stale records so the two adapters build on a trustworthy, consistent gate (completed 2026-12-09)
 - [x] **Phase 14: Libretro Core** - A loadable libretro core boots the owned fixture from memory and emits deterministic frames, audio, and input with no save states (completed 2026-12-09)
 - [x] **Phase 15: LibFuturo Adapter Fit** - A bounded LibFuturo adapter fit-check against the pinned contract, reporting media and snapshots unsupported (completed 2026-12-10)
-- [ ] **Phase 16: Evidence and Documentation** - Integration evidence report plus README/ledger, rights, and dependency/CI-neutrality records
+- [x] **Phase 16: Evidence and Documentation** - Integration evidence report plus README/ledger, rights, and dependency/CI-neutrality records (completed 2026-12-10)
 
 ## Phase Details
 
@@ -96,7 +96,7 @@ Plans:
   2. README and ledger/docs describe the two adapters and their limits without adding a support or compatibility claim
   3. The vendored `libretro.h` preserves its MIT notice, no GPL core code is copied, LibFuturo's Apache-2.0 notice is preserved, and only the owned 0BSD fixture is used
   4. The new host targets and gate stages add no third-party dependency to the core and no recurring CI job, and the added stage cost is measured and recorded
-**Plans:** 4/4 plans executed
+**Plans:** 4/4 plans complete
 **Wave 1**
 - [x] 16-01-PLAN.md — v1.5 integration report, docs-check report rule, controls, and selftest
 
@@ -114,7 +114,7 @@ Plans:
 | 13. Adapter-Ready Hygiene | 4/4 | Complete    | 2026-12-09 |
 | 14. Libretro Core | 4/4 | Complete    | 2026-12-09 |
 | 15. LibFuturo Adapter Fit | 3/3 | Complete    | 2026-12-10 |
-| 16. Evidence and Documentation | 4/4 | In Progress | - |
+| 16. Evidence and Documentation | 4/4 | Complete    | 2026-12-10 |
 
 ## Completed Phases
 
