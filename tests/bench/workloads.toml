@@ -20,7 +20,7 @@ dsv1_checks = 8
 # first values, no old value (plan 06-08, tree 7ce1a99 plus the bench; repeatability change detector, no hardware speed or accuracy claim)
 machine_time = 7500006
 steps = 770725
-digest = "bf5b36667cf7bb8c456a519a40f1d09f550846d5eeeaf4213fe380685d7da632"
+digest = "14f2c0347ce8069f6f964d5ce02ed93d5f7dbf14dea17af6b2c0d3d6e7f3e7bd"
 sink_digest = "7cd436b1e5f6f3c4c5697ba599265b260263bc6a882509e8e9ee515f4049c43f"
 
 [bare_spr_limit]
@@ -33,7 +33,7 @@ dsv1_checks = 8
 # first values, no old value (plan 06-08, tree 7ce1a99 plus the bench; repeatability change detector, no hardware speed or accuracy claim)
 machine_time = 7500006
 steps = 770725
-digest = "bf5b36667cf7bb8c456a519a40f1d09f550846d5eeeaf4213fe380685d7da632"
+digest = "14f2c0347ce8069f6f964d5ce02ed93d5f7dbf14dea17af6b2c0d3d6e7f3e7bd"
 
 [audio_psg_tone]
 id = "audio-psg-tone"
@@ -45,6 +45,6 @@ dsv1_checks = 10
 # first values, no old value (plan 06-08, tree 7ce1a99 plus the bench; repeatability change detector, no hardware speed or accuracy claim)
 machine_time = 12000036
 steps = 313155
-digest = "4bb8eb37a61e3f26269cc39b7b67b4aa2f80cc7d584b1e92788067da8514361f"
+digest = "79cad05c4bd58ce63ff686313f06da793a68f251ce64df311c5a79ed60954932"
 sink_digest = "e2e49255beb1f3aa90480cdc32d2c66a8fd88e15a753cc9a06c5e6dafbf75167"
 

@@ -174,12 +174,12 @@ _Static_assert(offsetof(struct ds_instance, irq_stim_level) + DS_IRQ_STIM_MAX - 
 _Static_assert(offsetof(struct ds_instance, blk_dst) + sizeof(uint16_t) - offsetof(struct ds_instance, blk_active) == 11u, "the block transfer fields are not the 11 bytes of the BLKT payload");
 
 /*
- * The I/O port bytes and the declared input schedule (plan 03-29; D-116, D-117, D-121, INP-04): region IOPT is the 6 bytes o_latch and slot_type[0..4] (the latch of port O, then the device on each of the five ports), one live span in the order of the declarations of ds_core.h; region SCHD is the whole schedule, always
- * 16392 bytes: 1024 slots of 16 bytes, each the time (u64), the port (u32) and the button mask (u32), then the event count (u32) and the reserved word (u32, always 0). An unused slot is all zero by construction of ds_input_push, so the payload is a function of the declared list alone. The live span of SCHD is input_ev, input_count and input_reserved,
+ * The I/O port bytes and the pending input queue and held levels (plans 03-29 and 11-03; D-116, D-117, D-04, D-121, INP-04): region IOPT is the 6 bytes o_latch and slot_type[0..4] (the latch of port O, then the device on each of the five ports), one live span in the order of the declarations of ds_core.h; region SCHD is
+ * 16400 bytes: 1024 slots of 16 bytes, each the time (u64), the port (u32) and the button mask (u32), then the event count (u32), the reserved word (u32), five held-level bytes in port order and three reserved zero bytes. An unused event slot is all zero by construction of the input queue, so the payload is a function of the pending events and held levels. The live span of SCHD is input_ev, input_count, input_reserved, input_held and input_held_reserved,
  * which struct ds_instance asserts are adjacent; the struct has no padding inside an event (a static assert), and the stream writes each field explicitly little-endian.
  */
 _Static_assert(offsetof(struct ds_instance, slot_type) + DS_PORT_COUNT - offsetof(struct ds_instance, o_latch) == 6u, "the I/O port bytes are not the 6 bytes of the IOPT payload");
-_Static_assert(offsetof(struct ds_instance, input_reserved) + sizeof(uint32_t) - offsetof(struct ds_instance, input_ev) == DS_INPUT_MAX * 16u + 8u, "the input schedule is not the 16392 bytes of the SCHD payload");
+_Static_assert(offsetof(struct ds_instance, input_held_reserved) + 3u - offsetof(struct ds_instance, input_ev) == DS_INPUT_MAX * 16u + 16u, "the pending input and held-level state is not the 16400 bytes of the SCHD payload");
 _Static_assert(offsetof(struct ds_input_event, at) == 0u && offsetof(struct ds_input_event, port) == 8u && offsetof(struct ds_input_event, mask) == 12u, "the fields of an input event are not at 0, 8 and 12");
 
 /*
@@ -221,7 +221,7 @@ static const struct region regions[R_COUNT] = {
     [R_IRQS] = {"IRQS", DS_IRQ_STIM_MAX * (8u + 2u), offsetof(struct ds_instance, irq_stim_at), offsetof(struct ds_instance, irq_stim_level) + DS_IRQ_STIM_MAX - offsetof(struct ds_instance, irq_stim_at)},
     [R_BLKT] = {"BLKT", 11u, offsetof(struct ds_instance, blk_active), offsetof(struct ds_instance, blk_dst) + sizeof(uint16_t) - offsetof(struct ds_instance, blk_active)},
     [R_IOPT] = {"IOPT", 6u, offsetof(struct ds_instance, o_latch), offsetof(struct ds_instance, slot_type) + DS_PORT_COUNT - offsetof(struct ds_instance, o_latch)},
-    [R_SCHD] = {"SCHD", DS_INPUT_MAX * 16u + 8u, offsetof(struct ds_instance, input_ev), offsetof(struct ds_instance, input_reserved) + sizeof(uint32_t) - offsetof(struct ds_instance, input_ev)},
+    [R_SCHD] = {"SCHD", DS_INPUT_MAX * 16u + 16u, offsetof(struct ds_instance, input_ev), offsetof(struct ds_instance, input_held_reserved) + 3u - offsetof(struct ds_instance, input_ev)},
     [R_VCE0] = {"VCE0", 3u, offsetof(struct ds_instance, vce_cr), offsetof(struct ds_instance, vce_cta) + sizeof(uint16_t) - offsetof(struct ds_instance, vce_cr)},
     [R_PALT] = {"PALT", DS_PAL_BYTES, offsetof(struct ds_instance, vce_pal), DS_PAL_BYTES},
     [R_VDC0] = {"VDC0", 45u, offsetof(struct ds_instance, vdc_reg), offsetof(struct ds_instance, vdc_wlatch) + 1u - offsetof(struct ds_instance, vdc_reg)},
@@ -316,8 +316,10 @@ static void emit_payload(struct writer *w, const struct ds_instance *inst, uint3
         }
         break;
     }
-    case R_SCHD: { /* the 1024 slots of the declared input schedule, each the time (u64), the port (u32) and the mask (u32), then the count and the reserved word (plan 03-29; D-117, D-121) */
+    case R_SCHD: { /* the 1024 pending slots, count and reserved word, five held levels and three reserved bytes (plan 11-03; D-04) */
         uint32_t slot;
+        uint32_t port;
+        uint32_t i;
 
         for (slot = 0u; slot < DS_INPUT_MAX; slot++) {
             w_u64(w, inst->input_ev[slot].at);
@@ -326,6 +328,12 @@ static void emit_payload(struct writer *w, const struct ds_instance *inst, uint3
         }
         w_u32(w, inst->input_count);
         w_u32(w, inst->input_reserved);
+        for (port = 0u; port < DS_PORT_COUNT; port++) {
+            w_u8(w, inst->input_held[port]);
+        }
+        for (i = 0u; i < 3u; i++) {
+            w_u8(w, inst->input_held_reserved[i]);
+        }
         break;
     }
     case R_VCE0: /* the control register, then the colour table address as a u16 little-endian (plan 04-03; D-165) */

@@ -1,40 +1,42 @@
 ---
 gsd_state_version: "1.0"
+milestone: v1.5
+milestone_name: Host Integration Breadth
 status: Awaiting next milestone
-stopped_at: Phase 6 complete — all phases complete
-last_updated: "2026-12-02T02:54:43.653Z"
-last_activity: 2026-12-01
-last_activity_desc: Milestone v1 completed and archived
-state_head: 4d29754d85fab8853c713b90e3a071e0ec348bb3
+stopped_at: Phase 16 complete — all phases complete
+last_updated: "2026-12-10T20:28:19.828Z"
+last_activity: 2026-12-10
+last_activity_desc: Milestone v1.5 completed and archived
+state_head: 9e1fb208a190f6f016bf964e06fad7ee0a7abd6b
 progress:
-  total_phases: 8
-  completed_phases: 8
-  total_plans: 114
-  completed_plans: 114
-  percent: 100
-current_phase: 6
+  total_phases: 4
+  completed_phases: 4
+  total_plans: 15
+  completed_plans: 15
+current_phase: 16
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-09)
+See: .planning/PROJECT.md (updated 2026-12-10)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** Phase 6 — Headless Runner, Installed-Consumer Proof and Staged Verification
+**Current focus:** No active milestone — v1.5 Host Integration Breadth is complete
 
 ## Current Position
 
-Phase: Milestone v1 complete
+Phase: Milestone v1.5 complete
 Plan: —
 Status: Awaiting next milestone
-Last activity: 2026-12-01 — Milestone v1 completed and archived
+Last activity: 2026-12-10 — Milestone v1.5 completed and archived
+
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 114
+- Total plans completed: 136
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -50,6 +52,13 @@ Last activity: 2026-12-01 — Milestone v1 completed and archived
 | 5 | 10 | - | - |
 | 5.1 | 3 | - | - |
 | 6 | 10 | - | - |
+| 08 | 1 | - | - |
+| 10 | 1 | - | - |
+| 12 | 5 | - | - |
+| 13 | 4 | - | - |
+| 14 | 4 | - | - |
+| 15 | 3 | - | - |
+| 16 | 4 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: -
@@ -172,10 +181,49 @@ Last activity: 2026-12-01 — Milestone v1 completed and archived
 | Phase 06 P08 | resumed | 3 tasks | 30 files |
 | Phase 6 P09 | about 4 h wall (incl. Linux runs) | 2 tasks | 31 files |
 | Phase 06 P10 | 6h | 3 tasks | 40 files |
+| Phase 07 P01 | 17min | 2 tasks | 4 files |
+| Phase 08 P01 | 54m | 2 tasks | 3 files |
+| Phase 10 P01 | 21min | 1 tasks | 1 files |
+| Phase 11 P01 | 36m 29s | 2 tasks | 7 files |
+| Phase 11 P02 | 35 min 26 sec | 2 tasks | 7 files |
+| Phase 11 P03 | 52min | 2 tasks | 16 files |
+| Phase 11 P04 | 42m34s | 2 tasks | 13 files |
+| Phase 11 P05 | 42min | 2 tasks | 3 files |
+| Phase 11 P06 | 92min | 3 tasks | 7 files |
+| Phase 12 P02 | not captured | 2 tasks | 10 files |
+| Phase 12 P03 | not captured | 2 tasks | 10 files |
+| Phase 12 P04 | 33 min | 2 tasks | 10 files |
+| Phase 12 P05 | not captured | 3 tasks | 14 files |
+| Phase 13 P01 | 20 min | 3 tasks | 4 files |
+| Phase 13 P03 | 15 min | 2 tasks | 32 files |
+| Phase 13 P02 | 26 min | 3 tasks | 9 files |
+| Phase 13 P04 | 6min | 2 tasks | 2 files |
+| Phase 14 P01 | 25 min | 3 tasks | 8 files |
+| Phase 14 P02 | 5 min | 2 tasks | 2 files |
+| Phase 14 P03 | 3 min | 2 tasks | 2 files |
+| Phase 14 P04 | 15 min | 3 tasks | 4 files |
+| Phase 15 P01 | 8min | 3 tasks | 8 files |
+| Phase 15 P02 | 17min | 2 tasks | 3 files |
+| Phase 15 P03 | 18min | 2 tasks | 4 files |
+| Phase 16 P01 | 13min | 3 tasks | 19 files |
+| Phase 16 P02 | 2 min | 2 tasks | 1 files |
+| Phase 16 P03 | 3 min | 2 tasks | 1 files |
+| Phase 16 P04 | 16min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
 ### Decisions
+
+- [PII scrub 2026-12-10]: Before the first push of the v1.1-v1.5 line, branch history was rewritten with git-filter-repo to replace absolute `/Users/<user>/...` paths with `<repo-root>`, `<libfuturo-clone>`, and `<home>`; no such path remains in the published history. The pre-scrub branch is preserved locally as `backup/pre-pii-scrub`, and commit hashes recorded in summaries/verification before this point are pre-scrub and no longer resolve on the published branch. Local tags v1/v1.2/v1.3/v1.4 still point at pre-scrub commits and were not pushed; rewrite them before any tag publication.
+- [Advice 2026-12-09]: Owner-supplied cross-project advice was verified by five read-only lenses and recorded in [CROSS-PROJECT-ADVICE.md](research/CROSS-PROJECT-ADVICE.md). Adopted: a staged-bench real-time floor, a ~12-plan phase checkpoint, a re-baselined gate budget (72 stages, ~623 s), one hosted full-gate run per milestone (owner-gated), an owner-local `evidence: none` diagnostic lane, and diagnostics with first-fault/last-N. Rejected: a formal Phase 14/15 reorder (low value; Phase 15 starts after Phase 14 verification), the stale "67 stages/505 s" and "Phase 6 never hosted" figures, and the "11 mismatches" framing (actual 6/3/2). Push/merge and rights-cleared content remain owner gates.
+- [Research 2026-12-09]: A four-agent survey of 12 sibling emulators produced [SIBLING-LESSONS.md](research/SIBLING-LESSONS.md) — transfer notes for the libretro core (audio batch return value, video descriptor validation, total `retro_*` functions, headless `dlopen` + two-instance isolation, executable `.info` claims) and v2 save states (single state visitor, versioned envelope with per-section hashes, field ledger, restore resets derived state). Advisory; each item is a hypothesis until reproduced locally and earns a roadmap slot.
+- The owner approved local play of a HuCard image they are entitled to use as the primary v1.2 scenario. The exact host, content source, and handling limits are Phase 10 discovery questions.
+- Phase 10 delivers a downstream consumer recommendation. Subsequent implementation and any owner-gated action require their own scope and authority.
+- v1.1 evaluated evidence for `pce-hucard-2btn@r1` within its selected values and open fields, with hardware capture and expansion deferred.
+- Decision 0008 limits E4 emulator agreement to triage. The v1.1 PSG-period eligibility decision used an independent expectation and a wrong-result control. The `psg_tick_divisor` remains open.
+- [Roadmap v1.5]: 4 phases (13–16) map all 18 requirements — adapter-ready hygiene, libretro core, LibFuturo fit-check, evidence/docs. Adapters stay host layers (no core API change, no public snapshot/restore or save states, no multitap/turbo/core options); libretro is the first integration target and LibFuturo is a pinned fit-check, not adoption; all evidence is labelled E0 repeatability/integration.
+
+Prior milestone decisions follow.
 
 Decisions are logged in the PROJECT.md Key Decisions table.
 Recent decisions affecting current work:
@@ -429,18 +477,86 @@ Recent decisions affecting current work:
 - [Phase 6]: 06-09: liveness corpus holds the seeds and the saved plant input; mutation alone did not find the 4-byte-magic plants (0/9 in 30 s, 0/3 in 300 s), so liveness proves report, artifact and replay, not discovery
 - [Phase 6]: 06-09: WF_STAGED is three tagged rule lines for staged.yml; a list directly under on is WF_UNPARSABLE
 - [Phase 06]: 06-10: the 540 s rule is judged on the median of two final runs: 540 s, at the limit, no cut; B0 file untouched
+- [Phase 07]: The PSG clock and period claims retain assumed status after the documentary review, with the r1 PSG divisor open.
+- [Phase 08]: Eligible bounded E2 evidence for select 0 at F=256 and divisor 6; the positive and divisor-3 control matched their exact raw PCM period expectations.
+- [Phase 08]: LED-AUD-0006 remains assumed and psg_tick_divisor remains open; the E2 result is host-model evidence, not hardware qualification.
+- [Phase 10]: Native macOS remains a recommended direction for a later consumer; no implementation, package, or API details were authorized by Phase 10.
+- [Phase 10]: The exact owner-entitled image, declarations, input action, expected response, and bound remain owner-confirmation prerequisites for later acceptance.
+- [v1.3 recommendation under standing delegation]: Evaluate provisional input and raw-video calls together through one independent installed C consumer with project-authored fixture evidence. See the [rolling roadmap](ROLLING-ROADMAP.md) for the candidate and its claim limits.
+- [Phase 11]: Video uses the existing tagged sink array and two-descriptor limit, with capacity measured in bytes.
+- [Phase 11]: The installed consumer validates provisional DSVR v1 framing from caller-owned storage; production and counters remain in the existing observer.
+- [Phase 11]: Run identity hashes the caller-owned declared input schedule, independently of the machine's changing pending queue.
+- [Phase 11]: Hand-maintained digest and snapshot frame checks remain authoritative; TOML descriptions label duplicated historical sizes as historical.
+- [Phase 11]: SCHD version 10 appends five held-level bytes and three explicit reserved zeros after the pending queue.
+- [Phase 11]: Only benchmark final-state digests directly affected by the canonical format changed; timing and sink pins remain unchanged.
+- [Phase 11]: Event folding and run-boundary semantics remain assigned to plan 11-04.
+- [Phase 11]: Use returned machine_time as the input boundary: equality is accepted and an earlier timestamp is refused.
+- [Phase 11]: Compact all events through machine_time on every accepted run return, including accepted zero-step runs.
+- [Phase 11]: Reject a pending snapshot timestamp earlier than TIME while allowing equality at TIME.
+- [Phase 11]: Classify stale timestamps before batch ordering so input.late remains precise for stale members in a malformed batch.
+- [Phase 11]: Capture the restore checkpoint after mask 33 is held and before the 320000 and 510000 events.
+- [Phase 11]: Check caller schedule identity after a bounded run reduces the machine pending queue.
+- [Phase 11]: The proof treats fixture source writes as independent input/video expectations and labels model-dependent observations as assumptions.
+- [Phase 11]: Input and video use distinct verdicts; the wrong-literal control exercises the same video judge, and digests are limited to refusal atomicity or repeatability.
+- [Phase 11]: The existing fixture build and package install are reused; measured local cost does not justify a dependency, cache, CI job, or hosted timing projection.
+- [v1.4 recommendation under standing delegation]: Deliver the native local-play workflow as one phase, with acceptance limited to the owned fixture. Keep the installed input and video semantics provisional and verify host behavior by automation.
+- [Phase 12]: Agent recommendation under autonomous phase delegation: keep NSOpenPanel in production; test its app-side configuration and completion path with a scratch-only seam, and leave rendered-panel interaction explicitly unverified because XCTest cannot control the system panel window on this host.
+- [Phase 12]: 12-03: the worker input FIFO is generation-scoped, order-preserving, repeat-deduping and newest-reconciling; focus loss is a distinct signal that clears abandoned masks and forces zero
+- [Phase 12]: 12-03: the fixture oracle stubs only the audio device; production session, FIFO, peeks and frame assembly are unchanged, and device audio evidence stays with 12-04/12-05
+- [Phase 12]: 12-04: a malformed DSVR batch is refused as a whole before publication; a structurally clean lossy batch drops only the staged partial frame and resynchronises at a valid new line zero
+- [Phase 12]: 12-04: PCM counters are validated as bytes == count x 8, count <= 192, seq == count + lost, first == ceil(start/192) and seq == ceil(end/192) - ceil(start/192) before conversion
+- [Phase 12]: 12-04: the producer applies a documented nominal 20 Hz first-order high-pass; the render leaf only copies or zero-fills, and a stopped generation is never reused
+- [Phase 12]: 12-05: the UI lifecycle uses the production app-side picker path; the rendered system NSOpenPanel window stays explicitly unverified
+- [Phase 12]: 12-05: a proof-only command channel drives a real held key, window focus loss and quit; the proof quit stops the session, publishes zeroed counters and exits
+- [Phase 12]: 12-05: native-host runs the combined all dispatcher and a dedicated checker; native-host-negatives mutates the log and a source copy, and a non-Darwin host records explicit SKIP
+- [Phase 13]: 13-01: ui-shell app-seam coverage is enforced in the native gate; picker markers are required_lines (whole-line), not unique_markers
+- [Phase 13]: 13-03: LibFuturo rows verified with a non-durable local:f13f3a8 contract_ref; docs-check accepts local:<pin> inside the good conjunction and the per-line cap is 520, gate-tested by ok-lfm-local-verified plus over-length and malformed-local controls
+- [Phase 13]: 13-02: the multi-buffer audio guard is a buffer-scope channels != 1u zero-fill (memset only, lock-free); the fixture case count is computed by ds_fixture_case and shape-checked exactly-once, with consumer-proof updated to match
+- [Phase 13]: Closed WINDOWS #5 via gsd_run windows fixed 5 on confirmed vdc.c LENR/DVSSR and ds_vdc_flag call sites; open_count 0
+- [Phase 13]: 12-VERIFICATION.md reconciled to passed with overrides_applied 1 naming the WINDOWS #6 owner waiver, score 25/26 + 1 override, archived covered_files and recomputed covered_digest
+- [Phase 14]: 14-01: the core presents the first complete DSVR frame (frame 1); the blank incomplete boot frame 0 is skipped and the harness labels received frames 0-based
+- [Phase 14]: 14-01: the vendored libretro.h is byte-identical to upstream except one PROV-0001 marker line; the MIT notice is preserved verbatim (upstream wraps the sentence)
+- [Phase 14]: 14-01: one retro_run presents one complete 256x240 XRGB8888 frame (61440 non-black pixels) at 59.826 fps / 111862 Hz; PCM audio is deferred to plan 14-02
+- [Phase 14]: 14-02: DSVR frame 0 (the incomplete black boot frame) is skipped by one silent run to 358995+1 at load/reset; frame 1 line 0 becomes the first carry so every retro_run advances exactly one frame and emits one frame of audio
+- [Phase 14]: 14-02: PCM is the integer unipolar map (sample*32767)/6094848 into s16 interleaved stereo, one batch call per run, no high-pass; malformed DSVR records present black and never read past the sink
+- [Phase 14]: Input pushes only on a mask change at the last returned machine_time; the first push is the first nonzero mask and a release pushes zero
+- [Phase 14]: Deinit clears the stored callbacks; the harness re-installs them and calls init between the two lifecycle cycles
+- [Phase 14]: The libretro checker validates geometry before the unique-marker count so a width mutation fails with reason=geometry even when the mutated harness stops early.
+- [Phase 15]: Vendored the pinned LibFuturo header body after a fixed three-line notice; the body hash f02dfea3... is re-checked in the gate.
+- [Phase 15]: The lf_* adapter keeps every mutable byte in the per-instance lf_instance it allocates; no writable global.
+- [Phase 15]: The fit-check keeps independent adapter and direct duospool_* conversion paths; media and snapshot operations return LF_UNSUPPORTED.
+- [Phase 15]: 15-02: the 60-frame fit-check drives both paths from one fixed schedule table, pushes only on a mask change, and compares every paired frame digest plus the whole audio digest
+- [Phase 15]: 15-02: scripts/libfuturo-check validates the full profile shape first and pairs frame digests before counts; stage_libfuturo re-verifies the PROV-0002 body hash and runs the fit-check under env -i
+- [Phase 15]: 15-03: hosts/libfuturo/README.md states the fixed contract, frame-boundary input limit, HuCard-only content limit, no-stable-ABI pin, and E0 limit; libfuturo_readme_ok enforces it in stage_libfuturo
+- [Phase 15]: 15-03: the libfuturo-negatives stage proves seven log mutations, a DS_LF_WIDTH 256u->255u source mutation failing reason=geometry, and a README compatible claim-word control all fail closed
+- [Phase 16]: Report indexes gate-enforced adapter READMEs instead of restating contract constants, declared rates or 64-hex hashes.
+- [Phase 16]: Every evidence row carries Tier E0 and a Does not prove cell; no bare PASS row.
+- [Phase 16]: The E0-only label is gate-checked by DOCS_REPORT_E0_LABEL and DOCS_REPORT_CLAIM_WORD, each with a negative control and a selftest pair.
+- [Phase 16]: Fixed a rights-check iconv false positive on valid UTF-8 by confirming a failed iconv with a strict perl decode.
+- [Phase 16]: 16-02: README links the gate-enforced adapter READMEs for contract detail instead of restating geometry, rates or hashes.
+- [Phase 16]: 16-02: README states the adapter ledger and claim-inventory omission as deliberate; E0 adapter results cannot qualify for supported and are host integration, not a named hardware behaviour.
+- [Phase 16]: 16-03: vendored libretro.h MIT and libfuturo.h Apache-2.0 notices are enforced fail-closed by libretro_notice_ok/libfuturo_notice_ok in the existing adapter stages; body hash after the fixed notice lines is the drift detector, with four mutation controls (controls=10 and 12).
+- [Phase 16]: 16-04: one warm full sh scripts/check --timing at b3789da measured the four adapter stages at 2/3/3/4 s (sum 12); recorded as a local-not-CI measurement of record in docs/ci-timings.md and cited by the report, with no CI row, projection, cache, dependency or workflow change.
 
 ### Pending Todos
 
-None yet.
+- Stabilize the `native-host` `lifecycle_device_callback` boot-timing flake: one independent run observed `callbacks=0 consumed=0 result=running` and failed, then passed on re-run. The tracer and media stages independently observe the device callback, so the feature is present; the gate should classify this as a typed harness/retry condition or wait deterministically for the first callback. Recorded 2026-12-09 after Phase 12 re-verification.
 
 ### Blockers/Concerns
 
-- [Phase 1]: Owner decisions recorded 2026-11-09: language/build (1) = C11 + CMake + Ninja (owner chose against the Rust nominal leader), first-profile scope (2), API/ABI posture (6), licence/visibility (8), fixture rights (9), CI provider (14). Phase 2 is unblocked.
-- [Phase 3]: No fixture can be admitted until the licence (8) and fixture-rights (9) decisions are recorded.
-- [Phases 4-5]: Hardware timing conflicts (C1 PSG clock, C2 line count, C3 IRQ position, C4 dot-clock encoding, C5 active width) stay modelling assumptions. Settling them needs a primary source or an owner-approved capture (10).
-- [Phase 6]: LibFuturo evaluation needs owner-supplied or owner-authorized access to the current contract (7). Package format needs decision 12.
-- RESOLVED 2026-11-09: Phase 2 language/build gate cleared. Record 0001 is owner-recorded: C11 + CMake + Ninja (owner chose it after the scorer returned proposed-default, Rust 80.20 vs C 79.00)
+- v1.1 phases 7–9 are complete. Phase 9 verification passes with one non-authoritative, judgment-tier rights prohibition flagged for human review. The project policy keeps source rights unknown, treats links and hashes as references only, and no redistribution action is planned.
+- `LED-AUD-0006` remains assumed and `psg_tick_divisor` remains open. Phase 8 evidence is bounded to the named host-model test conditions; it is not hardware qualification.
+- Open timing fields and access to the current LibFuturo contract remain outside v1.1 scope. The [v1 archive](milestones/v1-ROADMAP.md) records the earlier decisions and gates.
+- v1.2 is complete. The exact owner image, provenance, declarations, named action, expected response, and time bound remain prerequisites for any later owner-content acceptance. See [the rolling roadmap](ROLLING-ROADMAP.md) for the recommended next candidate and evidence limits.
+- v1.3 verification and audit are complete. v1.4 is complete and archived: Phase 12 shipped a native macOS AppKit host over the installed C package. The milestone audit recorded tech debt but no blocker — rendered system `NSOpenPanel` automation waived as a platform limitation, a `native-host` device-callback timing flake, host/image refusal-copy conflation, an unasserted no-copy/no-bookmark property, and an opt-in app-seam proof mode not gate-run. See [the v1.4 audit](milestones/v1.4-MILESTONE-AUDIT.md).
+- No owner-input blocker is open. Owner-content acceptance, external content use, physical capture and qualification, signing, notarization, distribution packaging, publication, and release require separate authority.
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 261209-db2 | Add automated text-clipping and minimum-window layout assertion to the Phase 12 native UI test | 2026-12-09 | 91187aa | [261209-db2-add-automated-text-clipping-and-minimum-](./quick/261209-db2-add-automated-text-clipping-and-minimum-/) |
+| 261209-w3w | De-flake the native-host lifecycle_idle UI assertion with a fresh-idle wait and a fail-closed idle contract control | 2026-12-09 | 647b35f | [261209-w3w-de-flake-the-native-host-lifecycle-idle-](./quick/261209-w3w-de-flake-the-native-host-lifecycle-idle-/) |
 
 ## Deferred Items
 
@@ -448,14 +564,24 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 | Category | Item | Status | Deferred At | Milestone |
 |----------|------|--------|-------------|-----------|
-| *(none)* | | | | |
+| uat_gaps | 12/12-UAT.md | testing | 2026-12-09 | v1.4 |
 
 ## Session Continuity
 
-Last session: 2026-12-02T01:02:40.993Z
-Stopped at: Phase 6 complete — all phases complete
+Last session: 2026-12-10T17:41:11.793Z
+Stopped at: Phase 16 complete — all phases complete
 Resume file: None
 
 ## Operator Next Steps
 
+
 - Start the next milestone with /gsd-new-milestone
+
+
+## OpenGSD Model Profile
+
+| GSD tier | Model | Effort |
+|---|---|---|
+| light | gpt-6-luna | xhigh |
+| standard | gpt-6-luna | xhigh |
+| heavy | gpt-6.2-sol | high |

@@ -1,0 +1,167 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# libretro-check FILE - validate the complete libretro harness marker inventory
+# (plan 14-04; T-14-08). The gate stage libretro writes one combined log from
+# libretro_harness (the 60-frame run plus the contract mode); this checker is the
+# one place that decides whether that log carries every required positive
+# exactly once. A missing, silent, duplicated or wrong result is a failure,
+# never a pass. The geometry line is checked first, before the unique-marker
+# count, so a width or height mutation is attributed to geometry even when the
+# mutated harness stops before it can print its run markers.
+#
+# usage: libretro-check FILE
+#        libretro-check --sample
+# exit  : 0 every required marker is present and unique | 1 a marker is missing,
+#         duplicated or wrong | 2 a usage or file error
+set -eu
+LC_ALL=C; export LC_ALL
+
+required_lines='LIBRETRO_API ok version=1
+LIBRETRO_SYSTEM_INFO ok need_fullpath=false
+LIBRETRO_AV_INFO ok width=256 height=240 aspect=0.000 fps=59.826 sample_rate=111862
+LIBRETRO_INPUT_CONTRADICTORY ok mask=01 color=0038
+LIBRETRO_INPUT_DESCRIPTORS ok count=8
+LIBRETRO_SERIALIZE ok size=0
+LIBRETRO_REFUSAL ok null_game=refused null_data=refused zero_size=refused oversize=refused
+LIBRETRO_REGION ok region=ntsc
+LIBRETRO_UNLOAD ok
+LIBRETRO_RESET ok digest_match=1
+LIBRETRO_FRAME_MIN nonblack=61440
+LIBRETRO_RESULT ok frames=60 cycles=2 evidence=E0-repeatability-only'
+
+unique_markers='LIBRETRO_FRAMES LIBRETRO_FRAME_MIN LIBRETRO_AUDIO LIBRETRO_GEOMETRY
+LIBRETRO_INPUT_DESCRIPTORS LIBRETRO_REFUSAL LIBRETRO_REGION LIBRETRO_RESET'
+
+button_lines='LIBRETRO_INPUT button=UP mask=10
+LIBRETRO_INPUT button=DOWN mask=40
+LIBRETRO_INPUT button=LEFT mask=80
+LIBRETRO_INPUT button=RIGHT mask=20
+LIBRETRO_INPUT button=II mask=02
+LIBRETRO_INPUT button=I mask=01
+LIBRETRO_INPUT button=RUN mask=08
+LIBRETRO_INPUT button=SELECT mask=04'
+
+usage() {
+  echo "usage: libretro-check FILE | libretro-check --sample" >&2
+  exit 2
+}
+
+sample() {
+  echo "LIBRETRO_API ok version=1"
+  echo "LIBRETRO_SYSTEM_INFO ok need_fullpath=false"
+  echo "LIBRETRO_AV_INFO ok width=256 height=240 aspect=0.000 fps=59.826 sample_rate=111862"
+  echo "LIBRETRO_INPUT ok polls=25 runs=25 outcome_color=0038 released_color=01C0"
+  echo "LIBRETRO_INPUT_CONTRADICTORY ok mask=01 color=0038"
+  printf '%s\n' "$button_lines"
+  echo "LIBRETRO_RESET ok digest_match=1"
+  i=0
+  while [ "$i" -lt 60 ]; do
+    echo "LIBRETRO_FRAME frame=$i nonblack=61440"
+    i=$((i + 1))
+  done
+  echo "LIBRETRO_CYCLE ok index=1 frames=30 nonblack=61440 frame_digest=0000000000000000000000000000000000000000000000000000000000000000 audio_digest=0000000000000000000000000000000000000000000000000000000000000000"
+  echo "LIBRETRO_CYCLE ok index=2 frames=30 nonblack=61440 frame_digest=0000000000000000000000000000000000000000000000000000000000000000 audio_digest=0000000000000000000000000000000000000000000000000000000000000000"
+  echo "LIBRETRO_UNLOAD ok"
+  echo "LIBRETRO_AUDIO ok batches=60 frames=112186 min=1869 max=1870 digest=0000000000000000000000000000000000000000000000000000000000000000"
+  echo "LIBRETRO_GEOMETRY ok width=256 height=240"
+  echo "LIBRETRO_INPUT_DESCRIPTORS ok count=8"
+  echo "LIBRETRO_FRAMES ok runs=60 refreshes=60 width=256 height=240 pitch=1024"
+  echo "LIBRETRO_FRAME_MIN nonblack=61440"
+  echo "LIBRETRO_SERIALIZE ok size=0"
+  echo "LIBRETRO_RESULT ok frames=60 cycles=2 evidence=E0-repeatability-only"
+  echo "LIBRETRO_REFUSAL ok null_game=refused null_data=refused zero_size=refused oversize=refused"
+  echo "LIBRETRO_REGION ok region=ntsc"
+}
+
+fail() {
+  echo "LIBRETRO_RESULTS FAIL reason=$1"
+  exit 1
+}
+
+# a missing or empty file is a file error (exit 2), not a marker violation, so stage_libretro reports a harness error instead of a
+# stage failure; the marker mutations below still exit 1 through fail.
+file_error() {
+  echo "LIBRETRO_RESULTS FAIL reason=$1"
+  exit 2
+}
+
+[ $# -eq 1 ] || usage
+case $1 in
+  --sample)
+    sample
+    exit 0
+    ;;
+  -*) usage ;;
+esac
+file=$1
+[ -f "$file" ] || file_error missing_file
+[ -s "$file" ] || file_error empty_file
+
+# The geometry line is the fixed frontend-visible contract and is checked before
+# the unique-marker count and the AV-info exact line: a mutated core that stops
+# early (no geometry line) or prints a wrong width is attributed to geometry.
+grep -qx 'LIBRETRO_GEOMETRY ok width=256 height=240' "$file" || fail geometry
+
+for marker in $unique_markers; do
+  count=$(grep -c "^$marker " "$file" || true)
+  [ "$count" -eq 1 ] || fail "marker_${marker}_count_$count"
+done
+
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  count=$(grep -Fxc "$line" "$file" || true)
+  [ "$count" -eq 1 ] || fail "line_${line%% *}_count_$count"
+done <<EOF
+$required_lines
+EOF
+
+# the 60 frame lines, indices 0..59, every one nonblack=61440
+frame_count=$(grep -c '^LIBRETRO_FRAME ' "$file" || true)
+[ "$frame_count" -eq 60 ] || fail "frame_count_$frame_count"
+i=0
+while [ "$i" -lt 60 ]; do
+  grep -qx "LIBRETRO_FRAME frame=$i nonblack=61440" "$file" || fail "frame_line_$i"
+  i=$((i + 1))
+done
+
+# the frames shape line
+grep -Eq '^LIBRETRO_FRAMES ok runs=60 refreshes=60 width=256 height=240 pitch=1024$' "$file" || fail frames_shape
+
+# the audio line: 60 batches, a positive frame count, min and max in 1862..1872, a 64-hex digest
+grep -Eq '^LIBRETRO_AUDIO ok batches=60 frames=[1-9][0-9]* min=(186[2-9]|187[0-2]) max=(186[2-9]|187[0-2]) digest=[0-9a-f]{64}$' "$file" || fail audio_shape
+
+# the input summary: equal positive polls and runs, the two fixture colours
+input_count=$(grep -c '^LIBRETRO_INPUT ' "$file" || true)
+[ "$input_count" -eq 9 ] || fail "input_count_$input_count"
+grep -Eq '^LIBRETRO_INPUT ok polls=[1-9][0-9]* runs=[1-9][0-9]* outcome_color=0038 released_color=01C0$' "$file" || fail input_shape
+polls=$(sed -n 's/^LIBRETRO_INPUT ok polls=\([0-9][0-9]*\) runs=.*$/\1/p' "$file")
+runs=$(sed -n 's/^LIBRETRO_INPUT ok polls=[0-9][0-9]* runs=\([0-9][0-9]*\) .*$/\1/p' "$file")
+[ -n "$polls" ] && [ "$polls" = "$runs" ] || fail input_polls
+
+# the eight exact button lines, once each
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  count=$(grep -Fxc "$line" "$file" || true)
+  [ "$count" -eq 1 ] || fail "input_button_count_$count"
+done <<EOF
+$button_lines
+EOF
+
+# the two cycle lines: index 1 and 2, 30 frames each, nonblack=61440, 64-hex digests
+cycle_count=$(grep -c '^LIBRETRO_CYCLE ' "$file" || true)
+[ "$cycle_count" -eq 2 ] || fail "cycle_count_$cycle_count"
+grep -Eq '^LIBRETRO_CYCLE ok index=1 frames=30 nonblack=61440 frame_digest=[0-9a-f]{64} audio_digest=[0-9a-f]{64}$' "$file" || fail cycle_index_1
+grep -Eq '^LIBRETRO_CYCLE ok index=2 frames=30 nonblack=61440 frame_digest=[0-9a-f]{64} audio_digest=[0-9a-f]{64}$' "$file" || fail cycle_index_2
+
+# cross-checks: the two cycles are the same machine run, so both digests must match
+cycle_frame_1=$(sed -n 's/^LIBRETRO_CYCLE ok index=1 .*frame_digest=\([0-9a-f]\{64\}\) .*$/\1/p' "$file")
+cycle_frame_2=$(sed -n 's/^LIBRETRO_CYCLE ok index=2 .*frame_digest=\([0-9a-f]\{64\}\) .*$/\1/p' "$file")
+[ -n "$cycle_frame_1" ] && [ "$cycle_frame_1" = "$cycle_frame_2" ] || fail cycle_frame_digest
+cycle_audio_1=$(sed -n 's/^LIBRETRO_CYCLE ok index=1 .*audio_digest=\([0-9a-f]\{64\}\)$/\1/p' "$file")
+cycle_audio_2=$(sed -n 's/^LIBRETRO_CYCLE ok index=2 .*audio_digest=\([0-9a-f]\{64\}\)$/\1/p' "$file")
+[ -n "$cycle_audio_1" ] && [ "$cycle_audio_1" = "$cycle_audio_2" ] || fail cycle_audio_digest
+
+echo "LIBRETRO_RESULTS ok"
+exit 0

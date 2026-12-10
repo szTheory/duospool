@@ -24,7 +24,50 @@ and evidenced is not supported, regardless of how it looks in a frontend.
 
 ## Current State
 
-v1 (First Vertical Slice) is complete and archived in `.planning/milestones/`. Nothing has been pushed since the Phase 1 commit; the branch `gsd/phase-05-psg-raw-audio` carries all later work. No next milestone is defined; start one with `/gsd-new-milestone`. Open tech debt is listed in `.planning/milestones/v1-MILESTONE-AUDIT.md`.
+v1.5 (Host Integration Breadth) is complete. Its four phases delivered adapter-ready hygiene, a libretro core, a LibFuturo adapter fit-check, and the integration evidence and documentation that record both adapters under the E0 label. A libretro frontend can load the core and observe one fixed 256×240 XRGB8888 frame per `retro_run` with s16 stereo audio, a 2-button pad, and save states explicitly unsupported; a LibFuturo adapter implements the pinned basic profile over the public C API with media and snapshot refusals. The durable record is [the v1.5 integration report](docs/integration/v1.5-integration-report.md), with the measured local stage cost in `docs/ci-timings.md` and the vendored notices enforced by the gate. Every result remains E0 repeatability/integration evidence, not accuracy, compatibility, adoption, or hardware qualification; the LibFuturo pin `f13f3a8` is local and unpushed and must be re-verified before reliance. See the [archived v1.4 audit](.planning/v1.4-MILESTONE-AUDIT.md) and `.planning/ROLLING-ROADMAP.md` for current direction. Recheck volatile branch, remote, and CI state before external actions.
+
+## Current Milestone: v1.5 Host Integration Breadth
+
+**Goal:** Make DuoSpool usable through an external libretro frontend (RetroArch) and prove a bounded LibFuturo adapter fit, without changing the core, freezing the API, or claiming LibFuturo adoption.
+
+**Target features:**
+- Adapter-ready hygiene: refresh the stale LibFuturo integration record against pinned public commits; close the v1.4 gate gaps (W-1 native-host flake, W-4 app-seam gate coverage, stale `WINDOWS.md` #5, the `12-VERIFICATION.md` frontmatter/body contradiction); bound IN-01..IN-05.
+- A libretro core in `hosts/libretro/`: boot from memory, one frame per `retro_run`, DSVR → XRGB8888, PCM → s16 stereo, 2-button input, reset by re-boot, no save states, and a project-owned headless gate harness.
+- A LibFuturo adapter fit-check against a pinned public contract: basic profile (`lf_create`, `lf_load`, `lf_set_input`, `lf_advance`, `lf_get_profile`, `lf_get_capability`), media and snapshots reported unsupported, frame-boundary input and HuCard-only content documented.
+- An integration evidence report and README/ledger updates, with every result labelled E0 repeatability/integration evidence, not accuracy or compatibility.
+
+**Out of scope for this milestone:** public snapshot/restore and save states, rewind/run-ahead, multitap/turbo/core options, LibFuturo adoption or contract changes, release/signing/notarization/distribution, accuracy or compatibility claims, SuperGrafx and CD-ROM².
+
+<details>
+<summary>Completed milestone record: v1.4 Native macOS Local Play</summary>
+
+**Goal:** A user can open one locally selected HuCard image in a small native macOS host using the installed C package, see the guest run, and control it with keyboard input, while automated acceptance remains limited to the project-authored fixture.
+
+**Delivered:** A separate Objective-C/AppKit host that builds and runs through the relocated installed C package with source/build trees absent. It opens a native one-file panel, boots a fresh machine read-only, delivers bounded keyboard input with zero-mask focus-loss release, validates and presents complete DSVR frames, routes raw PCM through a bounded lock-free ring to an `AVAudioSourceNode`, and resets/quits with full resource teardown. A fail-closed `native-host` gate plus negative controls and a mutation selftest exercise it using only the 0BSD fixture. Verification passed 25/26 must-haves; the rendered system `NSOpenPanel` interaction remains unverified and was owner-waived as a labelled platform limitation. The milestone audit found no blocker and recorded tech debt.
+
+**Exclusions:** Owner-game acceptance, external content, physical capture/qualification, signing, notarization, distribution packaging, publication, and release remain separate authority gates. No stable API/ABI or compatibility claim is made.
+
+</details>
+
+<details>
+<summary>Completed milestone record: v1.2 Owner-first Host Workflow Discovery</summary>
+
+**Goal:** Document the owner-approved local HuCard play workflow for the existing `pce-hucard-2btn@r1` profile and define the host, content, interaction, and evidence boundaries needed to guide a later consumer milestone.
+
+**Delivered:** A source-linked scenario and evidence handoff. The exact image, provenance, declarations, named input, expected response, and bound remain unresolved prerequisites for later owner-content acceptance.
+
+**Exclusions:** No host, platform, dependency, API/ABI change, game/firmware payload, hosted CI, hardware capture, physical qualification, or publication was implemented or authorized by this milestone.
+
+</details>
+
+<details>
+<summary>Completed milestone record: v1.3 Installed Consumer Input and Raw Video Feasibility</summary>
+
+**Goal:** Prove provisional post-step input and raw video through an independent consumer of the installed C package, using authored-fixture evidence.
+
+**Delivered:** A relocated C consumer can observe fixture input outcomes and selected raw-video fields, exercise bounded loss and refusals, and preserve schedule identity through compaction and snapshots. Verification and the milestone audit passed all eight requirements. Owner resolutions kept content fixture-only and the API/ABI provisional. No native host, owner-game session, hosted CI run, or hardware capture occurred.
+
+</details>
 
 ## Requirements
 
@@ -81,41 +124,56 @@ v1 (First Vertical Slice) is complete and archived in `.planning/milestones/`. N
   E0 repeatability and negative controls; the 540 s CI projection sits at its
   limit and is an estimate until the first real CI run; the LibFuturo side is
   assumed, contract access deferred, decision 7)
+- ✓ **WF-01:** A maintainer can follow a documented owner-operated local HuCard
+  play scenario through an observable guest result — v1.2 Phase 10; exact
+  owner-content acceptance values remain unresolved.
+- ✓ **HOST-01:** The discovery record recommends a host direction and maps host
+  and core responsibilities — v1.2 Phase 10; native macOS remains a
+  recommendation, not an implementation approval.
+- ✓ **CONSUMER-01:** The runner and installed C consumer are mapped to the
+  scenario with concrete gaps — v1.2 Phase 10; live input and public raw video
+  still need an installed-consumer proof.
+- ✓ **CONTENT-01:** Local content handling and separate repository/CI rights
+  boundaries are documented — v1.2 Phase 10; no image or provenance finding was
+  made.
+- ✓ **EVID-01:** Guest progress, machine time, raw output, and presentation have
+  separate evidence paths and claim limits — v1.2 Phase 10.
+- ✓ **HANDOFF-01:** The downstream consumer recommendation records outcome,
+  proof order, costs, failure cases, and owner gates — v1.2 Phase 10.
+- ✓ **PKG-01, INPUT-01, INPUT-02, VIDEO-01, EVID-01, EVID-02, RIGHTS-01,
+  GATE-01:** The relocated installed C consumer proves fixture-bounded input,
+  raw-video, rights, and gate behavior — v1.3 Phase 11; see the archived
+  [requirements](.planning/milestones/v1.3-REQUIREMENTS.md) and
+  [verification](.planning/milestones/v1.3-phases/11-installed-consumer-input-and-raw-video-proof/11-VERIFICATION.md).
+- ✓ **HOST-02, FILE-01, HOST-03, INPUT-03, VIDEO-02, AUD-04, HOST-04, HOST-05,
+  EVID-03, RIGHTS-02, GATE-02:** A native macOS AppKit host opens, plays, and
+  resets one local HuCard image through the installed C package, with
+  fixture-bounded input, complete raw-video presentation, bounded audio,
+  lifecycle teardown, and a fail-closed native gate — v1.4 Phase 12; rendered
+  system `NSOpenPanel` automation remains an owner-waived platform limitation.
+  See the archived [requirements](.planning/milestones/v1.4-REQUIREMENTS.md) and
+  [audit](.planning/v1.4-MILESTONE-AUDIT.md).
+- ✓ **GATE-03, EVID-04, DOC-01, CODE-01, LR-01..LR-06, LF-01..LF-04, EVID-05,
+  DOC-02, RIGHTS-03, BUILD-01:** v1.5 Host Integration Breadth delivered the
+  adapter-ready hygiene, the libretro core, the LibFuturo fit-check, and the
+  integration evidence and documentation. Every adapter result is E0
+  repeatability/integration evidence only; no support, compatibility, accuracy,
+  or adoption claim is made. See the
+  [integration report](docs/integration/v1.5-integration-report.md) and the
+  [requirements](.planning/REQUIREMENTS.md).
 
 ### Active
 
-These are hypotheses until shipped and validated. Detailed, ID'd requirements
-live in `.planning/REQUIREMENTS.md`.
-
-- [ ] A first named base PC Engine/TG-16 profile (region, console revision, CPU
-      revision, video timing, controller signaling, content format) with
-      documented evidence for each behavior claimed. (Thirteen CPU, interrupt,
-      timer and video ledger entries are supported at E1 documentary level; the
-      rest are labelled modelling assumptions.)
-- [ ] Separate observations of CPU/device effects, logical input, machine time,
-      raw emulated video (before host scaling/colour conversion), raw audio
-      (PSG events and PCM, before device playback), and guest progress.
-      (Instruction and device-write sinks, the pad read log, machine time and
-      guest-RAM verdicts exist from Phase 3, the raw video sink from Phase 4,
-      sprites from Phase 4.1, the PSG event and PCM sinks from Phase 5.)
-- [ ] A headless runner (or equivalent consumer) that can load content, apply a
-      scripted input, run for a bounded machine time, and emit observations.
-- [ ] Original, rights-cleared diagnostic fixtures with a manifest (source,
-      build recipe, hashes, license, notices, redistribution terms, test
-      meaning) as the dependable fast test suite. (CPU, MMU, timer, interrupt,
-      speed-switch and pad fixtures exist from Phase 3, VDC and VCE display
-      fixtures from Phase 4, sprite fixtures from Phase 4.1; audio fixtures are still
-      to come.)
-- [ ] An installed-consumer/package proof: an independent consumer built
-      against the installed artifact with source/build paths unavailable.
-- [ ] Measured, workload-identified performance tracking, with correct output
-      held constant while optimizing.
+No milestone is active. v1.5 is complete; the next milestone is an owner
+decision (`/gsd-new-milestone`). Hardware qualification, owner-game acceptance,
+stable API/ABI policy, LibFuturo adoption, and publication remain separate
+gates.
 
 ### Out of Scope
 
-Exclusions for the current milestone. Most are deferrals, not permanent
-exclusions. Each needs a named user outcome and enough source and test
-evidence before it gets a roadmap slot.
+The following remain unselected or gated; they are not permanent product
+exclusions. Each needs a named user outcome and enough source and test evidence
+before it gets a roadmap slot.
 
 - Commercial ROMs, BIOS/system-card firmware, disc images, or private saves in
   the repository or CI — rights boundary; a hash does not grant redistribution
@@ -124,10 +182,13 @@ evidence before it gets a roadmap slot.
   title-screen screenshots, emulator-to-emulator hash agreement presented as
   correctness) — violates the core value; evidence must be tied to an
   independent oracle or labeled as repeatability only.
-- Freezing a public API/ABI before a real consumer proves it — premature
-  contracts lock in untested shapes.
+- Stable API/ABI and compatibility commitments before a native host exercises
+  the provisional input/video candidate — the v1.3 fixture consumer does not
+  establish general host needs or compatibility policy.
 - Adopting LibFuturo as a dependency or contract before a real DuoSpool
   core/consumer proof — it is an integration candidate only.
+- Owner-game acceptance before the owner supplies the exact entitled image,
+  provenance, declarations, action, expected response, and machine-time bound.
 - Copying a sibling project's license, CI machinery, release policy, or field
   layouts — sibling projects are engineering evidence, not inherited policy.
 - Physical-hardware qualification claims without recorded setup and
@@ -154,13 +215,14 @@ profiles, independent oracles, fixture manifests, distinct test outcomes,
 fail-closed inventories, staged CI, and source-attributed profiling. These are
 engineering evidence, not PC Engine hardware facts.
 
-**Research leads (dated 2026-11-09, not authoritative):** MAME `pce.cpp` driver
-(active code with its own TODOs), MiSTer TurboGrafx16 `sgxtech.txt`
-(SuperGrafx reverse engineering), TurboSharp `pcetech.txt` (console-measured
-timing notes with author caveats), PCE_Soundtest (MIT, HuC6280 vs HuC6280A PSG
-differences), 240p Test Suite PCE source (GPL-2.0-or-later display tests).
-Primary HuC6280/HuC6270/HuC6260 manuals and test programs with explicit fixture
-rights are still to be located.
+**Research leads and evidence limits.** Manufacturer HuC6280/HuC6270/HuC6260
+manual scans are available through a community mirror; verify each page and
+claim and do not infer redistribution rights from the mirror. MAME's current
+PC Engine driver is implementation evidence, while MiSTer's SuperGrafx notes
+and TurboSharp's console measurements are reverse-engineering leads with
+stated uncertainty. Rights-cleared test programs must be assessed individually
+before use as fixtures. See `.planning/ROLLING-ROADMAP.md` for the dated source
+links and current decision-specific provenance.
 
 **LibFuturo.** The reviewed C interface is experimental and in-process. It
 offers opaque instances, content plus a config ID, a 32-bit logical-button
@@ -172,8 +234,7 @@ raster-timed behavior, multitap/turbo input, single content span vs HuCard +
 system card + CD tracks, PC Engine palette/geometry/variable timing, audio
 cadence.
 
-**Project state.** Greenfield. At initialization the repository contained only
-planning configuration, the bootstrap pack, and `AGENTS.md`. After Phase 1 it holds the claim ledger (`ledger/`), the first-profile record (`profiles/`), decision records (`docs/decisions/`), licence files, and a fail-closed shell gate (`scripts/check`). The core language is C11 with CMake and Ninja (record 0001). After Phase 3 it also holds a HuC6280 CPU with an MMU and I/O bus, a closed-form timer, an interrupt controller, a 2-button pad on the SEL/CLR protocol, bounded runs in master clocks, trace and device-write sinks, snapshot/restore, 13 authored guest fixtures built with ca65, and a 56-stage gate with 236 conformance cases and 16 toy controls. After Phase 2 it also holds a C11 core shell (`src/core`: profile resolve, HuCard boot/refusal, mapper boundary, power-on policy, state digest), a run-record printer, a conformance runner with 104 required cases, and a 47-stage fail-closed gate. No video or audio exists yet. The repository is public at github.com/szTheory/duospool; PR 1 (the Phase 2 branch) is open and unmerged; Phase 3 and the Phase 2 review fixes are local only, pending owner push authorisation.
+**Project state.** v1, v1.1, v1.2, v1.3, and v1.4 are complete. The repository has a C11/CMake/Ninja core, the named base HuCard profile, HuC6280 execution and input, raw VCE/VDC video and PSG audio outputs, authored diagnostics, snapshot/restore, a headless runner, a relocated installed-consumer proof for provisional input/video, and staged fuzzing and benchmarking. A native macOS AppKit host in `consumer/macos/` now builds against the installed package and demonstrates fixture-bounded local play (selection, input, raw-video presentation, bounded audio, reset/quit); it is not a release, compatibility, or stable-API/ABI claim. Claim evidence and fixture provenance live in `ledger/`, `profiles/`, `fixtures/`, and `docs/decisions/`; `sh scripts/check` is the local fail-closed gate. Treat profile and milestone records as the authority for exact support claims, and `.planning/ROLLING-ROADMAP.md` as the dated source for changing remote integration status.
 
 ## Constraints
 
@@ -210,12 +271,15 @@ planning configuration, the bootstrap pack, and `AGENTS.md`. After Phase 1 it ho
 | Run a source-grounded sibling/LibFuturo review at startup and at each milestone discussion | Owner-selected | ✓ Owner decision |
 | Automate useful verification; favor small dependencies; keep CI efficient without reducing evidence | Owner-selected | ✓ Owner decision |
 | Close milestones cleanly; target frequent releases when rights, qualification and authority permit | Owner-selected | ✓ Owner decision |
-| First vertical slice: base PC Engine/TG-16 profile + HuCard + original diagnostic fixture + headless runner + installed-consumer proof | Seed recommendation; small enough to diagnose, broad enough to exercise input/timing/video/audio/lifecycle seams | — Proposed (candidate, not owner-selected) |
+| First vertical slice: base PC Engine/TG-16 profile + HuCard + original diagnostic fixture + headless runner + installed-consumer proof | Established the initial bounded product slice without making it a permanent capability ceiling | ✓ Delivered in v1 |
 | Exact first profile (region, console revision, CPU revision HuC6280 vs HuC6280A, video timing) | Requires research and owner input | → docs/decisions/0002-first-profile.md (owner-recorded scope; disputed fields open) |
 | SuperGrafx, CD-ROM²/Super CD-ROM², Arcade Card, multitap/peripherals in product scope | Each changes architecture, timing, media, rights, and testing cost; must earn a roadmap slot via a named user outcome | — Open (not in v1; not excluded from the North Star) |
-| Language and build system | Research recommendation pending; decide at Phase 1 discussion | → docs/decisions/0001-language-build.md (owner-recorded) |
-| Host/platform targets, package format | Decide when the installed-consumer proof is planned | — Open |
-| Core API/ABI shape and evolution policy | Do not freeze before a real consumer proof | → docs/decisions/0003-api-abi.md (owner-recorded) |
+| Language and build system | C11 with CMake and Ninja selected after the recorded spike | → docs/decisions/0001-language-build.md (owner-recorded) |
+| Owner-first local HuCard play as the primary workflow | The owner selected the scenario; exact content and acceptance values remain unresolved | ✓ Owner decision; documented in v1.2 |
+| Host/platform targets, package format | The fixture consumer proved the installed seam; the next bounded host recommendation uses native macOS AppKit and the installed C package | ✓ Delivered in v1.4 as a fixture-bounded native macOS AppKit host; no release or API/ABI commitment |
+| Core API/ABI shape and evolution policy | The provisional post-step input and raw-video calls passed a fixture-bounded installed-consumer proof; broader host use and compatibility policy remain unproven | → docs/decisions/0003-api-abi.md; no ABI freeze |
+| Installed consumer proof | Prove provisional live input/raw video through the installed package with an authored fixture | ✓ Delivered in v1.3; fixture-bounded, API/ABI remains provisional |
+| Native macOS local-play host | An AppKit host over the installed C package proved fixture-bounded local play with automated acceptance | ✓ Delivered in v1.4; rendered system `NSOpenPanel` automation waived as a platform limitation (WINDOWS.md #6) |
 | LibFuturo adoption | Candidate only; requires a prototype adapter or a named concrete mismatch | — Open |
 | License and repository visibility | Owner authority; do not copy a sibling's or LibFuturo's provisional license | → docs/decisions/0004-licence-visibility.md (owner-recorded) |
 | CPU/video/audio timing fidelity targets, performance budget | Requires research and measurement | — Open |
@@ -224,8 +288,13 @@ planning configuration, the bootstrap pack, and `AGENTS.md`. After Phase 1 it ho
 | Release policy details | Owner authority | — Open |
 | CI provider | Thin wrapper around scripts/check; workflow is Phase 2 | → docs/decisions/0006-ci-provider.md (owner-recorded) |
 | Copied-code provenance rule | Owner principle: small flat dependency tree, copy with provenance over a new dep | → docs/decisions/0007-copied-code-provenance.md (owner-recorded principle) |
-| Evidence-tier policy (E4 triage only) | Emulator agreement is not correctness | → docs/decisions/0008-evidence-tier-policy.md (proposed-default) |
+| Evidence-tier policy (E4 triage only) | Emulator agreement can triage disagreements but cannot establish correctness | → docs/decisions/0008-evidence-tier-policy.md (owner-recorded and settled 2026-12-01) |
 | GSD config: existing `.planning/config.json` preserved; `granularity: standard` added because it was unset (consistent with `nyquist_validation: true`) | Routine, reversible | ✓ Applied at init |
+| Adapter-ready hygiene (v1.5 Phase 13) | Closed the v1.4 gate/record gaps; LibFuturo local pin `f13f3a8` recorded as verified-but-non-durable (no public ref, re-verify before reliance) | ✓ Phase 13 complete |
+| Libretro core (v1.5 Phase 14) | A loadable core over the installed C package: 25 `retro_*` entry points, 256×240 XRGB8888, 111,862 Hz s16 stereo, 2-button pad, no save states, a dlopen harness and fail-closed gate stages; E0 integration evidence only | ✓ Phase 14 complete |
+| LibFuturo adapter fit (v1.5 Phase 15) | A thin adapter over the public C API against the pinned non-durable `f13f3a8` contract; media/snapshot `LF_UNSUPPORTED`; fit-check matches direct runs; E0 only, no adoption claim | ✓ Phase 15 complete |
+| Evidence and documentation (v1.5 Phase 16) | One durable v1.5 integration report indexes both adapters' evidence, limits, and owner gates under the E0 label; README and docs describe them without a support claim; the vendored notices are enforced in the existing stages; the added stage cost is measured (13 of 599 s) and no CI job or dependency was added | ✓ Phase 16 complete |
+| Release policy | Owner-recorded cadence: a preview release at the end of each milestone, after the audit and archive, from the merged `main` commit, as a `vX.Y-preview.N` GitHub pre-release; built and published locally by `scripts/release-preview`; no CI release job; E0 only | → docs/decisions/0010-release-policy.md (owner-recorded 2026-12-10) |
 
 ## Evolution
 
@@ -244,6 +313,8 @@ This document evolves at phase transitions and milestone boundaries.
 3. Audit Out of Scope — reasons still valid?
 4. Update Context with current state
 5. Refresh only the sibling/LibFuturo evidence that could change the live decision
+6. Keep the active GSD milestone closed until `$gsd-new-milestone` creates its
+   requirements and phase roadmap; a rolling-roadmap candidate is not approval
 
 ---
-*Last updated: 2026-12-01 after v1 milestone (First Vertical Slice shipped locally: 48/48 requirements, 8/8 phases verified, audit tech_debt with no blockers; evidence tier E0 repeatability plus E1 documentary; push, first hosted CI run, first staged.yml run, decision 0008 and the audit-history.allow review are owner hand-offs)*
+*Last updated: 2026-12-10 after Phase 16 (Evidence and Documentation).*

@@ -1,5 +1,72 @@
 # Milestones
 
+## v1.5 Host Integration Breadth (Shipped: 2026-12-10)
+
+**Phases completed:** 4 phases, 15 plans, 36 tasks
+
+**Key accomplishments:**
+- Removed dead frame-assembler state, initialized the ring's stale atomics, guarded multi-buffer channels, made the observation record atomic, and replaced the fixture case literal with a computed, shape-checked count.
+- LibFuturo fit rows pinned and verified against local header `f13f3a8` with a non-durable `local:` contract_ref, gate-tested through docs-check
+- Closed WINDOWS #5 on confirmed `src/core/vdc.c` LENR/DVSSR and `ds_vdc_flag` call sites (open_count 1→0) and brought `12-VERIFICATION.md` to one consistent `passed` record: an `overrides_applied: 1` owner waiver, archived `covered_files`, and a recomputed `v4` digest.
+- Carry-over frame slicing hardened with DSVR validation and a boot-frame skip, plus integer PCM to s16 interleaved stereo delivered one batch per run, with equal per-cycle frame and audio digests over 60 frames.
+- One poll per run with the exact r1 2-button pad map proven by the fixture palette, plus reset-by-reboot and an idempotent unload/deinit lifecycle that repeats a deterministic 60-frame run.
+- A fail-closed libretro gate: a marker checker with a canonical sample, a 60-frame stage that also runs the contract mode, and eight negative controls including a compiled source mutation.
+- A 60-frame adapter-vs-direct fit-check with a fixed input schedule, observed media/snapshot refusals, a fail-closed marker checker, and a registered `libfuturo` gate stage.
+- The adapter limits are documented and enforced, and a registered `libfuturo-negatives` stage proves the checker, the `DS_LF_WIDTH` source mutation, and the README claim-word rule all fail closed.
+- README `## Host adapters` section and updated `Where things are` bullets describe both adapters and the shared E0 limit without adding a support or compatibility claim
+- The vendored libretro.h MIT notice and libfuturo.h Apache-2.0 notice are now enforced fail-closed inside the existing adapter gate stages, with four negative controls proving each assertion can reject a mutated header.
+- One warm full `sh scripts/check --timing` run measured the four adapter stages at 2/3/3/4 s (sum 12) at b3789da and recorded it as a local-not-CI measurement; after the review fixes the record was refreshed on the final tree at bdd28f9 to 3/3/3/4 (sum 13 of 599 s), and that refreshed value is the measurement of record cited by the integration report.
+
+---
+
+## v1.4 Native macOS Local Play (Shipped: 2026-12-09)
+
+**Phases completed:** 1 phases, 5 plans, 9 tasks
+
+**Key accomplishments:**
+- Separate AppKit playback host with relocated installed-package proof, raw frame and PCM observation, and a native-host gate
+- A responsive AppKit picker lifecycle with bounded app-side cancel, selection, and refusal coverage
+- Bounded installed-worker input delivery with an authored 0BSD fixture oracle for neutral, I, II, release, chord, ordering, queue and reset evidence
+- Whole-batch DSVR validation with complete-frame-only publication, and a bounded lock-free audio leaf with an installed ASan/UBSan media oracle
+- Complete fixture-only macOS local-play acceptance: real keyboard and held-key focus release, fresh reset/refusal/quit lifecycles, and a fail-closed native gate with mutation controls
+
+**Known verification overrides:** 1 newly acknowledged; 1 acknowledged item from a prior close carried forward (see [STATE.md Deferred Items](STATE.md)). The newly acknowledged item is the rendered system `NSOpenPanel` UAT scenario, owner-waived as a labelled platform limitation (`WINDOWS.md` #6).
+
+See the [v1.4 milestone audit](milestones/v1.4-MILESTONE-AUDIT.md), [archived roadmap](milestones/v1.4-ROADMAP.md), and [archived requirements](milestones/v1.4-REQUIREMENTS.md). Quick-task history remains in `.planning/quick/` because its folders do not record milestone provenance.
+
+---
+
+## v1.3 Installed Consumer Input and Raw Video Feasibility (Shipped: 2026-12-05)
+
+**Phases completed:** 1 phases, 6 plans, 13 tasks
+
+**Key accomplishments:**
+- Raw video is now available through the installed C sink API, with a relocated consumer proof and bounded-buffer refusal coverage.
+- Run identity now hashes the caller's declared input schedule, while independent digest and snapshot layout checks remain current.
+- Version 10 SCHD now includes five held input levels, validates malformed values, and round-trips a nonzero level into a fresh instance.
+- Live input batches now merge transactionally at returned machine time, compact consumed events, release through zero masks, and restore only valid pending timestamps.
+- Poisoned snapshot restores now prove held and future input reads, while caller schedule identity survives real queue compaction.
+- A relocated C consumer now verifies authored input and raw-video expectations, queue reuse, bounded record loss, and refusal behavior through the existing local gate.
+
+**Known verification overrides:** 0 newly acknowledged; 1 acknowledged item from a prior close carried forward (see the [v1.2 closeout record](#v12-owner-first-host-workflow-discovery)).
+
+See the [v1.3 milestone audit](milestones/v1.3-MILESTONE-AUDIT.md), [archived roadmap](milestones/v1.3-ROADMAP.md), and [archived requirements](milestones/v1.3-REQUIREMENTS.md). Quick-task history remains in `.planning/quick/` because its folders do not record milestone provenance.
+
+---
+
+## v1.2 Owner-first Host Workflow Discovery (Shipped: 2026-12-04)
+
+**Phases completed:** 1 phases, 1 plans, 1 tasks
+
+**Key accomplishments:**
+- A source-linked local HuCard play scenario and evidence handoff now defines the proposed macOS-first consumer direction and its open acceptance prerequisites.
+
+**Known verification overrides:** 0 newly acknowledged; 1 previously acknowledged item carried forward and resolved (see [archived Phase 8 deferred items](milestones/v1.1-phases/08-psg-diagnostic-eligibility/deferred-items.md)).
+
+See the [v1.2 milestone audit](milestones/v1.2-MILESTONE-AUDIT.md) and [archived roadmap](milestones/v1.2-ROADMAP.md). The next candidate remains an agent recommendation; no new milestone is open.
+
+---
+
 ## v1 First Vertical Slice (Shipped: 2026-12-01)
 
 **Phases completed:** 8 phases, 114 plans, 104 tasks
@@ -91,3 +158,17 @@
 - A reproducible-case mismatch record (11 rows, LibFuturo side assumed, five INTG-01 areas each with a runnable DuoSpool-side reproducer) checked by docs-check, a scripted projection of the CI critical path (540 s, at the limit), the stage count and timing documents made true (65 stages), and 06-VALIDATION.md signed. Everything is E0; fit is not accuracy, compatibility or qualification.
 
 ---
+
+## v1.1 Base HuCard Profile Evidence and Qualification (Completed: 2026-12-04)
+
+**Phases completed:** 3 phases (7–9), 3 plans
+
+**Result:** All seven v1.1 requirements are satisfied. The milestone audit passed, and the full local `sh scripts/check --timing` gate passed all 67 stages. No hosted CI run, push or hardware capture was performed.
+
+**Key accomplishments:**
+- Reviewed selected PSG claims against the pinned source pages and recorded source identity and rights limits.
+- Reconciled the PSG-period eligibility evidence with positive and wrong-divisor controls. `LED-AUD-0006` remains assumed and `psg_tick_divisor` remains open; the result is bounded to the named host-model conditions.
+- Generated and gated the 75-row `pce-hucard-2btn@r1` claim inventory, aligned README support language with the ledger, and checked profile values and open fields against the starting record.
+- Kept manual and scan redistribution rights unknown. The audit retains one non-blocking judgment-tier advisory; no redistribution or publication authority is implied.
+
+See [the v1.1 milestone audit](v1.1-MILESTONE-AUDIT.md) and [the rolling roadmap](ROLLING-ROADMAP.md) for evidence limits and the owner-approved v1.2 primary scenario. The v1.1 requirements and phase roadmap are preserved in [REQUIREMENTS-v1.1.md](REQUIREMENTS-v1.1.md) and [ROADMAP-v1.1.md](ROADMAP-v1.1.md).

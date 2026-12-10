@@ -2,14 +2,15 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
-# consumer-proof - the proof procedure of the independent consumer and its negative controls (plan 06-06; PKG-01, D-259, D-260, D-261, D-276, T-06-19 to T-06-22).
+# consumer-proof - the proof procedure of the independent consumer and its negative controls (plan 11-06; PKG-01, D-259, D-260, D-261, D-276, T-06-19 to T-06-22).
 # Everything here is E0 repeatability and packaging hygiene: it shows that a separate C program, built against the INSTALLED package alone, reproduces the verdict of an authored fixture through the
 # public header, and that the proof procedure can fail; it says nothing about hardware, game support or the quality of the emulation. No API or ABI is declared frozen (record 0003).
 # usage: consumer-proof run PREFIX ROMDIR EXPECTDIR --gate-bin PATH
+#        consumer-proof native PREFIX ROMDIR MODE
 #        consumer-proof negatives PREFIX ROMDIR [--leaky ARCHIVE] [--only NAME]
 #   PREFIX     an install prefix made by scripts/pkg-install --out DIR --leaky-archive (PREFIX is DIR/prefix; DIR/src.path names the scratch source tree, which pkg-install deleted; DIR/leaky/libduospool.a is the control archive)
 #   ROMDIR     the directory of the assembled fixtures (build/gate/fixtures)      EXPECTDIR  consumer/expect
-#   run        steps 4 to 9 of D-260 on a fresh directory that holds only consumer/ and the six ROMs, under env -i with PATH, a scratch HOME, PKG_CONFIG_LIBDIR for the prefix only and, on macOS, DEVELOPER_DIR and
+#   run        the installed consumer proof on a fresh directory that holds only consumer/ and the seven ROMs, under env -i with PATH, a scratch HOME, PKG_CONFIG_LIBDIR for the prefix only and, on macOS, DEVELOPER_DIR and
 #              SDKROOT. Each step prints  CONSUMER_PROOF NAME ok , or  CONSUMER_PROOF NAME FAIL detail  and exits 1 at once. Names, in the order they run:
 #                sources-absent     the scratch source and build trees that pkg-install used are absent
 #                deps-under-prefix  every dependency path of the -MD file is under the prefix (dot-dot components that stay under it count as text) or a system root, and none is the repository or the scratch source
@@ -17,10 +18,16 @@
 #                repeat             a second separate process, with and without --evidence, gives byte-identical output
 #                evidence-equal     the machine time and the digest of --evidence equal the [machine] table of the identity.record that the in-tree duospool-run (--gate-bin) writes for the same ROM and profile in this run
 #                pcm-structure      psg_tone with --pcm prints the lines of consumer/expect/psg_tone.txt
+#                relocation-video   the moved consumer produces a separate DSVR structure verdict from a complete record prefix
+#                io-input          the moved consumer observes correct I, no-input and wrong-button guest results at actual returned machine times
+#                io-video          the moved consumer checks authored raw-video literals from a complete post-readiness frame
+#                io-queue          the moved consumer crosses the 1,024 pending-event ceiling and exercises typed refusals
+#                io-video-small    the moved consumer verifies whole-record loss, intact canaries and unchanged suffix bytes
+#                io-video-invalid  the moved consumer proves null and overlapping buffers are refused without mutation
 #                relocation         the prefix is moved to another name, the consumer is rebuilt and run again, and the prefix is moved back (also when a step fails)
 #                cli                consumer/run-cli.sh over the installed bin/duospool-run passes, and its machine state equals the consumer's
 #                leak               the leak scan of scripts/pkg-install over the archive, the pc file, the runner and both consumer binaries finds no build path
-#              then  CONSUMER_PROOF_RESULT ok  with the E0 label. The first six names are the contract that scripts/check counts; the headless stage extension prints HEADLESS_XOPT elsewhere.
+#              then  CONSUMER_PROOF_RESULT ok steps=14 with the E0 label. scripts/check requires each counted proof marker; the headless stage extension prints HEADLESS_XOPT elsewhere.
 #   negatives  the controls, each on a scratch copy of the prefix, printing  CONSUMER_NEG NAME ok exit=N reason=TEXT  (the exit code observed and the reason the consumer printed, empty when none) when the control behaves, and
 #              CONTROL BROKEN NAME  when it does not. Controls: header-removed, wrong-exact-version, abi-mismatch (exit 3, reason=abi_mismatch), ds_proto_badsum, ds_proto_nodone, ds_proto_predone, ds_proto_wrongid,
 #              cli-suppressed-artifact, leak-planted, leak-no-prefix-map, allowlist-extra-file, reloc-baked-prefix, deps-outside-prefix. The tenth item of D-261, a header edit without a re-pin, is the control
@@ -42,6 +49,7 @@ label="evidence=E0-repeatability-only"
 
 usage() {
   echo "usage: consumer-proof run PREFIX ROMDIR EXPECTDIR --gate-bin PATH" >&2
+  echo "       consumer-proof native PREFIX ROMDIR MODE" >&2
   echo "       consumer-proof negatives PREFIX ROMDIR [--leaky ARCHIVE] [--only NAME]" >&2
   exit 2
 }
@@ -56,11 +64,44 @@ tmpbase=${tmpbase%/}
 tmp=$(mktemp -d "$tmpbase/consumer-proof.XXXXXX") || harness "cannot create a scratch directory"
 reloc_moved=""
 reloc_home=""
+native_open_pid=""
+native_pidfile=""
+native_command_prefix=""
 
 # the trap restores a prefix that a relocation step moved (the prefix is shared by later stages of one gate run), then removes the scratch directory this script made
 cleanup() {
   cl_rc=$?
   trap - EXIT
+  if [ -n "$native_pidfile" ] && [ -f "$native_pidfile" ]; then
+    cl_app_pid=$(sed -n '1p' "$native_pidfile" 2>/dev/null || true)
+    case $cl_app_pid in
+      '' | *[!0-9]*) ;;
+      *)
+        cl_app_command=$(ps -ww -p "$cl_app_pid" -o command= 2>/dev/null || true)
+        case $cl_app_command in
+          "$native_command_prefix"*)
+            kill -TERM "$cl_app_pid" 2>/dev/null || true
+            cl_ticks=0
+            while kill -0 "$cl_app_pid" 2>/dev/null && [ "$cl_ticks" -lt 20 ]; do
+              sleep 0.1
+              cl_ticks=$((cl_ticks + 1))
+            done
+            if kill -0 "$cl_app_pid" 2>/dev/null; then kill -KILL "$cl_app_pid" 2>/dev/null || true; fi
+            ;;
+        esac
+        ;;
+    esac
+  fi
+  if [ -n "$native_open_pid" ] && kill -0 "$native_open_pid" 2>/dev/null; then
+    kill -TERM "$native_open_pid" 2>/dev/null || true
+    cl_ticks=0
+    while kill -0 "$native_open_pid" 2>/dev/null && [ "$cl_ticks" -lt 20 ]; do
+      sleep 0.1
+      cl_ticks=$((cl_ticks + 1))
+    done
+    if kill -0 "$native_open_pid" 2>/dev/null; then kill -KILL "$native_open_pid" 2>/dev/null || true; fi
+    wait "$native_open_pid" 2>/dev/null || true
+  fi
   if [ -n "$reloc_moved" ] && [ -d "$reloc_moved" ] && [ ! -e "$reloc_home" ]; then
     mv "$reloc_moved" "$reloc_home" || echo "HARNESS_ERROR the moved prefix could not be moved back: $reloc_moved" >&2
   fi
@@ -112,11 +153,15 @@ tone_rom=psg-tone.pce
 tone_id=27
 tone_checks=10
 tone_until=12000000
+io_rom=consumer-io.pce
+io_id=30
+io_checks=1
+io_until=1000000
 
 [ $# -ge 1 ] || usage
 mode=$1
 shift
-case $mode in run | negatives) ;; *) usage ;; esac
+case $mode in run | native | negatives) ;; *) usage ;; esac
 [ $# -ge 2 ] || usage
 prefix_arg=$1
 romdir_arg=$2
@@ -129,7 +174,7 @@ src_path_file=$scratch_out/src.path
 # prefix_libdir PREFIX: the library directory of the layout, read by the allow-list step of pkg-install (never assumed to be lib)
 libdir=""
 prefix_libdir() {
-  pl_out=$(sh "$here/pkg-install" check-files "$1" 2> /dev/null) || harness "the prefix $1 does not pass the allow-list of pkg-install check-files: $pl_out"
+  pl_out=$(sh "$here/pkg-install" check-files "$1" 2> /dev/null) || harness "the supplied prefix does not pass the allow-list of pkg-install check-files: $pl_out"
   libdir=$(printf '%s\n' "$pl_out" | sed -n 's/^PKG_CHECK files ok libdir=\([^ ]*\) .*$/\1/p' | sed -n '1p')
   [ -n "$libdir" ] || harness "check-files printed no libdir for $1"
 }
@@ -150,6 +195,435 @@ run_bin() {
   if env -i "PATH=$PATH" "HOME=$home" "$@" > "$tmp/run.out" 2> "$tmp/run.err"; then run_rc=0; else run_rc=$?; fi
 }
 
+native_test_dispatch() {
+  nt_selector=$1
+  nt_source=$2
+  if [ ! -f "$root/consumer/macos/$nt_source" ]; then
+    harness "native mode $nt_selector is unavailable until $nt_source exists"
+  fi
+  harness "native mode $nt_selector has no isolated test runner yet"
+}
+
+native_media_mode=""
+native_media_selector=""
+native_media_dispatch() {
+  nm_mode=$1
+  if [ ! -f "$root/consumer/macos/MediaTests.m" ] || [ ! -f "$root/consumer/macos/AudioRender.c" ]; then
+    harness "native mode $nm_mode is unavailable until the media test sources exist"
+  fi
+  native_media_mode=$nm_mode
+  case $nm_mode in
+    media-video) native_media_selector=--video ;;
+    media) native_media_selector=--audio ;;
+  esac
+}
+
+# A live macOS UI proof is opt-in through build-macos.sh --proof-local, which
+# gives this process a TMPDIR below its private, marked scratch directory. The
+# scripts/check native-mode probe deliberately has no such marker and stays
+# headless.
+native_ui_proof_local_enabled() {
+  nu_candidate=$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || return 1
+  while [ "$nu_candidate" != / ] && [ "$nu_candidate" != /private/tmp ]; do
+    nu_marker=$nu_candidate/.duospool-macos-proof-owned
+    if [ -f "$nu_marker" ] && [ ! -L "$nu_marker" ] && [ ! -L "$nu_candidate" ]; then
+      case $nu_candidate in
+        /private/tmp/duospool-macos-proof.*) return 0 ;;
+      esac
+    fi
+    nu_candidate=${nu_candidate%/*}
+    [ -n "$nu_candidate" ] || nu_candidate=/
+  done
+  return 1
+}
+
+native_proof() {
+  native_mode=$1
+  native_media_mode=""
+  native_media_selector=""
+  case $native_mode in
+    tracer) ;;
+    fixture)
+      if [ ! -f "$root/consumer/macos/FixtureTests.m" ]; then
+        harness "native mode fixture is unavailable until FixtureTests.m exists"
+      fi
+      ;;
+    media-video) native_media_dispatch media-video ;;
+    media) native_media_dispatch media ;;
+    ui-shell)
+      if ! native_ui_proof_local_enabled; then
+        harness "native mode ui-shell is unavailable until the UI runner is registered"
+      fi
+      ;;
+    ui)
+      if [ ! -f "$root/consumer/macos/UITests.m" ]; then
+        harness "native mode ui is unavailable until UITests.m exists"
+      fi
+      if ! native_ui_proof_local_enabled; then
+        harness "native mode ui requires the opt-in local UI scratch"
+      fi
+      ;;
+    all) ;;
+    *) usage ;;
+  esac
+  if [ "$native_mode" = all ]; then
+    # One relocated install per mode, but no repeated GUI happy path: the UI
+    # suite runs once. Each sub-mode owns its scratch and fails fast.
+    for native_all_mode in tracer fixture media-video media ui-shell ui; do
+      native_proof "$native_all_mode"
+    done
+    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=all steps=44 evidence=E0-repeatability-only rendered-panel=unsupported"
+    return 0
+  fi
+  [ "$(uname -s)" = Darwin ] || harness "native proof requires macOS"
+  command -v xcrun >/dev/null 2>&1 || harness "native proof requires Xcode command-line tools"
+  [ -n "$dev_dir" ] && [ -n "$sdk_root" ] || harness "native proof cannot locate the active Xcode SDK"
+  [ -n "$src_path" ] || harness "native proof package has no source-path record"
+  [ ! -e "$src_path" ] && [ ! -e "$src_path/build/release" ] || step_fail native-sources-absent "the package build source tree still exists"
+
+  native_root=$tmp/native-$native_mode
+  native_prefix=$native_root/relocated/prefix
+  native_project=$native_root/project
+  native_output=$native_root/output
+  native_bundle=$native_output/DuoSpool.app
+  native_app=$native_bundle/Contents/MacOS/DuoSpool
+  native_fixture=$romdir/consumer-io.pce
+  native_used=$(dirname "$romdir")/fixtures-authored.used
+  native_pidfile=$native_root/native.pid
+  native_trace=$native_root/native-trace.log
+  native_launch=$native_root/native-launch.log
+  native_home=$native_root/home
+  native_tmp=$native_root/tmp
+  mkdir -p "$native_prefix" "$native_project/consumer/macos" "$native_home" "$native_tmp" || harness "cannot create native proof scratch"
+  cp -R "$prefix"/. "$native_prefix"/ || harness "cannot copy the installed package"
+  prefix_libdir "$native_prefix"
+  native_libdir=$libdir
+  if ! sh "$here/pkg-install" check-reloc "$native_prefix" > "$native_root/package-reloc.log" 2>&1; then
+    step_fail native-relocated-package "the copied installed package failed its relocation check"
+  fi
+  step_ok native-relocated-package
+
+  [ -f "$native_used" ] && [ -f "$native_fixture" ] || harness "native proof fixture inputs are missing"
+  if ! sh "$here/fixture-check" --partial --root "$root" --used "$native_used" > "$native_root/fixture-check.log" 2>&1; then
+    harness "native proof fixture manifest check failed"
+  fi
+  if native_record=$(awk '$1 == "consumer-io" { count++; value = $2 " " $3 } END { if (count != 1) exit 1; print value }' "$native_used"); then :; else
+    harness "native proof fixture identity is not unique"
+  fi
+  set -- $native_record
+  [ $# -eq 2 ] || harness "native proof fixture identity is malformed"
+  native_expected_size=$1
+  native_expected_hash=$2
+  case $native_expected_hash in '' | *[!0-9a-f]*) harness "native proof fixture hash is malformed" ;; esac
+  [ "${#native_expected_hash}" -eq 64 ] || harness "native proof fixture hash is malformed"
+  native_actual_size=$(wc -c < "$native_fixture" | tr -d ' ')
+  if command -v shasum >/dev/null 2>&1; then
+    native_actual_hash=$(shasum -a 256 "$native_fixture" | awk '{ print $1 }')
+  elif command -v sha256sum >/dev/null 2>&1; then
+    native_actual_hash=$(sha256sum "$native_fixture" | awk '{ print $1 }')
+  else
+    harness "native proof requires a SHA-256 tool"
+  fi
+  [ "$native_actual_size" = "$native_expected_size" ] && [ "$native_actual_hash" = "$native_expected_hash" ] || step_fail native-fixture-identity "the built fixture differs from its checked manifest identity"
+
+  cp "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || harness "cannot copy the native build script"
+  for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m MediaTests.m AudioRender.c AudioRender.h; do
+    cp "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || harness "cannot copy a native source file"
+    cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || harness "native source copy differs"
+  done
+  for native_source in UITests.m ui-proof.sh; do
+    cp "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || harness "cannot copy a native UI proof file"
+    cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || harness "native UI proof copy differs"
+  done
+  cp -R "$root/consumer/macos/NativeHostProof.xcodeproj" "$native_project/consumer/macos/" || harness "cannot copy the native UI test project"
+  cmp -s "$root/consumer/macos/NativeHostProof.xcodeproj/project.pbxproj" \
+    "$native_project/consumer/macos/NativeHostProof.xcodeproj/project.pbxproj" || harness "native UI project copy differs"
+  cmp -s "$root/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" \
+    "$native_project/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" || harness "native UI scheme copy differs"
+  native_source_count=$(find "$native_project" -type f | wc -l | tr -d ' ')
+  [ "$native_source_count" -eq 13 ] && [ ! -e "$native_project/src" ] && [ ! -e "$native_project/include" ] && [ ! -e "$native_project/build" ] || step_fail native-source-isolation "the native build copy contains unexpected source or build files"
+  step_ok native-sources-absent
+  step_ok native-fixture-identity
+
+  native_pkgconf=$(command -v "$PKGCONF") || harness "native proof cannot locate pkg-config"
+  native_path=${native_pkgconf%/*}:/usr/bin:/bin:/usr/sbin:/sbin
+  if (cd "$native_project" && env -i PATH="$native_path" HOME="$native_home" TMPDIR="$native_tmp" \
+      PKG_CONFIG_LIBDIR="$native_prefix/$native_libdir/pkgconfig" DEVELOPER_DIR="$dev_dir" SDKROOT="$sdk_root" DS_HOST_PROOF=1 \
+      sh "$native_project/consumer/build-macos.sh" --build "$native_output") > "$native_root/build.log" 2>&1; then
+    :
+  else
+    sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" -e "s|$src_path|<removed-source>|g" "$native_root/build.log" | tail -n 30 >&2
+    harness "relocated native build failed"
+  fi
+  [ -x "$native_app" ] || harness "relocated native app executable is missing"
+  for native_dep in HostMedia.m MachineSession.m PlayerApp.m AudioRender.c; do
+    native_base=${native_dep%.*}
+    if ! deps_check "$native_output/objects/$native_base.d" "$native_prefix" "$src_path" \
+        "$native_project/consumer/macos/$native_dep" "$native_project" > "$native_root/dependencies.out"; then
+      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" -e "s|$src_path|<removed-source>|g" "$native_root/dependencies.out" >&2
+      step_fail native-dependencies-contained "a native compiler dependency escaped the copied project, relocated prefix and system SDK"
+    fi
+  done
+  step_ok native-dependencies-contained
+  if ! sh "$here/pkg-install" check-leak "$native_prefix" --src "$src_path" --file "$native_app" > "$native_root/package-leak.log" 2>&1; then
+    harness "native binary or installed package contains a build path"
+  fi
+  native_bundle_files=$(find "$native_bundle" -type f | wc -l | tr -d ' ')
+  [ "$native_bundle_files" -eq 3 ] || step_fail native-payload-free "the app bundle contains unexpected files"
+  if find "$native_bundle" -type f \( -name '*.pce' -o -name '*.rom' -o -name '*.bin' \) -print | grep -q .; then
+    step_fail native-payload-free "the app bundle contains a payload file"
+  fi
+  step_ok native-payload-free
+
+  if [ "$native_mode" = fixture ]; then
+    native_fixture_out=$native_root/fixture-test
+    if ! (cd "$native_project" && env -i PATH="$native_path" HOME="$native_home" TMPDIR="$native_tmp" \
+        PKG_CONFIG_LIBDIR="$native_prefix/$native_libdir/pkgconfig" DEVELOPER_DIR="$dev_dir" SDKROOT="$sdk_root" DS_HOST_PROOF=1 \
+        sh "$native_project/consumer/build-macos.sh" --build-fixture-test "$native_fixture_out") > "$native_root/fixture-build.log" 2>&1; then
+      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" -e "s|$src_path|<removed-source>|g" "$native_root/fixture-build.log" | tail -n 30 >&2
+      harness "relocated fixture test build failed"
+    fi
+    [ -x "$native_fixture_out/FixtureTests" ] || harness "fixture test binary is missing"
+    if env -i PATH="$native_path" HOME="$native_home" TMPDIR="$native_tmp" \
+        "$native_fixture_out/FixtureTests" --rom "$native_fixture" --fixture consumer_io --id 30 --checks 1 \
+        > "$native_root/fixture.log" 2>&1; then
+      nf_r=0
+    else
+      nf_r=$?
+    fi
+    cat "$native_root/fixture.log"
+    if [ "$nf_r" -ne 0 ]; then
+      case $nf_r in
+        1) step_fail native-fixture "a literal guest outcome, ordering, queue or reset assertion failed" ;;
+        *) harness "the fixture test runner was unavailable" ;;
+      esac
+    fi
+    grep -Fqx 'NATIVE_FIXTURE_CONTROL wrong-expected ok' "$native_root/fixture.log" || step_fail native-fixture "the fixture marker inventory is incomplete"
+    nf_result_count=$(grep -Ec '^NATIVE_FIXTURE_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_root/fixture.log" || true)
+    [ "$nf_result_count" -eq 1 ] || step_fail native-fixture "the fixture result line is missing or duplicated"
+    for nf_prefix in 'NATIVE_FIXTURE_INPUT name=neutral ' 'NATIVE_FIXTURE_INPUT name=i-only ' \
+        'NATIVE_FIXTURE_INPUT name=released ' 'NATIVE_FIXTURE_ORDER ok ' 'NATIVE_FIXTURE_QUEUE ok ' \
+        'NATIVE_FIXTURE_FOCUS ok ' 'NATIVE_FIXTURE_RESET ok ' 'NATIVE_FIXTURE_PALETTE ok ' 'NATIVE_FIXTURE_PCM ok '; do
+      grep -q "^$nf_prefix" "$native_root/fixture.log" || step_fail native-fixture "a required fixture observation is missing"
+    done
+    if grep -F -e "$root" -e "$tmp" -e "$prefix" -e "$native_fixture" "$native_root/fixture.log" >/dev/null 2>&1; then
+      step_fail native-output-sanitized "fixture proof output contains a source or scratch path"
+    fi
+    for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m MediaTests.m AudioRender.c AudioRender.h; do
+      cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || step_fail native-source-isolation "the proof changed a copied native source"
+    done
+    cmp -s "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || step_fail native-source-isolation "the proof changed the copied native build script"
+    step_ok native-source-isolation
+    step_ok native-fixture
+    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=fixture steps=7 evidence=E0-repeatability-only"
+    return 0
+  fi
+
+  if [ -n "$native_media_mode" ]; then
+    native_media_root=$native_root/media-test
+    if ! (cd "$native_project" && env -i PATH="$native_path" HOME="$native_home" TMPDIR="$native_tmp" \
+        PKG_CONFIG_LIBDIR="$native_prefix/$native_libdir/pkgconfig" DEVELOPER_DIR="$dev_dir" SDKROOT="$sdk_root" DS_HOST_PROOF=1 \
+        sh "$native_project/consumer/build-macos.sh" --build-media-test "$native_media_root") > "$native_root/media-build.log" 2>&1; then
+      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" -e "s|$src_path|<removed-source>|g" "$native_root/media-build.log" | tail -n 40 >&2
+      harness "relocated media test build failed"
+    fi
+    [ -x "$native_media_root/MediaTests" ] || harness "media test binary is missing"
+    if ! grep -qx 'NATIVE_MEDIA_CALLBACK_SAFETY ok' "$native_root/media-build.log" || \
+        ! grep -qx 'NATIVE_MEDIA_CALLBACK_SAFETY_CONTROL ok' "$native_root/media-build.log"; then
+      step_fail native-callback-safety "the callback whitelist or its planted-call control is missing"
+    fi
+    step_ok native-callback-safety
+    if env -i PATH="$native_path" HOME="$native_home" TMPDIR="$native_tmp" \
+        ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+        "$native_media_root/MediaTests" "$native_media_selector" > "$native_root/media.log" 2>&1; then
+      nm_rc=0
+    else
+      nm_rc=$?
+    fi
+    cat "$native_root/media.log"
+    if [ "$nm_rc" -ne 0 ]; then
+      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$native_root/media.log" | tail -n 40 >&2
+      case $nm_rc in
+        1) step_fail native-media "a literal media assertion or malformed-batch control failed" ;;
+        *) harness "the media test runner was unavailable" ;;
+      esac
+    fi
+    if [ "$native_media_mode" = media-video ]; then
+      nm_video_count=$(grep -Ec '^NATIVE_MEDIA_VIDEO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_root/media.log" || true)
+      [ "$nm_video_count" -eq 1 ] || step_fail native-media "the video result marker is missing or duplicated"
+      grep -Fqx 'NATIVE_MEDIA_CONTROL wrong-pixel ok' "$native_root/media.log" || step_fail native-media "the wrong-pixel control is missing"
+      grep -Fqx 'NATIVE_MEDIA_CONTROL malformed-refused ok' "$native_root/media.log" || step_fail native-media "the malformed-refusal control is missing"
+    else
+      nm_audio_count=$(grep -Ec '^NATIVE_MEDIA_AUDIO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_root/media.log" || true)
+      [ "$nm_audio_count" -eq 1 ] || step_fail native-media "the audio result marker is missing or duplicated"
+      grep -Fqx 'NATIVE_MEDIA_CONTROL audio-counter-refused ok' "$native_root/media.log" || step_fail native-media "the audio-counter control is missing"
+    fi
+    if grep -F -e "$root" -e "$tmp" -e "$prefix" -e "$native_fixture" "$native_root/media.log" >/dev/null 2>&1; then
+      step_fail native-output-sanitized "media proof output contains a source or scratch path"
+    fi
+    for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m MediaTests.m AudioRender.c AudioRender.h; do
+      cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || step_fail native-source-isolation "the proof changed a copied native source"
+    done
+    cmp -s "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || step_fail native-source-isolation "the proof changed the copied native build script"
+    step_ok native-source-isolation
+    step_ok native-media
+    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=$native_media_mode steps=8 evidence=E0-repeatability-only"
+    return 0
+  fi
+
+  if [ "$native_mode" = ui-shell ]; then
+    native_ui_root=$native_root/ui-shell
+    mkdir -p "$native_ui_root" || harness "cannot create native UI scratch"
+    sh "$native_project/consumer/macos/ui-proof.sh" --run-app-seam "$native_bundle" "$native_fixture" "$native_ui_root" \
+      > "$native_root/ui-shell.log" 2>&1 &
+    native_open_pid=$!
+    native_ui_ticks=0
+    while kill -0 "$native_open_pid" 2>/dev/null && [ "$native_ui_ticks" -lt 1800 ]; do
+      sleep 0.1
+      native_ui_ticks=$((native_ui_ticks + 1))
+    done
+    if kill -0 "$native_open_pid" 2>/dev/null; then harness "app-side picker proof exceeded its 180-second bound"; fi
+    if wait "$native_open_pid"; then native_ui_rc=0; else native_ui_rc=$?; fi
+    native_open_pid=""
+    if [ "$native_ui_rc" -ne 0 ]; then
+      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$native_root/ui-shell.log" | tail -n 120 >&2
+      case $native_ui_rc in 1) step_fail native-app-picker "an app-side picker assertion or runner check failed" ;; *) harness "app-side picker runner was unavailable" ;; esac
+    fi
+    for native_app_picker_marker in \
+      'NATIVE_APP_PICKER_CONFIG ok' \
+      'NATIVE_APP_PICKER_CANCEL_IDLE ok' \
+      'NATIVE_APP_PICKER_SELECTION ok' \
+      'NATIVE_APP_PICKER_CANCEL_RUNNING ok' \
+      'NATIVE_APP_PICKER_REFUSAL_RECOVERY ok' \
+      'NATIVE_APP_PICKER_RESULT ok cases=5 coverage=app-side-only rendered-panel=unsupported'; do
+      if ! grep -Fqx "$native_app_picker_marker" "$native_root/ui-shell.log"; then
+        step_fail native-app-picker "the app-side picker marker inventory is incomplete"
+      fi
+    done
+    [ "$(grep -c '^NATIVE_APP_PICKER_' "$native_root/ui-shell.log" || true)" -eq 6 ] || step_fail native-app-picker "the app-side picker marker inventory is duplicated"
+    if grep -F -e "$root" -e "$tmp" -e "$prefix" -e "$native_fixture" "$native_root/ui-shell.log" >/dev/null 2>&1; then
+      step_fail native-output-sanitized "app-side picker proof output contains a source or scratch path"
+    fi
+    for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m MediaTests.m AudioRender.c AudioRender.h UITests.m ui-proof.sh; do
+      cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || step_fail native-source-isolation "the proof changed a copied native source"
+    done
+    cmp -s "$root/consumer/macos/NativeHostProof.xcodeproj/project.pbxproj" \
+      "$native_project/consumer/macos/NativeHostProof.xcodeproj/project.pbxproj" || step_fail native-source-isolation "the proof changed the copied native UI project"
+    cmp -s "$root/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" \
+      "$native_project/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" || step_fail native-source-isolation "the proof changed the copied native UI scheme"
+    cmp -s "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || step_fail native-source-isolation "the proof changed the copied native build script"
+    step_ok native-source-isolation
+    cat "$native_root/ui-shell.log"
+    step_ok native-app-picker
+    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=ui-shell steps=7 evidence=app-side-only rendered-panel=unsupported"
+    return 0
+  fi
+
+  if [ "$native_mode" = ui ]; then
+    native_ui_root=$native_root/ui
+    mkdir -p "$native_ui_root" || harness "cannot create native UI scratch"
+    sh "$native_project/consumer/macos/ui-proof.sh" --run-ui "$native_bundle" "$native_fixture" "$native_ui_root" \
+      > "$native_root/ui.log" 2>&1 &
+    native_open_pid=$!
+    native_ui_ticks=0
+    while kill -0 "$native_open_pid" 2>/dev/null && [ "$native_ui_ticks" -lt 3600 ]; do
+      sleep 0.1
+      native_ui_ticks=$((native_ui_ticks + 1))
+    done
+    if kill -0 "$native_open_pid" 2>/dev/null; then harness "native UI lifecycle proof exceeded its 360-second bound"; fi
+    if wait "$native_open_pid"; then native_ui_rc=0; else native_ui_rc=$?; fi
+    native_open_pid=""
+    if [ "$native_ui_rc" -ne 0 ]; then
+      sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$native_root/ui.log" | tail -n 120 >&2
+      case $native_ui_rc in
+        1) step_fail native-ui-lifecycle "a native lifecycle assertion or runner check failed" ;;
+        *) harness "native UI lifecycle runner was unavailable" ;;
+      esac
+    fi
+    for native_ui_marker in \
+      'NATIVE_UI_LIFECYCLE_BOOT ok' \
+      'NATIVE_UI_LIFECYCLE_KEYBOARD ok' \
+      'NATIVE_UI_LIFECYCLE_FOCUS ok' \
+      'NATIVE_UI_LIFECYCLE_RESET ok' \
+      'NATIVE_UI_LIFECYCLE_REFUSAL ok' \
+      'NATIVE_UI_LIFECYCLE_QUIT ok' \
+      'NATIVE_UI_LIFECYCLE_STARTUP_FAILURE ok' \
+      'NATIVE_UI_LIFECYCLE_QUIT_PHASES ok' \
+      'NATIVE_UI_LIFECYCLE_REPEAT ok' \
+      'NATIVE_UI_RESULT ok cases=9 evidence=E0-repeatability-only rendered-panel=unsupported'; do
+      if ! grep -Fqx "$native_ui_marker" "$native_root/ui.log"; then
+        step_fail native-ui-lifecycle "the lifecycle marker inventory is incomplete"
+      fi
+    done
+    [ "$(grep -c '^NATIVE_UI_' "$native_root/ui.log" || true)" -eq 10 ] || step_fail native-ui-lifecycle "the lifecycle marker inventory is duplicated"
+    if grep -F -e "$root" -e "$tmp" -e "$prefix" -e "$native_fixture" "$native_root/ui.log" >/dev/null 2>&1; then
+      step_fail native-output-sanitized "UI lifecycle proof output contains a source or scratch path"
+    fi
+    for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m MediaTests.m AudioRender.c AudioRender.h UITests.m ui-proof.sh; do
+      cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || step_fail native-source-isolation "the proof changed a copied native source"
+    done
+    cmp -s "$root/consumer/macos/NativeHostProof.xcodeproj/project.pbxproj" \
+      "$native_project/consumer/macos/NativeHostProof.xcodeproj/project.pbxproj" || step_fail native-source-isolation "the proof changed the copied native UI project"
+    cmp -s "$root/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" \
+      "$native_project/consumer/macos/NativeHostProof.xcodeproj/xcshareddata/xcschemes/NativeHostProof.xcscheme" || step_fail native-source-isolation "the proof changed the copied native UI scheme"
+    cmp -s "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || step_fail native-source-isolation "the proof changed the copied native build script"
+    step_ok native-source-isolation
+    cat "$native_root/ui.log"
+    step_ok native-ui-lifecycle
+    echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=ui steps=7 evidence=E0-repeatability-only rendered-panel=unsupported"
+    return 0
+  fi
+
+  native_command_prefix="$native_app --trace $native_fixture --trace-pidfile $native_pidfile --trace-output $native_trace"
+  /usr/bin/open -W -g -n -a "$native_bundle" --args --trace "$native_fixture" \
+    --trace-pidfile "$native_pidfile" --trace-output "$native_trace" > "$native_launch" 2>&1 &
+  native_open_pid=$!
+  native_ticks=0
+  while kill -0 "$native_open_pid" 2>/dev/null && [ "$native_ticks" -lt 350 ]; do
+    sleep 0.1
+    native_ticks=$((native_ticks + 1))
+  done
+  if kill -0 "$native_open_pid" 2>/dev/null; then harness "native AppKit tracer exceeded its 35-second bound"; fi
+  if wait "$native_open_pid"; then native_open_rc=0; else native_open_rc=$?; fi
+  native_open_pid=""
+  if [ "$native_open_rc" -ne 0 ]; then
+    if [ -f "$native_trace" ] && grep -q '^HARNESS_ERROR ' "$native_trace"; then harness "native AppKit tracer reported a harness error"; fi
+    harness "native AppKit LaunchServices session failed"
+  fi
+  [ -f "$native_pidfile" ] || harness "native AppKit session did not initialize its proof process"
+  [ -f "$native_trace" ] || harness "native AppKit session produced no observation log"
+  if grep -q '^HARNESS_ERROR ' "$native_trace"; then harness "native AppKit tracer reported a harness error"; fi
+  if grep -F -e "$root" -e "$tmp" -e "$prefix" -e "$native_fixture" "$native_trace" >/dev/null 2>&1; then
+    step_fail native-output-sanitized "native proof output contains a source or scratch path"
+  fi
+  if ! grep -q '^NATIVE_AUDIO_CALLBACK ' "$native_trace"; then harness "native device audio callback was not observed"; fi
+  if grep -q '^NATIVE_GUEST_READY ' "$native_trace" && ! grep -q '^NATIVE_FRAME_PRESENTED ' "$native_trace"; then
+    harness "native AppKit window did not present a frame"
+  fi
+  for native_marker in NATIVE_GUEST_READY NATIVE_RAW_VIDEO NATIVE_FRAME_PRESENTED NATIVE_RAW_PCM NATIVE_AUDIO_CALLBACK NATIVE_TEARDOWN NATIVE_TRACER; do
+    native_matches=$(grep -c "^$native_marker " "$native_trace" || true)
+    [ "$native_matches" -eq 1 ] || step_fail native-tracer "a required native observation was missing or duplicated"
+  done
+  grep -Eq '^NATIVE_GUEST_READY mclk=[0-9]+ check=pass evidence=E0-repeatability-only$' "$native_trace" || step_fail native-tracer "guest readiness was not observed"
+  native_ready_mclk=$(sed -n 's/^NATIVE_GUEST_READY mclk=\([0-9][0-9]*\) .*/\1/p' "$native_trace")
+  [ "$native_ready_mclk" -le 1000000 ] || step_fail native-tracer "guest readiness exceeded the clock bound"
+  grep -Eq '^NATIVE_RAW_VIDEO records=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_trace" || step_fail native-tracer "raw guest video was not observed"
+  grep -Eq '^NATIVE_FRAME_PRESENTED frame=[0-9]+ width=[1-9][0-9]* height=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_trace" || step_fail native-tracer "a complete frame was not presented"
+  grep -Eq '^NATIVE_RAW_PCM frames=[1-9][0-9]* evidence=E0-repeatability-only$' "$native_trace" || step_fail native-tracer "raw guest PCM was not observed"
+  grep -Eq '^NATIVE_AUDIO_CALLBACK count=[1-9][0-9]* underflow=[0-9]+ overflow=[0-9]+ evidence=E0-repeatability-only$' "$native_trace" || harness "native device callback had no rendered frames"
+  grep -qx 'NATIVE_TEARDOWN worker=joined audio=stopped guest=cleared' "$native_trace" || step_fail native-tracer "native teardown was not observed"
+  grep -qx 'NATIVE_TRACER outcome=pass' "$native_trace" || step_fail native-tracer "native tracer did not report a pass"
+  for native_source in PlayerApp.m MachineSession.m PlayerHost.h HostMedia.m FixtureTests.m MediaTests.m AudioRender.c AudioRender.h; do
+    cmp -s "$root/consumer/macos/$native_source" "$native_project/consumer/macos/$native_source" || step_fail native-source-isolation "the proof changed a copied native source"
+  done
+  cmp -s "$root/consumer/build-macos.sh" "$native_project/consumer/build-macos.sh" || step_fail native-source-isolation "the proof changed the copied native build script"
+  step_ok native-source-isolation
+  printf 'NATIVE_FIXTURE size=%s sha256=%s evidence=E0-repeatability-only\n' "$native_actual_size" "$native_actual_hash"
+  cat "$native_trace"
+  step_ok native-tracer
+  echo "CONSUMER_PROOF_NATIVE_RESULT ok mode=tracer steps=7 evidence=E0-repeatability-only"
+}
+
 # the lexical normalisation of a path: . and the component before .. are dropped (text only, no link is followed)
 norm_path() {
   np_out=""
@@ -168,10 +642,12 @@ norm_path() {
   printf '%s\n' "${np_out:-/}"
 }
 
-# dep_ok PATH PREFIX SRC MAIN: 0 when the normalised path is the consumer's own main.c, under the prefix (either spelling) or under a system root, and is neither under the repository nor under the scratch source
+# dep_ok PATH PREFIX SRC MAIN PROJECT: 0 when the normalised path is the consumer's own main source, under the isolated project, the prefix (either spelling) or a system root, and is neither under the repository nor under the scratch source
 dep_ok() {
   do_n=$(norm_path "$1")
   do_pp=$(cd "$2" 2> /dev/null && pwd -P || true)
+  do_project=""
+  if [ -n "$5" ]; then do_project=$(cd "$5" 2> /dev/null && pwd -P || true); fi
   case $do_n in "$root" | "$root"/*) return 1 ;; esac # rule-deps-repo
   if [ -n "$3" ]; then case $do_n in "$3" | "$3"/*) return 1 ;; esac; fi # rule-deps-src
   case $do_n in
@@ -179,13 +655,15 @@ dep_ok() {
     "$2" | "$2"/*) return 0 ;;
     /usr/* | /Library/Developer/* | /Applications/Xcode* | /System/*) return 0 ;;
   esac
+  if [ -n "$5" ]; then case $do_n in "$5" | "$5"/*) return 0 ;; esac; fi
+  if [ -n "$do_project" ]; then case $do_n in "$do_project" | "$do_project"/*) return 0 ;; esac; fi
   if [ -n "$do_pp" ]; then case $do_n in "$do_pp" | "$do_pp"/*) return 0 ;; esac; fi
   if [ -n "$dev_dir" ]; then case $do_n in "$dev_dir"/*) return 0 ;; esac; fi
   if [ -n "$sdk_root" ]; then case $do_n in "$sdk_root"/*) return 0 ;; esac; fi
   return 1 # rule-deps-outside
 }
 
-# deps_check DEPFILE PREFIX SRC MAIN: every dependency path of the -MD file passes dep_ok; the offenders are printed, one per line, and the return is 1
+# deps_check DEPFILE PREFIX SRC MAIN PROJECT: every dependency path of the -MD file passes dep_ok; the offenders are printed, one per line, and the return is 1
 deps_check() {
   dc_bad=0
   sed -e 's/\\$//' "$1" | tr ' ' '\n' | sed -e '/^$/d' -e '/:$/d' > "$tmp/deps.list"
@@ -196,20 +674,22 @@ deps_check() {
       /*) ;;
       *) echo "a relative dependency path: $dc_p"; dc_bad=1; continue ;;
     esac
-    if ! dep_ok "$dc_p" "$2" "$3" "$4"; then echo "$dc_p"; dc_bad=1; fi
+    if ! dep_ok "$dc_p" "$2" "$3" "$4" "${5:-}"; then echo "$dc_p"; dc_bad=1; fi
   done < "$tmp/deps.list"
   return "$dc_bad"
 }
 
-# the work directory: only consumer/ and the six ROMs, the only things the consumer needs besides the installed package (the controls that need no ROM do not require the fixture build)
+# the work directory: only consumer/ and the seven ROMs, the only things the consumer needs besides the installed package (the controls that need no ROM do not require the fixture build)
 work=$tmp/work
 proj=$work/proj
-mkdir -p "$proj/roms" "$work/out" || harness "cannot create $work"
-cp -R "$root/consumer" "$proj/consumer" || harness "cannot copy consumer/"
+if [ "$mode" != native ]; then
+  mkdir -p "$proj/roms" "$work/out" || harness "cannot create consumer proof work directory"
+  cp -R "$root/consumer" "$proj/consumer" || harness "cannot copy consumer/"
+fi
 roms_copied=0
 need_roms() {
   [ "$roms_copied" -eq 0 ] || return 0
-  for nr_rom in ds-proto.pce ds-proto-badsum.pce ds-proto-nodone.pce ds-proto-predone.pce ds-proto-wrongid.pce psg-tone.pce; do
+  for nr_rom in ds-proto.pce ds-proto-badsum.pce ds-proto-nodone.pce ds-proto-predone.pce ds-proto-wrongid.pce psg-tone.pce consumer-io.pce; do
     [ -f "$romdir/$nr_rom" ] || harness "the fixture $nr_rom is missing from $romdir (run the fixture build first)"
     cp "$romdir/$nr_rom" "$proj/roms/$nr_rom" || harness "cannot copy $nr_rom"
   done
@@ -225,6 +705,12 @@ main_src=$proj/consumer/main.c
 build_consumer() {
   if (cd "$proj" && clean_run "$1/$libdir/pkgconfig" sh "$proj/consumer/build-cc.sh" "$2") > "$tmp/build.log" 2>&1; then return 0; else return $?; fi
 }
+
+if [ "$mode" = native ]; then
+  [ $# -eq 1 ] || usage
+  native_proof "$1"
+  exit 0
+fi
 
 # request the consumer: consumer_args ROM ID CHECKS UNTIL NAME [FLAGS...]  prints the argument words for run_bin
 if [ "$mode" = run ]; then
@@ -316,6 +802,138 @@ if [ "$mode" = run ]; then
   if ! deps_check "$bin2.d" "$moved" "$src_path" "$main_src" > "$tmp/deps.out"; then cat "$tmp/deps.out"; step_fail deps-under-prefix "a dependency path of the rebuilt consumer is outside the moved prefix and the system roots"; fi
   run_bin "$bin2" --rom "$proj/roms/$proto_rom" --fixture ds_proto --id "$proto_id" --checks "$proto_checks" --until "$proto_until"
   if [ "$run_rc" -ne 0 ] || ! cmp -s "$tmp/run.out" "$work/pass1.out"; then step_fail relocation "the consumer rebuilt against the moved prefix gave other output"; fi # rule-relocation
+  run_bin "$bin2" --rom "$proj/roms/$proto_rom" --fixture ds_proto --id "$proto_id" --checks "$proto_checks" --until "$proto_until" --video
+  sed -n '1p' "$tmp/run.out" > "$tmp/video-pass.out"
+  if [ "$run_rc" -ne 0 ] || ! cmp -s "$tmp/video-pass.out" "$work/pass1.out" || ! grep -Eq '^video structure=ok count=[1-9][0-9]* lost=[0-9]+ seq=[0-9]+ bytes=[1-9][0-9]* first=0 capacity=1048576 evidence=E0-repeatability-only$' "$tmp/run.out"; then
+    cat "$tmp/run.out" "$tmp/run.err"
+    step_fail relocation-video "the moved consumer did not report a nonempty complete DSVR prefix with consistent framing"
+  fi # rule-relocation-video
+  echo "CONSUMER_PROOF relocation-video ok"
+
+  # io-input: each process starts a fresh fixture machine; only correct I reaches FE then FF.
+  io_field() {
+    awk -v key="$2" '{ for (i = 1; i <= NF; i++) if (index($i, key "=") == 1) { print substr($i, length(key) + 2); exit } }' "$1"
+  }
+  io_input_case() {
+    ii_mode=$1
+    ii_expected_rc=$2
+    ii_expected_byte=$3
+    run_bin "$bin2" --rom "$proj/roms/$io_rom" --fixture consumer_io --id "$io_id" --checks "$io_checks" --until "$io_until" --io-proof "$ii_mode"
+    if [ "$run_rc" -ne "$ii_expected_rc" ] || ! grep -q "^io-input mode=$ii_mode .*target=FE actual=$ii_expected_byte .*outcome=" "$tmp/run.out"; then
+      cat "$tmp/run.out" "$tmp/run.err"
+      step_fail io-input "$ii_mode expected exit $ii_expected_rc and guest byte $ii_expected_byte; got exit $run_rc"
+    fi
+    ii_ready=$(io_field "$tmp/run.out" ready_returned)
+    ii_event=$(io_field "$tmp/run.out" event_at)
+    ii_poll_request=$(io_field "$tmp/run.out" poll_request)
+    ii_poll_returned=$(io_field "$tmp/run.out" poll_returned)
+    ii_poll_overshoot=$(io_field "$tmp/run.out" poll_overshoot)
+    ii_event_submitted=$(io_field "$tmp/run.out" event_submitted)
+    if [ -z "$ii_ready" ] || [ -z "$ii_poll_request" ] || [ -z "$ii_poll_returned" ] || [ -z "$ii_poll_overshoot" ] || [ "$ii_poll_request" -ne $((ii_ready + 4096)) ] || [ "$ii_poll_returned" -lt "$ii_poll_request" ] || [ "$ii_poll_overshoot" -ne $((ii_poll_returned - ii_poll_request)) ]; then
+      step_fail io-input "$ii_mode did not report consistent actual run bounds"
+    fi
+    if [ "$ii_mode" = none ]; then
+      if [ "$ii_event_submitted" -ne 0 ] || [ "$(io_field "$tmp/run.out" outcome)" != guest_failure ] || [ "$(io_field "$tmp/run.out" reason)" != input_value ]; then
+        step_fail io-input "none did not fail the same FE guest judge without submitting an event"
+      fi
+    else
+      if [ "$ii_event_submitted" -ne 1 ] || [ "$ii_event" -ne "$ii_ready" ]; then
+        step_fail io-input "$ii_mode event was not stamped at the latest returned machine time"
+      fi
+      if [ "$ii_mode" = wrong ] && { [ "$(io_field "$tmp/run.out" outcome)" != guest_failure ] || [ "$(io_field "$tmp/run.out" reason)" != input_value ]; }; then
+        step_fail io-input "wrong input did not fail the same FE guest judge"
+      fi
+    fi
+    if [ "$ii_mode" = correct ]; then
+      ii_release_at=$(io_field "$tmp/run.out" release_at)
+      ii_release_request=$(io_field "$tmp/run.out" release_request)
+      ii_release_returned=$(io_field "$tmp/run.out" release_returned)
+      if [ "$(io_field "$tmp/run.out" outcome)" != pass ] || [ "$(io_field "$tmp/run.out" release_observed)" -ne 1 ] || [ "$(io_field "$tmp/run.out" released)" != FF ] || [ "$ii_release_at" -ne "$ii_poll_returned" ] || [ "$ii_release_request" -ne $((ii_release_at + 4096)) ] || [ "$ii_release_returned" -lt "$ii_release_request" ]; then
+        step_fail io-input "correct input did not show FE followed by released FF at returned times"
+      fi
+    fi
+    cat "$tmp/run.out"
+  }
+  io_input_case correct 0 FE
+  io_input_case none 1 FF
+  io_input_case wrong 1 FD
+  step_ok io-input
+
+  # io-video: the moved consumer checks bounded DSVR records against independent source literals.
+  run_bin "$bin2" --rom "$proj/roms/$io_rom" --fixture consumer_io --id "$io_id" --checks "$io_checks" --until "$io_until" --io-proof video
+  if [ "$run_rc" -ne 0 ] || ! grep -Eq '^io-video fixture=consumer_io .* active_x=24 active_w=256 first_index=15 first_color=0x0166 count=[1-9][0-9]* lost=[0-9]+ seq=[1-9][0-9]* bytes=[1-9][0-9]* capacity=2097152 structure=ok verdict=ok model=LED-VID-0010,LED-VID-0001,LED-VID-0003,LED-VID-0004 expected_index=15 expected_color=0x0166 evidence=E0-repeatability-only$' "$tmp/run.out" || ! grep -qx 'io-proof mode=video outcome=pass evidence=E0-repeatability-only' "$tmp/run.out"; then
+    cat "$tmp/run.out" "$tmp/run.err"
+    step_fail io-video "the moved consumer did not match the complete-frame raw-video literals"
+  fi
+  iv_ready=$(io_field "$tmp/run.out" ready_mclk)
+  iv_start=$(io_field "$tmp/run.out" frame_start)
+  iv_request=$(io_field "$tmp/run.out" run_request)
+  iv_returned=$(io_field "$tmp/run.out" run_returned)
+  iv_overshoot=$(io_field "$tmp/run.out" overshoot)
+  iv_count=$(io_field "$tmp/run.out" count)
+  iv_lost=$(io_field "$tmp/run.out" lost)
+  iv_seq=$(io_field "$tmp/run.out" seq)
+  iv_bytes=$(io_field "$tmp/run.out" bytes)
+  if [ -z "$iv_ready" ] || [ "$iv_start" -le "$iv_ready" ] || [ "$iv_request" -ne $((iv_ready + 720000)) ] || [ "$iv_returned" -lt "$iv_request" ] || [ "$iv_overshoot" -ne $((iv_returned - iv_request)) ] || [ "$iv_count" -le 0 ] || [ "$iv_seq" -ne $((iv_count + iv_lost)) ] || [ "$iv_bytes" -le 0 ]; then
+    step_fail io-video "the selected frame or bounded video counters are inconsistent"
+  fi
+  cat "$tmp/run.out"
+  step_ok io-video
+
+  # io-queue: consume a full batch, then prove queue-slot reuse and refusal atomicity.
+  run_bin "$bin2" --rom "$proj/roms/$io_rom" --fixture consumer_io --id "$io_id" --checks "$io_checks" --until "$io_until" --io-proof queue
+  if [ "$run_rc" -ne 0 ] || ! grep -qx 'io-proof mode=queue outcome=pass events=1026 evidence=E0-repeatability-only' "$tmp/run.out"; then
+    cat "$tmp/run.out" "$tmp/run.err"
+    step_fail io-queue "the moved consumer did not accept and consume 1,026 scheduled events"
+  fi
+  iq_ready=$(io_field "$tmp/run.out" ready_mclk)
+  iq_first=$(io_field "$tmp/run.out" first_at)
+  iq_last=$(io_field "$tmp/run.out" last_at)
+  iq_batch_request=$(io_field "$tmp/run.out" batch_request)
+  iq_batch_returned=$(io_field "$tmp/run.out" batch_returned)
+  iq_release_at=$(io_field "$tmp/run.out" consumed_1025_at)
+  iq_release_request=$(io_field "$tmp/run.out" release_request)
+  iq_release_returned=$(io_field "$tmp/run.out" release_returned)
+  iq_press_at=$(io_field "$tmp/run.out" consumed_1026_at)
+  iq_press_request=$(io_field "$tmp/run.out" press_request)
+  iq_press_returned=$(io_field "$tmp/run.out" press_returned)
+  iq_digest_before=$(io_field "$tmp/run.out" digest_before)
+  iq_digest_after=$(io_field "$tmp/run.out" digest_after)
+  if [ -z "$iq_ready" ] || [ "$iq_first" -ne $((iq_ready + 1)) ] || [ "$iq_last" -ne $((iq_ready + 1024)) ] || [ "$iq_batch_request" -ne $((iq_last + 4096)) ] || [ "$iq_batch_returned" -lt "$iq_batch_request" ] || [ "$(io_field "$tmp/run.out" batch_raw)" != FE ] || [ "$iq_release_at" -ne "$iq_batch_returned" ] || [ "$iq_release_request" -ne $((iq_release_at + 4096)) ] || [ "$iq_release_returned" -lt "$iq_release_request" ] || [ "$(io_field "$tmp/run.out" release_raw)" != FF ] || [ "$iq_press_at" -ne "$iq_release_returned" ] || [ "$iq_press_request" -ne $((iq_press_at + 4096)) ] || [ "$iq_press_returned" -lt "$iq_press_request" ] || [ "$(io_field "$tmp/run.out" press_raw)" != FE ] || [ "$(io_field "$tmp/run.out" late)" != input.late ] || [ "$(io_field "$tmp/run.out" bits)" != input.bits ] || [ "$(io_field "$tmp/run.out" duplicate)" != input.order ] || [ "$(io_field "$tmp/run.out" queue_full)" != input.queue_full ] || [ "$(io_field "$tmp/run.out" atomic_refusals)" != ok ] || [ "$(io_field "$tmp/run.out" refusal_digest_equal)" != 1 ] || [ "$iq_digest_before" != "$iq_digest_after" ]; then
+    step_fail io-queue "event counts, returned-time scheduling, guest bytes or typed refusal checks differed"
+  fi
+  cat "$tmp/run.out"
+  step_ok io-queue
+
+  # io-video-small: the constrained buffer ends one byte before the adequate stream's final record.
+  run_bin "$bin2" --rom "$proj/roms/$io_rom" --fixture consumer_io --id "$io_id" --checks "$io_checks" --until "$io_until" --io-proof video-small
+  if [ "$run_rc" -ne 0 ] || ! grep -qx 'io-proof mode=video-small outcome=pass evidence=E0-repeatability-only' "$tmp/run.out"; then
+    cat "$tmp/run.out" "$tmp/run.err"
+    step_fail io-video-small "the moved consumer did not prove safe whole-record loss"
+  fi
+  is_capacity=$(io_field "$tmp/run.out" capacity)
+  is_next=$(io_field "$tmp/run.out" next_record_bytes)
+  is_tail=$(io_field "$tmp/run.out" tail_capacity)
+  is_count=$(io_field "$tmp/run.out" limited_count)
+  is_lost=$(io_field "$tmp/run.out" limited_lost)
+  is_seq=$(io_field "$tmp/run.out" limited_seq)
+  is_bytes=$(io_field "$tmp/run.out" limited_bytes)
+  is_prefix=$(io_field "$tmp/run.out" prefix_bytes)
+  if [ "$(io_field "$tmp/run.out" fresh_machines)" -ne 2 ] || [ -z "$is_capacity" ] || [ "$is_tail" -ge "$is_next" ] || [ "$is_lost" -le 0 ] || [ "$is_seq" -ne $((is_count + is_lost)) ] || [ "$is_bytes" -ne "$is_prefix" ] || [ "$(io_field "$tmp/run.out" structure)" != ok ] || [ "$(io_field "$tmp/run.out" prefix_equal)" != 1 ] || [ "$(io_field "$tmp/run.out" canaries)" != ok ] || [ "$(io_field "$tmp/run.out" suffix)" != untouched ] || ! grep -q '^io-video-small .* verdict=ok evidence=E0-repeatability-only$' "$tmp/run.out"; then
+    step_fail io-video-small "the limited prefix, record boundary, canaries or untouched suffix differed"
+  fi
+  cat "$tmp/run.out"
+  step_ok io-video-small
+
+  # io-video-invalid: each invalid descriptor must be refused before the result, sink, state or overlapping bytes change.
+  run_bin "$bin2" --rom "$proj/roms/$io_rom" --fixture consumer_io --id "$io_id" --checks "$io_checks" --until "$io_until" --io-proof video-invalid
+  if [ "$run_rc" -ne 0 ] || ! grep -qx 'io-video-invalid null_reason=run.memory_invalid null_unchanged=1 overlap_reason=run.memory_invalid overlap_unchanged=1 digest_equal=1 caller_bytes_equal=1 evidence=E0-repeatability-only' "$tmp/run.out" || ! grep -qx 'io-proof mode=video-invalid outcome=pass evidence=E0-repeatability-only' "$tmp/run.out"; then
+    cat "$tmp/run.out" "$tmp/run.err"
+    step_fail io-video-invalid "null or overlapping video storage was not refused atomically"
+  fi
+  cat "$tmp/run.out"
+  step_ok io-video-invalid
+
   mv "$moved" "$prefix" || harness "cannot move the prefix back"
   reloc_moved=""
   step_ok relocation
@@ -330,7 +948,7 @@ if [ "$mode" = run ]; then
   # leak: the same scan as the install, over the archive, the pc file, the runner and both consumer binaries
   if ! sh "$here/pkg-install" check-leak "$prefix" --src "$src_path" --file "$bin1" --file "$bin2" > "$tmp/leak.out" 2>&1; then cat "$tmp/leak.out"; step_fail leak "a build path is present in an installed file or in a consumer binary"; fi # rule-leak
   step_ok leak
-  echo "CONSUMER_PROOF_RESULT ok steps=9 $label (E0 repeatability of the packaging and the consumer; no accuracy, hardware or game-support claim)"
+  echo "CONSUMER_PROOF_RESULT ok steps=14 $label (E0 repeatability of the packaging and the consumer; no accuracy, hardware or game-support claim)"
   exit 0
 fi
 
@@ -508,6 +1126,18 @@ if ctl deps-outside-prefix; then
   if deps_check "$neg/deps-repo.d" "$prefix" "$src_path" "$main_src" > /dev/null; then dp_why="a dependency under the repository was accepted"; fi
   if deps_check "$neg/deps-escape.d" "$prefix" "$src_path" "$main_src" > /dev/null; then dp_why="a dot-dot path that leaves the prefix was accepted"; fi
   if [ -z "$dp_why" ]; then neg_ok deps-outside-prefix 1 ""; else neg_broken deps-outside-prefix "$dp_why"; fi
+fi
+
+if ctl io-video-bad-literal; then
+  neg_ran=1
+  need_good_bin
+  run_bin "$good_bin" --rom "$proj/roms/$io_rom" --fixture consumer_io --id "$io_id" --checks "$io_checks" --until "$io_until" --io-proof video-bad-literal
+  if [ "$run_rc" -eq 1 ] && grep -q '^io-video fixture=consumer_io .* first_index=15 first_color=0x0166 .* structure=ok verdict=wrong_literal .* expected_index=14 expected_color=0x0166 evidence=E0-repeatability-only$' "$tmp/run.out" && grep -qx 'io-proof mode=video-bad-literal outcome=guest_failure reason=video_literal evidence=E0-repeatability-only' "$tmp/run.out"; then
+    cat "$tmp/run.out"
+    neg_ok io-video-bad-literal "$run_rc" video_literal
+  else
+    neg_broken io-video-bad-literal "wanted exit 1 with framed video verdict=wrong_literal and reason=video_literal, got exit $run_rc: $(sed -n '1p' "$tmp/run.out")"
+  fi
 fi
 
 [ "$neg_ran" -eq 1 ] || usage

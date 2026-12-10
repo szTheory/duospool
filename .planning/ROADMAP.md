@@ -2,28 +2,23 @@
 
 ## Milestones
 
-- ✅ **v1 First Vertical Slice** — Phases 1-6 incl. 04.1 and 05.1 (shipped 2026-12-01, audit: tech_debt, no blockers)
+- ✅ **v1 First Vertical Slice** — Phases 1–6, including 4.1 and 5.1; completed 2026-12-01 ([roadmap](milestones/v1-ROADMAP.md))
+- ✅ **v1.1 Base HuCard Profile Evidence and Qualification** — Phases 7–9; completed 2026-12-04 ([roadmap](ROADMAP-v1.1.md), [audit](v1.1-MILESTONE-AUDIT.md))
+- ✅ **v1.2 Owner-first Host Workflow Discovery** — Phase 10; completed 2026-12-04 ([roadmap](milestones/v1.2-ROADMAP.md), [audit](milestones/v1.2-MILESTONE-AUDIT.md))
+- ✅ **v1.3 Installed Consumer Input and Raw Video Feasibility** — Phase 11; completed 2026-12-05 ([roadmap](milestones/v1.3-ROADMAP.md), [audit](milestones/v1.3-MILESTONE-AUDIT.md))
+- ✅ **v1.4 Native macOS Local Play** — Phase 12; completed 2026-12-09 ([roadmap](milestones/v1.4-ROADMAP.md), [audit](milestones/v1.4-MILESTONE-AUDIT.md))
+- ✅ **v1.5 Host Integration Breadth** — Phases 13–16; completed 2026-12-10 ([roadmap](milestones/v1.5-ROADMAP.md), [audit](milestones/v1.5-MILESTONE-AUDIT.md))
+
+No active milestone. Start the next one with `/gsd-new-milestone`.
 
 ## Phases
 
 <details>
-<summary>✅ v1 First Vertical Slice (Phases 1-6) — SHIPPED 2026-12-01</summary>
+<summary>✅ v1.5 Host Integration Breadth (Phases 13–16) — SHIPPED 2026-12-10</summary>
 
-One named base PC Engine/TG-16 profile (`pce-hucard-2btn` r1), plain HuCard content, original authored diagnostic fixtures, a headless runner, and an installed-consumer proof. Evidence tier is E0 repeatability plus E1 documentary entries; no accuracy, speed or compatibility claim.
-
-- [x] Phase 1: Owner Decisions, Claim Ledger and Toolchain Spike (12/12 plans) — completed 2026-11-09
-- [x] Phase 2: Deterministic Machine Shell, HuCard Boundary and Fail-Closed Gate (22/22) — completed 2026-11-10
-- [x] Phase 3: HuC6280 CPU, Bus, Timer, Interrupts and 2-Button Pad (38/38) — completed 2026-11-11
-- [x] Phase 4: VCE/VDC Raw Video (16/16) — completed 2026-11-12
-- [x] Phase 04.1: VDC Sprites (3/3, INSERTED) — completed 2026-11-12
-- [x] Phase 5: PSG Raw Audio (10/10) — completed 2026-11-14
-- [x] Phase 05.1: PSG LFO (frequency modulation) (3/3, INSERTED) — completed 2026-11-14
-- [x] Phase 6: Headless Runner, Installed-Consumer Proof and Staged Verification (10/10) — completed 2026-12-01
-
-Full phase detail: `.planning/milestones/v1-ROADMAP.md`. Requirements: `.planning/milestones/v1-REQUIREMENTS.md`. Audit: `.planning/milestones/v1-MILESTONE-AUDIT.md`. Phase directories: `.planning/milestones/v1-phases/`.
+- [x] Phase 13: Adapter-Ready Hygiene (4/4 plans) — completed 2026-12-09
+- [x] Phase 14: Libretro Core (4/4 plans) — completed 2026-12-09
+- [x] Phase 15: LibFuturo Adapter Fit (3/3 plans) — completed 2026-12-10
+- [x] Phase 16: Evidence and Documentation (4/4 plans) — completed 2026-12-10
 
 </details>
-
-## Next
-
-No next milestone is defined. Run `/gsd-new-milestone`. Deferred scope (SuperGrafx, CD-ROM², Arcade Card, TG-16 and HuC6280A profiles, peripherals, special mappers, saves, replay, debugger) and the v1 tech debt listed in the audit are the candidates.

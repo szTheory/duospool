@@ -10,10 +10,10 @@
 #   --timing     prints TIMING <stage> <seconds> after each CHECK line, and TIMING_WARN <stage> for a stage over 20 s (D-60, D-63);
 #                combinable with --stage, off by default. Time is a record and a warning, never a failure.
 #   every run (not --selftest) truncates and writes build/gate/results.tsv: stage, verdict, seconds, one TAB-separated line each
-# stdout: one line per stage  CHECK <stage> PASS|FAIL|ERROR , then  CHECK RESULT PASS|FAIL
+# stdout: one line per stage  CHECK <stage> PASS|FAIL|ERROR|SKIP , then  CHECK RESULT PASS|FAIL
 #   a full run also prints CHECK_STAGE_NOT_RUN <function> for every stage_* function defined in this file that no run_stage line ran,
 #   and fails (v1 audit WARNING 1: a deleted run_stage line must not leave the verdict at PASS)
-# exit  : 0 all stages pass | 1 a stage failed (violation or broken control) | 2 harness error in a stage
+# exit  : 0 all stages pass or a named platform skip is recorded | 1 a stage failed (violation or broken control) | 2 harness error in a stage
 set -eu
 LC_ALL=C; export LC_ALL
 here=$(cd "$(dirname "$0")" && pwd)
@@ -21,7 +21,8 @@ root=$(cd "$here/.." && pwd)
 cd "$root"
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+nh_ui_scratch=""
+trap 'rm -rf "$tmp" ${nh_ui_scratch:+"$nh_ui_scratch"}' EXIT
 fails=0
 errs=0
 
@@ -818,7 +819,90 @@ stage_excluded_mode_controls() {
 # stage runs its own build and its own runner; it never judges a results file that an earlier run left behind.
 stage_sanitizers() {
   fixture_build_run || return $?
-  checker sh "$here/conformance-run" sanitize
+  checker sh "$here/conformance-run" sanitize || return $?
+  # CR-01: run_stage invokes this function in an `if`, so `set -e` is off inside it; every smoke must
+  # propagate its own status or a later success would mask an earlier sanitizer finding.
+  libretro_sanitize_smoke || return $?
+  libfuturo_sanitize_smoke || return $?
+}
+
+# libretro_sanitize_smoke (phase 14; WR-03): the sanitize preset builds the libretro module and harness (DUOSPOOL_BUILD_LIBRETRO is on
+# there), and a short 10-frame run plus the contract mode must exit 0 under ASan and UBSan. The full 60/2 contract stays in stage_libretro;
+# this is a coverage smoke, so a sanitizer finding in the DSVR parser, the sink handling or the harness fails the stage. Not a stage_*
+# function: it runs inside stage_sanitizers and must not appear in the stage inventory.
+libretro_sanitize_smoke() {
+  pa_sanitize_build duospool_libretro || return $?
+  pa_sanitize_build libretro_harness || return $?
+  lr_san_core=""
+  for lr_san_cand in build/sanitize/hosts/libretro/duospool_libretro.dylib build/sanitize/hosts/libretro/duospool_libretro.so; do
+    if [ -f "$lr_san_cand" ]; then lr_san_core=$lr_san_cand; break; fi
+  done
+  if [ -z "$lr_san_core" ] || [ ! -x build/sanitize/hosts/libretro/libretro_harness ]; then
+    echo "HARNESS_ERROR the sanitize libretro module or harness is missing after the build"
+    return 2
+  fi
+  if [ ! -f build/gate/fixtures/consumer-io.pce ]; then
+    echo "HARNESS_ERROR build/gate/fixtures/consumer-io.pce is missing after the fixture build"
+    return 2
+  fi
+  lr_san_home="$tmp/libretro-san-home"
+  lr_san_tmp="$tmp/libretro-san-tmp"
+  mkdir -p "$lr_san_home" "$lr_san_tmp" || {
+    echo "HARNESS_ERROR cannot create the libretro sanitize scratch"
+    return 2
+  }
+  if env -i PATH="$PATH" HOME="$lr_san_home" TMPDIR="$lr_san_tmp" build/sanitize/hosts/libretro/libretro_harness \
+      --core "$lr_san_core" --rom build/gate/fixtures/consumer-io.pce --frames 10 --cycles 1 > "$tmp/libretro-san.out" 2>&1; then lr_san_r=0; else lr_san_r=$?; fi
+  cat "$tmp/libretro-san.out"
+  if [ "$lr_san_r" -ne 0 ]; then
+    echo "HARNESS_ERROR the sanitize libretro run failed (exit $lr_san_r)"
+    return 2
+  fi
+  if env -i PATH="$PATH" HOME="$lr_san_home" TMPDIR="$lr_san_tmp" build/sanitize/hosts/libretro/libretro_harness \
+      --core "$lr_san_core" --rom build/gate/fixtures/consumer-io.pce --frames 10 --cycles 1 --check-contract > "$tmp/libretro-san-contract.out" 2>&1; then lr_san_c=0; else lr_san_c=$?; fi
+  cat "$tmp/libretro-san-contract.out"
+  if [ "$lr_san_c" -ne 0 ]; then
+    echo "HARNESS_ERROR the sanitize libretro contract run failed (exit $lr_san_c)"
+    return 2
+  fi
+  echo "LIBRETRO_SAN ok frames=10 evidence=E0-repeatability-only"
+  return 0
+}
+
+# libfuturo_sanitize_smoke (phase 15; IN-03): the sanitize preset builds the libfuturo adapter and its fit-check (DUOSPOOL_BUILD_LIBFUTURO
+# and DUOSPOOL_LIBFUTURO_TEST are on there). The fit-check's contract mode loads the owned fixture and exercises the content copy, the
+# DSVR parser, the sink handling and the span preflight (including a wrapping stride) under ASan and UBSan; a sanitizer finding fails
+# the stage. The full 60-frame contract stays in stage_libfuturo. Not a stage_* function: it runs inside stage_sanitizers and must
+# not appear in the stage inventory.
+libfuturo_sanitize_smoke() {
+  pa_sanitize_build libfuturo_fitcheck || return $?
+  if [ ! -x build/sanitize/hosts/libfuturo/libfuturo_fitcheck ]; then
+    echo "HARNESS_ERROR build/sanitize/hosts/libfuturo/libfuturo_fitcheck is missing after the build"
+    return 2
+  fi
+  if [ ! -f build/gate/fixtures/consumer-io.pce ]; then
+    echo "HARNESS_ERROR build/gate/fixtures/consumer-io.pce is missing after the fixture build"
+    return 2
+  fi
+  lf_san_home="$tmp/libfuturo-san-home"
+  lf_san_tmp="$tmp/libfuturo-san-tmp"
+  mkdir -p "$lf_san_home" "$lf_san_tmp" || {
+    echo "HARNESS_ERROR cannot create the libfuturo sanitize scratch"
+    return 2
+  }
+  if env -i PATH="$PATH" HOME="$lf_san_home" TMPDIR="$lf_san_tmp" build/sanitize/hosts/libfuturo/libfuturo_fitcheck \
+      --rom build/gate/fixtures/consumer-io.pce --check-contract > "$tmp/libfuturo-san.out" 2>&1; then lf_san_r=0; else lf_san_r=$?; fi
+  cat "$tmp/libfuturo-san.out"
+  if [ "$lf_san_r" -ne 0 ]; then
+    echo "HARNESS_ERROR the sanitize libfuturo contract run failed (exit $lf_san_r)"
+    return 2
+  fi
+  if ! grep -q '^LF_CONTRACT ok ' "$tmp/libfuturo-san.out"; then
+    echo "HARNESS_ERROR the sanitize libfuturo contract run printed no LF_CONTRACT ok line"
+    return 2
+  fi
+  echo "LIBFUTURO_SAN ok contract=1 evidence=E0-repeatability-only"
+  return 0
 }
 
 # fz_run OUTFILE CMD...: run CMD with stdout and stderr in OUTFILE inside an inner sh, so that the shell's own notice of a child killed by a signal stays out of the output, and set fz_r to the exit status of CMD (128 and above:
@@ -1542,6 +1626,176 @@ stage_inventory_negatives() {
   return "$in_rc"
 }
 
+# profile-inventory (Phase 9): the checked-in Markdown view is a deterministic projection of all current ledger entries for pce-hucard-2btn.
+stage_profile_inventory() {
+  checker sh "$here/profile-inventory" --check
+}
+
+# profile-inventory-negatives (Phase 9): a two-entry control root proves the E2 reference and deferred reason render, then omission and stale-status
+# snapshot edits must each fail only with PROFILE_INVENTORY_DRIFT. Every fixture is copied into scripts/check's private temp directory.
+stage_profile_inventory_negatives() {
+  pi_root="$tmp/profile-inventory/root"
+  pi_snapshot="$pi_root/docs/claim-inventory/pce-hucard-2btn-r1.md"
+  pi_pos="$tmp/profile-inventory/positive.md"
+  pi_out="$tmp/profile-inventory/check.out"
+  pi_rc=0
+  if mkdir -p \
+    "$pi_root/ledger/entries" \
+    "$pi_root/profiles/pce-hucard-2btn" \
+    "$pi_root/fixtures/lib" \
+    "$pi_root/docs/decisions" \
+    "$pi_root/docs/claim-inventory" \
+    "$pi_root/.planning/milestones/v1.1-phases/08-psg-diagnostic-eligibility"; then :; else
+    echo "HARNESS_ERROR cannot create profile inventory mini-root"
+    return 2
+  fi
+  for pi_file in \
+    ledger/entries/LED-AUD-0006.toml \
+    ledger/entries/LED-VID-0015.toml \
+    profiles/pce-hucard-2btn/r1.toml \
+    fixtures/lib/cites.txt \
+    docs/decisions/0008-evidence-tier-policy.md \
+    .planning/milestones/v1.1-phases/08-psg-diagnostic-eligibility/08-ELIGIBILITY.md; do
+    if cp "$root/$pi_file" "$pi_root/$pi_file"; then :; else
+      echo "HARNESS_ERROR cannot copy profile inventory input $pi_file"
+      return 2
+    fi
+  done
+  if awk '
+    /^sources = \[/ && !sources_done { sources_done = sub(/P8-12/, "https://example.invalid/source") }
+    /^evidence = \[/ && !evidence_done { sub(/\]$/, ", \"E0|https://example.invalid/evidence\", \"E0|u.md\", \"E0|build/local.md\"]"); evidence_done = 1 }
+    { print }
+    END { if (!sources_done || !evidence_done) exit 1 }
+  ' "$pi_root/ledger/entries/LED-AUD-0006.toml" > "$tmp/profile-inventory/url-refs.toml" \
+    && cp "$tmp/profile-inventory/url-refs.toml" "$pi_root/ledger/entries/LED-AUD-0006.toml"; then :; else
+    echo "HARNESS_ERROR cannot install URL reference profile inventory control"
+    return 2
+  fi
+  if printf '%s\n' 'LED-AUD-0006 05-CONTEXT D-182' 'LED-VID-0015 04-CONTEXT D-135' > "$pi_root/ledger/REQUIRED"; then :; else
+    echo "HARNESS_ERROR cannot write profile inventory REQUIRED subset"
+    return 2
+  fi
+  if mkdir -p "$pi_root/build" \
+    && printf '%s\n' 'untracked reference target' > "$pi_root/u.md" \
+    && printf '%s\n' 'generated reference target' > "$pi_root/build/local.md" \
+    && git -C "$pi_root" init -q \
+    && git -C "$pi_root" add -- \
+      ledger/entries/LED-AUD-0006.toml \
+      ledger/entries/LED-VID-0015.toml \
+      ledger/REQUIRED \
+      profiles/pce-hucard-2btn/r1.toml \
+      fixtures/lib/cites.txt \
+      docs/decisions/0008-evidence-tier-policy.md \
+      .planning/milestones/v1.1-phases/08-psg-diagnostic-eligibility/08-ELIGIBILITY.md; then :; else
+    echo "HARNESS_ERROR cannot prepare tracked-path profile inventory control"
+    return 2
+  fi
+  if sh "$here/profile-inventory" --render --root "$pi_root" > "$pi_pos"; then pi_rc=0; else pi_rc=$?; fi
+  if [ "$pi_rc" -eq 2 ]; then
+    echo "HARNESS_ERROR profile inventory positive render could not run"
+    return 2
+  elif [ "$pi_rc" -ne 0 ]; then
+    echo "CONTROL BROKEN profile inventory positive render (exit $pi_rc)"
+    return 1
+  fi
+  pi_rows=$(awk '/^\| \[LED-(AUD-0006|VID-0015)\]\(/ { n++ } END { print n + 0 }' "$pi_pos") || {
+    echo "HARNESS_ERROR cannot count profile inventory positive rows"
+    return 2
+  }
+  pi_e2_ok=$(awk '
+    index($0, "| [LED-AUD-0006](") {
+      if (index($0, "E2 — [.planning/milestones/v1.1-phases/08-psg-diagnostic-eligibility/08-ELIGIBILITY.md](../../.planning/milestones/v1.1-phases/08-psg-diagnostic-eligibility/08-ELIGIBILITY.md)") > 0) matched++
+    }
+    END { print matched + 0 }
+  ' "$pi_pos") || {
+    echo "HARNESS_ERROR cannot inspect the PSG E2 reference"
+    return 2
+  }
+  if [ "$pi_rows" -ne 2 ] \
+    || [ "$pi_e2_ok" -ne 1 ] \
+    || ! grep -Fq 'https&#58;//example.invalid/source' "$pi_pos" \
+    || ! grep -Fq 'https&#58;//example.invalid/evidence' "$pi_pos" \
+    || grep -Fq 'https://example.invalid/' "$pi_pos" \
+    || ! grep -Fq 'u.md' "$pi_pos" \
+    || grep -Fq '[u.md](' "$pi_pos" \
+    || ! grep -Fq 'build/local.md' "$pi_pos" \
+    || grep -Fq '[build/local.md](' "$pi_pos" \
+    || ! grep -Fq '[P8-9](../../fixtures/lib/cites.txt#L' "$pi_pos" \
+    || ! grep -Fq '[H8-23](../../fixtures/lib/cites.txt#L' "$pi_pos" \
+    || ! grep -Fq 'Assumption: Deferred: a later phase that models access slots writes its own entries and pins' "$pi_pos"; then
+    echo "CONTROL BROKEN profile inventory positive expectations"
+    return 1
+  fi
+  if cp "$pi_pos" "$pi_snapshot"; then :; else
+    echo "HARNESS_ERROR cannot install profile inventory positive snapshot"
+    return 2
+  fi
+  if sh "$here/profile-inventory" --check --root "$pi_root" > "$pi_out" 2>&1; then pi_rc=0; else pi_rc=$?; fi
+  if [ "$pi_rc" -eq 0 ] && grep -qx 'STATUS profile inventory ok' "$pi_out"; then :; elif [ "$pi_rc" -eq 2 ]; then
+    echo "HARNESS_ERROR profile inventory positive check could not run"
+    sed 's/^/  /' "$pi_out"
+    return 2
+  else
+    echo "CONTROL BROKEN profile inventory positive check"
+    sed 's/^/  /' "$pi_out"
+    return 1
+  fi
+  echo "PROFILE_INVENTORY_CONTROL positive PASS"
+
+  if awk '
+    index($0, "| [LED-AUD-0006](") { removed++; next }
+    { print }
+    END { if (removed != 1) exit 1 }
+  ' "$pi_snapshot" > "$tmp/profile-inventory/omitted.md" && ! cmp -s "$pi_snapshot" "$tmp/profile-inventory/omitted.md"; then :; else
+    echo "HARNESS_ERROR omission mutation did not remove exactly one row"
+    return 2
+  fi
+  if cp "$tmp/profile-inventory/omitted.md" "$pi_snapshot"; then :; else
+    echo "HARNESS_ERROR cannot install omission mutation"
+    return 2
+  fi
+  if sh "$here/profile-inventory" --check --root "$pi_root" > "$pi_out" 2>&1; then
+    echo "CONTROL BROKEN omitted row was accepted"
+    return 1
+  else
+    pi_rc=$?
+  fi
+  if [ "$pi_rc" -ne 1 ] || ! grep -qx 'PROFILE_INVENTORY_DRIFT' "$pi_out" || [ "$(wc -l < "$pi_out" | tr -d ' ')" -ne 1 ]; then
+    echo "CONTROL BROKEN omission wanted exactly PROFILE_INVENTORY_DRIFT (exit 1)"
+    sed 's/^/  /' "$pi_out"
+    return 1
+  fi
+  echo "PROFILE_INVENTORY_CONTROL omission PASS"
+
+  if cp "$pi_pos" "$pi_snapshot" && awk '
+    index($0, "| [LED-AUD-0006](") {
+      changed++
+      if (gsub(/\| assumed \|/, "| open |") != 1) bad = 1
+    }
+    { print }
+    END { if (changed != 1 || bad) exit 1 }
+  ' "$pi_snapshot" > "$tmp/profile-inventory/stale.md" && ! cmp -s "$pi_snapshot" "$tmp/profile-inventory/stale.md"; then :; else
+    echo "HARNESS_ERROR status mutation did not update exactly one row"
+    return 2
+  fi
+  if cp "$tmp/profile-inventory/stale.md" "$pi_snapshot"; then :; else
+    echo "HARNESS_ERROR cannot install stale-field mutation"
+    return 2
+  fi
+  if sh "$here/profile-inventory" --check --root "$pi_root" > "$pi_out" 2>&1; then
+    echo "CONTROL BROKEN stale status was accepted"
+    return 1
+  else
+    pi_rc=$?
+  fi
+  if [ "$pi_rc" -ne 1 ] || ! grep -qx 'PROFILE_INVENTORY_DRIFT' "$pi_out" || [ "$(wc -l < "$pi_out" | tr -d ' ')" -ne 1 ]; then
+    echo "CONTROL BROKEN stale status wanted exactly PROFILE_INVENTORY_DRIFT (exit 1)"
+    sed 's/^/  /' "$pi_out"
+    return 1
+  fi
+  echo "PROFILE_INVENTORY_CONTROL stale-status PASS"
+}
+
 # fixture-lint (FIX-03, CPU-06; D-125 with R-3, ER-1, ER-4, CR-01; plan 03-37): the authored fixture sources under fixtures/src against the expected-value class
 # rules and the cite registry fixtures/lib/cites.txt. Static, so it is registered before the build: one .checks row per CHECK and no orphan, a MAN:, GUEST: or
 # ASSUMED: tag per row, counts equal to checks=, .include only from fixtures/lib or build, a z:, a: or < size hint on every literal operand below $100, RAW
@@ -1609,7 +1863,7 @@ stage_video_check() {
 }
 
 # audio-check (AUD-03; D-206..D-210, D-224, D-230, D-232, D-233, ER-15..ER-20, F-51, F-52, F-72, F-73, PR-15, PR-18; plan 05-05): the audio literal files fixtures/src/*.aexp against the grammar (closed keys, limits), the class ceilings of tests/audio/KINDCLASS, the disputed points of tests/audio/DISPUTED, the arithmetic lint,
-# the rule map tests/audio/RULES, the kill, vacuity and hash rules, the silence pairing, the toy registry and the inventory link. Static, so it is registered right after video-check, before the build: ONE stage (F-51; 58 stages through Phase 5.1, PR-18). Phase 6 added seven stages (public-api, public-api-negatives, headless, consumer-proof, consumer-negatives, fuzz-replay and bench-check), so the gate now has 65 stages; the CONTEXT estimate of about 63 (D-275) counted each stage and its negatives as one group. The stage runs the checker on this repository, then the negative
+# the rule map tests/audio/RULES, the kill, vacuity and hash rules, the silence pairing, the toy registry and the inventory link. Static, so it is registered right after video-check, before the build: ONE stage (F-51; 58 stages through Phase 5.1, PR-18). Phase 6 added seven stages (public-api, public-api-negatives, headless, consumer-proof, consumer-negatives, fuzz-replay and bench-check); its close-out counted 65 total stages. Subsequent phase work brought the gate to 67 stages before native-host; plan 12-01 registered stage 68 and plan 12-05 adds native-host-negatives as stage 69; the phase 12 review fix adds native-production-build as stage 70. The CONTEXT estimate of about 63 (D-275) counted each stage and its negatives as one group. The stage runs the checker on this repository, then the negative
 # mini-roots of tests/audio (every tests/audio/<case>/ is a mini-root with fixtures/src/t.aexp; ok-<case> must pass and every other case must fail with exactly the codes in its EXPECT; the data files KINDCLASS, DISPUTED and RULES beside them are plain files, which run_controls skips), then the generated lex controls, then the exit-2 size control.
 # ac_gen_limits DIR: one mini-root per stage 1 limit of scripts/lib/aexp-lex.awk under DIR, built on the body of tests/audio/ok-audio (lex-line-too-long, lex-non-ascii, lex-no-spdx, lex-too-many-rows with 513 rows under the byte cap), and ok-size-cap, a valid file of exactly 49,152 bytes (the cap of D-233) that must pass
 # (D-230: the cap is inclusive). Generated, not committed: no committed file may hold a line over 400 characters, a byte outside ASCII or 513 rows.
@@ -1851,15 +2105,255 @@ stage_workflow_negatives() {
 
 # docs-claims (TOOL-02, D-60): the documented gate command is true. scripts/docs-check reads README.md, AGENTS.md and the usage line of this script:
 # the command is stated in both files, the retired Phase 1 status sentence is gone, and every flag of the usage line is documented. Static, so it is
-# registered before the build.
+# registered before the build. --require-report makes the real tree require a regular, non-symlink v1.5 integration report, so deleting the
+# EVID-05 artifact cannot turn its rules green (phase 16 review WR-02); the docs mini-roots do not pass the flag and keep the report optional.
 stage_docs_claims() {
-  checker sh "$here/docs-check"
+  checker sh "$here/docs-check" --require-report
 }
 
 # docs-claims-negatives (TOOL-02): every tests/docs/<case>/ is a mini-root (README.md, AGENTS.md, a stub scripts/check usage line): ok-<case> must pass and
 # a case with an EXPECT must fail with exactly that code set.
 stage_docs_claims_negatives() {
-  run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@scripts/check tests/docs tests/docs sh "$here/docs-check" --root @DIR@ @EXPECT@
+  dc_rc=0
+  run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@scripts/check tests/docs tests/docs sh "$here/docs-check" --root @DIR@ @EXPECT@ || dc_rc=$?
+
+  dc_root="$tmp/docs-profile-support"
+  dc_readme="$dc_root/README.md"
+  dc_out="$tmp/docs-profile-support.out"
+  if mkdir -p "$dc_root/profiles/pce-hucard-2btn" "$dc_root/docs/claim-inventory"; then :; else
+    echo "HARNESS_ERROR cannot create docs profile support root"
+    return 2
+  fi
+  if cp -R tests/docs/ok-supported/. "$dc_root/" \
+    && cp "$root/profiles/pce-hucard-2btn/r1.toml" "$dc_root/profiles/pce-hucard-2btn/r1.toml" \
+    && cp "$root/docs/claim-inventory/pce-hucard-2btn-r1.md" "$dc_root/docs/claim-inventory/pce-hucard-2btn-r1.md"; then :; else
+    echo "HARNESS_ERROR cannot prepare docs profile support fixture"
+    return 2
+  fi
+  if awk '
+    /^## Status[[:space:]]*$/ {
+      print
+      print ""
+      print "Scope profile: `pce-hucard-2btn@r1`."
+      print "[Full claim inventory](docs/claim-inventory/pce-hucard-2btn-r1.md)"
+      next
+    }
+    /^Supported entries \(evidence tier E1, documentary\):/ {
+      print "Supported entries (bounded evidence): LED-T-0001."
+      print "Support applies only to the behavior covered by the recorded evidence."
+      print "E0 establishes repeatability only. E4 is differential triage only. Neither qualifies a claim for support."
+      print "DuoSpool claims neither physical hardware accuracy nor broad game compatibility."
+      print "Assumed, open, and deferred entries are shown in the full claim inventory linked above."
+      print "Supported here means the model equals the cited page: a documentary comparison, not a hardware measurement."
+      in_support = 1
+      next
+    }
+    in_support && /^[[:space:]]*$/ { in_support = 0; print; next }
+    in_support { next }
+    { print }
+    END { if (FNR == 0) exit 1 }
+  ' tests/docs/ok-supported/README.md > "$tmp/docs-profile-support.README"; then :; else
+    echo "HARNESS_ERROR cannot construct docs profile support README"
+    return 2
+  fi
+  if ! cmp -s tests/docs/ok-supported/README.md "$tmp/docs-profile-support.README"; then
+    if cp "$tmp/docs-profile-support.README" "$dc_readme"; then :; else
+      echo "HARNESS_ERROR cannot install docs profile support README"
+      return 2
+    fi
+  else
+    echo "HARNESS_ERROR profile support fixture README did not change"
+    return 2
+  fi
+  if sh "$here/docs-check" --root "$dc_root" > "$dc_out" 2>&1; then dc_positive_status=0; else dc_positive_status=$?; fi
+  if [ "$dc_positive_status" -eq 0 ] && grep -qx 'STATUS docs ok' "$dc_out"; then :; elif [ "$dc_positive_status" -eq 2 ]; then
+    echo "HARNESS_ERROR docs-check positive profile support fixture could not run"
+    sed 's/^/  /' "$dc_out"
+    return 2
+  else
+    echo "CONTROL BROKEN profile support README positive fixture"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=1
+    return "$dc_rc"
+  fi
+  echo "DOCS_PROFILE_SUPPORT_CONTROL positive PASS"
+
+  if awk '
+    /^## Status[[:space:]]*$/ { print "<!--"; hidden = 1 }
+    hidden && /^## / && $0 !~ /^## Status[[:space:]]*$/ { print "-->"; hidden = 0 }
+    { print }
+    END { if (hidden) print "-->" }
+  ' "$dc_readme" > "$tmp/docs-profile-support.hidden-status.README" && ! cmp -s "$dc_readme" "$tmp/docs-profile-support.hidden-status.README"; then :; else
+    echo "HARNESS_ERROR cannot create hidden Status section control"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if cp "$tmp/docs-profile-support.hidden-status.README" "$dc_readme"; then :; else
+    echo "HARNESS_ERROR cannot install hidden Status section control"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if sh "$here/docs-check" --root "$dc_root" --expect DOCS_PROFILE_SUPPORT > "$dc_out" 2>&1; then dc_status=0; else dc_status=$?; fi
+  if [ "$dc_status" -eq 0 ] && grep -qx 'EXPECT_OK' "$dc_out" && [ "$(wc -l < "$dc_out" | tr -d ' ')" -eq 1 ]; then
+    echo "DOCS_PROFILE_SUPPORT_CONTROL hidden-comments PASS"
+  elif [ "$dc_status" -eq 2 ]; then
+    echo "HARNESS_ERROR docs-check hidden-comment control could not run"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  else
+    echo "CONTROL BROKEN profile support hidden-comment rejection (exit $dc_status; wanted exactly DOCS_PROFILE_SUPPORT)"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=1
+    return "$dc_rc"
+  fi
+  if cp "$tmp/docs-profile-support.README" "$dc_readme"; then :; else
+    echo "HARNESS_ERROR cannot restore profile support README"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+
+  dc_outside="$tmp/docs-profile-support.outside.md"
+  if printf '%s\n' 'outside the mini-root' > "$dc_outside" \
+    && rm -f "$dc_root/docs/claim-inventory/pce-hucard-2btn-r1.md" \
+    && ln -s "$dc_outside" "$dc_root/docs/claim-inventory/pce-hucard-2btn-r1.md"; then :; else
+    echo "HARNESS_ERROR cannot create outside-root inventory symlink control"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if sh "$here/docs-check" --root "$dc_root" --expect DOCS_PROFILE_SUPPORT > "$dc_out" 2>&1; then dc_status=0; else dc_status=$?; fi
+  if [ "$dc_status" -eq 0 ] && grep -qx 'EXPECT_OK' "$dc_out" && [ "$(wc -l < "$dc_out" | tr -d ' ')" -eq 1 ]; then
+    echo "DOCS_PROFILE_SUPPORT_CONTROL outside-symlink PASS"
+  elif [ "$dc_status" -eq 2 ]; then
+    echo "HARNESS_ERROR docs-check outside-symlink control could not run"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  else
+    echo "CONTROL BROKEN profile support outside-symlink rejection (exit $dc_status; wanted exactly DOCS_PROFILE_SUPPORT)"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=1
+    return "$dc_rc"
+  fi
+  if rm -f "$dc_root/docs/claim-inventory/pce-hucard-2btn-r1.md"; then :; else
+    echo "HARNESS_ERROR cannot remove outside-root inventory symlink control"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if cp "$root/docs/claim-inventory/pce-hucard-2btn-r1.md" "$dc_root/docs/claim-inventory/pce-hucard-2btn-r1.md"; then :; else
+    echo "HARNESS_ERROR cannot restore profile support inventory target"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+
+  if awk '
+    {
+      link = "[Full claim inventory](docs/claim-inventory/pce-hucard-2btn-r1.md)"
+      pos = index($0, link)
+      if (pos > 0) {
+        changed++
+        $0 = substr($0, 1, pos - 1) "Full claim inventory" substr($0, pos + length(link))
+      }
+      print
+    }
+    END { if (changed != 1) exit 1 }
+  ' "$dc_readme" > "$tmp/docs-profile-support.no-link.README" \
+    && ! cmp -s "$dc_readme" "$tmp/docs-profile-support.no-link.README"; then :; else
+    echo "HARNESS_ERROR link-only mutation did not remove exactly one Markdown link"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if cp "$tmp/docs-profile-support.no-link.README" "$dc_readme"; then :; else
+    echo "HARNESS_ERROR cannot install profile support link mutation"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if sh "$here/docs-check" --root "$dc_root" > "$dc_out" 2>&1; then dc_status=0; else dc_status=$?; fi
+  dc_violations=$(awk -F '\t' '$2 == "DOCS_PROFILE_SUPPORT" { n++ } END { print n + 0 }' "$dc_out") || {
+    echo "HARNESS_ERROR cannot inspect docs profile support failure"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  }
+  dc_lines=$(wc -l < "$dc_out" | tr -d ' ')
+  if [ "$dc_status" -ne 1 ] || [ "$dc_violations" -ne 1 ] || [ "$dc_lines" -ne 1 ]; then
+    echo "CONTROL BROKEN profile support link omission (exit $dc_status; wanted exactly DOCS_PROFILE_SUPPORT)"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=1
+    return "$dc_rc"
+  fi
+  echo "DOCS_PROFILE_SUPPORT_CONTROL link-omission PASS"
+
+  # the real-tree report guard (phase 16 review WR-02): --require-report turns a missing report into DOCS_REPORT_MISSING, and a report
+  # reached through a symlink is never treated as the real one, so deleting or externally linking the EVID-05 artifact cannot turn both
+  # report rules green. The ok-report root still passes with the flag set; the docs mini-roots never pass the flag.
+  dc_req_root="$tmp/docs-require-report"
+  dc_req_outside="$tmp/docs-require-report.outside.md"
+  rm -rf "$dc_req_root"
+  if cp -R tests/docs/ok-docs "$dc_req_root"; then :; else
+    echo "HARNESS_ERROR cannot prepare docs require-report missing root"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if sh "$here/docs-check" --root "$dc_req_root" --require-report --expect DOCS_REPORT_MISSING > "$dc_out" 2>&1; then dc_status=0; else dc_status=$?; fi
+  if [ "$dc_status" -eq 0 ] && grep -qx 'EXPECT_OK' "$dc_out" && [ "$(wc -l < "$dc_out" | tr -d ' ')" -eq 1 ]; then
+    echo "DOCS_REPORT_REQUIRE_CONTROL missing PASS"
+  elif [ "$dc_status" -eq 2 ]; then
+    echo "HARNESS_ERROR docs-check require-report missing control could not run"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  else
+    echo "CONTROL BROKEN docs require-report missing (exit $dc_status; wanted exactly DOCS_REPORT_MISSING)"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=1
+    return "$dc_rc"
+  fi
+
+  rm -rf "$dc_req_root"
+  if cp -R tests/docs/ok-report "$dc_req_root" \
+    && cp "$dc_req_root/docs/integration/v1.5-integration-report.md" "$dc_req_outside" \
+    && rm -f "$dc_req_root/docs/integration/v1.5-integration-report.md" \
+    && ln -s "$dc_req_outside" "$dc_req_root/docs/integration/v1.5-integration-report.md"; then :; else
+    echo "HARNESS_ERROR cannot prepare docs require-report symlink root"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if sh "$here/docs-check" --root "$dc_req_root" --require-report --expect DOCS_REPORT_MISSING > "$dc_out" 2>&1; then dc_status=0; else dc_status=$?; fi
+  if [ "$dc_status" -eq 0 ] && grep -qx 'EXPECT_OK' "$dc_out" && [ "$(wc -l < "$dc_out" | tr -d ' ')" -eq 1 ]; then
+    echo "DOCS_REPORT_REQUIRE_CONTROL symlink PASS"
+  elif [ "$dc_status" -eq 2 ]; then
+    echo "HARNESS_ERROR docs-check require-report symlink control could not run"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  else
+    echo "CONTROL BROKEN docs require-report symlink (exit $dc_status; wanted exactly DOCS_REPORT_MISSING)"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=1
+    return "$dc_rc"
+  fi
+
+  rm -rf "$dc_req_root"
+  if cp -R tests/docs/ok-report "$dc_req_root"; then :; else
+    echo "HARNESS_ERROR cannot prepare docs require-report present root"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  fi
+  if sh "$here/docs-check" --root "$dc_req_root" --require-report > "$dc_out" 2>&1; then dc_status=0; else dc_status=$?; fi
+  if [ "$dc_status" -eq 0 ] && grep -qx 'STATUS docs ok' "$dc_out"; then
+    echo "DOCS_REPORT_REQUIRE_CONTROL present PASS"
+  elif [ "$dc_status" -eq 2 ]; then
+    echo "HARNESS_ERROR docs-check require-report present control could not run"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=2
+    return "$dc_rc"
+  else
+    echo "CONTROL BROKEN docs require-report present (exit $dc_status; wanted STATUS docs ok)"
+    sed 's/^/  /' "$dc_out"
+    [ "$dc_rc" -eq 2 ] || dc_rc=1
+    return "$dc_rc"
+  fi
+  return "$dc_rc"
 }
 
 # ci-timings-controls (CI-01, D-63, D-64): scripts/ci-timings judged offline against a canned run. Nothing here touches a network: the --tsv mode is run with
@@ -2175,9 +2669,9 @@ stage_headless() {
   return "$hl_ctl"
 }
 
-# consumer-proof (plan 06-06; PKG-01, D-259, D-260, D-278, T-06-19 to T-06-22): the independent consumer (consumer/main.c) built and run against the INSTALLED package alone, with the scratch source and build trees deleted, under env -i with PATH, a scratch HOME and
+# consumer-proof (plan 11-06; PKG-01, D-259, D-260, D-278, T-06-19 to T-06-22): the independent consumer (consumer/main.c) built and run against the INSTALLED package alone, with the scratch source and build trees deleted, under env -i with PATH, a scratch HOME and
 # PKG_CONFIG_LIBDIR for the prefix only. The stage builds the fixtures and the gate preset runner (the in-tree duospool-run whose machine time and digest the consumer's must equal, computed in this run), makes or reuses the one scratch install of the run (pkg_build_once) and runs
-# scripts/consumer-proof run: sources-absent, deps-under-prefix, pass-line, repeat, evidence-equal, pcm-structure, relocation, cli and leak. Its lines go to build/gate/consumer-proof.out. A run that does not print all nine step lines is a dead proof and a harness error, never a pass.
+# scripts/consumer-proof run: sources-absent, deps-under-prefix, pass-line, repeat, evidence-equal, pcm-structure, relocation, cli, leak, io-input, io-video, io-queue, io-video-small and io-video-invalid. Its lines go to build/gate/consumer-proof.out. A run that does not print all fourteen step lines is a dead proof and a harness error, never a pass.
 # Evidence tier E0: repeatability and packaging hygiene; no accuracy, hardware or game-support claim.
 stage_consumer_proof() {
   fixture_build_run || return $?
@@ -2195,9 +2689,10 @@ stage_consumer_proof() {
   cat build/gate/consumer-proof.out
   if [ "$cp_r" -eq 0 ]; then
     cp_bad=""
-    for cp_name in sources-absent deps-under-prefix pass-line repeat evidence-equal pcm-structure relocation cli leak; do
+    for cp_name in sources-absent deps-under-prefix pass-line repeat evidence-equal pcm-structure relocation cli leak io-input io-video io-queue io-video-small io-video-invalid; do
       if ! grep -qx "CONSUMER_PROOF $cp_name ok" build/gate/consumer-proof.out; then cp_bad="$cp_bad $cp_name"; fi
     done
+    if ! grep -q '^CONSUMER_PROOF_RESULT ok steps=14 evidence=E0-repeatability-only ' build/gate/consumer-proof.out; then cp_bad="$cp_bad result-count=14"; fi
     if [ -n "$cp_bad" ]; then
       echo "HARNESS_ERROR the consumer proof is dead: no ok line for$cp_bad"
       return 2
@@ -2206,9 +2701,9 @@ stage_consumer_proof() {
   return "$cp_r"
 }
 
-# consumer-negatives (plan 06-06; D-261, D-278): the controls of the proof, each on a scratch copy of the shared prefix: the header removed, a wrong exact version, a header whose ABI macro is edited (exit 3, reason=abi_mismatch), the four broken ROMs (never outcome=pass),
-# a suppressed artifact (missing_artifact, exit 6), a planted source path, a debug archive without the prefix map, an extra file in the prefix, a pc file with a baked prefix and a dependency path outside the prefix. The tenth item of D-261 (a header edit without a re-pin) is the control
-# header-edit-no-repin of public-api-negatives. A matrix of fewer than twelve CONSUMER_NEG lines, or without the abi-mismatch line, is dead and a harness error, never a pass. Output: build/gate/consumer-neg.out.
+# consumer-negatives (plan 11-06; D-261, D-278): the controls of the proof, each on a scratch copy of the shared prefix: the header removed, a wrong exact version, a header whose ABI macro is edited (exit 3, reason=abi_mismatch), the four broken ROMs (never outcome=pass),
+# a suppressed artifact (missing_artifact, exit 6), a planted source path, a debug archive without the prefix map, an extra file in the prefix, a pc file with a baked prefix, a dependency path outside the prefix and a wrong expected video literal. The tenth item of D-261 (a header edit without a re-pin) is the control
+# header-edit-no-repin of public-api-negatives. A matrix of fewer than thirteen CONSUMER_NEG lines, or without the abi-mismatch and io-video-bad-literal lines, is dead and a harness error, never a pass. Output: build/gate/consumer-neg.out.
 stage_consumer_negatives() {
   fixture_build_run || return $?
   pkg_build_once || return $?
@@ -2217,12 +2712,752 @@ stage_consumer_negatives() {
   cat build/gate/consumer-neg.out
   if [ "$cn_r" -eq 0 ]; then
     cn_n=$(awk '$1 == "CONSUMER_NEG" { n++ } END { print n + 0 }' build/gate/consumer-neg.out)
-    if [ "$cn_n" -lt 12 ] || ! grep -qx 'CONSUMER_NEG abi-mismatch ok exit=3 reason=abi_mismatch' build/gate/consumer-neg.out; then
-      echo "HARNESS_ERROR the consumer-negatives matrix is dead: $cn_n CONSUMER_NEG lines (wanted 12 or more, with the abi-mismatch line)"
+    if [ "$cn_n" -lt 13 ] || ! grep -qx 'CONSUMER_NEG abi-mismatch ok exit=3 reason=abi_mismatch' build/gate/consumer-neg.out || ! grep -qx 'CONSUMER_NEG io-video-bad-literal ok exit=1 reason=video_literal' build/gate/consumer-neg.out; then
+      echo "HARNESS_ERROR the consumer-negatives matrix is dead: $cn_n CONSUMER_NEG lines (wanted 13 or more, with abi-mismatch and io-video-bad-literal)"
       return 2
     fi
   fi
   return "$cn_r"
+}
+
+# native-host (HOST-02, FILE-01, HOST-03, VIDEO-02, AUD-04, HOST-04, HOST-05, EVID-03, RIGHTS-02, GATE-02; plans 12-01 and 12-05): the relocated Objective-C/AppKit host runs the complete native acceptance suite from one gate-owned install: the tracer, the fixture input oracle, the isolated media oracle and the integrated UI lifecycle. The stage builds and checks its own fixture set under gate scratch, creates a marked local UI scratch, then delegates package relocation, the copied-source build and every mode to consumer-proof native ... all. The combined log is judged by scripts/native-host-check, which requires every positive marker exactly once. Non-macOS runs record an explicit SKIP (exit 77 is reserved for this named platform gap); a Darwin build, LaunchServices, GUI or audio callback problem is an ERROR, while a failed guest evidence line is a FAIL.
+stage_native_host() {
+  if [ "$(uname -s)" != Darwin ]; then
+    echo "NATIVE_HOST_SKIP platform=non-macOS coverage=not-exercised"
+    return 77
+  fi
+  pkg_build_once || return $?
+  nh_fixture_dir=$tmp/native-fixtures
+  if ! sh "$here/fixture-build" --out "$nh_fixture_dir" > "$tmp/native-fixture-build.out" 2>&1; then
+    sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$tmp/native-fixture-build.out" | tail -n 30
+    echo "HARNESS_ERROR native fixture build failed"
+    return 2
+  fi
+  if ! sh "$here/fixture-check" --partial --root "$root" --used "$nh_fixture_dir/fixtures-authored.used" > "$tmp/native-fixture-check.out" 2>&1; then
+    sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$tmp/native-fixture-check.out" | tail -n 30
+    return 1
+  fi
+  nh_ui_scratch=$(mktemp -d /private/tmp/duospool-macos-proof.XXXXXX) || {
+    echo "HARNESS_ERROR cannot create the native UI scratch"
+    return 2
+  }
+  : > "$nh_ui_scratch/.duospool-macos-proof-owned"
+  rm -f build/gate/native-host.out
+  if TMPDIR="$nh_ui_scratch" sh "$here/consumer-proof" native "$pkg_dir/prefix" "$nh_fixture_dir/fixtures" all > build/gate/native-host.out 2>&1; then nh_r=0; else nh_r=$?; fi
+  cat build/gate/native-host.out
+  if [ "$nh_r" -ne 0 ]; then return "$nh_r"; fi
+  if ! sh "$here/native-host-check" build/gate/native-host.out > "$tmp/native-host-check.out" 2>&1; then
+    cat "$tmp/native-host-check.out"
+    echo "HARNESS_ERROR the native-host marker inventory is incomplete or duplicated"
+    return 2
+  fi
+  if grep -F -e "$root" -e "$tmp" -e "$pkg_dir" -e "$nh_ui_scratch" build/gate/native-host.out >/dev/null 2>&1; then
+    echo "HARNESS_ERROR native proof output contains a repository or scratch path"
+    return 2
+  fi
+  rm -rf "$nh_ui_scratch"
+  nh_ui_scratch=""
+  return 0
+}
+
+# native-host-negatives (plan 12-05-02; T-12-14): the marker checker and the
+# real-time callback whitelist are shown able to fail. Each control mutates the
+# log or a source copy and requires a typed refusal; a control that passes is
+# broken. No full UI suite is rerun for a marker mutation.
+stage_native_host_negatives() {
+  if [ "$(uname -s)" != Darwin ]; then
+    echo "NATIVE_HOST_NEGATIVES_SKIP platform=non-macOS coverage=not-exercised"
+    return 77
+  fi
+  nh_neg=$tmp/native-host-neg
+  rm -rf "$nh_neg"
+  mkdir -p "$nh_neg" || { echo "HARNESS_ERROR cannot create native-host negatives scratch"; return 2; }
+  # Use the real combined log when the native-host stage ran in this gate and
+  # produced a valid inventory; a focused --stage run falls back to the
+  # checker's canonical sample so the mutation controls stay runnable without
+  # rerunning the UI suite.
+  if [ -f build/gate/native-host.out ] && sh "$here/native-host-check" build/gate/native-host.out > /dev/null 2>&1; then
+    nh_log=build/gate/native-host.out
+  else
+    nh_log=$nh_neg/sample.out
+    sh "$here/native-host-check" --sample > "$nh_log"
+  fi
+  if ! sh "$here/native-host-check" "$nh_log" > "$nh_neg/valid.out" 2>&1; then
+    cat "$nh_neg/valid.out"
+    echo "HARNESS_ERROR the native-host log does not pass its own checker"
+    return 2
+  fi
+  nh_bad=0
+  # absent marker
+  grep -v '^NATIVE_UI_LIFECYCLE_BOOT ok$' "$nh_log" > "$nh_neg/absent.out"
+  if sh "$here/native-host-check" "$nh_neg/absent.out" > "$nh_neg/absent.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-absent"; fi
+  # absent app-picker marker (the ui-shell app-seam check must be load-bearing)
+  grep -v '^NATIVE_APP_PICKER_CONFIG ok$' "$nh_log" > "$nh_neg/absent-picker.out"
+  if sh "$here/native-host-check" "$nh_neg/absent-picker.out" > "$nh_neg/absent-picker.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-absent-picker"; fi
+  # silent-success runner
+  : > "$nh_neg/silent.out"
+  if sh "$here/native-host-check" "$nh_neg/silent.out" > "$nh_neg/silent.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-silent"; fi
+  # duplicate marker
+  { cat "$nh_log"; echo 'NATIVE_UI_LIFECYCLE_BOOT ok'; } > "$nh_neg/duplicate.out"
+  if sh "$here/native-host-check" "$nh_neg/duplicate.out" > "$nh_neg/duplicate.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-duplicate"; fi
+  # duplicate media verdict: the media result lines are exactly-once, not just shape-checked
+  { cat "$nh_log"; echo 'NATIVE_MEDIA_VIDEO_RESULT ok cases=1 evidence=E0-repeatability-only'; } > "$nh_neg/duplicate-media.out"
+  if sh "$here/native-host-check" "$nh_neg/duplicate-media.out" > "$nh_neg/duplicate-media.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-duplicate-media"; fi
+  # wrong fixture verdict
+  sed 's/^NATIVE_FIXTURE_RESULT ok /NATIVE_FIXTURE_RESULT FAIL /' "$nh_log" > "$nh_neg/wrong-fixture.out"
+  if sh "$here/native-host-check" "$nh_neg/wrong-fixture.out" > "$nh_neg/wrong-fixture.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-wrong-fixture"; fi
+  # broken or unsupported media judge
+  grep -v '^NATIVE_MEDIA_VIDEO_RESULT ' "$nh_log" > "$nh_neg/broken-media.out"
+  if sh "$here/native-host-check" "$nh_neg/broken-media.out" > "$nh_neg/broken-media.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-broken-media"; fi
+  # idle contract: the checker's --selftest-idle mode must reject a running
+  # record, accept idle and absent records, and lose its rejection when the
+  # tagged rule line is removed (the XCTest applies the same rule behaviorally).
+  printf 'generation=1 result=running running=1 machine_active=1\n' > "$nh_neg/idle-running.record"
+  printf 'generation=0 result=idle running=0 machine_active=0\n' > "$nh_neg/idle-idle.record"
+  : > "$nh_neg/idle-empty.record"
+  if sh "$here/native-host-check" --selftest-idle "$nh_neg/idle-running.record" > "$nh_neg/idle-running.check" 2>&1 ||
+     ! grep -q 'NATIVE_HOST_IDLE FAIL' "$nh_neg/idle-running.check"; then
+    nh_bad=1
+    echo "CONTROL BROKEN native-host-idle-running"
+  fi
+  if ! sh "$here/native-host-check" --selftest-idle "$nh_neg/idle-idle.record" > "$nh_neg/idle-idle.check" 2>&1; then
+    nh_bad=1
+    echo "CONTROL BROKEN native-host-idle-idle"
+  fi
+  if ! sh "$here/native-host-check" --selftest-idle "$nh_neg/idle-empty.record" > "$nh_neg/idle-empty.check" 2>&1; then
+    nh_bad=1
+    echo "CONTROL BROKEN native-host-idle-empty"
+  fi
+  grep -Fv 'rule-idle-reject-running' "$here/native-host-check" > "$nh_neg/native-host-check.mutated"
+  if ! sh "$nh_neg/native-host-check.mutated" --selftest-idle "$nh_neg/idle-running.record" > "$nh_neg/idle-mutation.check" 2>&1; then
+    nh_bad=1
+    echo "CONTROL BROKEN native-host-idle-mutation"
+  fi
+  # planted disallowed callback call, and the unmutated source still passes
+  awk -v begin='/* DS_AUDIO_RENDER_LEAF_BEGIN */' '{ print } index($0, begin) { print "    malloc(1);" }' \
+    consumer/macos/AudioRender.c > "$nh_neg/AudioRender.mutated.c"
+  if sh "$here/../consumer/build-macos.sh" --check-callback-safety "$nh_neg/AudioRender.mutated.c" > "$nh_neg/callback.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-callback"; fi
+  if ! sh "$here/../consumer/build-macos.sh" --check-callback-safety consumer/macos/AudioRender.c > "$nh_neg/callback-valid.check" 2>&1; then nh_bad=1; echo "CONTROL BROKEN native-host-callback-valid"; fi
+  for nh_ctl in absent absent-picker silent duplicate duplicate-media wrong-fixture broken-media; do
+    if ! grep -q '^NATIVE_HOST_RESULTS FAIL reason=' "$nh_neg/$nh_ctl.check"; then
+      nh_bad=1
+      echo "CONTROL BROKEN native-host-$nh_ctl"
+    fi
+  done
+  grep -q 'HARNESS_ERROR NATIVE_BUILD reason=callback_safety_failed' "$nh_neg/callback.check" || { nh_bad=1; echo "CONTROL BROKEN native-host-callback-reason"; }
+  [ "$nh_bad" -eq 0 ] || return 1
+  echo "NATIVE_HOST_NEG_RESULT ok controls=11 evidence=E0-repeatability-only"
+  return 0
+}
+
+# libretro (LR-06; phase 14 plan 04; T-14-08, T-14-09): build the libretro core
+# module and its headless harness, run the owned fixture for 60 frames in two
+# cycles under env -i, run the contract mode, and judge the combined log with
+# scripts/libretro-check. The harness is the gate (RetroArch is an optional
+# smoke, never a result). The adapter README and the vendored notice are checked
+# as well. A missing artifact, a path leak, or a missing .info contract line is
+# a harness error (2); a harness or checker violation is a failure (1).
+stage_libretro() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  lr_core=""
+  for lr_cand in build/gate/hosts/libretro/duospool_libretro.dylib build/gate/hosts/libretro/duospool_libretro.so; do
+    if [ -f "$lr_cand" ]; then
+      lr_core=$lr_cand
+      break
+    fi
+  done
+  if [ -z "$lr_core" ]; then
+    echo "HARNESS_ERROR build/gate/hosts/libretro/duospool_libretro.dylib (or .so) is missing after the build"
+    return 2
+  fi
+  if [ ! -x build/gate/hosts/libretro/libretro_harness ]; then
+    echo "HARNESS_ERROR build/gate/hosts/libretro/libretro_harness is missing after the build"
+    return 2
+  fi
+  if [ ! -f build/gate/fixtures/consumer-io.pce ]; then
+    echo "HARNESS_ERROR build/gate/fixtures/consumer-io.pce is missing after the fixture build"
+    return 2
+  fi
+  lr_home="$tmp/libretro-home"
+  lr_tmp="$tmp/libretro-tmp"
+  mkdir -p "$lr_home" "$lr_tmp" || {
+    echo "HARNESS_ERROR cannot create the libretro scratch HOME and TMPDIR"
+    return 2
+  }
+  if env -i PATH="$PATH" HOME="$lr_home" TMPDIR="$lr_tmp" build/gate/hosts/libretro/libretro_harness \
+      --core "$lr_core" --rom build/gate/fixtures/consumer-io.pce --frames 60 --cycles 2 > build/gate/libretro.out 2>&1; then lr_r=0; else lr_r=$?; fi
+  cat build/gate/libretro.out
+  if [ "$lr_r" -ne 0 ]; then
+    [ "$lr_r" -eq 2 ] && return 2
+    return 1
+  fi
+  if env -i PATH="$PATH" HOME="$lr_home" TMPDIR="$lr_tmp" build/gate/hosts/libretro/libretro_harness \
+      --core "$lr_core" --rom build/gate/fixtures/consumer-io.pce --frames 60 --cycles 2 --check-contract > build/gate/libretro-contract.out 2>&1; then lr_c=0; else lr_c=$?; fi
+  cat build/gate/libretro-contract.out
+  if [ "$lr_c" -ne 0 ]; then
+    [ "$lr_c" -eq 2 ] && return 2
+    return 1
+  fi
+  cat build/gate/libretro-contract.out >> build/gate/libretro.out
+  if sh "$here/libretro-check" build/gate/libretro.out > "$tmp/libretro-check.out" 2>&1; then lr_check=0; else lr_check=$?; fi
+  if [ "$lr_check" -ne 0 ]; then
+    cat "$tmp/libretro-check.out"
+    if [ "$lr_check" -eq 1 ]; then
+      return 1
+    fi
+    echo "HARNESS_ERROR scripts/libretro-check could not run"
+    return 2
+  fi
+  lr_leak=0
+  if grep -Fq -e "$root" -e "$tmp" -e "$lr_home" -e "$lr_tmp" build/gate/libretro.out; then lr_leak=1; fi
+  if [ -n "$pkg_dir" ] && grep -Fq -e "$pkg_dir" build/gate/libretro.out; then lr_leak=1; fi
+  if [ "$lr_leak" -ne 0 ]; then
+    echo "HARNESS_ERROR libretro output contains a repository or scratch path"
+    return 2
+  fi
+  for lr_info_line in 'savestate = "false"' 'libretro_saves = "false"' 'memory_descriptors = "false"' 'core_options = "false"' \
+      'needs_fullpath = "false"' 'input_descriptors = "true"'; do
+    if ! grep -qxF "$lr_info_line" hosts/libretro/duospool_libretro.info; then
+      echo "HARNESS_ERROR hosts/libretro/duospool_libretro.info lacks: $lr_info_line"
+      return 2
+    fi
+  done
+  libretro_readme_ok hosts/libretro/README.md || return 2
+  libretro_notice_ok hosts/libretro/libretro.h || return 2
+  echo "LIBRETRO_STAGE ok frames=60 evidence=E0-repeatability-only"
+  return 0
+}
+
+# libretro-negatives (plan 14-04; T-14-08): the marker checker and the source
+# mutation are shown able to fail. Seven log mutations each make
+# scripts/libretro-check exit nonzero with a typed reason; one source mutation
+# (the fixed width constant) rebuilds a scratch module, runs the harness, and
+# must fail on geometry; the README claim-word rule rejects a scratch copy with
+# a withheld claim word. A control that passes is broken, never a pass.
+stage_libretro_negatives() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  lr_neg="$tmp/libretro-neg"
+  rm -rf "$lr_neg"
+  mkdir -p "$lr_neg/home" "$lr_neg/tmp" || {
+    echo "HARNESS_ERROR cannot create the libretro negatives scratch"
+    return 2
+  }
+  if [ ! -x build/gate/hosts/libretro/libretro_harness ] || [ ! -f build/gate/fixtures/consumer-io.pce ]; then
+    echo "HARNESS_ERROR build/gate/hosts/libretro/libretro_harness or the consumer-io fixture is missing after the build"
+    return 2
+  fi
+  lr_base_core=""
+  for lr_cand in build/gate/hosts/libretro/duospool_libretro.dylib build/gate/hosts/libretro/duospool_libretro.so; do
+    if [ -f "$lr_cand" ]; then
+      lr_base_core=$lr_cand
+      break
+    fi
+  done
+  if [ -z "$lr_base_core" ]; then
+    echo "HARNESS_ERROR build/gate/hosts/libretro/duospool_libretro.dylib (or .so) is missing after the build"
+    return 2
+  fi
+  # Use the real combined log when it passes the checker; a focused --stage run
+  # falls back to the checker's canonical sample so the log controls still run.
+  if [ -f build/gate/libretro.out ] && sh "$here/libretro-check" build/gate/libretro.out > /dev/null 2>&1; then
+    lr_log=build/gate/libretro.out
+  else
+    lr_log=$lr_neg/sample.out
+    sh "$here/libretro-check" --sample > "$lr_log"
+  fi
+  if ! sh "$here/libretro-check" "$lr_log" > "$lr_neg/valid.out" 2>&1; then
+    cat "$lr_neg/valid.out"
+    echo "HARNESS_ERROR the libretro log does not pass its own checker"
+    return 2
+  fi
+  lr_bad=0
+  # 1. remove the serialize line
+  grep -v '^LIBRETRO_SERIALIZE ok size=0$' "$lr_log" > "$lr_neg/no-serialize.out"
+  if sh "$here/libretro-check" "$lr_neg/no-serialize.out" > "$lr_neg/no-serialize.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-no-serialize"; fi
+  # 2. width 256 -> 255 in the geometry line
+  sed 's/^LIBRETRO_GEOMETRY ok width=256 height=240$/LIBRETRO_GEOMETRY ok width=255 height=240/' "$lr_log" > "$lr_neg/geometry.out"
+  if sh "$here/libretro-check" "$lr_neg/geometry.out" > "$lr_neg/geometry.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-geometry"; fi
+  # 3. the first frame nonblack 61440 -> 0
+  awk 'BEGIN { done = 0 } /^LIBRETRO_FRAME frame=0 nonblack=61440$/ && !done { print "LIBRETRO_FRAME frame=0 nonblack=0"; done = 1; next } { print }' "$lr_log" > "$lr_neg/frame-nonblack.out"
+  if sh "$here/libretro-check" "$lr_neg/frame-nonblack.out" > "$lr_neg/frame-nonblack.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-frame-nonblack"; fi
+  # 4. a duplicate frame line
+  { cat "$lr_log"; echo 'LIBRETRO_FRAME frame=0 nonblack=61440'; } > "$lr_neg/duplicate-frame.out"
+  if sh "$here/libretro-check" "$lr_neg/duplicate-frame.out" > "$lr_neg/duplicate-frame.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-duplicate-frame"; fi
+  # 5. one hex character changed in cycle 1 frame_digest
+  awk '/^LIBRETRO_CYCLE ok index=1 / { if ($0 ~ /frame_digest=0/) sub(/frame_digest=0/, "frame_digest=1"); else sub(/frame_digest=[1-9a-f]/, "frame_digest=0") } { print }' "$lr_log" > "$lr_neg/cycle-digest.out"
+  if sh "$here/libretro-check" "$lr_neg/cycle-digest.out" > "$lr_neg/cycle-digest.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-cycle-digest"; fi
+  # 6. digest_match 1 -> 0
+  sed 's/^LIBRETRO_RESET ok digest_match=1$/LIBRETRO_RESET ok digest_match=0/' "$lr_log" > "$lr_neg/reset.out"
+  if sh "$here/libretro-check" "$lr_neg/reset.out" > "$lr_neg/reset.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-reset"; fi
+  # 7. api version 1 -> 2
+  sed 's/^LIBRETRO_API ok version=1$/LIBRETRO_API ok version=2/' "$lr_log" > "$lr_neg/api-version.out"
+  if sh "$here/libretro-check" "$lr_neg/api-version.out" > "$lr_neg/api-version.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-api-version"; fi
+  for lr_ctl in no-serialize geometry frame-nonblack duplicate-frame cycle-digest reset api-version; do
+    if ! grep -q '^LIBRETRO_RESULTS FAIL reason=' "$lr_neg/$lr_ctl.check"; then
+      lr_bad=1
+      echo "CONTROL BROKEN libretro-$lr_ctl-reason"
+    fi
+  done
+  # 8. the source mutation: the unmutated harness must pass first, then the fixed
+  # width constant is 255 in a scratch copy, the scratch module is compiled with
+  # the gate flags against the built archive, and the harness observes the wrong
+  # geometry. A compile failure or a harness crash is broken, not a passing control.
+  if env -i PATH="$PATH" HOME="$lr_neg/home" TMPDIR="$lr_neg/tmp" build/gate/hosts/libretro/libretro_harness \
+      --core "$lr_base_core" --rom build/gate/fixtures/consumer-io.pce --frames 60 --cycles 2 > "$lr_neg/baseline.out" 2>&1; then lr_bm=0; else lr_bm=$?; fi
+  if env -i PATH="$PATH" HOME="$lr_neg/home" TMPDIR="$lr_neg/tmp" build/gate/hosts/libretro/libretro_harness \
+      --core "$lr_base_core" --rom build/gate/fixtures/consumer-io.pce --frames 60 --cycles 2 --check-contract > "$lr_neg/baseline-contract.out" 2>&1; then lr_bc=0; else lr_bc=$?; fi
+  cat "$lr_neg/baseline-contract.out" >> "$lr_neg/baseline.out"
+  if [ "$lr_bm" -ne 0 ] || [ "$lr_bc" -ne 0 ] || ! sh "$here/libretro-check" "$lr_neg/baseline.out" > "$lr_neg/baseline.check" 2>&1; then
+    cat "$lr_neg/baseline.out"
+    cat "$lr_neg/baseline.check" 2>/dev/null || true
+    echo "HARNESS_ERROR the unmutated libretro baseline does not pass"
+    return 2
+  fi
+  lr_mut_src="$lr_neg/libretro.mutated.c"
+  if sh "$here/control-mutate" tests/gate/libretro/source-mutation.rule "$lr_mut_src" > "$lr_neg/mutate.out" 2>&1; then lr_m=0; else lr_m=$?; fi
+  if [ "$lr_m" -ne 0 ]; then
+    cat "$lr_neg/mutate.out"
+    lr_bad=1
+    echo "CONTROL BROKEN libretro-source-mutate"
+  else
+    lr_mut_core="$lr_neg/duospool_libretro.mutated.dylib"
+    if "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv -fPIC -shared -DDS_LIBRETRO_TEST \
+        -I "$root/include" -I "$root/hosts/libretro" -I "$root/src/core" \
+        "$lr_mut_src" build/gate/libduospool.a -o "$lr_mut_core" > "$lr_neg/mutate-build.out" 2>&1; then lr_mb=0; else lr_mb=$?; fi
+    if [ "$lr_mb" -ne 0 ]; then
+      cat "$lr_neg/mutate-build.out"
+      lr_bad=1
+      echo "CONTROL BROKEN libretro-source-compile"
+    else
+      if env -i PATH="$PATH" HOME="$lr_neg/home" TMPDIR="$lr_neg/tmp" build/gate/hosts/libretro/libretro_harness \
+          --core "$lr_mut_core" --rom build/gate/fixtures/consumer-io.pce --frames 60 --cycles 2 > "$lr_neg/source-run.out" 2>&1; then lr_sr=0; else lr_sr=$?; fi
+      if [ "$lr_sr" -ge 128 ] || [ "$lr_sr" -eq 2 ]; then
+        cat "$lr_neg/source-run.out"
+        lr_bad=1
+        echo "CONTROL BROKEN libretro-source-harness (exit $lr_sr)"
+      fi
+      if sh "$here/libretro-check" "$lr_neg/source-run.out" > "$lr_neg/source.check" 2>&1; then
+        lr_bad=1
+        echo "CONTROL BROKEN libretro-source-passes"
+      fi
+      if ! grep -qx 'LIBRETRO_RESULTS FAIL reason=geometry' "$lr_neg/source.check"; then
+        cat "$lr_neg/source.check"
+        lr_bad=1
+        echo "CONTROL BROKEN libretro-source-reason"
+      fi
+    fi
+  fi
+  # 9. the notice control: the unmutated header passes libretro_notice_ok, a copy
+  # with the PROV-0001 marker line removed is rejected, and a copy with one body
+  # byte changed on a non-notice line is rejected by the body hash.
+  cp hosts/libretro/libretro.h "$lr_neg/notice.h"
+  if ! libretro_notice_ok "$lr_neg/notice.h" > "$lr_neg/notice-ok.out" 2>&1; then
+    cat "$lr_neg/notice-ok.out"
+    lr_bad=1
+    echo "CONTROL BROKEN libretro-notice-baseline"
+  fi
+  tail -n +2 hosts/libretro/libretro.h > "$lr_neg/notice-no-marker.h"
+  if libretro_notice_ok "$lr_neg/notice-no-marker.h" > "$lr_neg/notice-no-marker.out" 2>&1; then
+    lr_bad=1
+    echo "CONTROL BROKEN libretro-notice-marker"
+  fi
+  awk 'NR==34 { sub(/stdint/, "stdInt") } { print }' hosts/libretro/libretro.h > "$lr_neg/notice-body.h"
+  if libretro_notice_ok "$lr_neg/notice-body.h" > "$lr_neg/notice-body.out" 2>&1; then
+    lr_bad=1
+    echo "CONTROL BROKEN libretro-notice-hash"
+  fi
+  # 10. the README control (phase 16 review WR-03): the unmutated README passes the helper, and a scratch copy with one withheld claim
+  # word appended is rejected, so the gate-enforced README claim is load-bearing for the libretro adapter too.
+  cp hosts/libretro/README.md "$lr_neg/README.md"
+  if ! libretro_readme_ok "$lr_neg/README.md" > "$lr_neg/readme-ok.out" 2>&1; then
+    cat "$lr_neg/readme-ok.out"
+    lr_bad=1
+    echo "CONTROL BROKEN libretro-readme-baseline"
+  fi
+  { cat "$lr_neg/README.md"; echo "This core is compatible with the frontend."; } > "$lr_neg/README-claim.md"
+  if libretro_readme_ok "$lr_neg/README-claim.md" > "$lr_neg/readme-claim.out" 2>&1; then
+    lr_bad=1
+    echo "CONTROL BROKEN libretro-readme-claim"
+  fi
+  # the refused-feature control (phase 16 audit WARNING 3): dropping the save-state/rewind line must fail the helper, so the
+  # README's "not provided" list is load-bearing rather than decorative.
+  sed '/Not provided: save states/d' "$lr_neg/README.md" > "$lr_neg/README-norewind.md"
+  if libretro_readme_ok "$lr_neg/README-norewind.md" > "$lr_neg/readme-norewind.out" 2>&1; then
+    lr_bad=1
+    echo "CONTROL BROKEN libretro-readme-refused-features"
+  fi
+  [ "$lr_bad" -eq 0 ] || return 1
+  echo "LIBRETRO_NEG_RESULT ok controls=12 evidence=E0-repeatability-only"
+  return 0
+}
+
+# readme_claim_re: the withheld-claim expression both adapter README helpers and scripts/docs-check apply. One definition in this
+# file keeps the libfuturo and libretro README rules from drifting apart (phase 16 review IN-04; the docs-check copy is its own file).
+readme_claim_re='(^|[^a-z0-9_])(accurate|cycle-accurate|interrupt-accurate|pad-accurate|hardware-verified|compatible|supports tg-16|supports pc engine|boots|passes the cpu tests|renders correctly|displays correctly|plays games|band-limited|sounds correct|plays music|authentic sound)([^a-z0-9_]|$)'
+
+# libfuturo_readme_ok FILE (plan 15-03; LF-04; T-15-11): the adapter README must
+# state the fixed contract, the frame-boundary input limit, the HuCard-only
+# content limit, the no-stable-ABI local/unpushed pin, and the E0 evidence
+# limit, and it must hold no withheld claim word. The claim expression is the
+# same one scripts/docs-check applies to the README files. A missing statement
+# or a claim word is a harness error (2), never a silent pass.
+libfuturo_readme_ok() {
+  lf_rm=$1
+  if [ ! -f "$lf_rm" ]; then
+    echo "HARNESS_ERROR $lf_rm is missing"
+    return 2
+  fi
+  for lf_req in \
+      'SPDX-License-Identifier: MIT OR Apache-2.0' \
+      'consumer_io' \
+      'frame-boundary' \
+      'HuCard' \
+      'f13f3a8' \
+      'local/unpushed' \
+      'not adoption' \
+      'no stable ABI' \
+      'duospool-pce-hucard-2btn-v1' \
+      'duospool-hucard-default' \
+      '256x240' \
+      '111862' \
+      '59826/1000' \
+      '358995' \
+      '192 master clocks' \
+      '1 MiB' \
+      'f02dfea378c724a1ba752ec262604d2c937cb6140f155889e5314dcc18d4bc9c' \
+      'dab2463445469956236e85a460ae9a9bc1a5b0ceda14e1653f06bb47deb320bc' \
+      'LF_UNSUPPORTED' \
+      'libfuturo_fitcheck' \
+      'sh scripts/check --stage libfuturo'; do
+    if ! grep -Fq "$lf_req" "$lf_rm"; then
+      echo "HARNESS_ERROR $lf_rm lacks: $lf_req"
+      return 2
+    fi
+  done
+  lf_cw=$(awk -v re="$readme_claim_re" 'tolower($0) ~ re { print NR; exit }' "$lf_rm")
+  if [ -n "$lf_cw" ]; then
+    echo "HARNESS_ERROR $lf_rm holds a withheld claim word on line $lf_cw"
+    return 2
+  fi
+  return 0
+}
+
+# libretro_readme_ok FILE (phase 16 review WR-03; LR-06): the adapter README must
+# state the fixed frontend contract, the headless-harness gate, the unsupported
+# features, and the E0 evidence limit, and it must hold no withheld claim word,
+# so README.md's "each with its own gate-enforced README" is true for both
+# adapters. A missing statement or a claim word is a harness error (2), never a
+# silent pass.
+libretro_readme_ok() {
+  lr_rm=$1
+  if [ ! -f "$lr_rm" ]; then
+    echo "HARNESS_ERROR $lr_rm is missing"
+    return 2
+  fi
+  for lr_req in \
+      'SPDX-License-Identifier: MIT OR Apache-2.0' \
+      'consumer_io' \
+      '256x240, XRGB8888' \
+      '59.826' \
+      '111,862' \
+      '2-button pad' \
+      'retro_serialize_size' \
+      'rewind' \
+      'run-ahead' \
+      'core options' \
+      'sh scripts/check --stage libretro' \
+      'headless harness is the gate' \
+      'E0 repeatability and integration evidence only'; do
+    if ! grep -Fq "$lr_req" "$lr_rm"; then
+      echo "HARNESS_ERROR $lr_rm lacks: $lr_req"
+      return 2
+    fi
+  done
+  lr_cw=$(awk -v re="$readme_claim_re" 'tolower($0) ~ re { print NR; exit }' "$lr_rm")
+  if [ -n "$lr_cw" ]; then
+    echo "HARNESS_ERROR $lr_rm holds a withheld claim word on line $lr_cw"
+    return 2
+  fi
+  return 0
+}
+
+# libretro_notice_ok FILE (phase 16 plan 03; RIGHTS-03; T-16-06, T-16-07): the
+# vendored libretro.h keeps its PROV-0001 marker, the upstream body hash after
+# the marker line, the MIT grant sentence, and the upstream copyright line. A
+# missing file or any drift is a harness error (2), never a pass.
+libretro_notice_ok() {
+  lr_n=$1
+  [ -f "$lr_n" ] || { echo "HARNESS_ERROR $lr_n is missing"; return 2; }
+  [ "$(sed -n '1p' "$lr_n")" = "/* Provenance: PROV-0001 */" ] || { echo "HARNESS_ERROR $lr_n does not start with the PROV-0001 marker"; return 2; }
+  if command -v sha256sum > /dev/null 2>&1; then
+    lr_b=$(tail -n +2 "$lr_n" | sha256sum | awk '{ print $1 }')
+  else
+    lr_b=$(tail -n +2 "$lr_n" | shasum -a 256 | awk '{ print $1 }')
+  fi
+  [ "$lr_b" = "469b0fbe2919ca9f5372b48a94ff8af51f70ee00c364798ec70670ecf6b7f9da" ] || { echo "HARNESS_ERROR the vendored libretro.h body hash does not match PROV-0001"; return 2; }
+  grep -Fq 'Permission is hereby granted, free of charge,' "$lr_n" || { echo "HARNESS_ERROR $lr_n lacks the MIT grant sentence"; return 2; }
+  grep -Fq 'Copyright (C) 2010-2024 The RetroArch team' "$lr_n" || { echo "HARNESS_ERROR $lr_n lacks the upstream copyright line"; return 2; }
+  return 0
+}
+
+# libfuturo_notice_ok FILE (phase 16 plan 03; RIGHTS-03; T-16-06, T-16-07): the
+# vendored libfuturo.h keeps its PROV-0002 marker, the Apache-2.0 SPDX line, the
+# local/unpushed pin pointer line, and the upstream body hash after the three
+# prepended notice lines. A missing file or any drift is a harness error (2),
+# never a pass.
+libfuturo_notice_ok() {
+  lf_n=$1
+  [ -f "$lf_n" ] || { echo "HARNESS_ERROR $lf_n is missing"; return 2; }
+  [ "$(sed -n '1p' "$lf_n")" = "/* Provenance: PROV-0002 */" ] || { echo "HARNESS_ERROR $lf_n does not start with the PROV-0002 marker"; return 2; }
+  [ "$(sed -n '2p' "$lf_n")" = "/* SPDX-License-Identifier: Apache-2.0 */" ] || { echo "HARNESS_ERROR $lf_n does not carry the Apache-2.0 SPDX line"; return 2; }
+  grep -Fqx '/* libfuturo.h - pinned LibFuturo source API, local/unpushed pin f13f3a8 (include/libfuturo/libfuturo.h); Apache-2.0 licence and hashes: see PROVENANCE.md (PROV-0002). */' "$lf_n" || { echo "HARNESS_ERROR $lf_n does not carry the PROV-0002 pin pointer"; return 2; }
+  if command -v sha256sum > /dev/null 2>&1; then
+    lf_b=$(tail -n +4 "$lf_n" | sha256sum | awk '{ print $1 }')
+  else
+    lf_b=$(tail -n +4 "$lf_n" | shasum -a 256 | awk '{ print $1 }')
+  fi
+  [ "$lf_b" = "f02dfea378c724a1ba752ec262604d2c937cb6140f155889e5314dcc18d4bc9c" ] || { echo "HARNESS_ERROR the vendored libfuturo.h body hash does not match PROV-0002"; return 2; }
+  return 0
+}
+
+# libfuturo (plan 15-02; LF-02, LF-03; T-15-06, T-15-07, T-15-08, T-15-SC): build the static adapter and its fit-check, re-verify
+# the vendored PROV-0002 body hash and marker, run the owned fixture for 60 frames under env -i with a scratch HOME and TMPDIR,
+# reject a path leak, and judge the log with scripts/libfuturo-check. A missing artifact, an altered vendored body or an unrunnable
+# checker is a harness error (2); a harness or marker violation is a failure (1).
+stage_libfuturo() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  if [ ! -x build/gate/hosts/libfuturo/libfuturo_fitcheck ]; then
+    echo "HARNESS_ERROR build/gate/hosts/libfuturo/libfuturo_fitcheck is missing after the build"
+    return 2
+  fi
+  if [ ! -f build/gate/fixtures/consumer-io.pce ]; then
+    echo "HARNESS_ERROR build/gate/fixtures/consumer-io.pce is missing after the fixture build"
+    return 2
+  fi
+  libfuturo_notice_ok hosts/libfuturo/libfuturo.h || return 2
+  lf_home="$tmp/libfuturo-home"
+  lf_tmp="$tmp/libfuturo-tmp"
+  mkdir -p "$lf_home" "$lf_tmp" || {
+    echo "HARNESS_ERROR cannot create the libfuturo scratch HOME and TMPDIR"
+    return 2
+  }
+  if env -i PATH="$PATH" HOME="$lf_home" TMPDIR="$lf_tmp" build/gate/hosts/libfuturo/libfuturo_fitcheck \
+      --rom build/gate/fixtures/consumer-io.pce --frames 60 > build/gate/libfuturo.out 2>&1; then lf_r=0; else lf_r=$?; fi
+  cat build/gate/libfuturo.out
+  if [ "$lf_r" -ne 0 ]; then
+    [ "$lf_r" -eq 2 ] && return 2
+    return 1
+  fi
+  if sh "$here/libfuturo-check" build/gate/libfuturo.out > "$tmp/libfuturo-check.out" 2>&1; then lf_check=0; else lf_check=$?; fi
+  if [ "$lf_check" -ne 0 ]; then
+    cat "$tmp/libfuturo-check.out"
+    if [ "$lf_check" -eq 1 ]; then
+      return 1
+    fi
+    echo "HARNESS_ERROR scripts/libfuturo-check could not run"
+    return 2
+  fi
+  lf_leak=0
+  if grep -Fq -e "$root" -e "$tmp" -e "$lf_home" -e "$lf_tmp" build/gate/libfuturo.out; then lf_leak=1; fi
+  if [ -n "$pkg_dir" ] && grep -Fq -e "$pkg_dir" build/gate/libfuturo.out; then lf_leak=1; fi
+  if [ "$lf_leak" -ne 0 ]; then
+    echo "HARNESS_ERROR libfuturo output contains a repository or scratch path"
+    return 2
+  fi
+  libfuturo_readme_ok hosts/libfuturo/README.md || return 2
+  echo "LIBFUTURO_STAGE ok frames=60 evidence=E0-repeatability-only"
+  return 0
+}
+
+# libfuturo-negatives (plan 15-03; LF-01, LF-02, LF-03, LF-04; T-15-10, T-15-11):
+# the marker checker, the source mutation, and the README claim-word rule are
+# shown able to fail. Eight log mutations each make scripts/libfuturo-check exit
+# nonzero with a typed reason; one source mutation (the fixed width constant)
+# rebuilds a scratch adapter, runs the fit-check, and must fail on geometry; the
+# README control appends a withheld claim word to a scratch copy and requires
+# libfuturo_readme_ok to reject it. A control that passes is broken, never a
+# pass; a missing artifact or checker is a harness error (2).
+stage_libfuturo_negatives() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  lf_neg="$tmp/libfuturo-neg"
+  rm -rf "$lf_neg"
+  mkdir -p "$lf_neg/home" "$lf_neg/tmp" || {
+    echo "HARNESS_ERROR cannot create the libfuturo negatives scratch"
+    return 2
+  }
+  if [ ! -x build/gate/hosts/libfuturo/libfuturo_fitcheck ] || [ ! -f build/gate/fixtures/consumer-io.pce ]; then
+    echo "HARNESS_ERROR build/gate/hosts/libfuturo/libfuturo_fitcheck or the consumer-io fixture is missing after the build"
+    return 2
+  fi
+  if [ ! -f build/gate/libduospool.a ] || [ ! -f scripts/libfuturo-check ]; then
+    echo "HARNESS_ERROR build/gate/libduospool.a or scripts/libfuturo-check is missing"
+    return 2
+  fi
+  # Use the real log when it passes the checker; a focused --stage run falls
+  # back to the checker's canonical sample so the log controls still run.
+  if [ -f build/gate/libfuturo.out ] && sh "$here/libfuturo-check" build/gate/libfuturo.out > /dev/null 2>&1; then
+    lf_log=build/gate/libfuturo.out
+  else
+    lf_log=$lf_neg/sample.out
+    sh "$here/libfuturo-check" --sample > "$lf_log"
+  fi
+  if ! sh "$here/libfuturo-check" "$lf_log" > "$lf_neg/valid.out" 2>&1; then
+    cat "$lf_neg/valid.out"
+    echo "HARNESS_ERROR the libfuturo log does not pass its own checker"
+    return 2
+  fi
+  lf_bad=0
+  # 1. remove the refusal line
+  grep -v '^LF_REFUSAL ' "$lf_log" > "$lf_neg/no-refusal.out"
+  if sh "$here/libfuturo-check" "$lf_neg/no-refusal.out" > "$lf_neg/no-refusal.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-no-refusal"; fi
+  # 2. geometry 256x240 -> 255x240 in the profile line
+  sed 's/geometry=256x240/geometry=255x240/' "$lf_log" > "$lf_neg/geometry.out"
+  if sh "$here/libfuturo-check" "$lf_neg/geometry.out" > "$lf_neg/geometry.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-geometry"; fi
+  # 3. one hex character changed in the adapter frame 0 digest
+  awk '/^LF_FRAME frame=0 digest=/ { if ($0 ~ /digest=0/) sub(/digest=0/, "digest=1"); else sub(/digest=[1-9a-f]/, "digest=0") } { print }' "$lf_log" > "$lf_neg/frame-digest.out"
+  if sh "$here/libfuturo-check" "$lf_neg/frame-digest.out" > "$lf_neg/frame-digest.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-frame-digest"; fi
+  # 4. a duplicate frame line
+  { cat "$lf_log"; grep -m1 '^LF_FRAME frame=0 ' "$lf_log"; } > "$lf_neg/duplicate-frame.out"
+  if sh "$here/libfuturo-check" "$lf_neg/duplicate-frame.out" > "$lf_neg/duplicate-frame.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-duplicate-frame"; fi
+  # 5. audio_digest_match 1 -> 0
+  sed 's/audio_digest_match=1/audio_digest_match=0/' "$lf_log" > "$lf_neg/audio-match.out"
+  if sh "$here/libfuturo-check" "$lf_neg/audio-match.out" > "$lf_neg/audio-match.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-audio-match"; fi
+  # 6. remove the capability line
+  grep -v '^LF_CAPABILITY ' "$lf_log" > "$lf_neg/no-capability.out"
+  if sh "$here/libfuturo-check" "$lf_neg/no-capability.out" > "$lf_neg/no-capability.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-no-capability"; fi
+  # 7. the audio min and max out of the 1862..1872 window
+  sed 's/^LF_AUDIO ok frames=\([0-9][0-9]*\) min=[0-9][0-9]* max=[0-9][0-9]* digest=/LF_AUDIO ok frames=\1 min=1 max=1 digest=/' "$lf_log" > "$lf_neg/audio-window.out"
+  if sh "$here/libfuturo-check" "$lf_neg/audio-window.out" > "$lf_neg/audio-window.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-audio-window"; fi
+  # 8. a silent audio stream (nonzero=0) with an unchanged digest and frame count must be rejected (IN-04)
+  sed 's/ nonzero=1$/ nonzero=0/' "$lf_log" > "$lf_neg/audio-nonzero.out"
+  if sh "$here/libfuturo-check" "$lf_neg/audio-nonzero.out" > "$lf_neg/audio-nonzero.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-audio-nonzero"; fi
+  for lf_ctl in no-refusal geometry frame-digest duplicate-frame audio-match no-capability audio-window audio-nonzero; do
+    if ! grep -q '^LIBFUTURO_RESULTS FAIL reason=' "$lf_neg/$lf_ctl.check"; then
+      lf_bad=1
+      echo "CONTROL BROKEN libfuturo-$lf_ctl-reason"
+    fi
+  done
+  # 9. the source mutation: the unmutated fit-check must pass first, then the
+  # fixed width constant is 255 in a scratch copy, the scratch adapter is
+  # compiled with the gate flags against the built archive, and the fit-check
+  # observes the wrong geometry. A compile failure or a crash is broken.
+  if env -i PATH="$PATH" HOME="$lf_neg/home" TMPDIR="$lf_neg/tmp" build/gate/hosts/libfuturo/libfuturo_fitcheck \
+      --rom build/gate/fixtures/consumer-io.pce --frames 60 > "$lf_neg/baseline.out" 2>&1; then lf_bm=0; else lf_bm=$?; fi
+  if [ "$lf_bm" -ne 0 ] || ! sh "$here/libfuturo-check" "$lf_neg/baseline.out" > "$lf_neg/baseline.check" 2>&1; then
+    cat "$lf_neg/baseline.out"
+    cat "$lf_neg/baseline.check" 2>/dev/null || true
+    echo "HARNESS_ERROR the unmutated libfuturo baseline does not pass"
+    return 2
+  fi
+  lf_mut_src="$lf_neg/libfuturo.mutated.c"
+  if sh "$here/control-mutate" tests/gate/libfuturo/source-mutation.rule "$lf_mut_src" > "$lf_neg/mutate.out" 2>&1; then lf_m=0; else lf_m=$?; fi
+  if [ "$lf_m" -ne 0 ]; then
+    cat "$lf_neg/mutate.out"
+    lf_bad=1
+    echo "CONTROL BROKEN libfuturo-source-mutate"
+  else
+    if "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv \
+        -I "$root/include" -I "$root/hosts/libfuturo" -I "$root/src/core" \
+        "$lf_mut_src" "$root/hosts/libfuturo/fitcheck.c" "$root/src/core/sha256.c" \
+        build/gate/libduospool.a -o "$lf_neg/libfuturo.mutated" > "$lf_neg/mutate-build.out" 2>&1; then lf_mb=0; else lf_mb=$?; fi
+    if [ "$lf_mb" -ne 0 ]; then
+      cat "$lf_neg/mutate-build.out"
+      lf_bad=1
+      echo "CONTROL BROKEN libfuturo-source-compile"
+    else
+      if env -i PATH="$PATH" HOME="$lf_neg/home" TMPDIR="$lf_neg/tmp" "$lf_neg/libfuturo.mutated" \
+          --rom build/gate/fixtures/consumer-io.pce --frames 60 > "$lf_neg/source-run.out" 2>&1; then lf_sr=0; else lf_sr=$?; fi
+      if [ "$lf_sr" -ge 128 ] || [ "$lf_sr" -eq 2 ]; then
+        cat "$lf_neg/source-run.out"
+        lf_bad=1
+        echo "CONTROL BROKEN libfuturo-source-harness (exit $lf_sr)"
+      fi
+      if sh "$here/libfuturo-check" "$lf_neg/source-run.out" > "$lf_neg/source.check" 2>&1; then
+        lf_bad=1
+        echo "CONTROL BROKEN libfuturo-source-passes"
+      fi
+      if ! grep -qx 'LIBFUTURO_RESULTS FAIL reason=geometry' "$lf_neg/source.check"; then
+        cat "$lf_neg/source.check"
+        lf_bad=1
+        echo "CONTROL BROKEN libfuturo-source-reason"
+      fi
+    fi
+  fi
+  # 10. the README control: the unmutated README passes the helper, and a scratch
+  # copy with one withheld claim word appended is rejected.
+  cp hosts/libfuturo/README.md "$lf_neg/README.md"
+  if ! libfuturo_readme_ok "$lf_neg/README.md" > "$lf_neg/readme-ok.out" 2>&1; then
+    cat "$lf_neg/readme-ok.out"
+    lf_bad=1
+    echo "CONTROL BROKEN libfuturo-readme-baseline"
+  fi
+  { cat "$lf_neg/README.md"; echo "This adapter is compatible with the profile."; } > "$lf_neg/README-claim.md"
+  if libfuturo_readme_ok "$lf_neg/README-claim.md" > "$lf_neg/readme-claim.out" 2>&1; then
+    lf_bad=1
+    echo "CONTROL BROKEN libfuturo-readme-claim"
+  fi
+  # 11. the notice control: the unmutated header passes libfuturo_notice_ok, a
+  # copy with the Apache-2.0 SPDX line changed is rejected, and a copy with the
+  # pin pointer changed is rejected.
+  cp hosts/libfuturo/libfuturo.h "$lf_neg/notice.h"
+  if ! libfuturo_notice_ok "$lf_neg/notice.h" > "$lf_neg/notice-ok.out" 2>&1; then
+    cat "$lf_neg/notice-ok.out"
+    lf_bad=1
+    echo "CONTROL BROKEN libfuturo-notice-baseline"
+  fi
+  awk 'NR==2 { sub(/Apache-2\.0/, "Apache-2.1") } { print }' hosts/libfuturo/libfuturo.h > "$lf_neg/notice-spdx.h"
+  if libfuturo_notice_ok "$lf_neg/notice-spdx.h" > "$lf_neg/notice-spdx.out" 2>&1; then
+    lf_bad=1
+    echo "CONTROL BROKEN libfuturo-notice-spdx"
+  fi
+  awk 'NR==3 { sub(/f13f3a8/, "f13f3a9") } { print }' hosts/libfuturo/libfuturo.h > "$lf_neg/notice-pin.h"
+  if libfuturo_notice_ok "$lf_neg/notice-pin.h" > "$lf_neg/notice-pin.out" 2>&1; then
+    lf_bad=1
+    echo "CONTROL BROKEN libfuturo-notice-pin"
+  fi
+  [ "$lf_bad" -eq 0 ] || return 1
+  echo "LIBFUTURO_NEG_RESULT ok controls=12 evidence=E0-repeatability-only"
+  return 0
+}
+
+# native-production-build (CR-01, phase 12 fix): the documented non-proof build
+# path is compiled and linked by the gate so it cannot silently rot again.
+# `build-macos.sh --build` with DS_HOST_PROOF unset is exactly the README's
+# normal local-use command; the stage requires its NATIVE_BUILD marker with
+# proof=0, so a build script that exits 0 without producing a product is a
+# harness error, never a pass. Non-macOS records SKIP (the same named platform
+# gap as native-host).
+stage_native_production_build() {
+  if [ "$(uname -s)" != Darwin ]; then
+    echo "NATIVE_PRODUCTION_BUILD_SKIP platform=non-macOS coverage=not-exercised"
+    return 77
+  fi
+  pkg_build_once || return $?
+  npb_libdir=$(sh "$here/pkg-install" check-files "$pkg_dir/prefix" 2>/dev/null \
+    | sed -n 's/^PKG_CHECK files ok libdir=\([^ ]*\) .*$/\1/p' | sed -n '1p')
+  if [ -z "$npb_libdir" ]; then
+    echo "HARNESS_ERROR cannot read the installed library directory for the production build"
+    return 2
+  fi
+  npb_out=$tmp/native-production-build
+  rm -rf "$npb_out"
+  if ! PKG_CONFIG_LIBDIR="$pkg_dir/prefix/$npb_libdir/pkgconfig" \
+      sh "$root/consumer/build-macos.sh" --build "$npb_out" > "$tmp/native-production-build.out" 2>&1; then
+    sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$tmp/native-production-build.out" | tail -n 40
+    echo "HARNESS_ERROR the production (non-proof) native build failed to compile or link"
+    return 2
+  fi
+  if ! grep -qx 'NATIVE_BUILD ok product=org.duospool.localplay proof=0' "$tmp/native-production-build.out"; then
+    sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$tmp/native-production-build.out" | tail -n 40
+    echo "HARNESS_ERROR the production build exited 0 without its proof=0 NATIVE_BUILD marker"
+    return 2
+  fi
+  echo "NATIVE_PRODUCTION_BUILD ok proof=0"
+  return 0
 }
 
 # ---- self-test: prove the gate is alive (not vacuous). Mutates a COPY of scripts/ only ----
@@ -2397,6 +3632,38 @@ selftest() {
       echo "SELFTEST mutation-run-controls PASS"
     else
       echo "SELFTEST mutation-run-controls FAIL"; failed=1
+    fi
+  fi
+
+  # (f2) stage_sanitizers must propagate every smoke's status, not only the last one's (CR-01). A scratch
+  # copy of scripts/ stubs the build-heavy prefixes and the two smoke functions so the first smoke fails (2)
+  # and the second succeeds (0); the stage must be ERROR (exit 2), never PASS. A stage whose return value is
+  # the last command's would report PASS here, so this control proves the `|| return $?` on the first smoke.
+  if st_want mutation-sanitizer-smoke-status; then
+    st_ran=1
+    san_dir="$tmp/selftest/sanitizer-status"
+    rm -rf "$san_dir"
+    mkdir -p "$san_dir"
+    cp -R "$here" "$san_dir/scripts"
+    awk '
+      /^run_stage sanitizers stage_sanitizers$/ {
+        print "fixture_build_run() { return 0; }"
+        print "checker() { return 0; }"
+        print "libretro_sanitize_smoke() { return 2; }"
+        print "libfuturo_sanitize_smoke() { return 0; }"
+      }
+      { print }
+    ' "$san_dir/scripts/check" > "$san_dir/scripts/check.stubbed"
+    mv "$san_dir/scripts/check.stubbed" "$san_dir/scripts/check"
+    if ! grep -q '^libretro_sanitize_smoke() { return 2; }$' "$san_dir/scripts/check"; then
+      echo "SELFTEST mutation-sanitizer-smoke-status FAIL (stub insertion missed)"; failed=1
+    else
+      if sh "$san_dir/scripts/check" --stage sanitizers > "$tmp/st.out" 2>&1; then r=0; else r=$?; fi
+      if [ "$r" -eq 2 ] && grep -qx 'CHECK sanitizers ERROR' "$tmp/st.out"; then
+        echo "SELFTEST mutation-sanitizer-smoke-status PASS"
+      else
+        echo "SELFTEST mutation-sanitizer-smoke-status FAIL (exit $r)"; failed=1
+      fi
     fi
   fi
 
@@ -3594,13 +4861,16 @@ selftest() {
     fi
   fi
 
-  # (w2) the three README wording rules of docs-check (ER-6, plan 03-33) are what turn their controls red: each control, run with its own --expect code, is met on an
-  # unmutated copy of scripts/ (exit 0, EXPECT_OK); with the one line tagged rule-claim-word, rule-supported-list or rule-supported-meaning deleted from the copy
-  # the code is no longer reported, so the same run must exit 1. One line per rule (the first three controls name the codes); all three must flip.
+  # (w2) the README wording rules of docs-check (ER-6, plan 03-33) and the v1.5 report rules (plan 16-01) are what turn their controls red: each
+  # control, run with its own --expect code, is met on an unmutated copy of scripts/ (exit 0, EXPECT_OK); with the one line tagged rule-claim-word,
+  # rule-supported-list, rule-supported-meaning, rule-report-claim or rule-report-e0 deleted from the copy the code is no longer reported, so the
+  # same run must exit 1. One line per rule; every pair must flip. report-e0-hidden is the HTML-comment control: its only table is inside a comment,
+  # so the visible-table rule must reject it. report-e0-split is the separated-table control: its Tier/Does not prove header table has no E0 row and the
+  # only E0 cell is in a later, unrelated table, so the same-block rule must reject it.
   if st_want mutation-docs-claim-word; then
     st_ran=1
     cw_bad=0
-    for cw_pair in claim-word:DOCS_CLAIM_WORD:rule-claim-word claim-word-quoted:DOCS_CLAIM_WORD:rule-claim-word supported-list:DOCS_SUPPORTED_LIST:rule-supported-list supported-meaning:DOCS_SUPPORTED_MEANING:rule-supported-meaning; do
+    for cw_pair in claim-word:DOCS_CLAIM_WORD:rule-claim-word claim-word-quoted:DOCS_CLAIM_WORD:rule-claim-word supported-list:DOCS_SUPPORTED_LIST:rule-supported-list supported-meaning:DOCS_SUPPORTED_MEANING:rule-supported-meaning report-claim-word:DOCS_REPORT_CLAIM_WORD:rule-report-claim report-no-e0:DOCS_REPORT_E0_LABEL:rule-report-e0 report-e0-hidden:DOCS_REPORT_E0_LABEL:rule-report-e0 report-e0-split:DOCS_REPORT_E0_LABEL:rule-report-e0; do
       cw_case=${cw_pair%%:*}
       cw_rest=${cw_pair#*:}
       cw_code=${cw_rest%%:*}
@@ -4940,6 +6210,61 @@ TEOF
     fi
   fi
 
+  # (nh) the native-host marker checker must distinguish a valid combined log
+  # from a missing, silent, duplicated, wrong or broken one, and the rule that
+  # catches each control must be the line under test. The copy's --sample mode
+  # writes the canonical inventory, so no prior native-host run is needed.
+  if st_want native-host-results; then
+    st_ran=1
+    rm -rf "$cp_dir"
+    cp -R "$here" "$cp_dir"
+    nh_sel="$tmp/selftest/native-host"
+    rm -rf "$nh_sel"
+    mkdir -p "$nh_sel"
+    sh "$cp_dir/native-host-check" --sample > "$nh_sel/valid.out"
+    nh_sel_bad=0
+    if ! sh "$cp_dir/native-host-check" "$nh_sel/valid.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    grep -v '^NATIVE_UI_LIFECYCLE_BOOT ok$' "$nh_sel/valid.out" > "$nh_sel/absent.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/absent.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    { cat "$nh_sel/valid.out"; echo 'NATIVE_UI_LIFECYCLE_BOOT ok'; } > "$nh_sel/dup-line.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/dup-line.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    { cat "$nh_sel/valid.out"; echo 'NATIVE_GUEST_READY mclk=1 check=pass evidence=E0-repeatability-only'; } > "$nh_sel/dup-marker.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/dup-marker.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    { cat "$nh_sel/valid.out"; echo 'NATIVE_FIXTURE_RESULT ok cases=1 evidence=E0-repeatability-only'; } > "$nh_sel/dup-fixture-result.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/dup-fixture-result.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    { cat "$nh_sel/valid.out"; echo 'NATIVE_MEDIA_VIDEO_RESULT ok cases=1 evidence=E0-repeatability-only'; } > "$nh_sel/dup-media-video.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/dup-media-video.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    { cat "$nh_sel/valid.out"; echo 'NATIVE_MEDIA_AUDIO_RESULT ok cases=1 evidence=E0-repeatability-only'; } > "$nh_sel/dup-media-audio.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/dup-media-audio.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    : > "$nh_sel/silent.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/silent.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    sed 's/^NATIVE_FIXTURE_RESULT ok /NATIVE_FIXTURE_RESULT FAIL /' "$nh_sel/valid.out" > "$nh_sel/wrong.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/wrong.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    grep -v '^NATIVE_MEDIA_VIDEO_RESULT ' "$nh_sel/valid.out" > "$nh_sel/broken.out"
+    if sh "$cp_dir/native-host-check" "$nh_sel/broken.out" > "$tmp/st.out" 2>&1; then nh_sel_bad=1; fi
+    nh_rule=0
+    grep -Fv 'marker_${marker}_count_' "$cp_dir/native-host-check" > "$cp_dir/native-host-check.mutated"
+    mv "$cp_dir/native-host-check.mutated" "$cp_dir/native-host-check"
+    if sh "$cp_dir/native-host-check" "$nh_sel/dup-marker.out" > "$tmp/st.out" 2>&1; then nh_rule=$((nh_rule + 1)); fi
+    cp "$here/native-host-check" "$cp_dir/native-host-check"
+    grep -Fv 'line_${line%% *}_count_' "$cp_dir/native-host-check" > "$cp_dir/native-host-check.mutated"
+    mv "$cp_dir/native-host-check.mutated" "$cp_dir/native-host-check"
+    if sh "$cp_dir/native-host-check" "$nh_sel/absent.out" > "$tmp/st.out" 2>&1; then nh_rule=$((nh_rule + 1)); fi
+    cp "$here/native-host-check" "$cp_dir/native-host-check"
+    grep -Fv 'fail media_video_shape' "$cp_dir/native-host-check" > "$cp_dir/native-host-check.mutated"
+    mv "$cp_dir/native-host-check.mutated" "$cp_dir/native-host-check"
+    if sh "$cp_dir/native-host-check" "$nh_sel/broken.out" > "$tmp/st.out" 2>&1; then nh_rule=$((nh_rule + 1)); fi
+    cp "$here/native-host-check" "$cp_dir/native-host-check"
+    grep -Fv 'fail fixture_result_shape' "$cp_dir/native-host-check" > "$cp_dir/native-host-check.mutated"
+    mv "$cp_dir/native-host-check.mutated" "$cp_dir/native-host-check"
+    if sh "$cp_dir/native-host-check" "$nh_sel/wrong.out" > "$tmp/st.out" 2>&1; then nh_rule=$((nh_rule + 1)); fi
+    if [ "$nh_sel_bad" -eq 0 ] && [ "$nh_rule" -eq 4 ]; then
+      echo "SELFTEST native-host-results PASS"
+    else
+      echo "SELFTEST native-host-results FAIL (controls broken $nh_sel_bad, rule flips $nh_rule/4)"; failed=1
+    fi
+  fi
+
   # a selected NAME that matched no mutation is a usage error, never a vacuous pass
   if [ -n "$st_sel" ] && [ "$st_ran" -eq 0 ]; then usage; fi
   if [ "$failed" -eq 0 ]; then echo "SELFTEST RESULT PASS"; return 0; fi
@@ -4981,6 +6306,7 @@ run_stage() {
   case $rc in
     0) verdict=PASS ;;
     1) verdict=FAIL; fails=$((fails + 1)) ;;
+    77) verdict=SKIP ;;
     *) verdict=ERROR; errs=$((errs + 1)) ;;
   esac
   echo "CHECK $name $verdict"
@@ -4988,6 +6314,12 @@ run_stage() {
   if [ "$timing" -eq 1 ]; then
     echo "TIMING $name $secs"
     if [ "$secs" -gt 20 ]; then echo "TIMING_WARN $name"; fi
+  fi
+  if [ "$rc" -eq 0 ]; then
+    # surface a passing stage's own summary marker (NAME_STAGE ok / NAME_NEG_RESULT ok)
+    # so a focused --stage run and the plan verifies can read the evidence line; the
+    # full run stays one CHECK line per stage, because only these summary lines print.
+    grep -E '^[A-Z][A-Z0-9_]*_(STAGE|NEG_RESULT) ok ' "$tmp/out" || true
   fi
   if [ "$rc" -ne 0 ]; then
     sed 's/^/    /' "$tmp/out"
@@ -5062,6 +6394,8 @@ run_stage rights-negatives stage_rights_negatives
 run_stage audit-synthetic stage_audit_synthetic
 run_stage inventory stage_inventory
 run_stage inventory-negatives stage_inventory_negatives
+run_stage profile-inventory stage_profile_inventory
+run_stage profile-inventory-negatives stage_profile_inventory_negatives
 run_stage fixture-lint stage_fixture_lint
 run_stage fixture-lint-negatives stage_fixture_lint_negatives
 run_stage video-check stage_video_check
@@ -5099,6 +6433,13 @@ run_stage named-controls stage_named_controls
 run_stage headless stage_headless
 run_stage consumer-proof stage_consumer_proof
 run_stage consumer-negatives stage_consumer_negatives
+run_stage native-host stage_native_host
+run_stage native-host-negatives stage_native_host_negatives
+run_stage libretro stage_libretro
+run_stage libretro-negatives stage_libretro_negatives
+run_stage libfuturo stage_libfuturo
+run_stage libfuturo-negatives stage_libfuturo_negatives
+run_stage native-production-build stage_native_production_build
 
 if [ -n "$only_stage" ]; then
   # one stage: its own CHECK line is the whole output; the exit status is that stage's verdict

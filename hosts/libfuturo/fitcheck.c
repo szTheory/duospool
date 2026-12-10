@@ -1,0 +1,965 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
+/*
+ * fitcheck.c - the project-owned LibFuturo fit-check (phase 15; LF-01, LF-02, LF-03). It runs the adapter path (lf_create,
+ * lf_get_profile, lf_get_capability, lf_load, lf_set_input, lf_advance) and an independent direct duospool_* path on the same owned
+ * 262,144-byte consumer_io fixture, the same machine time and the same fixed 60-frame input schedule (30 neutral, 10 holding I, 20
+ * released), converts each path's raw DSVR video to RGB24 and raw PCM to interleaved S16 with its OWN copy of the documented rules,
+ * and prints one typed marker per check. The two paths share no conversion helper on purpose, so a bug in the adapter cannot hide
+ * behind a shared implementation. The media and snapshot capabilities and operations are exercised so their refusals are observed,
+ * never declared. Every result is E0 repeatability/integration evidence only, never an accuracy, compatibility or adoption claim.
+ *
+ * usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract]
+ *   --check-contract  runs the boundary-refusal checks (profile struct_size, the lf_advance preflight including a wrapping
+ *                     stride) instead of the 60-frame run
+ * exit : 0 pass | 1 a check failed | 2 usage or a missing artifact
+ */
+#include "libfuturo.h"
+#include "ds_libfuturo_limits.h"
+#include "ds_core.h"
+#include "ds_sha256.h"
+
+#include <duospool/duospool.h>
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* IN-04 (phase 14 analog): the adapter's cap and the core's structural limit must agree, so a core change cannot silently make the
+ * adapter accept content the core refuses or refuse content it accepts. */
+_Static_assert(DS_LIBFUTURO_MAX_CONTENT == DS_ROM_CAP, "the libfuturo content cap must equal the core DS_ROM_CAP");
+
+#define LF_WIDTH 256u
+#define LF_HEIGHT 240u
+#define LF_STRIDE ((size_t)LF_WIDTH * 3u)
+#define LF_EXTENT (LF_STRIDE * (size_t)LF_HEIGHT)
+#define LF_FRAME_MCLK UINT64_C(358995)
+#define LF_VIDEO_CAP (1024u * 1024u)
+#define LF_CARRY_MAX 2792u
+#define LF_VIDEO_HEADER 64u
+#define LF_PCM_FRAMES 2048u
+#define LF_PCM_BYTES ((size_t)LF_PCM_FRAMES * (size_t)DUOSPOOL_PCM_FRAME_BYTES)
+#define LF_PCM_MAX_AMPLITUDE UINT64_C(6094848)
+#define LF_AUDIO_CAP 4096u
+#define LF_PROFILE_ID "duospool-pce-hucard-2btn-v1"
+#define LF_SAMPLE_ROW 120u
+#define LF_SAMPLE_COLUMN 0u
+#define LF_SCHEDULE_FRAMES 60u
+
+/* the fixed 60-frame schedule, identical on both paths: frames 0-29 neutral, 30-39 holding I (bit 0), 40-59 released */
+static const uint32_t lf_schedule[LF_SCHEDULE_FRAMES] = {
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+    0x01u, 0x01u, 0x01u, 0x01u, 0x01u, 0x01u, 0x01u, 0x01u, 0x01u, 0x01u,
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+};
+
+static const duospool_binding lf_bindings[7] = {
+    {"io_1000_d6_value", "1"}, {"io_1000_d7_value", "1"}, {"lines_per_frame", "263"}, {"psg_tick_divisor", "6"},
+    {"content_byte_order", "pce"}, {"content_copier_header", "refuse"}, {"powerup_policy", "zero"},
+};
+
+/* ---- shared small helpers (not a conversion helper: only integer readers and hex) ---- */
+
+static uint16_t lf_u16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8u));
+}
+
+static uint32_t lf_u32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8u) | ((uint32_t)p[2] << 16u) | ((uint32_t)p[3] << 24u);
+}
+
+static uint64_t lf_u64(const uint8_t *p)
+{
+    return (uint64_t)lf_u32(p) | ((uint64_t)lf_u32(p + 4u) << 32u);
+}
+
+static void hex32(const uint8_t digest[32], char out[65])
+{
+    static const char digits[] = "0123456789abcdef";
+    size_t i;
+
+    for (i = 0u; i < 32u; i++) {
+        out[2u * i] = digits[digest[i] >> 4u];
+        out[2u * i + 1u] = digits[digest[i] & 0x0Fu];
+    }
+    out[64] = '\0';
+}
+
+static const char *lf_status_name(lf_status s)
+{
+    switch (s) {
+    case LF_OK:
+        return "ok";
+    case LF_INVALID_ARGUMENT:
+        return "invalid_argument";
+    case LF_UNSUPPORTED:
+        return "unsupported";
+    case LF_LIMIT_EXCEEDED:
+        return "limit_exceeded";
+    case LF_BUFFER_TOO_SMALL:
+        return "buffer_too_small";
+    case LF_RESOURCE_EXHAUSTED:
+        return "resource_exhausted";
+    default:
+        return "other";
+    }
+}
+
+static int read_rom(const char *path, uint8_t **data, size_t *size)
+{
+    FILE *file;
+    uint8_t *buffer;
+    size_t got;
+
+    file = fopen(path, "rb");
+    if (file == NULL) {
+        return 0;
+    }
+    buffer = (uint8_t *)malloc((size_t)DS_LIBFUTURO_MAX_CONTENT + 1u);
+    if (buffer == NULL) {
+        fclose(file);
+        return 0;
+    }
+    got = fread(buffer, 1u, (size_t)DS_LIBFUTURO_MAX_CONTENT + 1u, file);
+    if (ferror(file) != 0) {
+        fclose(file);
+        free(buffer);
+        return 0;
+    }
+    fclose(file);
+    if (got > (size_t)DS_LIBFUTURO_MAX_CONTENT) {
+        free(buffer);
+        return 0;
+    }
+    *data = buffer;
+    *size = got;
+    return 1;
+}
+
+/* ---- the direct path: an independent duospool_* run with its own conversion copies ---- */
+
+struct lf_direct {
+    void *mem;
+    size_t mem_size;
+    duospool_machine *machine;
+    uint8_t *video_sink;
+    uint8_t *pcm_sink;
+    uint8_t frame[LF_EXTENT];
+    int16_t pcm[2u * LF_PCM_FRAMES];
+    uint8_t carry[LF_CARRY_MAX];
+    size_t carry_len;
+    uint64_t frame_index;
+    uint64_t machine_time;
+    uint32_t pcm_frames;
+    uint32_t last_mask;
+};
+
+/* the 9-bit VCE colour expanded by the integer rule (v * 255 + 3) / 7 into 3 RGB bytes; the direct path's own copy */
+static void lf_direct_rgb24(uint16_t colour, uint8_t out[3])
+{
+    uint32_t red = ((uint32_t)colour >> 6u) & 7u;
+    uint32_t green = ((uint32_t)colour >> 3u) & 7u;
+    uint32_t blue = (uint32_t)colour & 7u;
+
+    out[0] = (uint8_t)((red * 255u + 3u) / 7u);
+    out[1] = (uint8_t)((green * 255u + 3u) / 7u);
+    out[2] = (uint8_t)((blue * 255u + 3u) / 7u);
+}
+
+/* the unipolar integer map (sample * 32767) / 6,094,848 into S16; the direct path's own copy */
+static int16_t lf_direct_pcm_s16(uint32_t sample)
+{
+    return (int16_t)(((uint64_t)sample * 32767u) / LF_PCM_MAX_AMPLITUDE);
+}
+
+/* validate one DSVR v1 record with the same rules as the adapter, but written here independently. The field offsets (frame at 8,
+ * line at 12, size at 16, active_w at 24, active_k at 28, version at 35, reserved at 56) are duplicated from
+ * hosts/libretro/libretro.c on purpose, so the two conversion copies stay independent. */
+static int lf_direct_record_valid(const uint8_t *record, uint64_t remaining)
+{
+    uint32_t active_w;
+    uint32_t record_bytes;
+    uint64_t payload;
+
+    if (remaining < (uint64_t)LF_VIDEO_HEADER || record[35] != 1u) {
+        return 0;
+    }
+    active_w = (uint32_t)lf_u16(record + 24u);
+    if (active_w > 682u) {
+        return 0;
+    }
+    payload = (((uint64_t)4u * (uint64_t)active_w) + 7u) & ~(uint64_t)7u;
+    record_bytes = (uint32_t)lf_u16(record + 16u);
+    if ((uint64_t)record_bytes != (uint64_t)LF_VIDEO_HEADER + payload) {
+        return 0;
+    }
+    if ((uint64_t)record_bytes > remaining) {
+        return 0;
+    }
+    return lf_u64(record + 56u) == 0u;
+}
+
+static void lf_direct_present(struct lf_direct *d, const uint8_t *record, size_t length)
+{
+    uint32_t raw_w = (uint32_t)lf_u16(record + 24u);
+    uint32_t active_k = (uint32_t)lf_u16(record + 28u);
+    uint32_t draw_w = raw_w > LF_WIDTH ? LF_WIDTH : raw_w;
+    const uint8_t *colours;
+    uint32_t j;
+
+    if (active_k == 0xFFFFu || active_k >= LF_HEIGHT) {
+        return;
+    }
+    if ((size_t)LF_VIDEO_HEADER + (size_t)raw_w * 4u > length) {
+        return;
+    }
+    colours = record + LF_VIDEO_HEADER + (size_t)raw_w * 2u;
+    for (j = 0u; j < draw_w; j++) {
+        uint8_t rgb[3];
+        uint8_t *pixel = d->frame + (size_t)active_k * LF_STRIDE + (size_t)j * 3u;
+
+        lf_direct_rgb24(lf_u16(colours + (size_t)j * 2u), rgb);
+        pixel[0] = rgb[0];
+        pixel[1] = rgb[1];
+        pixel[2] = rgb[2];
+    }
+}
+
+static int lf_direct_boot(struct lf_direct *d, const uint8_t *rom, size_t rom_size)
+{
+    duospool_boot_request request;
+    duospool_boot_result result;
+    size_t size = duospool_machine_size();
+    size_t align = duospool_machine_align();
+    size_t rounded;
+    uint32_t status;
+
+    if (size == 0u || align == 0u || (align & (align - 1u)) != 0u || size > SIZE_MAX - (align - 1u)) {
+        return 0;
+    }
+    rounded = ((size + align - 1u) / align) * align;
+    d->mem = aligned_alloc(align, rounded);
+    if (d->mem == NULL) {
+        return 0;
+    }
+    memset(d->mem, 0, rounded);
+    d->mem_size = rounded;
+    memset(&request, 0, sizeof request);
+    request.struct_size = (uint32_t)sizeof request;
+    request.profile_id = "pce-hucard-2btn";
+    request.profile_rev = 1u;
+    request.binding_count = (uint32_t)(sizeof lf_bindings / sizeof lf_bindings[0]);
+    request.bindings = lf_bindings;
+    request.mapper = "plain";
+    request.byte_order = DUOSPOOL_BYTE_ORDER_PCE;
+    request.header = DUOSPOOL_HEADER_NONE;
+    request.content = rom;
+    request.length = rom_size;
+    memset(&result, 0, sizeof result);
+    status = duospool_boot(d->mem, d->mem_size, &request, &result);
+    if (status != DUOSPOOL_OK || result.machine == NULL) {
+        return 0;
+    }
+    d->machine = result.machine;
+    return 1;
+}
+
+static int lf_direct_skip_boot_frame(struct lf_direct *d)
+{
+    duospool_run_request request;
+    duospool_run_result result;
+    duospool_sink sink;
+    uint64_t offset;
+    uint32_t status;
+
+    memset(&sink, 0, sizeof sink);
+    sink.struct_size = (uint32_t)sizeof sink;
+    sink.kind = DUOSPOOL_SINK_VIDEO;
+    sink.capacity = LF_VIDEO_CAP;
+    sink.data = d->video_sink;
+    memset(&request, 0, sizeof request);
+    request.struct_size = (uint32_t)sizeof request;
+    request.until_mclk = LF_FRAME_MCLK + UINT64_C(1);
+    request.sink_count = 1u;
+    request.sinks = &sink;
+    memset(&result, 0, sizeof result);
+    status = duospool_run(d->machine, &request, &result);
+    if (status != DUOSPOOL_OK || result.reason != DUOSPOOL_RUN_UNTIL || sink.lost != 0u || sink.bytes > (uint64_t)LF_VIDEO_CAP) {
+        return 0;
+    }
+    d->machine_time = result.machine_time;
+    d->carry_len = 0u;
+    d->frame_index = 1u;
+    offset = 0u;
+    while (offset + (uint64_t)LF_VIDEO_HEADER <= sink.bytes) {
+        const uint8_t *record = d->video_sink + (size_t)offset;
+        uint32_t record_bytes;
+        uint32_t frame_field;
+        uint32_t line;
+
+        if (!lf_direct_record_valid(record, sink.bytes - offset)) {
+            return 0;
+        }
+        record_bytes = (uint32_t)lf_u16(record + 16u);
+        frame_field = lf_u32(record + 8u);
+        line = (uint32_t)lf_u16(record + 12u);
+        if (frame_field == 1u && line == 0u && (size_t)record_bytes <= (size_t)LF_CARRY_MAX) {
+            memcpy(d->carry, record, (size_t)record_bytes);
+            d->carry_len = (size_t)record_bytes;
+        }
+        offset += (uint64_t)record_bytes;
+    }
+    return 1;
+}
+
+/* the direct path's input schedule: one event at the last returned machine time only when the mask changes, exactly like the adapter */
+static int lf_direct_set_mask(struct lf_direct *d, uint32_t mask)
+{
+    duospool_input_event event;
+
+    if (mask == d->last_mask) {
+        return 1;
+    }
+    memset(&event, 0, sizeof event);
+    event.at = d->machine_time;
+    event.port = 1u;
+    event.mask = mask;
+    if (duospool_input_push(d->machine, &event, 1u) != DUOSPOOL_OK) {
+        return 0;
+    }
+    d->last_mask = mask;
+    return 1;
+}
+
+static int lf_direct_advance(struct lf_direct *d)
+{
+    duospool_run_request request;
+    duospool_run_result result;
+    duospool_sink sinks[2];
+    uint64_t boundary;
+    uint64_t offset;
+    uint32_t status;
+    uint32_t pcm_frames;
+    uint32_t i;
+    int video_ok;
+    int pcm_ok;
+
+    boundary = (d->frame_index + UINT64_C(1)) * LF_FRAME_MCLK;
+    memset(sinks, 0, sizeof sinks);
+    sinks[0].struct_size = (uint32_t)sizeof sinks[0];
+    sinks[0].kind = DUOSPOOL_SINK_VIDEO;
+    sinks[0].capacity = LF_VIDEO_CAP;
+    sinks[0].data = d->video_sink;
+    sinks[1].struct_size = (uint32_t)sizeof sinks[1];
+    sinks[1].kind = DUOSPOOL_SINK_PCM;
+    sinks[1].capacity = LF_PCM_FRAMES;
+    sinks[1].data = d->pcm_sink;
+    memset(&request, 0, sizeof request);
+    request.struct_size = (uint32_t)sizeof request;
+    request.until_mclk = boundary + UINT64_C(1);
+    request.sink_count = 2u;
+    request.sinks = sinks;
+    memset(&result, 0, sizeof result);
+    status = duospool_run(d->machine, &request, &result);
+    if (status != DUOSPOOL_OK || result.reason != DUOSPOOL_RUN_UNTIL) {
+        return 0;
+    }
+    d->machine_time = result.machine_time;
+    memset(d->frame, 0, sizeof d->frame);
+    video_ok = sinks[0].lost == 0u && sinks[0].bytes <= (uint64_t)LF_VIDEO_CAP;
+    pcm_frames = (uint32_t)sinks[1].count;
+    pcm_ok = sinks[1].lost == 0u && sinks[1].bytes == (uint64_t)pcm_frames * (uint64_t)DUOSPOOL_PCM_FRAME_BYTES &&
+             pcm_frames <= LF_PCM_FRAMES && sinks[1].seq == (uint64_t)pcm_frames + (uint64_t)sinks[1].lost;
+    if (video_ok) {
+        if (d->carry_len > 0u) {
+            lf_direct_present(d, d->carry, d->carry_len);
+            d->carry_len = 0u;
+        }
+        offset = 0u;
+        while (offset + (uint64_t)LF_VIDEO_HEADER <= sinks[0].bytes) {
+            const uint8_t *record = d->video_sink + (size_t)offset;
+            uint32_t record_bytes;
+            uint32_t frame_field;
+            uint32_t line;
+
+            if (!lf_direct_record_valid(record, sinks[0].bytes - offset)) {
+                video_ok = 0;
+                break;
+            }
+            record_bytes = (uint32_t)lf_u16(record + 16u);
+            frame_field = lf_u32(record + 8u);
+            line = (uint32_t)lf_u16(record + 12u);
+            if (frame_field == (uint32_t)d->frame_index) {
+                lf_direct_present(d, record, (size_t)record_bytes);
+            } else if (frame_field == (uint32_t)(d->frame_index + UINT64_C(1)) && line == 0u && (size_t)record_bytes <= (size_t)LF_CARRY_MAX) {
+                memcpy(d->carry, record, (size_t)record_bytes);
+                d->carry_len = (size_t)record_bytes;
+            }
+            offset += (uint64_t)record_bytes;
+        }
+        if (!video_ok) {
+            memset(d->frame, 0, sizeof d->frame);
+        }
+    }
+    if (pcm_ok) {
+        for (i = 0u; i < pcm_frames; i++) {
+            const uint8_t *pcm = d->pcm_sink + (size_t)i * (size_t)DUOSPOOL_PCM_FRAME_BYTES;
+
+            d->pcm[2u * i] = lf_direct_pcm_s16(lf_u32(pcm));
+            d->pcm[2u * i + 1u] = lf_direct_pcm_s16(lf_u32(pcm + 4u));
+        }
+    } else {
+        pcm_frames = 0u;
+    }
+    d->pcm_frames = pcm_frames;
+    d->frame_index++;
+    return 1;
+}
+
+static void lf_direct_release(struct lf_direct *d)
+{
+    free(d->mem);
+    free(d->video_sink);
+    free(d->pcm_sink);
+    memset(d, 0, sizeof *d);
+}
+
+/* ---- fixture colour classification (the four-colour table from fixtures/manifest/consumer_io.toml) ---- */
+
+/* Name an observed RGB24 pixel against the fixture's four 9-bit colours. The expansion is a third small copy of the documented
+ * integer rule, used only to name a colour; it builds neither compared surface. */
+static int lf_colour_code(const uint8_t pixel[3])
+{
+    static const uint16_t colours[4] = {0x0166u, 0x0038u, 0x0007u, 0x01C0u};
+    unsigned i;
+
+    for (i = 0u; i < 4u; i++) {
+        uint32_t red = ((uint32_t)colours[i] >> 6u) & 7u;
+        uint32_t green = ((uint32_t)colours[i] >> 3u) & 7u;
+        uint32_t blue = (uint32_t)colours[i] & 7u;
+
+        if (pixel[0] == (uint8_t)((red * 255u + 3u) / 7u) && pixel[1] == (uint8_t)((green * 255u + 3u) / 7u) &&
+            pixel[2] == (uint8_t)((blue * 255u + 3u) / 7u)) {
+            return (int)colours[i];
+        }
+    }
+    return -1;
+}
+
+/* one capability query, requiring the exact status and supported pair the pinned contract shape demands */
+static int lf_capability_pair(lf_capability capability, lf_status want_status, uint32_t want_supported, uint32_t *observed)
+{
+    uint32_t supported = 0xFFFFFFFFu;
+    lf_status status = lf_get_capability(LF_PROFILE_ID, NULL, capability, &supported);
+
+    *observed = supported;
+    return status == want_status && supported == want_supported;
+}
+
+/* ---- marker name maps ---- */
+
+static const char *lf_input_sampling_name(lf_input_sampling s)
+{
+    return s == LF_INPUT_AT_ADVANCE_START ? "advance-start" : "other";
+}
+
+static const char *lf_video_format_name(lf_video_format f)
+{
+    return f == LF_VIDEO_RGB24 ? "rgb24" : "other";
+}
+
+static const char *lf_audio_name(lf_audio_encoding e, lf_audio_layout l)
+{
+    return (e == LF_AUDIO_S16_NATIVE && l == LF_AUDIO_INTERLEAVED) ? "s16-native-interleaved" : "other";
+}
+
+static const char *lf_time_unit_name(lf_time_unit u)
+{
+    return u == LF_TIME_FRAME ? "frame" : "other";
+}
+
+static const char *lf_stop_name(lf_stop_reason r)
+{
+    return r == LF_STOP_BUDGET_REACHED ? "budget-reached" : "other";
+}
+
+/* the contract-mode boundary checks (CR-01, IN-02, and the lf_advance preflight): every refusal must leave guest work untouched
+ * and must never touch caller output. The huge-stride case is the regression control for the wrapped row-extent product: on a
+ * 64-bit host a stride near 2^60 makes stride * height wrap to 0, so a capacity check alone would pass and the row writes would
+ * run wild. A wrong struct_size is refused like every other input struct. A valid advance after all the refusals must be the
+ * first one (cumulative_units == 1), proving the preflight never advanced the guest. */
+static int lf_contract_checks(const uint8_t *rom, size_t rom_size)
+{
+    lf_instance *inst = NULL;
+    lf_profile profile;
+    lf_load_request load_request;
+    lf_load_result load_result;
+    lf_input input;
+    lf_run_request run_request;
+    lf_run_result run_result;
+    uint8_t video_buf[LF_EXTENT];
+    int16_t audio_buf[LF_AUDIO_CAP];
+    size_t huge_stride = SIZE_MAX / (size_t)LF_HEIGHT + 1u;
+    int code = 1;
+
+    /* a caller-declared struct_size that is not this header's lf_profile is refused, not silently overwritten (IN-02) */
+    memset(&profile, 0, sizeof profile);
+    profile.struct_size = 0u;
+    if (lf_get_profile(LF_PROFILE_ID, NULL, &profile) != LF_INVALID_ARGUMENT) {
+        printf("LF_CONTRACT FAIL reason=profile_struct_size\n");
+        return 1;
+    }
+    memset(&profile, 0, sizeof profile);
+    profile.struct_size = sizeof profile;
+    if (lf_get_profile(LF_PROFILE_ID, NULL, &profile) != LF_OK) {
+        printf("LF_CONTRACT FAIL reason=profile\n");
+        return 1;
+    }
+    if (lf_create(LF_PROFILE_ID, NULL, &inst) != LF_OK) {
+        printf("LF_CONTRACT FAIL reason=create\n");
+        return 1;
+    }
+    memset(&load_request, 0, sizeof load_request);
+    load_request.struct_size = sizeof load_request;
+    load_request.content_data = rom;
+    load_request.content_size_bytes = rom_size;
+    memset(&load_result, 0, sizeof load_result);
+    if (lf_load(inst, &load_request, &load_result) != LF_OK) {
+        printf("LF_CONTRACT FAIL reason=load\n");
+        goto done;
+    }
+    memset(&input, 0, sizeof input);
+    input.struct_size = sizeof input;
+    input.buttons = 0u;
+    if (lf_set_input(inst, &input) != LF_OK) {
+        printf("LF_CONTRACT FAIL reason=input\n");
+        goto done;
+    }
+    memset(&run_request, 0, sizeof run_request);
+    run_request.struct_size = sizeof run_request;
+    run_request.video_data = video_buf;
+    run_request.video_capacity_bytes = sizeof video_buf;
+    run_request.video_stride_bytes = LF_STRIDE;
+    run_request.audio_data = audio_buf;
+    run_request.audio_capacity_samples = LF_AUDIO_CAP;
+    memset(&run_result, 0, sizeof run_result);
+    /* zero work units and more than one work unit are refused before guest work */
+    run_request.work_units = 0u;
+    if (lf_advance(inst, &run_request, &run_result) != LF_INVALID_ARGUMENT) {
+        printf("LF_CONTRACT FAIL reason=zero_work\n");
+        goto done;
+    }
+    run_request.work_units = 2u;
+    if (lf_advance(inst, &run_request, &run_result) != LF_LIMIT_EXCEEDED) {
+        printf("LF_CONTRACT FAIL reason=oversize_work\n");
+        goto done;
+    }
+    /* the wrapping stride must be refused before the product is used; a small buffer catches a wrong pass under a sanitizer */
+    run_request.work_units = 1u;
+    run_request.video_stride_bytes = huge_stride;
+    run_request.video_capacity_bytes = SIZE_MAX;
+    if (lf_advance(inst, &run_request, &run_result) != LF_LIMIT_EXCEEDED) {
+        printf("LF_CONTRACT FAIL reason=huge_stride\n");
+        goto done;
+    }
+    /* a representable but too-small video span and a too-small audio span are refused */
+    run_request.video_stride_bytes = LF_STRIDE;
+    run_request.video_capacity_bytes = (size_t)LF_EXTENT - 1u;
+    if (lf_advance(inst, &run_request, &run_result) != LF_BUFFER_TOO_SMALL) {
+        printf("LF_CONTRACT FAIL reason=video_small\n");
+        goto done;
+    }
+    run_request.video_capacity_bytes = sizeof video_buf;
+    run_request.audio_capacity_samples = 1u;
+    if (lf_advance(inst, &run_request, &run_result) != LF_BUFFER_TOO_SMALL) {
+        printf("LF_CONTRACT FAIL reason=audio_small\n");
+        goto done;
+    }
+    /* none of the refusals advanced guest work: this is the first completed frame */
+    run_request.audio_capacity_samples = LF_AUDIO_CAP;
+    if (lf_advance(inst, &run_request, &run_result) != LF_OK) {
+        printf("LF_CONTRACT FAIL reason=valid_advance\n");
+        goto done;
+    }
+    if (run_result.cumulative_units != 1u) {
+        printf("LF_CONTRACT FAIL reason=guest_advanced\n");
+        goto done;
+    }
+    printf("LF_CONTRACT ok profile_struct_size=refused huge_stride=refused zero_work=refused oversize_work=refused "
+           "video_small=refused audio_small=refused valid_advance=1 evidence=E0-repeatability-only\n");
+    code = 0;
+
+done:
+    if (inst != NULL) {
+        lf_destroy(&inst);
+    }
+    return code;
+}
+
+int main(int argc, char **argv)
+{
+    const char *rom_path = NULL;
+    unsigned frames = LF_SCHEDULE_FRAMES;
+    int check_contract = 0;
+    uint8_t *rom = NULL;
+    size_t rom_size = 0u;
+    lf_instance *inst = NULL;
+    lf_instance *unloaded = NULL;
+    lf_profile profile;
+    lf_load_request load_request;
+    lf_load_result load_result;
+    lf_input input;
+    lf_run_request run_request;
+    lf_run_result run_result;
+    uint8_t video_buf[LF_EXTENT];
+    int16_t audio_buf[LF_AUDIO_CAP];
+    uint8_t media_scratch[16];
+    lf_media_info media_info;
+    size_t snapshot_size = 0u;
+    struct lf_direct direct;
+    struct ds_sha256 adapter_audio_hasher;
+    struct ds_sha256 direct_audio_hasher;
+    uint8_t adapter_frame_digest[32];
+    uint8_t direct_frame_digest[32];
+    uint8_t adapter_audio_digest[32];
+    uint8_t direct_audio_digest[32];
+    char adapter_frame_hex[65];
+    char direct_frame_hex[65];
+    char adapter_audio_hex[65];
+    char direct_audio_hex[65];
+    unsigned min_frames = 0u;
+    unsigned max_frames = 0u;
+    unsigned long long total_frames = 0u;
+    unsigned i;
+    uint32_t scheduled_mask = 0u;
+    uint32_t capability[8];
+    int neutral_code = -1;
+    int held_code = -1;
+    int released_code = -1;
+    int audio_nonzero = 0;
+    int code = 2;
+    int j;
+
+    for (j = 1; j < argc; j++) {
+        const char *arg = argv[j];
+        const char *next = j + 1 < argc ? argv[j + 1] : NULL;
+
+        if (strcmp(arg, "--rom") == 0 && next != NULL) {
+            rom_path = next;
+            j++;
+        } else if (strcmp(arg, "--frames") == 0 && next != NULL) {
+            char *end = NULL;
+            unsigned long value;
+
+            /* only the fixed 60-frame contract is supported, so an unsupported count can never exit 0 with a log the gate
+             * checker rejects (IN-05): reject a sign, trailing text, an overflow and any other value before running */
+            if (next[0] == '-' || next[0] == '\0') {
+                fprintf(stderr, "libfuturo_fitcheck: --frames must be exactly %u\n", LF_SCHEDULE_FRAMES);
+                return 2;
+            }
+            value = strtoul(next, &end, 10);
+            if (end == next || *end != '\0' || value != (unsigned long)LF_SCHEDULE_FRAMES) {
+                fprintf(stderr, "libfuturo_fitcheck: --frames must be exactly %u\n", LF_SCHEDULE_FRAMES);
+                return 2;
+            }
+            frames = (unsigned)value;
+            j++;
+        } else if (strcmp(arg, "--check-contract") == 0) {
+            check_contract = 1;
+        } else {
+            fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract]\n");
+            return 2;
+        }
+    }
+    if (rom_path == NULL) {
+        fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract]\n");
+        return 2;
+    }
+    if (!read_rom(rom_path, &rom, &rom_size)) {
+        fprintf(stderr, "libfuturo_fitcheck: cannot read %s\n", rom_path);
+        return 2;
+    }
+    if (rom_size == 0u) {
+        fprintf(stderr, "libfuturo_fitcheck: empty ROM %s\n", rom_path);
+        free(rom);
+        return 2;
+    }
+    if (check_contract) {
+        code = lf_contract_checks(rom, rom_size);
+        free(rom);
+        return code;
+    }
+    memset(&direct, 0, sizeof direct);
+    direct.video_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, (size_t)LF_VIDEO_CAP);
+    direct.pcm_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, LF_PCM_BYTES);
+    if (direct.video_sink == NULL || direct.pcm_sink == NULL) {
+        fprintf(stderr, "libfuturo_fitcheck: out of memory\n");
+        lf_direct_release(&direct);
+        free(rom);
+        return 2;
+    }
+    memset(media_scratch, 0, sizeof media_scratch);
+    memset(&media_info, 0, sizeof media_info);
+
+    /* ---- the static profile and capability queries (no instance involved) ---- */
+    memset(&profile, 0, sizeof profile);
+    profile.struct_size = sizeof profile;
+    if (lf_get_profile(LF_PROFILE_ID, NULL, &profile) != LF_OK) {
+        printf("LF_RESULT FAIL reason=profile\n");
+        code = 1;
+        goto done;
+    }
+    printf("LF_PROFILE ok profile=%s core=%s build=%s api=%u behavior=%u config=%s geometry=%ux%u format=%s bytes-per-pixel=%u "
+           "audio=%s rate=%u/%u channels=%u fps=%u/%u input-mask=%u input-sampling=%s work/call=%u guest/session=%u quantum=%u "
+           "overshoot=%u min-stride=%zu max-audio-samples=%zu media-extent=%zu max-content=%zu\n",
+           profile.profile_id, profile.core_id, profile.build_id, profile.api_revision, profile.behavior_revision,
+           profile.effective_configuration_id, profile.video_width, profile.video_height, lf_video_format_name(profile.video_format),
+           profile.video_bytes_per_pixel, lf_audio_name(profile.audio_encoding, profile.audio_layout), profile.audio_rate_numerator,
+           profile.audio_rate_denominator, profile.audio_channels, profile.frame_rate_numerator, profile.frame_rate_denominator,
+           profile.input_mask, lf_input_sampling_name(profile.input_sampling), profile.max_work_units, profile.max_guest_units,
+           profile.atomic_quantum_units, profile.max_overshoot_units, profile.min_video_stride_bytes,
+           profile.max_audio_samples_per_call, profile.media_extent_bytes, profile.max_content_bytes);
+    if (!lf_capability_pair(LF_CAP_LOGICAL_INPUT, LF_OK, 1u, &capability[0]) ||
+        !lf_capability_pair(LF_CAP_BOUNDED_EXECUTION, LF_OK, 1u, &capability[1]) ||
+        !lf_capability_pair(LF_CAP_SOFTWARE_VIDEO, LF_OK, 1u, &capability[2]) ||
+        !lf_capability_pair(LF_CAP_AUDIO, LF_OK, 1u, &capability[3]) ||
+        !lf_capability_pair(LF_CAP_IN_MEMORY_MEDIA_COPY, LF_UNSUPPORTED, 0u, &capability[4]) ||
+        !lf_capability_pair(LF_CAP_SNAPSHOT, LF_UNSUPPORTED, 0u, &capability[5]) ||
+        !lf_capability_pair(LF_CAP_HARDWARE_VIDEO, LF_UNSUPPORTED, 0u, &capability[6]) ||
+        !lf_capability_pair(LF_CAP_CONCURRENT_USE, LF_UNSUPPORTED, 0u, &capability[7])) {
+        printf("LF_RESULT FAIL reason=capability\n");
+        code = 1;
+        goto done;
+    }
+    printf("LF_CAPABILITY ok logical_input=%u bounded_execution=%u software_video=%u audio=%u media=%u snapshot=%u hardware_video=%u "
+           "concurrent=%u\n",
+           capability[0], capability[1], capability[2], capability[3], capability[4], capability[5], capability[6], capability[7]);
+
+    /* ---- the adapter path: create, load, then one advance per frame ---- */
+    if (lf_create(LF_PROFILE_ID, NULL, &inst) != LF_OK) {
+        printf("LF_RESULT FAIL reason=create\n");
+        code = 1;
+        goto done;
+    }
+    memset(&load_request, 0, sizeof load_request);
+    load_request.struct_size = sizeof load_request;
+    load_request.content_data = rom;
+    load_request.content_size_bytes = rom_size;
+    load_request.configuration_id = NULL;
+    memset(&load_result, 0, sizeof load_result);
+    if (lf_load(inst, &load_request, &load_result) != LF_OK) {
+        printf("LF_RESULT FAIL reason=load\n");
+        code = 1;
+        goto done;
+    }
+    printf("LF_LOAD ok loaded=%u bytes=%zu config=%s\n", load_result.loaded, load_result.content_size_bytes,
+           load_result.effective_configuration_id);
+
+    /* ---- the direct path: boot, skip the boot frame, then one advance per frame ---- */
+    if (!lf_direct_boot(&direct, rom, rom_size) || !lf_direct_skip_boot_frame(&direct)) {
+        printf("LF_RESULT FAIL reason=direct_boot\n");
+        code = 1;
+        goto done;
+    }
+
+    ds_sha256_init(&adapter_audio_hasher);
+    ds_sha256_init(&direct_audio_hasher);
+    for (i = 0u; i < frames; i++) {
+        size_t adapter_samples;
+        size_t audio_index;
+        /* --frames is validated to equal LF_SCHEDULE_FRAMES, so the schedule index is always in range (IN-06) */
+        uint32_t mask = lf_schedule[i];
+
+        /* one mask per advance, pushed only when the schedule changes; frame 0 (neutral) pushes nothing at load */
+        if (mask != scheduled_mask) {
+            memset(&input, 0, sizeof input);
+            input.struct_size = sizeof input;
+            input.buttons = mask;
+            if (lf_set_input(inst, &input) != LF_OK) {
+                printf("LF_RESULT FAIL reason=input\n");
+                code = 1;
+                goto done;
+            }
+            scheduled_mask = mask;
+        }
+        if (!lf_direct_set_mask(&direct, mask)) {
+            printf("LF_RESULT FAIL reason=direct_input\n");
+            code = 1;
+            goto done;
+        }
+        memset(&run_request, 0, sizeof run_request);
+        run_request.struct_size = sizeof run_request;
+        run_request.work_units = 1u;
+        run_request.video_data = video_buf;
+        run_request.video_capacity_bytes = sizeof video_buf;
+        run_request.video_stride_bytes = LF_STRIDE;
+        run_request.audio_data = audio_buf;
+        run_request.audio_capacity_samples = LF_AUDIO_CAP;
+        memset(&run_result, 0, sizeof run_result);
+        if (lf_advance(inst, &run_request, &run_result) != LF_OK) {
+            printf("LF_RESULT FAIL reason=advance\n");
+            code = 1;
+            goto done;
+        }
+        /* the adapter's copy bound and the declared per-call ceiling must agree on every advance (WR-01) */
+        if (run_result.audio_produced_samples > profile.max_audio_samples_per_call) {
+            printf("LF_RESULT FAIL reason=audio_over_max\n");
+            code = 1;
+            goto done;
+        }
+        if (i == 0u) {
+            printf("LF_RUN ok requested=%u actual=%u cumulative=%llu overshoot=%u sampled=%u stop=%s time-unit=%s core-ticks-valid=%u "
+                   "video=%s %ux%u stride=%zu extent=%zu audio=%s rate=%u/%u channels=%u samples=%zu\n",
+                   run_result.requested_units, run_result.actual_units, (unsigned long long)run_result.cumulative_units,
+                   run_result.overshoot_units, run_result.sampled_buttons, lf_stop_name(run_result.stop_reason),
+                   lf_time_unit_name(run_result.time_unit), run_result.core_ticks_valid,
+                   lf_video_format_name(run_result.video_format), run_result.video_width, run_result.video_height,
+                   run_result.video_stride_bytes, run_result.video_extent_bytes,
+                   lf_audio_name(run_result.audio_encoding, run_result.audio_layout), run_result.audio_rate_numerator,
+                   run_result.audio_rate_denominator, run_result.audio_channels, run_result.audio_produced_samples);
+            /* the media and snapshot refusals, observed on the loaded instance, then the unloaded snapshot case */
+            {
+                lf_status copy_status = lf_copy_media(inst, media_scratch, sizeof media_scratch, &media_info);
+                lf_status import_status = lf_import_media(inst, "duospool-none", media_scratch, sizeof media_scratch);
+                lf_status size_status = lf_get_snapshot_size(inst, &snapshot_size);
+                lf_status capture_status = lf_capture_snapshot(inst, media_scratch, sizeof media_scratch);
+                lf_status restore_status = lf_restore_snapshot(inst, media_scratch, sizeof media_scratch);
+
+                if (copy_status != LF_UNSUPPORTED || import_status != LF_UNSUPPORTED || size_status != LF_UNSUPPORTED ||
+                    capture_status != LF_UNSUPPORTED || restore_status != LF_UNSUPPORTED) {
+                    printf("LF_RESULT FAIL reason=refusal\n");
+                    code = 1;
+                    goto done;
+                }
+                printf("LF_REFUSAL ok copy_media=%s import_media=%s snapshot_size=%s capture=%s restore=%s\n",
+                       lf_status_name(copy_status), lf_status_name(import_status), lf_status_name(size_status),
+                       lf_status_name(capture_status), lf_status_name(restore_status));
+            }
+            if (lf_create(LF_PROFILE_ID, NULL, &unloaded) != LF_OK) {
+                printf("LF_RESULT FAIL reason=create_unloaded\n");
+                code = 1;
+                goto done;
+            }
+            {
+                lf_status size_status = lf_get_snapshot_size(unloaded, &snapshot_size);
+                lf_status capture_status = lf_capture_snapshot(unloaded, media_scratch, sizeof media_scratch);
+                lf_status restore_status = lf_restore_snapshot(unloaded, media_scratch, sizeof media_scratch);
+
+                if (size_status != LF_INVALID_ARGUMENT || capture_status != LF_INVALID_ARGUMENT ||
+                    restore_status != LF_INVALID_ARGUMENT) {
+                    printf("LF_RESULT FAIL reason=unloaded\n");
+                    code = 1;
+                    goto done;
+                }
+                printf("LF_UNLOADED ok snapshot_size=%s capture=%s restore=%s\n", lf_status_name(size_status),
+                       lf_status_name(capture_status), lf_status_name(restore_status));
+            }
+        }
+        if (!lf_direct_advance(&direct)) {
+            printf("LF_RESULT FAIL reason=direct_advance\n");
+            code = 1;
+            goto done;
+        }
+        ds_sha256(video_buf, sizeof video_buf, adapter_frame_digest);
+        ds_sha256(direct.frame, sizeof direct.frame, direct_frame_digest);
+        hex32(adapter_frame_digest, adapter_frame_hex);
+        hex32(direct_frame_digest, direct_frame_hex);
+        printf("LF_FRAME frame=%u digest=%s\n", i, adapter_frame_hex);
+        printf("LF_DIRECT_FRAME frame=%u digest=%s\n", i, direct_frame_hex);
+        if (memcmp(adapter_frame_digest, direct_frame_digest, 32u) != 0) {
+            printf("LF_RESULT FAIL reason=frame_digest\n");
+            code = 1;
+            goto done;
+        }
+        if (i == 29u) {
+            neutral_code = lf_colour_code(video_buf + (size_t)LF_SAMPLE_ROW * LF_STRIDE + (size_t)LF_SAMPLE_COLUMN * 3u);
+        } else if (i == 39u) {
+            held_code = lf_colour_code(video_buf + (size_t)LF_SAMPLE_ROW * LF_STRIDE + (size_t)LF_SAMPLE_COLUMN * 3u);
+        } else if (i == 49u) {
+            released_code = lf_colour_code(video_buf + (size_t)LF_SAMPLE_ROW * LF_STRIDE + (size_t)LF_SAMPLE_COLUMN * 3u);
+        }
+        adapter_samples = run_result.audio_produced_samples;
+        /* IN-04: a non-zero SHA-256 digest does not prove the stream is not silent; record whether any
+         * produced sample is non-zero so the checker can reject an all-zero (silent) run. */
+        for (audio_index = 0u; audio_index < adapter_samples; audio_index++) {
+            if (audio_buf[audio_index] != 0) {
+                audio_nonzero = 1;
+                break;
+            }
+        }
+        ds_sha256_update(&adapter_audio_hasher, (const uint8_t *)audio_buf, adapter_samples * sizeof(int16_t));
+        ds_sha256_update(&direct_audio_hasher, (const uint8_t *)direct.pcm, (size_t)direct.pcm_frames * 2u * sizeof(int16_t));
+        if (adapter_samples != (size_t)direct.pcm_frames * 2u) {
+            printf("LF_RESULT FAIL reason=audio_samples\n");
+            code = 1;
+            goto done;
+        }
+        if (direct.pcm_frames < min_frames || min_frames == 0u) {
+            min_frames = direct.pcm_frames;
+        }
+        if (direct.pcm_frames > max_frames) {
+            max_frames = direct.pcm_frames;
+        }
+        total_frames += (unsigned long long)direct.pcm_frames;
+    }
+    ds_sha256_final(&adapter_audio_hasher, adapter_audio_digest);
+    ds_sha256_final(&direct_audio_hasher, direct_audio_digest);
+    hex32(adapter_audio_digest, adapter_audio_hex);
+    hex32(direct_audio_digest, direct_audio_hex);
+    if (memcmp(adapter_audio_digest, direct_audio_digest, 32u) != 0) {
+        printf("LF_RESULT FAIL reason=audio_digest\n");
+        code = 1;
+        goto done;
+    }
+    printf("LF_AUDIO ok frames=%llu min=%u max=%u digest=%s nonzero=%d\n", total_frames, min_frames, max_frames,
+           adapter_audio_hex, audio_nonzero);
+    if (neutral_code != 0x0166 || held_code != 0x0038 || released_code != 0x01C0) {
+        printf("LF_RESULT FAIL reason=input_colour\n");
+        code = 1;
+        goto done;
+    }
+    printf("LF_INPUT ok neutral_color=%04X held_color=%04X released_color=%04X\n", (unsigned)neutral_code,
+           (unsigned)held_code, (unsigned)released_code);
+    printf("LF_COMPARE ok frames=%u frame_digest_match=1 audio_digest_match=1\n", frames);
+
+    /* both instances are destroyed before exit; a second destroy of the cleared handle is a no-op LF_OK */
+    if (lf_destroy(&inst) != LF_OK) {
+        printf("LF_RESULT FAIL reason=destroy\n");
+        code = 1;
+        goto done;
+    }
+    if (lf_destroy(&inst) != LF_OK) {
+        printf("LF_RESULT FAIL reason=destroy_null\n");
+        code = 1;
+        goto done;
+    }
+    if (lf_destroy(&unloaded) != LF_OK) {
+        printf("LF_RESULT FAIL reason=destroy_unloaded\n");
+        code = 1;
+        goto done;
+    }
+    if (lf_destroy(&unloaded) != LF_OK) {
+        printf("LF_RESULT FAIL reason=destroy_unloaded_null\n");
+        code = 1;
+        goto done;
+    }
+    printf("LF_RESULT ok frames=%u evidence=E0-repeatability-only\n", frames);
+    code = 0;
+
+done:
+    if (inst != NULL) {
+        lf_destroy(&inst);
+    }
+    if (unloaded != NULL) {
+        lf_destroy(&unloaded);
+    }
+    lf_direct_release(&direct);
+    free(rom);
+    return code;
+}

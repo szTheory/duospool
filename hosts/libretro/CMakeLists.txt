@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# hosts/libretro - the libretro host adapter (phase 14; LR-01, LR-02). Built only when DUOSPOOL_BUILD_LIBRETRO is on (the gate and
+# sanitize presets turn it on). duospool_libretro is a loadable MODULE over the public archive; the headless libretro_harness loads it
+# with dlopen and links only ${CMAKE_DL_LIBS} and the project-owned src/core/sha256.c, never the core or the module, so the harness
+# proves frontend-style loadability. The harness and its adapter diagnostic are test artifacts, built only when DUOSPOOL_LIBRETRO_TEST
+# is on, so a product module exports no harness-only symbol. The inherited gate flags (warnings as errors) apply to both targets;
+# nothing here restates them.
+
+add_library(duospool_libretro MODULE libretro.c)
+target_link_libraries(duospool_libretro PRIVATE duospool)
+target_include_directories(duospool_libretro PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+set_target_properties(duospool_libretro PROPERTIES
+  PREFIX ""
+  C_VISIBILITY_PRESET hidden)
+if(APPLE)
+  set_target_properties(duospool_libretro PROPERTIES SUFFIX ".dylib")
+endif()
+
+if(DUOSPOOL_LIBRETRO_TEST)
+  target_compile_definitions(duospool_libretro PRIVATE DS_LIBRETRO_TEST)
+  add_executable(libretro_harness libretro_harness.c ${PROJECT_SOURCE_DIR}/src/core/sha256.c)
+  target_include_directories(libretro_harness PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
+  target_link_libraries(libretro_harness PRIVATE ${CMAKE_DL_LIBS})
+endif()

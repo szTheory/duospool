@@ -46,6 +46,8 @@ _Static_assert(DUOSPOOL_DIGEST_BYTES == DS_DIGEST_BYTES, "digest size");
 _Static_assert(DUOSPOOL_NO_FIELD == DS_NO_FIELD, "no-field index");
 _Static_assert(DUOSPOOL_PSG_RECORD_BYTES == DS_PSG_RECORD_BYTES && DUOSPOOL_PCM_FRAME_BYTES == DS_PCM_FRAME_BYTES, "sink record sizes");
 _Static_assert(DUOSPOOL_SINK_ALIGN == DS_PSG_ALIGN && DUOSPOOL_SINK_ALIGN == DS_PCM_ALIGN, "sink alignment");
+_Static_assert(DUOSPOOL_SINK_ALIGN == DS_VID_ALIGN && DS_VID_SINK_MAX_BYTES == 67108864u, "video sink alignment and byte limit");
+_Static_assert(DUOSPOOL_SINK_VIDEO == 4u, "video sink kind");
 _Static_assert(DUOSPOOL_PCM_MCLK_PER_FRAME == 192u, "the PCM grid");
 _Static_assert(DUOSPOOL_RUN_UNTIL == (uint32_t)DS_RUN_REASON_UNTIL, "run reason");
 
@@ -195,15 +197,21 @@ uint32_t duospool_input_push(duospool_machine *machine, const duospool_input_eve
     return status_of(DUOSPOOL_DOMAIN_INPUT, ds_input_push((struct ds_instance *)(void *)machine, count != 0u ? ev : NULL, count));
 }
 
-/* the bytes of one record of a sink kind, and the most records the core accepts; 0 for a kind that does not exist */
+/* the bytes occupied by a sink capacity: video capacity is already bytes, audio capacities are records or frames */
 static size_t sink_record_bytes(uint32_t kind)
 {
     return kind == DUOSPOOL_SINK_PSG ? (size_t)DS_PSG_RECORD_BYTES : (kind == DUOSPOOL_SINK_PCM ? (size_t)DS_PCM_FRAME_BYTES : (size_t)0u);
 }
 
-static uint32_t sink_max_records(uint32_t kind)
+static uint32_t sink_max_capacity(uint32_t kind)
 {
-    return kind == DUOSPOOL_SINK_PSG ? (uint32_t)DS_SINK_MAX_RECORDS : (uint32_t)DS_PCM_SINK_MAX_FRAMES;
+    return kind == DUOSPOOL_SINK_PSG ? (uint32_t)DS_SINK_MAX_RECORDS
+                                     : (kind == DUOSPOOL_SINK_PCM ? (uint32_t)DS_PCM_SINK_MAX_FRAMES : (uint32_t)DS_VID_SINK_MAX_BYTES);
+}
+
+static size_t sink_extent_bytes(uint32_t kind, uint32_t capacity)
+{
+    return kind == DUOSPOOL_SINK_VIDEO ? (size_t)capacity : (size_t)capacity * sink_record_bytes(kind);
 }
 
 /*
@@ -232,7 +240,7 @@ static uint32_t check_run_request(const duospool_machine *machine, const duospoo
         if (s->reserved != 0u) {
             return (uint32_t)DS_RUNREF_reserved;
         }
-        if ((s->kind != DUOSPOOL_SINK_PSG && s->kind != DUOSPOOL_SINK_PCM) || (seen & s->kind) != 0u) {
+        if ((s->kind != DUOSPOOL_SINK_PSG && s->kind != DUOSPOOL_SINK_PCM && s->kind != DUOSPOOL_SINK_VIDEO) || (seen & s->kind) != 0u) {
             return (uint32_t)DS_RUNREF_sink_unsupported;
         }
         seen |= s->kind;
@@ -246,10 +254,10 @@ static uint32_t check_run_request(const duospool_machine *machine, const duospoo
         const duospool_sink *s = &rq->sinks[i];
         size_t bytes;
 
-        if (s->data == NULL || s->capacity == 0u || s->capacity > sink_max_records(s->kind)) {
+        if (s->data == NULL || s->capacity == 0u || s->capacity > sink_max_capacity(s->kind)) {
             continue;
         }
-        bytes = (size_t)s->capacity * sink_record_bytes(s->kind);
+        bytes = sink_extent_bytes(s->kind, s->capacity);
         if (overlaps(machine, msize, s->data, bytes) || overlaps(rq, sizeof *rq, s->data, bytes) || (result != NULL && overlaps(result, sizeof *result, s->data, bytes)) ||
             overlaps(rq->sinks, (size_t)rq->sink_count * sizeof rq->sinks[0], s->data, bytes)) {
             return (uint32_t)DS_RUNREF_memory_invalid;
@@ -264,8 +272,10 @@ uint32_t duospool_run(duospool_machine *machine, const duospool_run_request *req
     struct ds_run_result cres;
     struct ds_psg_sink psg;
     struct ds_pcm_sink pcm;
+    struct ds_vid_sink vid;
     duospool_sink *psg_host = NULL;
     duospool_sink *pcm_host = NULL;
+    duospool_sink *vid_host = NULL;
     uint32_t refusal;
     uint32_t reason;
     uint32_t i;
@@ -289,6 +299,7 @@ uint32_t duospool_run(duospool_machine *machine, const duospool_run_request *req
     __builtin_memset(&creq, 0, sizeof creq);
     __builtin_memset(&psg, 0, sizeof psg);
     __builtin_memset(&pcm, 0, sizeof pcm);
+    __builtin_memset(&vid, 0, sizeof vid);
     creq.struct_size = (uint32_t)sizeof creq;
     creq.until_mclk = request->until_mclk;
     for (i = 0u; i < request->sink_count; i++) {
@@ -299,11 +310,18 @@ uint32_t duospool_run(duospool_machine *machine, const duospool_run_request *req
             psg.capacity = s->capacity;
             creq.psg = &psg;
             psg_host = s;
-        } else {
+        } else if (s->kind == DUOSPOOL_SINK_PCM) {
             pcm.frames = (uint8_t *)s->data;
             pcm.capacity = s->capacity;
             creq.pcm = &pcm;
             pcm_host = s;
+        } else {
+            size_t extent_bytes = sink_extent_bytes(s->kind, s->capacity);
+
+            vid.bytes = (uint8_t *)s->data;
+            vid.capacity = (uint32_t)extent_bytes;
+            creq.vid = &vid;
+            vid_host = s;
         }
     }
     reason = ds_run((struct ds_instance *)(void *)machine, &creq, &cres);
@@ -330,6 +348,13 @@ uint32_t duospool_run(duospool_machine *machine, const duospool_run_request *req
         pcm_host->seq = rd64(pcm.header + 8);
         pcm_host->bytes = (uint64_t)pcm_host->count * (uint64_t)DS_PCM_FRAME_BYTES;
         pcm_host->first = rd64(pcm.header + 16);
+    }
+    if (vid_host != NULL) {
+        vid_host->count = rd32(vid.header);
+        vid_host->lost = rd32(vid.header + 4);
+        vid_host->seq = rd64(vid.header + 8);
+        vid_host->bytes = rd64(vid.header + 16);
+        vid_host->first = 0u;
     }
     return DUOSPOOL_OK;
 }
