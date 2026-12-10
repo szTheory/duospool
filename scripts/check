@@ -2885,7 +2885,7 @@ stage_libretro_negatives() {
     echo "CONTROL BROKEN libretro-source-mutate"
   else
     lr_mut_core="$lr_neg/duospool_libretro.mutated.dylib"
-    if "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv -fPIC -shared \
+    if "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv -fPIC -shared -DDS_LIBRETRO_TEST \
         -I "$root/include" -I "$root/hosts/libretro" -I "$root/src/core" \
         "$lr_mut_src" build/gate/libduospool.a -o "$lr_mut_core" > "$lr_neg/mutate-build.out" 2>&1; then lr_mb=0; else lr_mb=$?; fi
     if [ "$lr_mb" -ne 0 ]; then

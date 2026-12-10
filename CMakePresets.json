@@ -21,7 +21,8 @@
       "binaryDir": "${sourceDir}/build/gate",
       "cacheVariables": {
         "DS_EXTRA_FLAGS": "-fwrapv",
-        "DUOSPOOL_BUILD_LIBRETRO": "ON"
+        "DUOSPOOL_BUILD_LIBRETRO": "ON",
+        "DUOSPOOL_LIBRETRO_TEST": "ON"
       }
     },
     {
@@ -32,7 +33,8 @@
         "DS_EXTRA_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer",
         "DS_SANITIZE": "ON",
         "DS_ALLOC_SHIM": "OFF",
-        "DUOSPOOL_BUILD_LIBRETRO": "ON"
+        "DUOSPOOL_BUILD_LIBRETRO": "ON",
+        "DUOSPOOL_LIBRETRO_TEST": "ON"
       }
     },
     {
