@@ -4,17 +4,17 @@ milestone: v1.5
 milestone_name: Host Integration Breadth
 current_phase: 14
 current_phase_name: Libretro Core
-status: executing
-stopped_at: Completed 14-03-PLAN.md
-last_updated: "2026-12-10T01:47:37.068Z"
+status: verifying
+stopped_at: Completed 14-04-PLAN.md
+last_updated: "2026-12-10T02:11:04.904Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 14 execution started
-state_head: 6f5fbbcfba6bd8dbc2226785dd24561b0a0e5106
+state_head: 33a96ee5ee0c3dd81b5230f3bdebdbad28559a83
 progress:
   total_phases: 4
   completed_phases: 1
   total_plans: 8
-  completed_plans: 7
+  completed_plans: 8
 ---
 
 # Project State
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 
 Phase: 14 (Libretro Core) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-09 — Phase 14 execution started
 
 Progress: [███░░░░░░░] 25%
@@ -201,6 +201,7 @@ Progress: [███░░░░░░░] 25%
 | Phase 14 P01 | 25 min | 3 tasks | 8 files |
 | Phase 14 P02 | 5 min | 2 tasks | 2 files |
 | Phase 14 P03 | 3 min | 2 tasks | 2 files |
+| Phase 14 P04 | 15 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -511,6 +512,7 @@ Recent decisions affecting current work:
 - [Phase 14]: 14-02: PCM is the integer unipolar map (sample*32767)/6094848 into s16 interleaved stereo, one batch call per run, no high-pass; malformed DSVR records present black and never read past the sink
 - [Phase 14]: Input pushes only on a mask change at the last returned machine_time; the first push is the first nonzero mask and a release pushes zero
 - [Phase 14]: Deinit clears the stored callbacks; the harness re-installs them and calls init between the two lifecycle cycles
+- [Phase 14]: The libretro checker validates geometry before the unique-marker count so a width mutation fails with reason=geometry even when the mutated harness stops early.
 
 ### Pending Todos
 
@@ -541,8 +543,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T01:47:37.040Z
-Stopped at: Completed 14-03-PLAN.md
+Last session: 2026-12-10T02:11:04.815Z
+Stopped at: Completed 14-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

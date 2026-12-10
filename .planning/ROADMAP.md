@@ -51,7 +51,7 @@ Plans:
   3. Raw DSVR video is presented as XRGB8888 and PCM as s16 interleaved stereo at a declared frontend rate, streamed through the batch callback without the core ever blocking
   4. A 2-button pad (D-pad, I, II, RUN, SELECT) drives the game, polling once per `retro_run` and releasing to a zero mask, with no multitap, turbo, or core options
   5. Reset re-boots from the saved content and unload releases all state, while `retro_serialize_size` returns 0 so save states, rewind, and run-ahead are off; a project-owned headless harness proves non-black active pixels, deterministic frame/audio digests, reset, and unload as a fast-gate stage
-**Plans**: 3/4 plans executed
+**Plans**: 4/4 plans executed
 
 Plans:
 **Wave 1**
@@ -64,7 +64,7 @@ Plans:
 - [x] 14-03-PLAN.md — 2-button input polling and mapping, reset from saved content, unload and deinit teardown, and save-state refusal (LR-04, LR-05)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 14-04-PLAN.md — Marker checker, libretro and libretro-negatives gate stages, source mutation, and host README (LR-06)
+- [x] 14-04-PLAN.md — Marker checker, libretro and libretro-negatives gate stages, source mutation, and host README (LR-06)
 
 ### Phase 15: LibFuturo Adapter Fit
 **Goal**: A DuoSpool LibFuturo adapter builds against the pinned local contract (`f13f3a8`, re-verified before use) and a fit-check demonstrates the basic profile with media and snapshot refusals, recorded as E0 integration evidence without adoption
@@ -93,7 +93,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 13. Adapter-Ready Hygiene | 4/4 | Complete    | 2026-12-09 |
-| 14. Libretro Core | 3/4 | In Progress | - |
+| 14. Libretro Core | 4/4 | In Progress | - |
 | 15. LibFuturo Adapter Fit | 0/0 | Not started | - |
 | 16. Evidence and Documentation | 0/0 | Not started | - |
 

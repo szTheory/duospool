@@ -21,7 +21,7 @@ Requirements for milestone v1.5 Host Integration Breadth. Each maps to a roadmap
 - [x] **LR-03**: The core converts DSVR raw-video records to XRGB8888 and PCM to s16 interleaved stereo at a declared frontend rate; audio never blocks and the batch callback is used.
 - [x] **LR-04**: The core polls input once per `retro_run` and maps D-pad, I/II, RUN, and SELECT to the r1 2-button pad, releasing to a zero mask; no multitap, turbo, or core options.
 - [x] **LR-05**: `retro_reset` re-boots from the saved content and `retro_unload_game`/`retro_deinit` release all state; `retro_serialize_size` returns 0 so save states, rewind, and run-ahead are explicitly unsupported.
-- [ ] **LR-06**: A project-owned headless libretro harness loads the core, runs a bounded frame count on the owned fixture, and checks non-black active pixels, deterministic frame and audio digests, reset, and unload; it is a fast-gate stage, and RetroArch is an optional smoke.
+- [x] **LR-06**: A project-owned headless libretro harness loads the core, runs a bounded frame count on the owned fixture, and checks non-black active pixels, deterministic frame and audio digests, reset, and unload; it is a fast-gate stage, and RetroArch is an optional smoke.
 
 ### LibFuturo Adapter Fit
 
@@ -86,7 +86,7 @@ Which phases cover which requirements. Filled during roadmap creation.
 | LR-03 | Phase 14 | Complete |
 | LR-04 | Phase 14 | Complete |
 | LR-05 | Phase 14 | Complete |
-| LR-06 | Phase 14 | Pending |
+| LR-06 | Phase 14 | Complete |
 | LF-01 | Phase 15 | Pending |
 | LF-02 | Phase 15 | Pending |
 | LF-03 | Phase 15 | Pending |
