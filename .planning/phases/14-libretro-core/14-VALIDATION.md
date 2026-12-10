@@ -1,9 +1,9 @@
 ---
 phase: "14"
 slug: "libretro-core"
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: validated
+nyquist_compliant: true
+wave_0_complete: true
 created: "2026-12-09"
 ---
 
@@ -38,28 +38,28 @@ created: "2026-12-09"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| TBD | — | — | LR-01 | T-14-01 | Module loads; 25 symbols; `retro_api_version()==1`; `.info` present | integration | `sh scripts/check --stage libretro` | ❌ W0 | ⬜ pending |
-| TBD | — | — | LR-02 | T-14-02 | One complete 256×240 XRGB8888 frame per `retro_run` | integration | `sh scripts/check --stage libretro` | ❌ W0 | ⬜ pending |
-| TBD | — | — | LR-03 | T-14-03 | DSVR→XRGB8888; PCM→s16 batch; non-blocking | integration | `sh scripts/check --stage libretro` | ❌ W0 | ⬜ pending |
-| TBD | — | — | LR-04 | T-14-04 | Poll once per run; pad mapping; release to zero | integration | `sh scripts/check --stage libretro` | ❌ W0 | ⬜ pending |
-| TBD | — | — | LR-05 | T-14-05 | Reset re-boots; unload frees; `serialize_size==0` | integration | `sh scripts/check --stage libretro` | ❌ W0 | ⬜ pending |
-| TBD | — | — | LR-06 | T-14-06 | Harness proves the above; negatives fail closed | gate | `sh scripts/check --stage libretro` and `--stage libretro-negatives` | ❌ W0 | ⬜ pending |
+| T14-01 | — | — | LR-01 | T-14-01 | Module loads; 25 symbols; `retro_api_version()==1`; `.info` present | integration | `sh scripts/check --stage libretro` | ❌ W0 | ✅ green |
+| T14-02 | — | — | LR-02 | T-14-02 | One complete 256×240 XRGB8888 frame per `retro_run` | integration | `sh scripts/check --stage libretro` | ❌ W0 | ✅ green |
+| T14-03 | — | — | LR-03 | T-14-03 | DSVR→XRGB8888; PCM→s16 batch; non-blocking | integration | `sh scripts/check --stage libretro` | ❌ W0 | ✅ green |
+| T14-04 | — | — | LR-04 | T-14-04 | Poll once per run; pad mapping; release to zero | integration | `sh scripts/check --stage libretro` | ❌ W0 | ✅ green |
+| T14-05 | — | — | LR-05 | T-14-05 | Reset re-boots; unload frees; `serialize_size==0` | integration | `sh scripts/check --stage libretro` | ❌ W0 | ✅ green |
+| T14-06 | — | — | LR-06 | T-14-06 | Harness proves the above; negatives fail closed | gate | `sh scripts/check --stage libretro` and `--stage libretro-negatives` | ❌ W0 | ✅ green |
 
-*Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
+*Status: ✅ green · ✅ green · ❌ red · ⚠️ flaky*
 
 ---
 
 ## Wave 0 Requirements
 
-- [ ] `hosts/libretro/CMakeLists.txt` — MODULE + harness behind `DUOSPOOL_BUILD_LIBRETRO`
-- [ ] `hosts/libretro/libretro.c` — the 25 entry points and singleton state
-- [ ] `hosts/libretro/libretro.h` — vendored header + `Provenance: PROV-NNNN` marker
-- [ ] `hosts/libretro/duospool_libretro.info` — core info
-- [ ] `hosts/libretro/libretro_harness.c` — dlopen harness + typed markers
-- [ ] `scripts/libretro-check` — log validator
-- [ ] `scripts/check` — register `libretro` and `libretro-negatives` stages
-- [ ] `PROVENANCE.md` — new entry for the vendored header
-- [ ] `CMakePresets.json` — `DUOSPOOL_BUILD_LIBRETRO=ON` in the `gate` preset
+- [x] `hosts/libretro/CMakeLists.txt` — MODULE + harness behind `DUOSPOOL_BUILD_LIBRETRO`
+- [x] `hosts/libretro/libretro.c` — the 25 entry points and singleton state
+- [x] `hosts/libretro/libretro.h` — vendored header + `Provenance: PROV-NNNN` marker
+- [x] `hosts/libretro/duospool_libretro.info` — core info
+- [x] `hosts/libretro/libretro_harness.c` — dlopen harness + typed markers
+- [x] `scripts/libretro-check` — log validator
+- [x] `scripts/check` — register `libretro` and `libretro-negatives` stages
+- [x] `PROVENANCE.md` — new entry for the vendored header
+- [x] `CMakePresets.json` — `DUOSPOOL_BUILD_LIBRETRO=ON` in the `gate` preset
 
 ---
 
@@ -73,11 +73,19 @@ created: "2026-12-09"
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 540s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency < 540s
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** approved 2026-12-10
+
+## Validation Audit 2026-12-10
+
+| Metric | Count |
+|---|---|
+| Gaps found | 0 |
+| Resolved | 0 |
+| Escalated | 0 |
