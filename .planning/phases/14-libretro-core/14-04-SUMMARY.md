@@ -137,6 +137,11 @@ Each task was committed atomically:
 - `sh scripts/check --stage libretro-negatives` -> `CHECK libretro-negatives PASS` and `LIBRETRO_NEG_RESULT ok controls=8 evidence=E0-repeatability-only` (4 s in the full run).
 - Full `sh scripts/check`: both new stages PASS, no `CHECK_STAGE_NOT_RUN` line, but the run ends `CHECK RESULT FAIL` on the pre-existing `rights-tree` stage (see `deferred-items.md`). That failure is present at the plan base commit `24feff6` and is unrelated to this plan.
 
+## Timing
+
+- `TIMING libretro 2`
+- `TIMING libretro-negatives 4`
+
 ## Files Created/Modified
 
 - `scripts/libretro-check` - the marker validator, cross-checks, and `--sample`.
