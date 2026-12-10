@@ -383,7 +383,9 @@ void retro_set_input_state(retro_input_state_t cb)
 
 void retro_init(void)
 {
-    memset(&g, 0, sizeof g);
+    /* idempotent reset: free any singleton left by a frontend that called init twice (or loaded without unloading) instead of
+     * memsetting over live allocations, then clear the state. The libretro contract calls init once, so this is a robustness path. */
+    ds_release();
     if (ds_environ != NULL) {
         struct retro_log_callback log;
         bool can_dupe = false;
