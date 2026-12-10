@@ -3091,7 +3091,7 @@ stage_libfuturo() {
 
 # libfuturo-negatives (plan 15-03; LF-01, LF-02, LF-03, LF-04; T-15-10, T-15-11):
 # the marker checker, the source mutation, and the README claim-word rule are
-# shown able to fail. Seven log mutations each make scripts/libfuturo-check exit
+# shown able to fail. Eight log mutations each make scripts/libfuturo-check exit
 # nonzero with a typed reason; one source mutation (the fixed width constant)
 # rebuilds a scratch adapter, runs the fit-check, and must fail on geometry; the
 # README control appends a withheld claim word to a scratch copy and requires
@@ -3149,13 +3149,16 @@ stage_libfuturo_negatives() {
   # 7. the audio min and max out of the 1862..1872 window
   sed 's/^LF_AUDIO ok frames=\([0-9][0-9]*\) min=[0-9][0-9]* max=[0-9][0-9]* digest=/LF_AUDIO ok frames=\1 min=1 max=1 digest=/' "$lf_log" > "$lf_neg/audio-window.out"
   if sh "$here/libfuturo-check" "$lf_neg/audio-window.out" > "$lf_neg/audio-window.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-audio-window"; fi
-  for lf_ctl in no-refusal geometry frame-digest duplicate-frame audio-match no-capability audio-window; do
+  # 8. a silent audio stream (nonzero=0) with an unchanged digest and frame count must be rejected (IN-04)
+  sed 's/ nonzero=1$/ nonzero=0/' "$lf_log" > "$lf_neg/audio-nonzero.out"
+  if sh "$here/libfuturo-check" "$lf_neg/audio-nonzero.out" > "$lf_neg/audio-nonzero.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-audio-nonzero"; fi
+  for lf_ctl in no-refusal geometry frame-digest duplicate-frame audio-match no-capability audio-window audio-nonzero; do
     if ! grep -q '^LIBFUTURO_RESULTS FAIL reason=' "$lf_neg/$lf_ctl.check"; then
       lf_bad=1
       echo "CONTROL BROKEN libfuturo-$lf_ctl-reason"
     fi
   done
-  # 8. the source mutation: the unmutated fit-check must pass first, then the
+  # 9. the source mutation: the unmutated fit-check must pass first, then the
   # fixed width constant is 255 in a scratch copy, the scratch adapter is
   # compiled with the gate flags against the built archive, and the fit-check
   # observes the wrong geometry. A compile failure or a crash is broken.
@@ -3201,7 +3204,7 @@ stage_libfuturo_negatives() {
       fi
     fi
   fi
-  # 9. the README control: the unmutated README passes the helper, and a scratch
+  # 10. the README control: the unmutated README passes the helper, and a scratch
   # copy with one withheld claim word appended is rejected.
   cp hosts/libfuturo/README.md "$lf_neg/README.md"
   if ! libfuturo_readme_ok "$lf_neg/README.md" > "$lf_neg/readme-ok.out" 2>&1; then
@@ -3215,7 +3218,7 @@ stage_libfuturo_negatives() {
     echo "CONTROL BROKEN libfuturo-readme-claim"
   fi
   [ "$lf_bad" -eq 0 ] || return 1
-  echo "LIBFUTURO_NEG_RESULT ok controls=9 evidence=E0-repeatability-only"
+  echo "LIBFUTURO_NEG_RESULT ok controls=10 evidence=E0-repeatability-only"
   return 0
 }
 

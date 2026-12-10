@@ -34,7 +34,8 @@ unique_markers='LF_PROFILE LF_CAPABILITY LF_LOAD LF_RUN LF_REFUSAL LF_UNLOADED L
 
 # the canonical sample log: every required positive exactly once, 60 paired
 # adapter and direct frame lines with two distinct digests, and a non-zero audio
-# digest. The negatives stage mutates copies of this log, so it must be valid.
+# digest with nonzero PCM evidence. The negatives stage mutates copies of this
+# log, so it must be valid.
 sample() {
   d0=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   d1=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
@@ -51,7 +52,7 @@ sample() {
     echo "LF_DIRECT_FRAME frame=$i digest=$d"
     i=$((i + 1))
   done
-  echo "LF_AUDIO ok frames=112186 min=1869 max=1870 digest=1111111111111111111111111111111111111111111111111111111111111111"
+  echo "LF_AUDIO ok frames=112186 min=1869 max=1870 digest=1111111111111111111111111111111111111111111111111111111111111111 nonzero=1"
   echo "LF_INPUT ok neutral_color=0166 held_color=0038 released_color=01C0"
   echo "LF_COMPARE ok frames=60 frame_digest_match=1 audio_digest_match=1"
   echo "LF_RESULT ok frames=60 evidence=E0-repeatability-only"
@@ -129,10 +130,10 @@ distinct=$(grep '^LF_FRAME ' "$file" | sed 's/.*digest=//' | sort -u | wc -l | t
 # the audio line: min and max in 1862..1871 (the declared 1871-frame per-call
 # ceiling, WR-01), a positive frame count in the 60-frame window, and a digest
 # that is not 64 zeros
-grep -Eq '^LF_AUDIO ok frames=[0-9]+ min=(186[2-9]|187[01]) max=(186[2-9]|187[01]) digest=[0-9a-f]{64}$' "$file" || fail audio_shape
+grep -Eq '^LF_AUDIO ok frames=[0-9]+ min=(186[2-9]|187[01]) max=(186[2-9]|187[01]) digest=[0-9a-f]{64} nonzero=1$' "$file" || fail audio_shape
 audio_frames=$(sed -n 's/^LF_AUDIO ok frames=\([0-9][0-9]*\) min=.*$/\1/p' "$file")
 [ -n "$audio_frames" ] && [ "$audio_frames" -ge 111720 ] && [ "$audio_frames" -le 112320 ] || fail audio_frames
-audio_digest=$(sed -n 's/^LF_AUDIO ok .* digest=\([0-9a-f]\{64\}\)$/\1/p' "$file")
+audio_digest=$(sed -n 's/^LF_AUDIO ok .* digest=\([0-9a-f]\{64\}\) nonzero=1$/\1/p' "$file")
 [ "$audio_digest" != "0000000000000000000000000000000000000000000000000000000000000000" ] || fail audio_digest_zero
 
 # the compare line is required exactly once above; cross-check the result count
