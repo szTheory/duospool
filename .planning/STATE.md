@@ -5,16 +5,16 @@ milestone_name: Host Integration Breadth
 current_phase: 14
 current_phase_name: Libretro Core
 status: executing
-stopped_at: Completed 14-02-PLAN.md
-last_updated: "2026-12-10T01:39:49.170Z"
+stopped_at: Completed 14-03-PLAN.md
+last_updated: "2026-12-10T01:47:37.068Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 14 execution started
-state_head: 92bf1b682c6708d17d438bc01434e4c014bdb0be
+state_head: 6f5fbbcfba6bd8dbc2226785dd24561b0a0e5106
 progress:
   total_phases: 4
   completed_phases: 1
   total_plans: 8
-  completed_plans: 6
+  completed_plans: 7
 ---
 
 # Project State
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 ## Current Position
 
 Phase: 14 (Libretro Core) — EXECUTING
-Plan: 3 of 4
+Plan: 4 of 4
 Status: Ready to execute
 Last activity: 2026-12-09 — Phase 14 execution started
 
@@ -200,6 +200,7 @@ Progress: [███░░░░░░░] 25%
 | Phase 13 P04 | 6min | 2 tasks | 2 files |
 | Phase 14 P01 | 25 min | 3 tasks | 8 files |
 | Phase 14 P02 | 5 min | 2 tasks | 2 files |
+| Phase 14 P03 | 3 min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -508,6 +509,8 @@ Recent decisions affecting current work:
 - [Phase 14]: 14-01: one retro_run presents one complete 256x240 XRGB8888 frame (61440 non-black pixels) at 59.826 fps / 111862 Hz; PCM audio is deferred to plan 14-02
 - [Phase 14]: 14-02: DSVR frame 0 (the incomplete black boot frame) is skipped by one silent run to 358995+1 at load/reset; frame 1 line 0 becomes the first carry so every retro_run advances exactly one frame and emits one frame of audio
 - [Phase 14]: 14-02: PCM is the integer unipolar map (sample*32767)/6094848 into s16 interleaved stereo, one batch call per run, no high-pass; malformed DSVR records present black and never read past the sink
+- [Phase 14]: Input pushes only on a mask change at the last returned machine_time; the first push is the first nonzero mask and a release pushes zero
+- [Phase 14]: Deinit clears the stored callbacks; the harness re-installs them and calls init between the two lifecycle cycles
 
 ### Pending Todos
 
@@ -538,8 +541,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T01:39:49.142Z
-Stopped at: Completed 14-02-PLAN.md
+Last session: 2026-12-10T01:47:37.040Z
+Stopped at: Completed 14-03-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
