@@ -2851,6 +2851,7 @@ stage_libretro() {
       return 2
     fi
   done
+  libretro_notice_ok hosts/libretro/libretro.h || return 2
   echo "LIBRETRO_STAGE ok frames=60 evidence=E0-repeatability-only"
   return 0
 }
@@ -3027,6 +3028,45 @@ libfuturo_readme_ok() {
   return 0
 }
 
+# libretro_notice_ok FILE (phase 16 plan 03; RIGHTS-03; T-16-06, T-16-07): the
+# vendored libretro.h keeps its PROV-0001 marker, the upstream body hash after
+# the marker line, the MIT grant sentence, and the upstream copyright line. A
+# missing file or any drift is a harness error (2), never a pass.
+libretro_notice_ok() {
+  lr_n=$1
+  [ -f "$lr_n" ] || { echo "HARNESS_ERROR $lr_n is missing"; return 2; }
+  [ "$(sed -n '1p' "$lr_n")" = "/* Provenance: PROV-0001 */" ] || { echo "HARNESS_ERROR $lr_n does not start with the PROV-0001 marker"; return 2; }
+  if command -v sha256sum > /dev/null 2>&1; then
+    lr_b=$(tail -n +2 "$lr_n" | sha256sum | awk '{ print $1 }')
+  else
+    lr_b=$(tail -n +2 "$lr_n" | shasum -a 256 | awk '{ print $1 }')
+  fi
+  [ "$lr_b" = "469b0fbe2919ca9f5372b48a94ff8af51f70ee00c364798ec70670ecf6b7f9da" ] || { echo "HARNESS_ERROR the vendored libretro.h body hash does not match PROV-0001"; return 2; }
+  grep -Fq 'Permission is hereby granted, free of charge,' "$lr_n" || { echo "HARNESS_ERROR $lr_n lacks the MIT grant sentence"; return 2; }
+  grep -Fq 'Copyright (C) 2010-2024 The RetroArch team' "$lr_n" || { echo "HARNESS_ERROR $lr_n lacks the upstream copyright line"; return 2; }
+  return 0
+}
+
+# libfuturo_notice_ok FILE (phase 16 plan 03; RIGHTS-03; T-16-06, T-16-07): the
+# vendored libfuturo.h keeps its PROV-0002 marker, the Apache-2.0 SPDX line, the
+# local/unpushed pin pointer line, and the upstream body hash after the three
+# prepended notice lines. A missing file or any drift is a harness error (2),
+# never a pass.
+libfuturo_notice_ok() {
+  lf_n=$1
+  [ -f "$lf_n" ] || { echo "HARNESS_ERROR $lf_n is missing"; return 2; }
+  [ "$(sed -n '1p' "$lf_n")" = "/* Provenance: PROV-0002 */" ] || { echo "HARNESS_ERROR $lf_n does not start with the PROV-0002 marker"; return 2; }
+  [ "$(sed -n '2p' "$lf_n")" = "/* SPDX-License-Identifier: Apache-2.0 */" ] || { echo "HARNESS_ERROR $lf_n does not carry the Apache-2.0 SPDX line"; return 2; }
+  grep -Fqx '/* libfuturo.h - pinned LibFuturo source API, local/unpushed pin f13f3a8 (include/libfuturo/libfuturo.h); Apache-2.0 licence and hashes: see PROVENANCE.md (PROV-0002). */' "$lf_n" || { echo "HARNESS_ERROR $lf_n does not carry the PROV-0002 pin pointer"; return 2; }
+  if command -v sha256sum > /dev/null 2>&1; then
+    lf_b=$(tail -n +4 "$lf_n" | sha256sum | awk '{ print $1 }')
+  else
+    lf_b=$(tail -n +4 "$lf_n" | shasum -a 256 | awk '{ print $1 }')
+  fi
+  [ "$lf_b" = "f02dfea378c724a1ba752ec262604d2c937cb6140f155889e5314dcc18d4bc9c" ] || { echo "HARNESS_ERROR the vendored libfuturo.h body hash does not match PROV-0002"; return 2; }
+  return 0
+}
+
 # libfuturo (plan 15-02; LF-02, LF-03; T-15-06, T-15-07, T-15-08, T-15-SC): build the static adapter and its fit-check, re-verify
 # the vendored PROV-0002 body hash and marker, run the owned fixture for 60 frames under env -i with a scratch HOME and TMPDIR,
 # reject a path leak, and judge the log with scripts/libfuturo-check. A missing artifact, an altered vendored body or an unrunnable
@@ -3042,19 +3082,7 @@ stage_libfuturo() {
     echo "HARNESS_ERROR build/gate/fixtures/consumer-io.pce is missing after the fixture build"
     return 2
   fi
-  if command -v sha256sum > /dev/null 2>&1; then
-    lf_body=$(tail -n +4 hosts/libfuturo/libfuturo.h | sha256sum | awk '{ print $1 }')
-  else
-    lf_body=$(tail -n +4 hosts/libfuturo/libfuturo.h | shasum -a 256 | awk '{ print $1 }')
-  fi
-  if [ "$lf_body" != "f02dfea378c724a1ba752ec262604d2c937cb6140f155889e5314dcc18d4bc9c" ]; then
-    echo "HARNESS_ERROR the vendored libfuturo.h body hash does not match PROV-0002"
-    return 2
-  fi
-  if [ "$(sed -n '1p' hosts/libfuturo/libfuturo.h)" != "/* Provenance: PROV-0002 */" ]; then
-    echo "HARNESS_ERROR hosts/libfuturo/libfuturo.h does not start with the PROV-0002 marker"
-    return 2
-  fi
+  libfuturo_notice_ok hosts/libfuturo/libfuturo.h || return 2
   lf_home="$tmp/libfuturo-home"
   lf_tmp="$tmp/libfuturo-tmp"
   mkdir -p "$lf_home" "$lf_tmp" || {
