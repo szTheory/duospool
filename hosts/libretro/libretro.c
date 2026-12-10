@@ -65,6 +65,7 @@ struct ds_libretro_state {
     uint64_t machine_time;
     uint32_t last_mask;
     int have_last_mask;
+    int can_dupe;
 };
 
 static struct ds_libretro_state g;
@@ -273,9 +274,14 @@ void retro_init(void)
     memset(&g, 0, sizeof g);
     if (ds_environ != NULL) {
         struct retro_log_callback log;
+        bool can_dupe = false;
 
         memset(&log, 0, sizeof log);
         (void)ds_environ(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log);
+        /* the core always supplies a frame; record whether the frontend would accept a duplicate (GET_CAN_DUPE sets it true) */
+        if (ds_environ(RETRO_ENVIRONMENT_GET_CAN_DUPE, &can_dupe)) {
+            g.can_dupe = can_dupe ? 1 : 0;
+        }
     }
 }
 
@@ -430,6 +436,8 @@ bool retro_load_game(const struct retro_game_info *game)
 {
     enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
 
+    /* every refusal that can be decided before the first allocation is: a NULL game or data pointer, a zero length and content above
+     * the loader cap all return false here and leave no allocated state behind */
     if (game == NULL || game->data == NULL || game->size == 0u || game->size > (size_t)DS_LIBRETRO_MAX_CONTENT) {
         return false;
     }

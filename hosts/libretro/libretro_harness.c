@@ -312,6 +312,14 @@ static int check_contract(struct retro_api *api)
         printf("LIBRETRO_RESULT FAIL reason=region\n");
         return 1;
     }
+    /* the remaining entry points: the no-ops must not crash and the stubs must return their fixed values */
+    api->set_controller_port_device(0u, RETRO_DEVICE_JOYPAD);
+    api->cheat_reset();
+    api->cheat_set(0u, false, NULL);
+    if (api->load_game_special(0u, NULL, 0u) != false || api->get_memory_data(0u) != NULL || api->get_memory_size(0u) != 0u) {
+        printf("LIBRETRO_RESULT FAIL reason=entrypoints\n");
+        return 1;
+    }
     printf("LIBRETRO_REGION ok region=ntsc\n");
     return 0;
 }
