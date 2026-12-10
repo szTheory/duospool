@@ -25,7 +25,7 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-09)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** Phase 14 — Libretro Core
+**Current focus:** Phase 15 — LibFuturo Adapter Fit
 
 ## Current Position
 
@@ -553,7 +553,7 @@ Resume file: None
 
 ## Operator Next Steps
 
-- Run /gsd-discuss-phase 14 or /gsd-plan-phase 14 to start Libretro Core
+- Run /gsd-discuss-phase 15 or /gsd-plan-phase 15 to start LibFuturo Adapter Fit
 
 
 ## OpenGSD Model Profile
