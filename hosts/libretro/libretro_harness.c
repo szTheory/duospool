@@ -574,6 +574,12 @@ static int run_frames(struct retro_api *api, const struct retro_game_info *game,
             printf("LIBRETRO_UNLOAD ok\n");
         }
     }
+    /* the adapter polls input exactly once per retro_run (ds_poll_input at the top of retro_run); a mismatch means a run skipped the
+     * poll or polled twice, so the pad level would lag or advance incorrectly. */
+    if (h.poll_count != frames) {
+        printf("LIBRETRO_RESULT FAIL reason=poll_count\n");
+        return 1;
+    }
     {
         char audio_hex[65];
         uint8_t digest[32];
@@ -595,7 +601,6 @@ static int run_frames(struct retro_api *api, const struct retro_game_info *game,
 
 static int check_contract(struct retro_api *api)
 {
-    struct retro_game_info null_game;
     struct retro_game_info null_data;
     struct retro_game_info zero_size;
     struct retro_game_info oversize;
@@ -605,7 +610,6 @@ static int check_contract(struct retro_api *api)
     int zero_size_refused;
     int oversize_refused;
 
-    memset(&null_game, 0, sizeof null_game);
     memset(&null_data, 0, sizeof null_data);
     memset(&zero_size, 0, sizeof zero_size);
     memset(&oversize, 0, sizeof oversize);
