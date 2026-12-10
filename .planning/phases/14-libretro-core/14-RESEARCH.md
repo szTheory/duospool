@@ -775,19 +775,19 @@ void *h = dlopen(core_path, RTLD_NOW | RTLD_LOCAL);
 
 **If this table is empty:** not applicable — five low-risk presentation choices remain; none blocks planning.
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Aspect ratio (A1).** What we know: the surface is 256×240 and the PCE displays at 4:3.
+1. **Aspect ratio (A1). RESOLVED: state `4.0/3.0`.** What we know: the surface is 256×240 and the PCE displays at 4:3.
    What's unclear: whether the owner wants the frontend to assume `256/240` (`aspect_ratio = 0`) or a
-   stated `4/3`. Recommendation: state `4.0/3.0` in `retro_get_system_av_info` and the `.info`,
+   stated `4/3`. Resolution: state `4.0/3.0` in `retro_get_system_av_info` and the `.info`,
    documented as fixed; trivially reversible before the `.info` is pinned.
-2. **Button assignment (A2).** What we know: the CONTEXT says only "I/II". What's unclear: B=I vs A=I.
-   Recommendation: B=I, A=II; the harness proves the I-only path with B.
-3. **Where the libretro core source lives (gate scope).** `licence-check` scans `src/`, `tests/`,
+2. **Button assignment (A2). RESOLVED: B=I, A=II.** What we know: the CONTEXT says only "I/II". What's unclear: B=I vs A=I.
+   Resolution: B=I, A=II; the harness proves the I-only path with B.
+3. **Where the libretro core source lives (gate scope). RESOLVED: `hosts/` stays out of the SPDX scan.** `licence-check` scans `src/`, `tests/`,
    `scripts/`, `include/`, `api/`, `consumer/`, `packaging/` — not `hosts/`
-   (`[VERIFIED: scripts/licence-check:8-12]`). Recommendation: keep `hosts/libretro/` out of the
+   (`[VERIFIED: scripts/licence-check:8-12]`). Resolution: keep `hosts/libretro/` out of the
    SPDX scan (the vendored header must keep its own MIT notice), but add SPDX headers to the
-   project-authored `libretro.c`/`harness.c` by convention. If `hosts/` is added to `licence-check`,
+   project-authored `libretro.c`/`harness.c`/`CMakeLists.txt`/`README.md` by convention. If `hosts/` is added to `licence-check`,
    exclude `libretro.h` explicitly.
 
 ## Environment Availability
