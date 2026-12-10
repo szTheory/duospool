@@ -13,7 +13,7 @@
 
 - [x] **Phase 13: Adapter-Ready Hygiene** - Close v1.4 gate gaps and refresh stale records so the two adapters build on a trustworthy, consistent gate (completed 2026-12-09)
 - [x] **Phase 14: Libretro Core** - A loadable libretro core boots the owned fixture from memory and emits deterministic frames, audio, and input with no save states (completed 2026-12-09)
-- [ ] **Phase 15: LibFuturo Adapter Fit** - A bounded LibFuturo adapter fit-check against the pinned contract, reporting media and snapshots unsupported
+- [x] **Phase 15: LibFuturo Adapter Fit** - A bounded LibFuturo adapter fit-check against the pinned contract, reporting media and snapshots unsupported (completed 2026-12-10)
 - [ ] **Phase 16: Evidence and Documentation** - Integration evidence report plus README/ledger, rights, and dependency/CI-neutrality records
 
 ## Phase Details
@@ -75,7 +75,7 @@ Plans:
   2. Media and snapshot capabilities report `LF_UNSUPPORTED`, and the fit-check exercises those refusals so they are observed, not just declared
   3. A fit-check harness runs the adapter against the owned fixture and reports frame and audio observations that match direct DuoSpool runs, recorded as E0 integration evidence
   4. The adapter documents the frame-boundary input limit, the HuCard-only content limit, and the no-stable-ABI pin, with no LibFuturo adoption or compatibility claim
-**Plans**: 3/3 plans executed
+**Plans**: 3/3 plans complete
 
 Plans:
 **Wave 1**
@@ -104,7 +104,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 13. Adapter-Ready Hygiene | 4/4 | Complete    | 2026-12-09 |
 | 14. Libretro Core | 4/4 | Complete    | 2026-12-09 |
-| 15. LibFuturo Adapter Fit | 3/3 | In Progress | - |
+| 15. LibFuturo Adapter Fit | 3/3 | Complete    | 2026-12-10 |
 | 16. Evidence and Documentation | 0/0 | Not started | - |
 
 ## Completed Phases
