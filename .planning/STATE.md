@@ -5,16 +5,16 @@ milestone_name: Host Integration Breadth
 current_phase: 15
 current_phase_name: LibFuturo Adapter Fit
 status: executing
-stopped_at: Phase 14 complete, ready to plan Phase 15
-last_updated: "2026-12-10T05:30:51.500Z"
-last_activity: 2026-12-09
-last_activity_desc: Phase 14 complete, transitioned to Phase 15
-state_head: aa452fdecfd6bcbb855fdf5eee121d0051f5070e
+stopped_at: Completed 15-01-PLAN.md
+last_updated: "2026-12-10T05:40:52.183Z"
+last_activity: 2026-12-10
+last_activity_desc: Phase 15 execution started
+state_head: 5044868fab0e1dd554afe2cbf883bf1679455eba
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 11
-  completed_plans: 8
+  completed_plans: 9
 ---
 
 # Project State
@@ -28,10 +28,10 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 
 ## Current Position
 
-Phase: 15 (LibFuturo Adapter Fit) — READY TO EXECUTE
-Plan: Not started
+Phase: 15 (LibFuturo Adapter Fit) — EXECUTING
+Plan: 2 of 3
 Status: Ready to execute
-Last activity: 2026-12-09 — Phase 14 complete, transitioned to Phase 15
+Last activity: 2026-12-10 — Phase 15 execution started
 
 Progress: [█████░░░░░] 50%
 
@@ -203,6 +203,7 @@ Progress: [█████░░░░░] 50%
 | Phase 14 P02 | 5 min | 2 tasks | 2 files |
 | Phase 14 P03 | 3 min | 2 tasks | 2 files |
 | Phase 14 P04 | 15 min | 3 tasks | 4 files |
+| Phase 15 P01 | 8min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -515,6 +516,9 @@ Recent decisions affecting current work:
 - [Phase 14]: Input pushes only on a mask change at the last returned machine_time; the first push is the first nonzero mask and a release pushes zero
 - [Phase 14]: Deinit clears the stored callbacks; the harness re-installs them and calls init between the two lifecycle cycles
 - [Phase 14]: The libretro checker validates geometry before the unique-marker count so a width mutation fails with reason=geometry even when the mutated harness stops early.
+- [Phase 15]: Vendored the pinned LibFuturo header body after a fixed three-line notice; the body hash f02dfea3... is re-checked in the gate.
+- [Phase 15]: The lf_* adapter keeps every mutable byte in the per-instance lf_instance it allocates; no writable global.
+- [Phase 15]: The fit-check keeps independent adapter and direct duospool_* conversion paths; media and snapshot operations return LF_UNSUPPORTED.
 
 ### Pending Todos
 
@@ -546,8 +550,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T02:11:04.815Z
-Stopped at: Phase 14 complete, ready to plan Phase 15
+Last session: 2026-12-10T05:40:52.089Z
+Stopped at: Completed 15-01-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
