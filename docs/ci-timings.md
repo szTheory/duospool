@@ -1714,15 +1714,15 @@ Measurements ran on the shared Darwin arm64 development host: macOS 26.6.2, Appl
 
 CI for Phase 16: unverified. No push is authorised, so no Phase 16 commit has run on a GitHub runner. No hosted CI run includes the `libretro`, `libretro-negatives`, `libfuturo` or `libfuturo-negatives` stages, so this section makes no CI claim and no projection. Every reading is E0 repeatability and integration evidence only.
 
-Measured on 2026-12-10 on the shared Darwin arm64 development host: macOS 26.6.2, Apple clang 21.0.0, CMake 4.4.3, Ninja 1.13.2 and pkgconf 3.0.9. Tree `b3789da`, warm (`build/` present), with `sh scripts/check --timing`; the one-minute load average at the start was 11.94 / 13.62 / 15.43. The run ended `CHECK RESULT PASS` with 74 stages and 743 summed stage seconds. Stage seconds are whole seconds from the gate's own clock, so 0 means under one second.
+Measured on 2026-12-10 on the shared Darwin arm64 development host: macOS 26.6.2, Apple clang 21.0.0, CMake 4.4.3, Ninja 1.13.2 and pkgconf 3.0.9. Tree `bdd28f9`, warm (`build/` present), with `sh scripts/check --timing`; the one-minute load average was not recorded for this run. The run ended `CHECK RESULT PASS` with 74 stages and 599 summed stage seconds. Stage seconds are whole seconds from the gate's own clock, so 0 means under one second.
 
 | Stage | Seconds | Note |
 |-------|---------|------|
-| `libretro` | 2 | builds the module and harness and runs the 60-frame two-cycle and contract modes |
+| `libretro` | 3 | builds the module and harness and runs the 60-frame two-cycle and contract modes |
 | `libretro-negatives` | 3 | eleven log, source and README mutations, including the notice controls |
 | `libfuturo` | 3 | re-verifies the vendored body hash and runs the 60-frame fit-check under `env -i` |
 | `libfuturo-negatives` | 4 | twelve log, source and README mutations |
-| the four | 12 | of the gate's 743 summed stage seconds |
+| the four | 13 | of the gate's 599 summed stage seconds |
 
 The notice assertions added in Phase 16 cost 0 s at whole-second resolution: they hash a 384 KB and a 16 KB header and run a few fixed-string greps. No cache, dependency or CI job is justified by these readings. `native-host` is macOS-only and is not a CI cost; it is not quoted here as one. The phase-summary readings of 2/4/3/5 s are from other runs and are not mixed into this run.
 
