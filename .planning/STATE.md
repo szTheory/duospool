@@ -6,10 +6,10 @@ current_phase: 15
 current_phase_name: LibFuturo Adapter Fit
 status: planning
 stopped_at: Phase 14 complete, ready to plan Phase 15
-last_updated: "2026-12-10T04:06:04.388Z"
+last_updated: "2026-12-10T04:27:41.802Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 14 complete, transitioned to Phase 15
-state_head: b44b9b1409513cc0267c8ea6194ec0b5251a09d7
+state_head: 647b35f7ccf5624475556e2695ef45c59dd5a64b
 progress:
   total_phases: 4
   completed_phases: 2
@@ -535,6 +535,7 @@ Recent decisions affecting current work:
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 261209-db2 | Add automated text-clipping and minimum-window layout assertion to the Phase 12 native UI test | 2026-12-09 | 91187aa | [261209-db2-add-automated-text-clipping-and-minimum-](./quick/261209-db2-add-automated-text-clipping-and-minimum-/) |
+| 261209-w3w | De-flake the native-host lifecycle_idle UI assertion with a fresh-idle wait and a fail-closed idle contract control | 2026-12-09 | 647b35f | [261209-w3w-de-flake-the-native-host-lifecycle-idle-](./quick/261209-w3w-de-flake-the-native-host-lifecycle-idle-/) |
 
 ## Deferred Items
 
