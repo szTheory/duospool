@@ -13,8 +13,9 @@ described below.
   `sh scripts/docs-check` resolves every pin against `api/duospool.api`, `tests/conformance/REQUIRED` and the private sources, and recomputes every stated
   calculation with integers. A pin that resolves to nothing, a constant that drifted or a false calculation turns the gate red.
 - Rows LFM-01 through LFM-11 are `verified` against the local header pin `f13f3a8` (read 2026-12-09). The `lf_source` column keeps the historical secondhand origin
-  (`secondhand:FILE#SECTION`) as the record of where the area was first described; no LibFuturo text, header body, symbol or dependency is copied into this
-  repository and no adapter exists. The `reproducer` column names a conformance case or a script that runs on the DuoSpool side alone, or says why none can exist.
+  (`secondhand:FILE#SECTION`) as the record of where the area was first described; no LibFuturo implementation code, symbol or dependency is copied into this
+  repository, the pinned header is vendored at `hosts/libfuturo/libfuturo.h` under `PROV-0002`, and a fit-check adapter lives at `hosts/libfuturo/` and is not
+  adoption (see `hosts/libfuturo/README.md`). The `reproducer` column names a conformance case or a script that runs on the DuoSpool side alone, or says why none can exist.
 - The verdict (`fits-r1`, `candidate-mismatch`, `unknown`) is a reading of the arithmetic and the pins. Every row says that fit is not accuracy, compatibility or
   qualification. All figures here are evidence tier E0 (repeatability).
 

@@ -2940,6 +2940,54 @@ stage_libretro_negatives() {
   return 0
 }
 
+# libfuturo_readme_ok FILE (plan 15-03; LF-04; T-15-11): the adapter README must
+# state the fixed contract, the frame-boundary input limit, the HuCard-only
+# content limit, the no-stable-ABI local/unpushed pin, and the E0 evidence
+# limit, and it must hold no withheld claim word. The claim expression is the
+# same one scripts/docs-check applies to the README files. A missing statement
+# or a claim word is a harness error (2), never a silent pass.
+libfuturo_readme_ok() {
+  lf_rm=$1
+  if [ ! -f "$lf_rm" ]; then
+    echo "HARNESS_ERROR $lf_rm is missing"
+    return 2
+  fi
+  for lf_req in \
+      'SPDX-License-Identifier: MIT OR Apache-2.0' \
+      'consumer_io' \
+      'frame-boundary' \
+      'HuCard' \
+      'f13f3a8' \
+      'local/unpushed' \
+      'not adoption' \
+      'no stable ABI' \
+      'duospool-pce-hucard-2btn-v1' \
+      'duospool-hucard-default' \
+      '256x240' \
+      '111862' \
+      '59826/1000' \
+      '358995' \
+      '192 master clocks' \
+      '1 MiB' \
+      'f02dfea378c724a1ba752ec262604d2c937cb6140f155889e5314dcc18d4bc9c' \
+      'dab2463445469956236e85a460ae9a9bc1a5b0ceda14e1653f06bb47deb320bc' \
+      'LF_UNSUPPORTED' \
+      'libfuturo_fitcheck' \
+      'sh scripts/check --stage libfuturo'; do
+    if ! grep -Fq "$lf_req" "$lf_rm"; then
+      echo "HARNESS_ERROR $lf_rm lacks: $lf_req"
+      return 2
+    fi
+  done
+  lf_claim_re='(^|[^a-z0-9_])(accurate|cycle-accurate|interrupt-accurate|pad-accurate|hardware-verified|compatible|supports tg-16|supports pc engine|boots|passes the cpu tests|renders correctly|displays correctly|plays games|band-limited|sounds correct|plays music|authentic sound)([^a-z0-9_]|$)'
+  lf_cw=$(awk -v re="$lf_claim_re" 'tolower($0) ~ re { print NR; exit }' "$lf_rm")
+  if [ -n "$lf_cw" ]; then
+    echo "HARNESS_ERROR $lf_rm holds a withheld claim word on line $lf_cw"
+    return 2
+  fi
+  return 0
+}
+
 # libfuturo (plan 15-02; LF-02, LF-03; T-15-06, T-15-07, T-15-08, T-15-SC): build the static adapter and its fit-check, re-verify
 # the vendored PROV-0002 body hash and marker, run the owned fixture for 60 frames under env -i with a scratch HOME and TMPDIR,
 # reject a path leak, and judge the log with scripts/libfuturo-check. A missing artifact, an altered vendored body or an unrunnable
@@ -2997,6 +3045,7 @@ stage_libfuturo() {
     echo "HARNESS_ERROR libfuturo output contains a repository or scratch path"
     return 2
   fi
+  libfuturo_readme_ok hosts/libfuturo/README.md || return 2
   echo "LIBFUTURO_STAGE ok frames=60 evidence=E0-repeatability-only"
   return 0
 }
