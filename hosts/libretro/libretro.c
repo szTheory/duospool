@@ -87,6 +87,11 @@ static uint32_t ds_u32(const uint8_t *p)
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8u) | ((uint32_t)p[2] << 16u) | ((uint32_t)p[3] << 24u);
 }
 
+static uint64_t ds_u64(const uint8_t *p)
+{
+    return (uint64_t)ds_u32(p) | ((uint64_t)ds_u32(p + 4u) << 32u);
+}
+
 /* the 9-bit VCE colour RRRGGGBBB expanded by the native host's integer rule (v * 255 + 3) / 7, into XRGB8888 */
 static uint32_t ds_xrgb8888(uint16_t colour)
 {
@@ -156,32 +161,103 @@ static int ds_alloc_machine(void)
     return 1;
 }
 
-/* one DSVR v1 line record into the fixed surface: row = active_k (0..239), colours at columns 0..min(active_w,256)-1, rest black */
-static void ds_present_record(const uint8_t *record, size_t length)
+/* validate one DSVR v1 line record before any field of it is used (T-14-04): version 1, the u16 size equal to 64 plus the 8-byte-rounded
+ * payload of 4 * active_w, reserved zero, the whole record inside the sink bytes, and active_w at most 682. A malformed record never
+ * reaches the payload: the caller presents a black frame instead of reading past the sink. */
+static int ds_record_valid(const uint8_t *record, uint64_t remaining)
 {
     uint32_t active_w;
-    uint32_t active_k;
+    uint32_t record_bytes;
+    uint64_t payload;
+
+    if (remaining < (uint64_t)DS_LIBRETRO_VIDEO_HEADER || record[35] != 1u) {
+        return 0;
+    }
+    active_w = (uint32_t)ds_u16(record + 24u);
+    if (active_w > 682u) {
+        return 0;
+    }
+    payload = (((uint64_t)4u * (uint64_t)active_w) + 7u) & ~(uint64_t)7u;
+    record_bytes = (uint32_t)ds_u16(record + 16u);
+    if ((uint64_t)record_bytes != (uint64_t)DS_LIBRETRO_VIDEO_HEADER + payload) {
+        return 0;
+    }
+    if ((uint64_t)record_bytes > remaining) {
+        return 0;
+    }
+    return ds_u64(record + 56u) == 0u;
+}
+
+/* one validated DSVR v1 line record into the fixed surface: row = active_k clipped to 0..239, colours at columns 0..min(active_w,256)-1,
+ * the rest black. The colour array starts at 64 + 2 * active_w of the record (the raw width, before the column clip). */
+static void ds_present_record(const uint8_t *record, size_t length)
+{
+    uint32_t raw_w = (uint32_t)ds_u16(record + 24u);
+    uint32_t active_k = (uint32_t)ds_u16(record + 28u);
+    uint32_t draw_w = raw_w > DS_LIBRETRO_WIDTH ? DS_LIBRETRO_WIDTH : raw_w;
     const uint8_t *colours;
     uint32_t j;
 
-    if (length < DS_LIBRETRO_VIDEO_HEADER || record[35] != 1u) {
-        return;
-    }
-    active_w = (uint32_t)ds_u16(record + 24u);
-    active_k = (uint32_t)ds_u16(record + 28u);
     if (active_k == 0xFFFFu || active_k >= DS_LIBRETRO_HEIGHT) {
         return;
     }
-    if (active_w > DS_LIBRETRO_WIDTH) {
-        active_w = DS_LIBRETRO_WIDTH;
-    }
-    if ((size_t)DS_LIBRETRO_VIDEO_HEADER + (size_t)active_w * 4u > length) {
+    if ((size_t)DS_LIBRETRO_VIDEO_HEADER + (size_t)raw_w * 4u > length) {
         return;
     }
-    colours = record + DS_LIBRETRO_VIDEO_HEADER + (size_t)active_w * 2u;
-    for (j = 0u; j < active_w; j++) {
+    colours = record + DS_LIBRETRO_VIDEO_HEADER + (size_t)raw_w * 2u;
+    for (j = 0u; j < draw_w; j++) {
         g.frame[active_k * DS_LIBRETRO_WIDTH + j] = ds_xrgb8888(ds_u16(colours + (size_t)j * 2u));
     }
+}
+
+/* DSVR frame 0 is the boot frame: the fixture enables its background during it and its 240-line display window spans the frame
+ * boundary, so frame 0 has only 225 display rows and is black. Advance past it once with no PCM sink and keep its frame 1 line-0
+ * record as the first carry, so every retro_run afterwards advances exactly one complete frame and emits exactly one frame of audio. */
+static int ds_skip_boot_frame(void)
+{
+    duospool_run_request request;
+    duospool_run_result result;
+    duospool_sink sink;
+    uint64_t offset;
+    uint32_t status;
+
+    memset(&sink, 0, sizeof sink);
+    sink.struct_size = (uint32_t)sizeof sink;
+    sink.kind = DUOSPOOL_SINK_VIDEO;
+    sink.capacity = DS_LIBRETRO_VIDEO_CAP;
+    sink.data = g.video_sink;
+    memset(&request, 0, sizeof request);
+    request.struct_size = (uint32_t)sizeof request;
+    request.until_mclk = DS_LIBRETRO_FRAME_MCLK + UINT64_C(1);
+    request.sink_count = 1u;
+    request.sinks = &sink;
+    memset(&result, 0, sizeof result);
+    status = duospool_run(g.machine, &request, &result);
+    if (status != DUOSPOOL_OK || result.reason != DUOSPOOL_RUN_UNTIL || sink.lost != 0u || sink.bytes > (uint64_t)DS_LIBRETRO_VIDEO_CAP) {
+        return 0;
+    }
+    g.machine_time = result.machine_time;
+    g.carry_len = 0u;
+    offset = 0u;
+    while (offset + (uint64_t)DS_LIBRETRO_VIDEO_HEADER <= sink.bytes) {
+        const uint8_t *record = g.video_sink + (size_t)offset;
+        uint32_t record_bytes;
+        uint32_t frame_field;
+        uint32_t line;
+
+        if (!ds_record_valid(record, sink.bytes - offset)) {
+            return 0;
+        }
+        record_bytes = (uint32_t)ds_u16(record + 16u);
+        frame_field = ds_u32(record + 8u);
+        line = (uint32_t)ds_u16(record + 12u);
+        if (frame_field == 1u && line == 0u && (size_t)record_bytes <= sizeof g.carry) {
+            memcpy(g.carry, record, (size_t)record_bytes);
+            g.carry_len = (size_t)record_bytes;
+        }
+        offset += (uint64_t)record_bytes;
+    }
+    return 1;
 }
 
 /* one input poll per retro_run; an absolute pad level is pushed only when it changes, at the last returned machine time */
@@ -333,12 +409,11 @@ void retro_reset(void)
     if (!g.loaded) {
         return;
     }
-    if (!ds_boot_machine()) {
+    if (!ds_boot_machine() || !ds_skip_boot_frame()) {
         return;
     }
+    /* the boot frame (DSVR frame 0) was skipped and its frame 1 line 0 is the first carry; the frontend frame counter starts at 0 */
     g.frame_index = 1u;
-    g.machine_time = 0u;
-    g.carry_len = 0u;
     g.last_mask = 0u;
     g.have_last_mask = 0;
 }
@@ -351,11 +426,13 @@ void retro_run(void)
     uint64_t boundary;
     uint64_t offset;
     uint32_t status;
+    int video_ok;
 
     if (!g.loaded) {
         return;
     }
     ds_poll_input();
+    /* the run boundary is the end of the frame being presented, plus one master clock to force the next line-0 fold into this call */
     boundary = (g.frame_index + UINT64_C(1)) * DS_LIBRETRO_FRAME_MCLK;
     memset(&sink, 0, sizeof sink);
     sink.struct_size = (uint32_t)sizeof sink;
@@ -369,37 +446,49 @@ void retro_run(void)
     request.sinks = &sink;
     memset(&result, 0, sizeof result);
     status = duospool_run(g.machine, &request, &result);
-    if (status != DUOSPOOL_OK || result.reason != DUOSPOOL_RUN_UNTIL || sink.lost != 0u) {
-        return;
-    }
-    g.machine_time = result.machine_time;
+    /* a black surface is the fallback: a failed run, a lost record or a malformed record never reads past the sink */
     memset(g.frame, 0, sizeof g.frame);
-    if (g.carry_len > 0u) {
-        ds_present_record(g.carry, g.carry_len);
-        g.carry_len = 0u;
+    video_ok = status == DUOSPOOL_OK && result.reason == DUOSPOOL_RUN_UNTIL && sink.lost == 0u && sink.bytes <= (uint64_t)DS_LIBRETRO_VIDEO_CAP;
+    if (status == DUOSPOOL_OK && result.reason == DUOSPOOL_RUN_UNTIL) {
+        g.machine_time = result.machine_time;
     }
-    offset = 0u;
-    while (offset + (uint64_t)DS_LIBRETRO_VIDEO_HEADER <= sink.bytes) {
-        const uint8_t *record = g.video_sink + (size_t)offset;
-        uint32_t record_bytes = (uint32_t)ds_u16(record + 16u);
-        uint32_t frame_field = ds_u32(record + 8u);
-        uint32_t line = (uint32_t)ds_u16(record + 12u);
+    if (video_ok) {
+        if (g.carry_len > 0u) {
+            ds_present_record(g.carry, g.carry_len);
+            g.carry_len = 0u;
+        }
+        offset = 0u;
+        while (offset + (uint64_t)DS_LIBRETRO_VIDEO_HEADER <= sink.bytes) {
+            const uint8_t *record = g.video_sink + (size_t)offset;
+            uint32_t record_bytes;
+            uint32_t frame_field;
+            uint32_t line;
 
-        if (record_bytes < DS_LIBRETRO_VIDEO_HEADER || (uint64_t)record_bytes > sink.bytes - offset) {
-            break;
+            if (!ds_record_valid(record, sink.bytes - offset)) {
+                video_ok = 0;
+                break;
+            }
+            record_bytes = (uint32_t)ds_u16(record + 16u);
+            frame_field = ds_u32(record + 8u);
+            line = (uint32_t)ds_u16(record + 12u);
+            if (frame_field == (uint32_t)g.frame_index) {
+                ds_present_record(record, (size_t)record_bytes);
+            } else if (frame_field == (uint32_t)(g.frame_index + UINT64_C(1)) && line == 0u && (size_t)record_bytes <= sizeof g.carry) {
+                memcpy(g.carry, record, (size_t)record_bytes);
+                g.carry_len = (size_t)record_bytes;
+            }
+            offset += (uint64_t)record_bytes;
         }
-        if (frame_field == (uint32_t)g.frame_index) {
-            ds_present_record(record, (size_t)record_bytes);
-        } else if (frame_field == (uint32_t)(g.frame_index + UINT64_C(1)) && line == 0u && (size_t)record_bytes <= sizeof g.carry) {
-            memcpy(g.carry, record, (size_t)record_bytes);
-            g.carry_len = (size_t)record_bytes;
+        if (!video_ok) {
+            memset(g.frame, 0, sizeof g.frame);
         }
-        offset += (uint64_t)record_bytes;
     }
     if (ds_video != NULL) {
         ds_video(g.frame, DS_LIBRETRO_WIDTH, DS_LIBRETRO_HEIGHT, (size_t)DS_LIBRETRO_WIDTH * 4u);
     }
-    g.frame_index++;
+    if (status == DUOSPOOL_OK && result.reason == DUOSPOOL_RUN_UNTIL) {
+        g.frame_index++;
+    }
 }
 
 size_t retro_serialize_size(void)
@@ -460,7 +549,7 @@ bool retro_load_game(const struct retro_game_info *game)
         ds_release();
         return false;
     }
-    if (!ds_boot_machine()) {
+    if (!ds_boot_machine() || !ds_skip_boot_frame()) {
         ds_release();
         return false;
     }
@@ -469,12 +558,8 @@ bool retro_load_game(const struct retro_game_info *game)
         return false;
     }
     (void)ds_environ(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void *)ds_input_descriptors);
-    /* DSVR frame 0 is the boot frame: the fixture enables its background during it and its 240-line display window spans the frame
-     * boundary, so frame 0 has only 225 display rows and is black. The first complete frame is frame 1, which the first retro_run
-     * presents; the frontend's own frame counter still starts at 0. */
+    /* the boot frame (DSVR frame 0) was skipped and its frame 1 line 0 is the first carry; the frontend frame counter starts at 0 */
     g.frame_index = 1u;
-    g.machine_time = 0u;
-    g.carry_len = 0u;
     g.last_mask = 0u;
     g.have_last_mask = 0;
     g.loaded = 1;
