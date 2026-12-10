@@ -9,7 +9,7 @@
  * behind a shared implementation. The media and snapshot capabilities and operations are exercised so their refusals are observed,
  * never declared. Every result is E0 repeatability/integration evidence only, never an accuracy, compatibility or adoption claim.
  *
- * usage: libfuturo_fitcheck --rom PATH [--frames N] [--check-contract]
+ * usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract]
  *   --check-contract  runs the boundary-refusal checks (profile struct_size, the lf_advance preflight including a wrapping
  *                     stride) instead of the 60-frame run
  * exit : 0 pass | 1 a check failed | 2 usage or a missing artifact
@@ -673,12 +673,12 @@ int main(int argc, char **argv)
         } else if (strcmp(arg, "--check-contract") == 0) {
             check_contract = 1;
         } else {
-            fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames N] [--check-contract]\n");
+            fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract]\n");
             return 2;
         }
     }
     if (rom_path == NULL) {
-        fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames N] [--check-contract]\n");
+        fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract]\n");
         return 2;
     }
     if (!read_rom(rom_path, &rom, &rom_size)) {
@@ -773,7 +773,8 @@ int main(int argc, char **argv)
     for (i = 0u; i < frames; i++) {
         size_t adapter_samples;
         size_t audio_index;
-        uint32_t mask = i < LF_SCHEDULE_FRAMES ? lf_schedule[i] : 0u;
+        /* --frames is validated to equal LF_SCHEDULE_FRAMES, so the schedule index is always in range (IN-06) */
+        uint32_t mask = lf_schedule[i];
 
         /* one mask per advance, pushed only when the schedule changes; frame 0 (neutral) pushes nothing at load */
         if (mask != scheduled_mask) {
@@ -918,15 +919,13 @@ int main(int argc, char **argv)
     }
     printf("LF_AUDIO ok frames=%llu min=%u max=%u digest=%s nonzero=%d\n", total_frames, min_frames, max_frames,
            adapter_audio_hex, audio_nonzero);
-    if (frames >= 50u) {
-        if (neutral_code != 0x0166 || held_code != 0x0038 || released_code != 0x01C0) {
-            printf("LF_RESULT FAIL reason=input_colour\n");
-            code = 1;
-            goto done;
-        }
-        printf("LF_INPUT ok neutral_color=%04X held_color=%04X released_color=%04X\n", (unsigned)neutral_code,
-               (unsigned)held_code, (unsigned)released_code);
+    if (neutral_code != 0x0166 || held_code != 0x0038 || released_code != 0x01C0) {
+        printf("LF_RESULT FAIL reason=input_colour\n");
+        code = 1;
+        goto done;
     }
+    printf("LF_INPUT ok neutral_color=%04X held_color=%04X released_color=%04X\n", (unsigned)neutral_code,
+           (unsigned)held_code, (unsigned)released_code);
     printf("LF_COMPARE ok frames=%u frame_digest_match=1 audio_digest_match=1\n", frames);
 
     /* both instances are destroyed before exit; a second destroy of the cleared handle is a no-op LF_OK */
