@@ -11,6 +11,7 @@
  * surface; a DSVR display-line record fills the row named by its active_k field, left-aligned at column 0, with the rest black.
  */
 #include "libretro.h"
+#include "ds_libretro_limits.h"
 
 #include <duospool/duospool.h>
 
@@ -30,8 +31,6 @@
 #define DS_LIBRETRO_HEIGHT 240u
 /* 263 lines * 1365 master clocks per line, the 59.826 fps binding */
 #define DS_LIBRETRO_FRAME_MCLK UINT64_C(358995)
-/* the loader content cap (src/core/ds_core.h DS_ROM_CAP, not in the public header): the adapter bounds the copy itself */
-#define DS_LIBRETRO_MAX_CONTENT 1048576u
 /* one frame of DSVR records: (frame_lines + 1) * max record (2792) is 737088; 1 MiB is the stated sink size */
 #define DS_LIBRETRO_VIDEO_CAP (1024u * 1024u)
 /* the longest DSVR v1 line record, 64-byte header + 2728-byte payload; one next-frame line-0 record is carried */

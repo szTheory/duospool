@@ -17,6 +17,8 @@
  * exit : 0 pass | 1 a check failed | 2 usage or a missing artifact
  */
 #include "libretro.h"
+#include "ds_core.h"
+#include "ds_libretro_limits.h"
 #include "ds_sha256.h"
 
 #include <dlfcn.h>
@@ -25,11 +27,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* IN-04: the adapter's cap (shared header) and the harness's cap must equal the core's structural limit, so a core change cannot
+ * silently make the adapter accept content the core refuses or refuse content it accepts. */
+_Static_assert(DS_LIBRETRO_MAX_CONTENT == DS_ROM_CAP, "the libretro content cap must equal the core DS_ROM_CAP");
+
 #define DS_HARNESS_WIDTH 256u
 #define DS_HARNESS_HEIGHT 240u
 #define DS_HARNESS_PITCH 1024u
 #define DS_HARNESS_ROW 120u
-#define DS_HARNESS_ROM_CAP 1048576u
 #define DS_HARNESS_DESCRIPTORS 8u
 #define DS_HARNESS_KEYS 16u
 
@@ -350,19 +355,19 @@ static int read_rom(const char *path, uint8_t **data, size_t *size)
     if (file == NULL) {
         return 0;
     }
-    buffer = (uint8_t *)malloc((size_t)DS_HARNESS_ROM_CAP + 1u);
+    buffer = (uint8_t *)malloc((size_t)DS_LIBRETRO_MAX_CONTENT + 1u);
     if (buffer == NULL) {
         fclose(file);
         return 0;
     }
-    got = fread(buffer, 1u, (size_t)DS_HARNESS_ROM_CAP + 1u, file);
+    got = fread(buffer, 1u, (size_t)DS_LIBRETRO_MAX_CONTENT + 1u, file);
     if (ferror(file) != 0) {
         fclose(file);
         free(buffer);
         return 0;
     }
     fclose(file);
-    if (got > (size_t)DS_HARNESS_ROM_CAP) {
+    if (got > (size_t)DS_LIBRETRO_MAX_CONTENT) {
         free(buffer);
         return 0;
     }
@@ -618,7 +623,7 @@ static int check_contract(struct retro_api *api)
     zero_size.data = &byte;
     zero_size.size = 0u;
     oversize.data = &byte;
-    oversize.size = (size_t)DS_HARNESS_ROM_CAP + 1u;
+    oversize.size = (size_t)DS_LIBRETRO_MAX_CONTENT + 1u;
 
     null_game_refused = api->load_game(NULL) == false;
     null_data_refused = api->load_game(&null_data) == false;
