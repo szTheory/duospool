@@ -642,6 +642,7 @@ int main(int argc, char **argv)
     int neutral_code = -1;
     int held_code = -1;
     int released_code = -1;
+    int audio_nonzero = 0;
     int code = 2;
     int j;
 
@@ -771,6 +772,7 @@ int main(int argc, char **argv)
     ds_sha256_init(&direct_audio_hasher);
     for (i = 0u; i < frames; i++) {
         size_t adapter_samples;
+        size_t audio_index;
         uint32_t mask = i < LF_SCHEDULE_FRAMES ? lf_schedule[i] : 0u;
 
         /* one mask per advance, pushed only when the schedule changes; frame 0 (neutral) pushes nothing at load */
@@ -882,6 +884,14 @@ int main(int argc, char **argv)
             released_code = lf_colour_code(video_buf + (size_t)LF_SAMPLE_ROW * LF_STRIDE + (size_t)LF_SAMPLE_COLUMN * 3u);
         }
         adapter_samples = run_result.audio_produced_samples;
+        /* IN-04: a non-zero SHA-256 digest does not prove the stream is not silent; record whether any
+         * produced sample is non-zero so the checker can reject an all-zero (silent) run. */
+        for (audio_index = 0u; audio_index < adapter_samples; audio_index++) {
+            if (audio_buf[audio_index] != 0) {
+                audio_nonzero = 1;
+                break;
+            }
+        }
         ds_sha256_update(&adapter_audio_hasher, (const uint8_t *)audio_buf, adapter_samples * sizeof(int16_t));
         ds_sha256_update(&direct_audio_hasher, (const uint8_t *)direct.pcm, (size_t)direct.pcm_frames * 2u * sizeof(int16_t));
         if (adapter_samples != (size_t)direct.pcm_frames * 2u) {
@@ -906,7 +916,8 @@ int main(int argc, char **argv)
         code = 1;
         goto done;
     }
-    printf("LF_AUDIO ok frames=%llu min=%u max=%u digest=%s\n", total_frames, min_frames, max_frames, adapter_audio_hex);
+    printf("LF_AUDIO ok frames=%llu min=%u max=%u digest=%s nonzero=%d\n", total_frames, min_frames, max_frames,
+           adapter_audio_hex, audio_nonzero);
     if (frames >= 50u) {
         if (neutral_code != 0x0166 || held_code != 0x0038 || released_code != 0x01C0) {
             printf("LF_RESULT FAIL reason=input_colour\n");
