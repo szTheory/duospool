@@ -9,7 +9,9 @@
  * behind a shared implementation. The media and snapshot capabilities and operations are exercised so their refusals are observed,
  * never declared. Every result is E0 repeatability/integration evidence only, never an accuracy, compatibility or adoption claim.
  *
- * usage: libfuturo_fitcheck --rom PATH [--frames N]
+ * usage: libfuturo_fitcheck --rom PATH [--frames N] [--check-contract]
+ *   --check-contract  runs the boundary-refusal checks (profile struct_size, the lf_advance preflight including a wrapping
+ *                     stride) instead of the 60-frame run
  * exit : 0 pass | 1 a check failed | 2 usage or a missing artifact
  */
 #include "libfuturo.h"
@@ -487,10 +489,124 @@ static const char *lf_stop_name(lf_stop_reason r)
     return r == LF_STOP_BUDGET_REACHED ? "budget-reached" : "other";
 }
 
+/* the contract-mode boundary checks (CR-01, IN-02, and the lf_advance preflight): every refusal must leave guest work untouched
+ * and must never touch caller output. The huge-stride case is the regression control for the wrapped row-extent product: on a
+ * 64-bit host a stride near 2^60 makes stride * height wrap to 0, so a capacity check alone would pass and the row writes would
+ * run wild. A wrong struct_size is refused like every other input struct. A valid advance after all the refusals must be the
+ * first one (cumulative_units == 1), proving the preflight never advanced the guest. */
+static int lf_contract_checks(const uint8_t *rom, size_t rom_size)
+{
+    lf_instance *inst = NULL;
+    lf_profile profile;
+    lf_load_request load_request;
+    lf_load_result load_result;
+    lf_input input;
+    lf_run_request run_request;
+    lf_run_result run_result;
+    uint8_t video_buf[LF_EXTENT];
+    int16_t audio_buf[LF_AUDIO_CAP];
+    size_t huge_stride = SIZE_MAX / (size_t)LF_HEIGHT + 1u;
+    int code = 1;
+
+    /* a caller-declared struct_size that is not this header's lf_profile is refused, not silently overwritten (IN-02) */
+    memset(&profile, 0, sizeof profile);
+    profile.struct_size = 0u;
+    if (lf_get_profile(LF_PROFILE_ID, NULL, &profile) != LF_INVALID_ARGUMENT) {
+        printf("LF_CONTRACT FAIL reason=profile_struct_size\n");
+        return 1;
+    }
+    memset(&profile, 0, sizeof profile);
+    profile.struct_size = sizeof profile;
+    if (lf_get_profile(LF_PROFILE_ID, NULL, &profile) != LF_OK) {
+        printf("LF_CONTRACT FAIL reason=profile\n");
+        return 1;
+    }
+    if (lf_create(LF_PROFILE_ID, NULL, &inst) != LF_OK) {
+        printf("LF_CONTRACT FAIL reason=create\n");
+        return 1;
+    }
+    memset(&load_request, 0, sizeof load_request);
+    load_request.struct_size = sizeof load_request;
+    load_request.content_data = rom;
+    load_request.content_size_bytes = rom_size;
+    memset(&load_result, 0, sizeof load_result);
+    if (lf_load(inst, &load_request, &load_result) != LF_OK) {
+        printf("LF_CONTRACT FAIL reason=load\n");
+        goto done;
+    }
+    memset(&input, 0, sizeof input);
+    input.struct_size = sizeof input;
+    input.buttons = 0u;
+    if (lf_set_input(inst, &input) != LF_OK) {
+        printf("LF_CONTRACT FAIL reason=input\n");
+        goto done;
+    }
+    memset(&run_request, 0, sizeof run_request);
+    run_request.struct_size = sizeof run_request;
+    run_request.video_data = video_buf;
+    run_request.video_capacity_bytes = sizeof video_buf;
+    run_request.video_stride_bytes = LF_STRIDE;
+    run_request.audio_data = audio_buf;
+    run_request.audio_capacity_samples = LF_AUDIO_CAP;
+    memset(&run_result, 0, sizeof run_result);
+    /* zero work units and more than one work unit are refused before guest work */
+    run_request.work_units = 0u;
+    if (lf_advance(inst, &run_request, &run_result) != LF_INVALID_ARGUMENT) {
+        printf("LF_CONTRACT FAIL reason=zero_work\n");
+        goto done;
+    }
+    run_request.work_units = 2u;
+    if (lf_advance(inst, &run_request, &run_result) != LF_LIMIT_EXCEEDED) {
+        printf("LF_CONTRACT FAIL reason=oversize_work\n");
+        goto done;
+    }
+    /* the wrapping stride must be refused before the product is used; a small buffer catches a wrong pass under a sanitizer */
+    run_request.work_units = 1u;
+    run_request.video_stride_bytes = huge_stride;
+    run_request.video_capacity_bytes = SIZE_MAX;
+    if (lf_advance(inst, &run_request, &run_result) != LF_LIMIT_EXCEEDED) {
+        printf("LF_CONTRACT FAIL reason=huge_stride\n");
+        goto done;
+    }
+    /* a representable but too-small video span and a too-small audio span are refused */
+    run_request.video_stride_bytes = LF_STRIDE;
+    run_request.video_capacity_bytes = (size_t)LF_EXTENT - 1u;
+    if (lf_advance(inst, &run_request, &run_result) != LF_BUFFER_TOO_SMALL) {
+        printf("LF_CONTRACT FAIL reason=video_small\n");
+        goto done;
+    }
+    run_request.video_capacity_bytes = sizeof video_buf;
+    run_request.audio_capacity_samples = 1u;
+    if (lf_advance(inst, &run_request, &run_result) != LF_BUFFER_TOO_SMALL) {
+        printf("LF_CONTRACT FAIL reason=audio_small\n");
+        goto done;
+    }
+    /* none of the refusals advanced guest work: this is the first completed frame */
+    run_request.audio_capacity_samples = LF_AUDIO_CAP;
+    if (lf_advance(inst, &run_request, &run_result) != LF_OK) {
+        printf("LF_CONTRACT FAIL reason=valid_advance\n");
+        goto done;
+    }
+    if (run_result.cumulative_units != 1u) {
+        printf("LF_CONTRACT FAIL reason=guest_advanced\n");
+        goto done;
+    }
+    printf("LF_CONTRACT ok profile_struct_size=refused huge_stride=refused zero_work=refused oversize_work=refused "
+           "video_small=refused audio_small=refused valid_advance=1 evidence=E0-repeatability-only\n");
+    code = 0;
+
+done:
+    if (inst != NULL) {
+        lf_destroy(&inst);
+    }
+    return code;
+}
+
 int main(int argc, char **argv)
 {
     const char *rom_path = NULL;
     unsigned frames = LF_SCHEDULE_FRAMES;
+    int check_contract = 0;
     uint8_t *rom = NULL;
     size_t rom_size = 0u;
     lf_instance *inst = NULL;
@@ -537,15 +653,31 @@ int main(int argc, char **argv)
             rom_path = next;
             j++;
         } else if (strcmp(arg, "--frames") == 0 && next != NULL) {
-            frames = (unsigned)strtoul(next, NULL, 10);
+            char *end = NULL;
+            unsigned long value;
+
+            /* only the fixed 60-frame contract is supported, so an unsupported count can never exit 0 with a log the gate
+             * checker rejects (IN-05): reject a sign, trailing text, an overflow and any other value before running */
+            if (next[0] == '-' || next[0] == '\0') {
+                fprintf(stderr, "libfuturo_fitcheck: --frames must be exactly %u\n", LF_SCHEDULE_FRAMES);
+                return 2;
+            }
+            value = strtoul(next, &end, 10);
+            if (end == next || *end != '\0' || value != (unsigned long)LF_SCHEDULE_FRAMES) {
+                fprintf(stderr, "libfuturo_fitcheck: --frames must be exactly %u\n", LF_SCHEDULE_FRAMES);
+                return 2;
+            }
+            frames = (unsigned)value;
             j++;
+        } else if (strcmp(arg, "--check-contract") == 0) {
+            check_contract = 1;
         } else {
-            fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames N]\n");
+            fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames N] [--check-contract]\n");
             return 2;
         }
     }
-    if (rom_path == NULL || frames == 0u) {
-        fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames N]\n");
+    if (rom_path == NULL) {
+        fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames N] [--check-contract]\n");
         return 2;
     }
     if (!read_rom(rom_path, &rom, &rom_size)) {
@@ -557,11 +689,17 @@ int main(int argc, char **argv)
         free(rom);
         return 2;
     }
+    if (check_contract) {
+        code = lf_contract_checks(rom, rom_size);
+        free(rom);
+        return code;
+    }
     memset(&direct, 0, sizeof direct);
     direct.video_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, (size_t)LF_VIDEO_CAP);
     direct.pcm_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, LF_PCM_BYTES);
     if (direct.video_sink == NULL || direct.pcm_sink == NULL) {
         fprintf(stderr, "libfuturo_fitcheck: out of memory\n");
+        lf_direct_release(&direct);
         free(rom);
         return 2;
     }
@@ -569,6 +707,8 @@ int main(int argc, char **argv)
     memset(&media_info, 0, sizeof media_info);
 
     /* ---- the static profile and capability queries (no instance involved) ---- */
+    memset(&profile, 0, sizeof profile);
+    profile.struct_size = sizeof profile;
     if (lf_get_profile(LF_PROFILE_ID, NULL, &profile) != LF_OK) {
         printf("LF_RESULT FAIL reason=profile\n");
         code = 1;
