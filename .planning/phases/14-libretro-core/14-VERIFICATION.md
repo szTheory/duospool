@@ -25,7 +25,7 @@ covered_files:
   - scripts/check
   - scripts/libretro-check
   - tests/gate/libretro/source-mutation.rule
-covered_digest: "v4:sha256:2912fac2726405f0fb894441569208aa8171df4594eea3e808a9fea63f08daf2"
+covered_digest: "v4:sha256:798e13cdae27e255387858273e5cb299056396834bd68e4815407bbf1a4e7a00"
 behavior_unverified: 0
 overrides_applied: 0
 ---
