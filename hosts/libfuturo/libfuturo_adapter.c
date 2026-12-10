@@ -47,6 +47,8 @@
 #define DS_LF_AUDIO_MAX_SAMPLES 3742u
 /* the declared session bound (one guest unit per advance): ds_lf_fill_profile states it and lf_advance enforces it (WR-01) */
 #define DS_LF_MAX_GUEST_UNITS 1000000u
+/* the per-call audio ceiling must fit the scratch buffer, so the preflight bound and the copy bound agree (WR-01) */
+_Static_assert(DS_LF_AUDIO_MAX_SAMPLES <= DS_LF_AUDIO_SAMPLES, "the declared per-call audio max must fit the scratch buffer");
 
 /* the profile and capability identifiers (static, read-only; the API is string-keyed) */
 static const char LF_PROFILE_ID[] = "duospool-pce-hucard-2btn-v1";
@@ -726,8 +728,10 @@ lf_status lf_advance(lf_instance *instance, const lf_run_request *request, lf_ru
     memset(st->frame, 0, DS_LF_FRAME_BYTES);
     video_ok = sinks[0].lost == 0u && sinks[0].bytes <= (uint64_t)DS_LF_VIDEO_CAP;
     pcm_frames = (uint32_t)sinks[1].count;
+    /* the copy bound must equal the preflight bound: the caller guarantees DS_LF_AUDIO_MAX_SAMPLES scalar
+     * values, so at most DS_LF_AUDIO_MAX_SAMPLES / 2 stereo frames may be written (WR-01) */
     pcm_ok = sinks[1].lost == 0u && sinks[1].bytes == (uint64_t)pcm_frames * (uint64_t)DUOSPOOL_PCM_FRAME_BYTES &&
-             pcm_frames <= DS_LF_PCM_FRAMES && sinks[1].seq == (uint64_t)pcm_frames + (uint64_t)sinks[1].lost;
+             pcm_frames <= DS_LF_AUDIO_MAX_SAMPLES / 2u && sinks[1].seq == (uint64_t)pcm_frames + (uint64_t)sinks[1].lost;
     if (video_ok) {
         if (st->carry_len > 0u) {
             ds_lf_present_record(st->frame, (size_t)DS_LF_WIDTH * 3u, st->carry, st->carry_len);
