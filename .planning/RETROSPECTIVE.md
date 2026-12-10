@@ -130,3 +130,43 @@ A separate Objective-C/AppKit host that builds and runs through the relocated in
 ### Cost Observations
 - Measured native stages: `native-production-build` 6 s, `native-host` 123 s (second run), `native-host-negatives` 1 s; the full `sh scripts/check` was not re-run in the final verification because only `UITests.m` changed.
 - Model mix, session count, and token cost were not recorded.
+
+## Milestone: v1.5 — Host Integration Breadth
+
+**Shipped:** 2026-12-10
+**Phases:** 4 | **Plans:** 15
+
+### What Was Built
+- Adapter-ready hygiene: the v1.4 gate gaps closed, the stale verification and broken-window records reconciled, the LibFuturo contract record refreshed against the local `f13f3a8` pin, and the bounded code-review items fixed.
+- A libretro core in `hosts/libretro/`: 25 `retro_*` entry points, one fixed 256×240 XRGB8888 frame per `retro_run`, s16 stereo at 111,862 Hz, a 2-button pad, reset by re-boot, `serialize_size` 0, and a dlopen headless harness with fail-closed stages.
+- A LibFuturo adapter fit-check in `hosts/libfuturo/`: the basic profile over the public C API, media and snapshots `LF_UNSUPPORTED`, a 60-frame comparison against direct runs, and the frame-boundary and HuCard-only limits documented.
+- A durable v1.5 integration report, README `## Host adapters`, the vendored-notice and adapter-README gate assertions, and the measured local stage cost (13 of 599 s) with no new dependency or CI job.
+
+### What Worked
+- The fan-out discuss pass produced a plan set that survived the checker with only narrow, concrete revisions.
+- The stale-verification route (`execute-phase` resuming at the gates) refreshed four phases without re-running any plan work.
+- The code-review fix loop closed all three warnings, including two real gate weaknesses (a comment-based E0 bypass and a deletable report).
+- The integration checker traced all ten requirements and five E2E flows through production code and found no blocker.
+- The full gate stayed green at 74 stages; the four new adapter stages cost 13 s total.
+
+### What Was Inefficient
+- The verification-digest treadmill: every later edit to shared gate files (`scripts/check`, `scripts/docs-check`) invalidated the earlier phases' verification, so four verifier re-runs were needed before close.
+- The archived v1.4 Phase 12 record had to be re-verified twice because `scripts/check` changed again after its first refresh.
+- The planning artifacts carried several stale numbers (`steps=45`, the earlier `b3789da` timings, duplicate review ids) that had to be reconciled at audit time.
+- The Phase 14 pre-existing deferred item resurfaced at the pre-close audit and had to be acknowledged.
+
+### Patterns Established
+- A report-level gate rule must strip HTML comments and require table structure, not just token presence.
+- A gate rule that skips on a missing file needs a real-tree `--require-report` guard, or deleting the file silently disables the rule.
+- Share one claim-word expression between the docs and adapter checkers rather than duplicating it.
+- Enforce vendored notices inside the existing adapter stages, with one mutation control per assertion.
+
+### Key Lessons
+- Freeze the code and shared gate scripts before the final verification pass; any edit afterward restarts the digest chain.
+- A durable measurement should be re-run on the final tree and the row note should describe the control set that run actually had.
+- Archive re-verification is honest when it names the moved files and the reason; do not refresh a digest without saying what changed.
+- Info-level review findings accumulate; record them once, with unique ids, and accept them explicitly at the audit.
+
+### Cost Observations
+- Final full gate: 74 stages, 599 summed stage seconds on the shared Darwin host; adapter stages `libretro` 3, `libretro-negatives` 3, `libfuturo` 3, `libfuturo-negatives` 4.
+- Model mix, session count, and token cost were not recorded.
