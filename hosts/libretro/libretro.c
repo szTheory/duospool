@@ -438,7 +438,9 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
     info->geometry.base_height = DS_LIBRETRO_HEIGHT;
     info->geometry.max_width = DS_LIBRETRO_WIDTH;
     info->geometry.max_height = DS_LIBRETRO_HEIGHT;
-    info->geometry.aspect_ratio = 4.0f / 3.0f;
+    /* the claim inventory withholds aspect (LED-VID-0018), so the core states no preference and the frontend applies its own
+     * presentation default; a 4:3 value here would be an evidence-free presentation claim. */
+    info->geometry.aspect_ratio = 0.0f;
     info->timing.fps = 59.826;
     info->timing.sample_rate = 111862.0;
 }

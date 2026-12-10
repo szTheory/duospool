@@ -729,8 +729,8 @@ int main(int argc, char **argv)
         api.get_system_av_info(&av);
         printf("LIBRETRO_API ok version=%u\n", api.api_version());
         printf("LIBRETRO_SYSTEM_INFO ok need_fullpath=%s\n", info.need_fullpath ? "true" : "false");
-        printf("LIBRETRO_AV_INFO ok width=%u height=%u fps=%.3f sample_rate=%.0f\n", av.geometry.base_width, av.geometry.base_height, av.timing.fps,
-               av.timing.sample_rate);
+        printf("LIBRETRO_AV_INFO ok width=%u height=%u aspect=%.3f fps=%.3f sample_rate=%.0f\n", av.geometry.base_width, av.geometry.base_height,
+               av.geometry.aspect_ratio, av.timing.fps, av.timing.sample_rate);
         memset(&game, 0, sizeof game);
         game.path = rom_path;
         game.data = rom;
