@@ -153,6 +153,10 @@ sums
 
 echo "artifacts: $tmp/out"
 if [ "$build_only" -eq 1 ]; then
+  out_dir="$root/build/release-preview/$version"
+  mkdir -p "$out_dir"
+  cp -R "$tmp/out/." "$out_dir/"
+  echo "build-only: artifacts copied to $out_dir"
   echo "build-only: not tagging or publishing"
   exit 0
 fi
