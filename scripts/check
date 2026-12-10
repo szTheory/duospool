@@ -819,7 +819,51 @@ stage_excluded_mode_controls() {
 # stage runs its own build and its own runner; it never judges a results file that an earlier run left behind.
 stage_sanitizers() {
   fixture_build_run || return $?
-  checker sh "$here/conformance-run" sanitize
+  checker sh "$here/conformance-run" sanitize || return $?
+  libretro_sanitize_smoke
+}
+
+# libretro_sanitize_smoke (phase 14; WR-03): the sanitize preset builds the libretro module and harness (DUOSPOOL_BUILD_LIBRETRO is on
+# there), and a short 10-frame run plus the contract mode must exit 0 under ASan and UBSan. The full 60/2 contract stays in stage_libretro;
+# this is a coverage smoke, so a sanitizer finding in the DSVR parser, the sink handling or the harness fails the stage. Not a stage_*
+# function: it runs inside stage_sanitizers and must not appear in the stage inventory.
+libretro_sanitize_smoke() {
+  pa_sanitize_build duospool_libretro || return $?
+  pa_sanitize_build libretro_harness || return $?
+  lr_san_core=""
+  for lr_san_cand in build/sanitize/hosts/libretro/duospool_libretro.dylib build/sanitize/hosts/libretro/duospool_libretro.so; do
+    if [ -f "$lr_san_cand" ]; then lr_san_core=$lr_san_cand; break; fi
+  done
+  if [ -z "$lr_san_core" ] || [ ! -x build/sanitize/hosts/libretro/libretro_harness ]; then
+    echo "HARNESS_ERROR the sanitize libretro module or harness is missing after the build"
+    return 2
+  fi
+  if [ ! -f build/gate/fixtures/consumer-io.pce ]; then
+    echo "HARNESS_ERROR build/gate/fixtures/consumer-io.pce is missing after the fixture build"
+    return 2
+  fi
+  lr_san_home="$tmp/libretro-san-home"
+  lr_san_tmp="$tmp/libretro-san-tmp"
+  mkdir -p "$lr_san_home" "$lr_san_tmp" || {
+    echo "HARNESS_ERROR cannot create the libretro sanitize scratch"
+    return 2
+  }
+  if env -i PATH="$PATH" HOME="$lr_san_home" TMPDIR="$lr_san_tmp" build/sanitize/hosts/libretro/libretro_harness \
+      --core "$lr_san_core" --rom build/gate/fixtures/consumer-io.pce --frames 10 --cycles 1 > "$tmp/libretro-san.out" 2>&1; then lr_san_r=0; else lr_san_r=$?; fi
+  cat "$tmp/libretro-san.out"
+  if [ "$lr_san_r" -ne 0 ]; then
+    echo "HARNESS_ERROR the sanitize libretro run failed (exit $lr_san_r)"
+    return 2
+  fi
+  if env -i PATH="$PATH" HOME="$lr_san_home" TMPDIR="$lr_san_tmp" build/sanitize/hosts/libretro/libretro_harness \
+      --core "$lr_san_core" --rom build/gate/fixtures/consumer-io.pce --frames 10 --cycles 1 --check-contract > "$tmp/libretro-san-contract.out" 2>&1; then lr_san_c=0; else lr_san_c=$?; fi
+  cat "$tmp/libretro-san-contract.out"
+  if [ "$lr_san_c" -ne 0 ]; then
+    echo "HARNESS_ERROR the sanitize libretro contract run failed (exit $lr_san_c)"
+    return 2
+  fi
+  echo "LIBRETRO_SAN ok frames=10 evidence=E0-repeatability-only"
+  return 0
 }
 
 # fz_run OUTFILE CMD...: run CMD with stdout and stderr in OUTFILE inside an inner sh, so that the shell's own notice of a child killed by a signal stays out of the output, and set fz_r to the exit status of CMD (128 and above:
