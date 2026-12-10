@@ -5,16 +5,16 @@ milestone_name: Host Integration Breadth
 current_phase: 16
 current_phase_name: Evidence and Documentation
 status: executing
-stopped_at: Phase 15 complete, ready to plan Phase 16
-last_updated: "2026-12-10T16:56:57.116Z"
+stopped_at: Completed 16-01-PLAN.md
+last_updated: "2026-12-10T17:13:33.295Z"
 last_activity: 2026-12-10
-last_activity_desc: Phase 15 complete, transitioned to Phase 16
-state_head: 37b4e87698b363376cd189df3a1915d1867919e0
+last_activity_desc: Phase 16 execution started
+state_head: 55c48aa40bf4aa3fd9f4fa16c3df276b6f25b274
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 15
-  completed_plans: 11
+  completed_plans: 12
 ---
 
 # Project State
@@ -28,10 +28,10 @@ See: .planning/PROJECT.md (updated 2026-12-09)
 
 ## Current Position
 
-Phase: 16 (Evidence and Documentation) — READY TO EXECUTE
-Plan: Not started
+Phase: 16 (Evidence and Documentation) — EXECUTING
+Plan: 2 of 4
 Status: Ready to execute
-Last activity: 2026-12-10 — Phase 15 complete, transitioned to Phase 16
+Last activity: 2026-12-10 — Phase 16 execution started
 
 Progress: [████████░░] 75%
 
@@ -207,6 +207,7 @@ Progress: [████████░░] 75%
 | Phase 15 P01 | 8min | 3 tasks | 8 files |
 | Phase 15 P02 | 17min | 2 tasks | 3 files |
 | Phase 15 P03 | 18min | 2 tasks | 4 files |
+| Phase 16 P01 | 13min | 3 tasks | 19 files |
 
 ## Accumulated Context
 
@@ -527,6 +528,10 @@ Recent decisions affecting current work:
 - [Phase 15]: 15-02: scripts/libfuturo-check validates the full profile shape first and pairs frame digests before counts; stage_libfuturo re-verifies the PROV-0002 body hash and runs the fit-check under env -i
 - [Phase 15]: 15-03: hosts/libfuturo/README.md states the fixed contract, frame-boundary input limit, HuCard-only content limit, no-stable-ABI pin, and E0 limit; libfuturo_readme_ok enforces it in stage_libfuturo
 - [Phase 15]: 15-03: the libfuturo-negatives stage proves seven log mutations, a DS_LF_WIDTH 256u->255u source mutation failing reason=geometry, and a README compatible claim-word control all fail closed
+- [Phase 16]: Report indexes gate-enforced adapter READMEs instead of restating contract constants, declared rates or 64-hex hashes.
+- [Phase 16]: Every evidence row carries Tier E0 and a Does not prove cell; no bare PASS row.
+- [Phase 16]: The E0-only label is gate-checked by DOCS_REPORT_E0_LABEL and DOCS_REPORT_CLAIM_WORD, each with a negative control and a selftest pair.
+- [Phase 16]: Fixed a rights-check iconv false positive on valid UTF-8 by confirming a failed iconv with a strict perl decode.
 
 ### Pending Todos
 
@@ -558,8 +563,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T06:14:20.358Z
-Stopped at: Phase 15 complete, ready to plan Phase 16
+Last session: 2026-12-10T17:13:33.173Z
+Stopped at: Completed 16-01-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
