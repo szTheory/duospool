@@ -183,7 +183,8 @@ behaviour. That omission is deliberate.
 - `docs/decisions/` holds the decision records and their index.
 - `include/duospool/` holds the provisional public header and `api/` its reviewed function list and pin; `src/api/` is the wrapper over the private core and `src/runner/` the headless runner.
 - `consumer/` and `packaging/` hold the independent installed-package consumer and the pkg-config template; `tests/api/`, `tests/fuzz/` and `tests/bench/` hold the wrapper tests, the fuzz targets with their seeds and the benchmark.
-- `docs/integration/` holds the mismatch record of the outside C interface; `docs/ci-timings.md` records the gate timings.
+- `hosts/` holds the two host adapters, libretro and LibFuturo, each with its own gate-enforced README; `docs/integration/v1.5-integration-report.md` records the v1.5 integration evidence.
+- `docs/integration/` holds the mismatch record of the outside C interface and the v1.5 integration report `docs/integration/v1.5-integration-report.md`; `docs/ci-timings.md` records the gate timings.
 - `ledger/` holds the claim ledger and its schema.
 - `PROVENANCE.md` is the register of any code copied from another project.
 
