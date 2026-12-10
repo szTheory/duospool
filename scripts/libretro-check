@@ -80,6 +80,13 @@ fail() {
   exit 1
 }
 
+# a missing or empty file is a file error (exit 2), not a marker violation, so stage_libretro reports a harness error instead of a
+# stage failure; the marker mutations below still exit 1 through fail.
+file_error() {
+  echo "LIBRETRO_RESULTS FAIL reason=$1"
+  exit 2
+}
+
 [ $# -eq 1 ] || usage
 case $1 in
   --sample)
@@ -89,8 +96,8 @@ case $1 in
   -*) usage ;;
 esac
 file=$1
-[ -f "$file" ] || fail missing_file
-[ -s "$file" ] || fail empty_file
+[ -f "$file" ] || file_error missing_file
+[ -s "$file" ] || file_error empty_file
 
 # The geometry line is the fixed frontend-visible contract and is checked before
 # the unique-marker count and the AV-info exact line: a mutated core that stops
