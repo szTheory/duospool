@@ -97,9 +97,14 @@ Plans:
   3. The vendored `libretro.h` preserves its MIT notice, no GPL core code is copied, LibFuturo's Apache-2.0 notice is preserved, and only the owned 0BSD fixture is used
   4. The new host targets and gate stages add no third-party dependency to the core and no recurring CI job, and the added stage cost is measured and recorded
 **Plans:** 4 plans
+**Wave 1**
 - [ ] 16-01-PLAN.md — v1.5 integration report, docs-check report rule, controls, and selftest
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 16-02-PLAN.md — README Host adapters section and index bullets
 - [ ] 16-03-PLAN.md — vendored notice helpers and negatives in the libretro and libfuturo stages
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 16-04-PLAN.md — local-not-CI stage timing record and report snapshot
 
 ## Progress
