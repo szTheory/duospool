@@ -54,16 +54,19 @@ struct retro_api {
 };
 
 struct harness {
-    uint8_t *frame;
-    size_t frame_bytes;
     unsigned video_count;
-    int have_frame;
     int have_geometry;
     unsigned video_width;
     unsigned video_height;
     size_t video_pitch;
     unsigned descriptors;
     unsigned poll_count;
+
+    struct ds_sha256 cycle_frame_hasher;
+    unsigned long long frame_min;
+    int have_frame_min;
+    unsigned cycle_min_nonblack;
+    int have_cycle_min;
 };
 
 static struct harness h;
@@ -111,6 +114,9 @@ static bool env_cb(unsigned cmd, void *data)
 
 static void video_cb(const void *data, unsigned width, unsigned height, size_t pitch)
 {
+    unsigned index = h.video_count;
+    unsigned nonblack = 0u;
+
     h.video_count++;
     if (!h.have_geometry) {
         h.video_width = width;
@@ -119,12 +125,31 @@ static void video_cb(const void *data, unsigned width, unsigned height, size_t p
         h.have_geometry = 1;
     }
     if (data != NULL && width == DS_HARNESS_WIDTH && height == DS_HARNESS_HEIGHT && pitch == DS_HARNESS_PITCH) {
-        size_t bytes = (size_t)pitch * (size_t)height;
+        const uint8_t *bytes = (const uint8_t *)data;
+        unsigned y;
 
-        memcpy(h.frame, data, bytes);
-        h.frame_bytes = bytes;
-        h.have_frame = 1;
+        for (y = 0u; y < height; y++) {
+            const uint32_t *pixels = (const uint32_t *)(const void *)(bytes + (size_t)y * pitch);
+            unsigned x;
+
+            for (x = 0u; x < width; x++) {
+                if ((pixels[x] & 0x00FFFFFFu) != 0u) {
+                    nonblack++;
+                }
+            }
+        }
+        /* the cycle digest is the SHA-256 of the concatenated frames of one load/run/unload cycle */
+        ds_sha256_update(&h.cycle_frame_hasher, bytes, (size_t)pitch * (size_t)height);
     }
+    if (!h.have_frame_min || (unsigned long long)nonblack < h.frame_min) {
+        h.frame_min = nonblack;
+        h.have_frame_min = 1;
+    }
+    if (!h.have_cycle_min || nonblack < h.cycle_min_nonblack) {
+        h.cycle_min_nonblack = nonblack;
+        h.have_cycle_min = 1;
+    }
+    printf("LIBRETRO_FRAME frame=%u nonblack=%u\n", index, nonblack);
 }
 
 static void audio_cb(int16_t left, int16_t right)
@@ -236,39 +261,52 @@ static int read_rom(const char *path, uint8_t **data, size_t *size)
     return 1;
 }
 
-static int run_frames(struct retro_api *api, const struct retro_game_info *game, unsigned frames)
+static int run_frames(struct retro_api *api, const struct retro_game_info *game, unsigned frames, unsigned cycles)
 {
-    unsigned i;
-    char digest_hex[65];
-    uint8_t digest[32];
-    uint32_t nonblack = 0u;
-    const uint32_t *pixels = (const uint32_t *)h.frame;
+    unsigned per_cycle;
+    unsigned c;
+    unsigned refreshes_total = 0u;
 
-    if (api->load_game(game) != true) {
-        printf("LIBRETRO_RESULT FAIL reason=load_game\n");
+    if (cycles == 0u || frames % cycles != 0u) {
+        printf("LIBRETRO_RESULT FAIL reason=cycle_split\n");
         return 1;
     }
-    for (i = 0u; i < frames; i++) {
-        api->run();
-    }
-    if (!h.have_frame || h.video_count != frames) {
-        printf("LIBRETRO_RESULT FAIL reason=frame_count\n");
-        return 1;
-    }
-    for (i = 0u; i < DS_HARNESS_WIDTH * DS_HARNESS_HEIGHT; i++) {
-        if ((pixels[i] & 0x00FFFFFFu) != 0u) {
-            nonblack++;
+    per_cycle = frames / cycles;
+    for (c = 0u; c < cycles; c++) {
+        unsigned before;
+        unsigned i;
+        char digest_hex[65];
+        uint8_t digest[32];
+
+        if (api->load_game(game) != true) {
+            printf("LIBRETRO_RESULT FAIL reason=load_game\n");
+            return 1;
         }
+        ds_sha256_init(&h.cycle_frame_hasher);
+        h.cycle_min_nonblack = 0u;
+        h.have_cycle_min = 0;
+        before = h.video_count;
+        for (i = 0u; i < per_cycle; i++) {
+            api->run();
+        }
+        if (h.video_count - before != per_cycle) {
+            printf("LIBRETRO_RESULT FAIL reason=frame_count\n");
+            api->unload_game();
+            return 1;
+        }
+        ds_sha256_final(&h.cycle_frame_hasher, digest);
+        hex32(digest, digest_hex);
+        printf("LIBRETRO_CYCLE ok index=%u frames=%u nonblack=%u frame_digest=%s\n", c + 1u, per_cycle, h.cycle_min_nonblack, digest_hex);
+        api->unload_game();
+        refreshes_total += per_cycle;
     }
-    ds_sha256(h.frame, h.frame_bytes, digest);
-    hex32(digest, digest_hex);
     printf("LIBRETRO_GEOMETRY ok width=%u height=%u\n", h.video_width, h.video_height);
     printf("LIBRETRO_INPUT_DESCRIPTORS ok count=%u\n", h.descriptors);
-    printf("LIBRETRO_FRAME ok frame=%u width=%u height=%u pitch=%zu nonblack=%u digest=%s\n", frames - 1u, h.video_width, h.video_height,
-           h.video_pitch, nonblack, digest_hex);
+    printf("LIBRETRO_FRAMES ok runs=%u refreshes=%u width=%u height=%u pitch=%zu\n", frames, refreshes_total, h.video_width, h.video_height,
+           h.video_pitch);
+    printf("LIBRETRO_FRAME_MIN nonblack=%llu\n", h.frame_min);
     printf("LIBRETRO_SERIALIZE ok size=%zu\n", api->serialize_size());
-    api->unload_game();
-    printf("LIBRETRO_RESULT ok frames=%u cycles=1 evidence=E0-repeatability-only\n", frames);
+    printf("LIBRETRO_RESULT ok frames=%u cycles=%u evidence=E0-repeatability-only\n", frames, cycles);
     return 0;
 }
 
@@ -333,6 +371,7 @@ int main(int argc, char **argv)
     const char *core_path = NULL;
     const char *rom_path = NULL;
     unsigned frames = 60u;
+    unsigned cycles = 2u;
     int check = 0;
     uint8_t *rom = NULL;
     size_t rom_size = 0u;
@@ -357,30 +396,29 @@ int main(int argc, char **argv)
 
             frames = (unsigned)value;
             i++;
+        } else if (strcmp(arg, "--cycles") == 0 && next != NULL) {
+            unsigned long value = strtoul(next, NULL, 10);
+
+            cycles = (unsigned)value;
+            i++;
         } else if (strcmp(arg, "--check-contract") == 0) {
             check = 1;
         } else {
-            fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--check-contract]\n");
+            fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--check-contract]\n");
             return 2;
         }
     }
-    if (core_path == NULL || rom_path == NULL || frames == 0u) {
-        fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--check-contract]\n");
-        return 2;
-    }
-    h.frame = (uint8_t *)malloc((size_t)DS_HARNESS_PITCH * (size_t)DS_HARNESS_HEIGHT);
-    if (h.frame == NULL) {
+    if (core_path == NULL || rom_path == NULL || frames == 0u || cycles == 0u) {
+        fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--check-contract]\n");
         return 2;
     }
     handle = dlopen(core_path, RTLD_NOW | RTLD_LOCAL);
     if (handle == NULL) {
         fprintf(stderr, "dlopen failed: %s\n", dlerror());
-        free(h.frame);
         return 2;
     }
     if (!load_symbols(handle, &api)) {
         dlclose(handle);
-        free(h.frame);
         return 2;
     }
     api.set_environment(env_cb);
@@ -413,7 +451,7 @@ int main(int argc, char **argv)
         game.path = rom_path;
         game.data = rom;
         game.size = rom_size;
-        code = run_frames(&api, &game, frames);
+        code = run_frames(&api, &game, frames, cycles);
     } else {
         code = check_contract(&api);
     }
@@ -421,6 +459,5 @@ done:
     api.deinit();
     dlclose(handle);
     free(rom);
-    free(h.frame);
     return code;
 }
