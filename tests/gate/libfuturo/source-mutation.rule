@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The one source mutation of the libfuturo negatives stage (plan 15-03): the
+# fixed surface width is wrong in a scratch copy of the live adapter. The
+# fit-check must print geometry=255x240 and scripts/libfuturo-check must fail
+# with reason=geometry. The anchor occurs exactly once in
+# hosts/libfuturo/libfuturo_adapter.c.
+tag=rule-libfuturo-width
+file=hosts/libfuturo/libfuturo_adapter.c
+anchor=#define DS_LF_WIDTH 256u
+replace=#define DS_LF_WIDTH 255u
