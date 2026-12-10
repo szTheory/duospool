@@ -1,6 +1,6 @@
 ---
 phase: 12-native-macos-local-play
-verified: 2026-12-10T19:04:40Z
+verified: 2026-12-10T19:55:28Z
 status: passed
 score: 25/26 must-haves verified + 1 override
 covered_files:
@@ -32,7 +32,7 @@ covered_files:
   - scripts/check
   - scripts/consumer-proof
   - scripts/native-host-check
-covered_digest: "v4:sha256:3b85015e076dff93dfe9b308987c4b7025b6d45b74351fb490eb77ca431b3396"
+covered_digest: "v4:sha256:6d75af221f0e2ed0745ce73218f641d71761af439ade8231bd2754117b1a380d"
 behavior_unverified: 1
 overrides_applied: 1
 overrides:
@@ -64,21 +64,23 @@ human_verification:
 # Phase 12: Native macOS Local Play Verification Report
 
 **Phase Goal:** A user can select one local HuCard image, see the guest run, control it with a keyboard, hear its audio, and reset or quit from a responsive native macOS host.
-**Verified:** 2026-12-10T19:04:40Z
+**Verified:** 2026-12-10T19:55:28Z
 **Status:** passed
-**Re-verification:** Yes — at v1.5 close-out (digest refresh after README/scripts-check movement)
+**Re-verification:** Yes — final v1.5 close-out refresh (second `scripts/check` movement)
 
 ## Re-verification at v1.5 close-out
 
-This report refreshes the archived v1.4 Phase 12 record against the current tree on 2026-12-10. The prior record (`passed`, 25/26 + 1 override, verified 2026-12-09) had gone `stale`: `gsd_run query verification.status` reported moved files `README.md` and `scripts/check`. Both moves are v1.5 Phases 14-16 work and touch no Phase 12 must-have:
+This report refreshes the archived v1.4 Phase 12 record against the current tree on 2026-12-10, at the final v1.5 close-out before milestone archival. The prior refresh (`passed`, 25/26 + 1 override, verified `2026-12-10T19:04:40Z` at commit `0e6e8af`) had gone `stale`: `gsd_run query verification.status` reported moved file `scripts/check` after commit `206dace` ("docs(v1.5): milestone audit and close-out fixes") changed it again.
 
-- **`README.md`** — the `## Host adapters` section (libretro/libfuturo) and two `Where things are` bullets were added by `b7e925a`/`62777ca`. The `## Native macOS local play (installed-only)` section is byte-identical to the verified state (confirmed by `git diff 75c70b1..HEAD -- README.md`, which reports no changes to any native-section line).
-- **`scripts/check`** — Phases 13-16 added the libretro/libfuturo stages, the report/notice rules, and further hardened the native gate (the negatives stage grew from 6 to 11 controls; the marker selftest from 3 to 4 rule flips). None of these edits weaken a Phase 12 stage; `stage_native_host`, `stage_native_host_negatives` and `stage_native_production_build` are present, registered, and green.
+Both `scripts/check` movements are v1.5 Phase 13-16 work and touch no Phase 12 must-have:
 
-No implementation file under `consumer/`, `fixtures/`, `scripts/consumer-proof` or `scripts/native-host-check` changed since the last digest refresh (`git log 98089cd..HEAD` over those paths is empty), so the host behavior itself is identical to what was verified. I reproduced the phase-relevant stages on this macOS host against the current tree:
+- **First movement** — Phases 13-16 added the libretro/libfuturo stages, the report/notice rules, and hardened the native gate (the negatives stage grew to 11 controls; the marker selftest to 4 rule flips). `README.md` gained the `## Host adapters` section and two `Where things are` bullets; the `## Native macOS local play (installed-only)` section stayed byte-identical.
+- **Second movement (`206dace`, the change that produced this refresh)** — one hunk in `stage_libretro_negatives` plus three strings in `libretro_readme_ok`: a new refused-feature negative control (dropping the README "Not provided: save states" line must fail the helper) and the matching `rewind` / `run-ahead` / `core options` required strings, with the libretro negatives marker moving `controls=11`→`controls=12`. This is entirely within the libretro-adapter README check and its negative control; it does not reference or alter `stage_native_host`, `stage_native_host_negatives`, `stage_native_production_build`, or the `native-host-results` selftest. It is benign for Phase 12.
 
-- `native-production-build PASS` (4 s) — non-proof `proof=0` build still compiles and links.
-- `native-host PASS` (135 s) — tracer, fixture, media-video, media, ui-shell and ui from one relocated install; `NATIVE_FIXTURE_RESULT ok cases=13`, `NATIVE_MEDIA_VIDEO_RESULT ok cases=7`, `NATIVE_MEDIA_AUDIO_RESULT ok cases=11`, `NATIVE_UI_RESULT ok cases=9 … rendered-panel=unsupported`, and `CONSUMER_PROOF_NATIVE_RESULT ok mode=all steps=44`.
+`git diff 0e6e8af..HEAD -- README.md` is empty (the native section is unchanged), and `git diff --name-only 0e6e8af..HEAD -- consumer/ fixtures/ scripts/consumer-proof scripts/native-host-check` is empty (the host behavior itself is identical to what was verified). I re-ran the phase-relevant stages on this macOS host against the current tree:
+
+- `native-production-build PASS` (5 s) — non-proof `proof=0` build still compiles and links.
+- `native-host PASS` (143 s) — tracer, fixture, media-video, media, ui-shell and ui from one relocated install; `NATIVE_FIXTURE_RESULT ok cases=13`, `NATIVE_MEDIA_VIDEO_RESULT ok cases=7`, `NATIVE_MEDIA_AUDIO_RESULT ok cases=11`, `NATIVE_UI_RESULT ok cases=9 … rendered-panel=unsupported`, and `CONSUMER_PROOF_NATIVE_RESULT ok mode=all steps=44`.
 - `native-host-negatives PASS` (1 s) — `NATIVE_HOST_NEG_RESULT ok controls=11`.
 - `--selftest native-host-results PASS`.
 
@@ -134,7 +136,7 @@ The one owner-waived limitation is preserved unchanged: automation cannot drive 
 | `consumer/macos/ui-proof.sh` | Bounded XCTest driver | ✓ VERIFIED | Mode selectors (`--run`, `--run-app-seam`, `--run-ui`), desktop lock, watchdog, scratch cleanup. |
 | `consumer/build-macos.sh` | Installed build, proof modes, callback whitelist | ✓ VERIFIED | `--build` proof=0 path verified independently. |
 | `scripts/consumer-proof` | Relocated native proof | ✓ VERIFIED | Modes tracer/fixture/media-video/media/ui-shell/ui/all; isolation and payload checks. |
-| `scripts/check` | Gate stages | ✓ VERIFIED | `native-host`, `native-host-negatives`, `native-production-build`, `--selftest native-host-results` all present and registered. |
+| `scripts/check` | Gate stages | ✓ VERIFIED | `native-host`, `native-host-negatives`, `native-production-build`, `--selftest native-host-results` all present and registered; the post-`0e6e8af` change is confined to the libretro README check and its negative control. |
 | `scripts/native-host-check` | Combined marker checker | ✓ VERIFIED | Exact-once inventory + shape checks. |
 | `fixtures/src/consumer_io.s` / `.checks` / manifest | Authored 0BSD cues, identity, terms | ✓ VERIFIED | Outcomes/palette/tone; SHA-256 and recipe recorded; generated-not-committed. |
 
@@ -164,12 +166,12 @@ The one owner-waived limitation is preserved unchanged: automation cannot drive 
 
 | Behavior | Command | Result | Status |
 |----------|---------|--------|--------|
-| Non-proof production build compiles and links (CR-01 re-check) | `sh scripts/check --stage native-production-build --timing` | `CHECK native-production-build PASS` (4 s) | ✓ PASS |
-| Full native evidence (tracer, fixture, media, UI lifecycle incl. clipping) from one relocated install | `sh scripts/check --stage native-host --timing` | `CHECK native-host PASS` (135 s); all 9 lifecycle markers + `NATIVE_UI_LIFECYCLE_REFUSAL ok` + `mode=all steps=44` | ✓ PASS |
+| Non-proof production build compiles and links (CR-01 re-check) | `sh scripts/check --stage native-production-build --timing` | `CHECK native-production-build PASS` (5 s) | ✓ PASS |
+| Full native evidence (tracer, fixture, media, UI lifecycle incl. clipping) from one relocated install | `sh scripts/check --stage native-host --timing` | `CHECK native-host PASS` (143 s); all 9 lifecycle markers + `NATIVE_UI_LIFECYCLE_REFUSAL ok` + `mode=all steps=44` | ✓ PASS |
 | Native negative controls | `sh scripts/check --stage native-host-negatives --timing` | `CHECK native-host-negatives PASS` (1 s); `controls=11` | ✓ PASS |
 | Marker-checker mutation selftest | `sh scripts/check --selftest native-host-results` | `SELFTEST RESULT PASS` | ✓ PASS |
 
-The full `sh scripts/check` was not re-run in this re-verification; the three native stages and the selftest above are the phase-relevant acceptance path and were reproduced against the current tree. The README/scripts-check movement is the only change since the last digest refresh, and the native stage bodies were re-exercised end to end.
+The full `sh scripts/check` was not re-run in this re-verification; the three native stages and the selftest above are the phase-relevant acceptance path and were reproduced against the current tree. The only change since the last digest refresh is the `206dace` libretro-adapter README control in `scripts/check`, and the native stage bodies were re-exercised end to end.
 
 ### Probe Execution
 
@@ -204,7 +206,7 @@ No orphaned requirements: REQUIREMENTS.md maps exactly these 11 IDs to Phase 12,
 | `MachineSession.m` / `HostMedia.m` | — | Code review IN-01…IN-05 open | ℹ️ Info | Dead frame-assembler fields, partial-init atomics, multi-buffer channel gap, non-atomic observation write, `cases=10` label undercount. Out of the review's fix scope; no observed failure. |
 | `PlayerApp.m` | 625, 642 | WR-02 ring-stop race fixed by removing main-thread stop | ℹ️ Info | Fixed; no deterministic race test exists (recorded fixed-with-human-verification). |
 
-No `TBD`/`FIXME`/`XXX` debt markers (the only `XXX` matches are `mktemp` `XXXXXX` templates), no `TODO`/`HACK`/`PLACEHOLDER`, and no stub implementations in the host or proof sources.
+No `TBD`/`FIXME`/`XXX` debt markers (the only `XXX` matches are `mktemp` `XXXXXX` templates), no `TODO`/`HACK`/`PLACEHOLDER`, and no stub implementations in the host or proof sources. The post-`0e6e8af` `scripts/check` hunk adds only a comment, a `sed`-based negative control, three required README strings, and the libretro `controls=12` marker — no debt marker and no native-stage change.
 
 ### Human Verification Required
 
@@ -232,5 +234,5 @@ Evidence remains E0 repeatability for one owned 0BSD fixture and the software/de
 
 ---
 
-_Verified: 2026-12-10T19:04:40Z_
+_Verified: 2026-12-10T19:55:28Z_
 _Verifier: Claude (gsd-verifier)_
