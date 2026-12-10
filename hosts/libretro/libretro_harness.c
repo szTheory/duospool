@@ -389,6 +389,7 @@ static int check_input(struct retro_api *api, const struct retro_game_info *game
         {"SELECT", RETRO_DEVICE_ID_JOYPAD_SELECT, 0x04u},
     };
     uint32_t observed[8];
+    uint32_t contradictory_mask;
     unsigned p0;
     unsigned r0;
     unsigned p;
@@ -397,6 +398,7 @@ static int check_input(struct retro_api *api, const struct retro_game_info *game
     int neutral;
     int held;
     int released;
+    int contradictory_colour;
 
     h.quiet = 1;
     h.capture_hash = 0;
@@ -443,6 +445,28 @@ static int check_input(struct retro_api *api, const struct retro_game_info *game
             return 1;
         }
     }
+    /* the contradictory D-pad case: UP+DOWN together with I must be sanitized to I alone, so the core accepts the push (the raw 0x51
+     * would be refused with input.bits and every button in it dropped) and the guest still sees the held button. Three frames match the
+     * B-held probe above, which is enough for the fixture to paint the I-only colour. */
+    memset(h.key, 0, sizeof h.key);
+    h.key[RETRO_DEVICE_ID_JOYPAD_UP] = 1;
+    h.key[RETRO_DEVICE_ID_JOYPAD_DOWN] = 1;
+    h.key[RETRO_DEVICE_ID_JOYPAD_B] = 1;
+    for (i = 0u; i < 3u; i++) {
+        harness_run(api);
+    }
+    contradictory_mask = ds_last_input_mask();
+    contradictory_colour = colour_code(h.capture_pixel);
+    memset(h.key, 0, sizeof h.key);
+    for (i = 0u; i < 3u; i++) {
+        harness_run(api);
+    }
+    if (contradictory_mask != 0x01u || contradictory_colour != 0x0038) {
+        printf("LIBRETRO_RESULT FAIL reason=input_contradictory\n");
+        api->unload_game();
+        h.quiet = 0;
+        return 1;
+    }
     p = h.quiet_polls - p0;
     r = h.quiet_runs - r0;
     if (p == 0u || p != r) {
@@ -454,6 +478,7 @@ static int check_input(struct retro_api *api, const struct retro_game_info *game
     api->unload_game();
     h.quiet = 0;
     printf("LIBRETRO_INPUT ok polls=%u runs=%u outcome_color=0038 released_color=01C0\n", p, r);
+    printf("LIBRETRO_INPUT_CONTRADICTORY ok mask=%02x color=%04x\n", (unsigned)contradictory_mask, (unsigned)contradictory_colour);
     for (i = 0u; i < 8u; i++) {
         printf("LIBRETRO_INPUT button=%s mask=%02x\n", buttons[i].name, (unsigned)observed[i]);
     }

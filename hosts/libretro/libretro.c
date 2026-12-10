@@ -315,6 +315,15 @@ static void ds_poll_input(void)
             mask |= 1u << 7;
         }
     }
+    /* libretro reports the four directions independently, but the core refuses a mask that holds UP+DOWN (0x50) or LEFT+RIGHT (0xA0)
+     * with input.bits. Resolve each contradictory pair to neither direction before the push, so the rest of the pad is never dropped
+     * and the core cannot keep a stale button held while the refused mask is retried. */
+    if ((mask & 0x50u) == 0x50u) {
+        mask &= ~0x50u;
+    }
+    if ((mask & 0xA0u) == 0xA0u) {
+        mask &= ~0xA0u;
+    }
     /* a push is needed only when the pad level changes: from an unknown (released) state to a held mask, or between two levels. The last
      * mask and the have-mask flag advance only after duospool_input_push accepts the event, so a refusal leaves the next poll to retry. */
     if ((!g.have_last_mask && mask != 0u) || (g.have_last_mask && mask != g.last_mask)) {
