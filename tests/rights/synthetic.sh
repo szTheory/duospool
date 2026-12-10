@@ -252,6 +252,17 @@ ok=0
 if [ "$rc" -eq 0 ] && has 'RECORDS 1'; then ok=1; fi
 verdict ok-utf8-prose "$ok"
 
+# ok-utf8-prose-boundary: valid UTF-8 whose first multibyte character starts at byte 1022, so it straddles a 1024-byte read
+# buffer. The host iconv reports a false failure there (macOS libiconv); the checker confirms a failed iconv with a strict perl
+# decode, so this file must still pass. Without the confirmation this case is flagged UTF8.
+d=$(new ok-utf8-prose-boundary)
+{ head -c 1022 /dev/zero | tr '\000' 'A'; printf '\342\200\224\n'; } > "$d/prose.txt"
+commit "$d" prose
+run_rights "$d"
+ok=0
+if [ "$rc" -eq 0 ] && has 'RECORDS 1'; then ok=1; fi
+verdict ok-utf8-prose-boundary "$ok"
+
 # ok-ascii-16384: 16384 bytes of printable ASCII in 64-byte lines: an 8 KiB multiple that is valid text, so the shape rule is
 # not applied (D-76). The two Phase 1 boundary-size control files are exactly this.
 d=$(new ok-ascii-16384)
