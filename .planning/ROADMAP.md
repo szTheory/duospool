@@ -77,7 +77,10 @@ Plans:
   2. The LibFuturo adapter/fit-check accepts the new sizes through the public API or records the same bounded limit, with its evidence labelled E0 integration.
   3. README, `ROLLING-ROADMAP.md`, the v1.6 integration report, and release notes state the new size-class scope under E0, with no accuracy, compatibility, or adoption claim.
   4. `v1.6-preview.1` is built and published from a clean merged commit via `scripts/release-preview`, attaching the module, `.info`, fixture, `SHA256SUMS`, `REVISION`, and `PREVIEW.md`, with the release stating E0 only.
-**Plans**: TBD
+**Plans:** 1 plan
+
+Plans:
+- [ ] 20-01-PLAN.md — Verify both adapters on the 128 KiB and 512 KiB sizes, document the five-size scope under E0, and prepare the `v1.6-preview.1` release text
 
 ## Progress
 
@@ -86,7 +89,7 @@ Plans:
 | 17. Evidence and Mirror-Rule Research | 1/1 | Complete    | 2026-12-11 |
 | 18. Loader and Mapper Size Classes | 1/1 | Complete    | 2026-12-11 |
 | 19. Synthetic Fixtures and Conformance | 1/1 | Complete    | 2026-12-11 |
-| 20. Host Integration, Documentation, and Preview Release | 0/TBD | Not started | - |
+| 20. Host Integration, Documentation, and Preview Release | 0/1 | Planned | - |
 
 ## Completed Phases
 
