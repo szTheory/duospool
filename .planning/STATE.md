@@ -6,7 +6,7 @@ status: planning
 last_updated: "2026-12-11T04:02:21.542Z"
 last_activity: 2026-12-10
 progress:
-  total_phases: 0
+  total_phases: 4
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -20,14 +20,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-10)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** v1.6 HuCard Size-Class Coverage — defining requirements
+**Current focus:** v1.6 HuCard Size-Class Coverage — Phase 17 Evidence and Mirror-Rule Research
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 17 of 20 (Evidence and Mirror-Rule Research)
 Plan: —
-Status: Defining requirements
-Last activity: 2026-12-10 — Milestone v1.6 started
+Status: Ready to plan
+Last activity: 2026-12-10 — v1.6 roadmap created: 4 phases, 13 requirements mapped
+
+Progress: [░░░░░░░░░░] 0%
 
 
 ## Performance Metrics
@@ -219,6 +221,7 @@ Last activity: 2026-12-10 — Milestone v1.6 started
 - v1.1 evaluated evidence for `pce-hucard-2btn@r1` within its selected values and open fields, with hardware capture and expansion deferred.
 - Decision 0008 limits E4 emulator agreement to triage. The v1.1 PSG-period eligibility decision used an independent expectation and a wrong-result control. The `psg_tick_divisor` remains open.
 - [Roadmap v1.5]: 4 phases (13–16) map all 18 requirements — adapter-ready hygiene, libretro core, LibFuturo fit-check, evidence/docs. Adapters stay host layers (no core API change, no public snapshot/restore or save states, no multitap/turbo/core options); libretro is the first integration target and LibFuturo is a pinned fit-check, not adoption; all evidence is labelled E0 repeatability/integration.
+- [Roadmap v1.6]: 4 phases (17–20) map all 13 requirements — evidence/mirror-rule research (EVID-01, EVID-02), loader and mapper size classes (LOAD-01..04), synthetic fixtures and conformance (FIX-01..03), host integration/docs/preview (INT-01, INT-02, DOC-01, DOC-02). The 128 KiB and 512 KiB mirror rules are a Phase 17 research outcome and are not assumed; the plain mapper only; every statement stays E0 for `pce-hucard-2btn@r1`.
 
 Prior milestone decisions follow.
 

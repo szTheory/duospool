@@ -59,25 +59,25 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| LOAD-01 | TBD | Pending |
-| LOAD-02 | TBD | Pending |
-| LOAD-03 | TBD | Pending |
-| LOAD-04 | TBD | Pending |
-| EVID-01 | TBD | Pending |
-| EVID-02 | TBD | Pending |
-| FIX-01 | TBD | Pending |
-| FIX-02 | TBD | Pending |
-| FIX-03 | TBD | Pending |
-| INT-01 | TBD | Pending |
-| INT-02 | TBD | Pending |
-| DOC-01 | TBD | Pending |
-| DOC-02 | TBD | Pending |
+| LOAD-01 | Phase 18 | Pending |
+| LOAD-02 | Phase 18 | Pending |
+| LOAD-03 | Phase 18 | Pending |
+| LOAD-04 | Phase 18 | Pending |
+| EVID-01 | Phase 17 | Pending |
+| EVID-02 | Phase 17 | Pending |
+| FIX-01 | Phase 19 | Pending |
+| FIX-02 | Phase 19 | Pending |
+| FIX-03 | Phase 19 | Pending |
+| INT-01 | Phase 20 | Pending |
+| INT-02 | Phase 20 | Pending |
+| DOC-01 | Phase 20 | Pending |
+| DOC-02 | Phase 20 | Pending |
 
 **Coverage:**
 - v1 requirements: 13 total
-- Mapped to phases: 0
-- Unmapped: 13 ⚠️
+- Mapped to phases: 13
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-10*
-*Last updated: 2026-12-10 after milestone v1.6 start*
+*Last updated: 2026-12-10 after v1.6 roadmap creation*
