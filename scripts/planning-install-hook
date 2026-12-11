@@ -2,17 +2,15 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
-# planning-install-hook - install the local hooks that keep the private planning
-# repo in sync. One command per machine.
+# planning-install-hook - install the local git hooks that keep the private
+# planning repo in sync. One command per machine; no Claude Code dependency.
 # usage: sh scripts/planning-install-hook
 #
-# Installs:
-#   1. A git pre-push hook that syncs planning before a public push (backstop).
-#   2. Claude Code Stop and SessionEnd hooks in .claude/settings.local.json that
-#      commit and push planning after each response and at session end.
+# Installs two git hooks in this checkout:
+#   pre-commit  commit and push planning before each public commit
+#   pre-push    commit and push planning before each public push (backstop)
 #
-# The hooks are local to this checkout; git and Claude Code do not share them.
-# They are best-effort and never block work.
+# Both are best-effort: they never block a commit or push.
 
 set -eu
 
@@ -20,52 +18,31 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || {
   echo "planning-install-hook: not inside a git worktree" >&2
   exit 1
 }
-
-# 1. Git pre-push backstop.
 hooks=$(git rev-parse --git-path hooks)
 mkdir -p "$hooks"
-hook="$hooks/pre-push"
 
-if [ -e "$hook" ] && ! grep -q "planning-sync" "$hook" 2>/dev/null; then
-  echo "planning-install-hook: $hook already exists and is not ours; not overwriting" >&2
-else
-  cat > "$hook" <<'HOOK'
+install_hook() {
+  name=$1
+  message=$2
+  hook="$hooks/$name"
+
+  if [ -e "$hook" ] && ! grep -q "planning-sync" "$hook" 2>/dev/null; then
+    echo "planning-install-hook: $hook already exists and is not ours; not overwriting" >&2
+    return 0
+  fi
+
+  cat > "$hook" <<HOOK
 #!/bin/sh
-# Installed by scripts/planning-install-hook. Best effort: never block a push.
-root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
-if [ -d "$root/.planning/.git" ] && [ -f "$root/scripts/planning-sync" ]; then
-  sh "$root/scripts/planning-sync" "chore(planning): sync before push" || \
-    echo "pre-push: planning sync failed; public push continues" >&2
+# Installed by scripts/planning-install-hook. Best effort: never block.
+root=\$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+if [ -d "\$root/.planning/.git" ] && [ -f "\$root/scripts/planning-sync" ]; then
+  sh "\$root/scripts/planning-sync" "$message" >/dev/null 2>&1 || true
 fi
 exit 0
 HOOK
   chmod +x "$hook"
   echo "planning-install-hook: installed $hook"
-fi
+}
 
-# 2. Claude Code Stop/SessionEnd hooks (local settings, gitignored).
-settings="$root/.claude/settings.local.json"
-stop_cmd='root=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$root" ] && [ -f "$root/scripts/planning-sync" ] && sh "$root/scripts/planning-sync" "chore(planning): auto-sync" >/dev/null 2>&1 || true'
-session_cmd='root=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$root" ] && [ -f "$root/scripts/planning-sync" ] && sh "$root/scripts/planning-sync" "chore(planning): session-end sync" >/dev/null 2>&1 || true'
-
-if ! command -v jq >/dev/null 2>&1; then
-  echo "planning-install-hook: jq not found; add the Stop/SessionEnd hooks to $settings manually" >&2
-  exit 0
-fi
-
-mkdir -p "$root/.claude"
-if [ ! -f "$settings" ]; then
-  printf '{\n  "hooks": {}\n}\n' > "$settings"
-fi
-
-if jq -e '.hooks.Stop[]?.hooks[]? | select(.command | test("planning-sync"))' "$settings" >/dev/null 2>&1; then
-  echo "planning-install-hook: Claude planning hooks already present"
-else
-  tmp="$settings.tmp.$$"
-  jq --arg stop "$stop_cmd" --arg session "$session_cmd" '
-    .hooks = (.hooks // {}) |
-    .hooks.Stop = ((.hooks.Stop // []) + [{"hooks":[{"type":"command","command":$stop,"timeout":120,"statusMessage":"Syncing private planning repo"}]}]) |
-    .hooks.SessionEnd = ((.hooks.SessionEnd // []) + [{"hooks":[{"type":"command","command":$session,"timeout":120,"statusMessage":"Syncing private planning repo"}]}])
-  ' "$settings" > "$tmp" && mv "$tmp" "$settings"
-  echo "planning-install-hook: installed Claude Stop/SessionEnd hooks in $settings"
-fi
+install_hook pre-commit "chore(planning): sync before commit"
+install_hook pre-push "chore(planning): sync before push"
