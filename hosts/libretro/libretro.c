@@ -15,7 +15,9 @@
 
 #include <duospool/duospool.h>
 
+#include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -80,15 +82,37 @@ struct ds_libretro_state {
     uint64_t machine_time;
     uint32_t last_mask;
     int have_last_mask;
+    uint64_t frames_run;    /* completed retro_run calls since load/reset */
+    uint32_t max_nonblack;  /* the maximum non-black pixels of a presented frame since load/reset */
+    int black_warned;       /* one-shot: the black-screen WARN has been emitted */
+    int run_fail_warned;    /* one-shot: the failed-run WARN has been emitted */
 };
 
 static struct ds_libretro_state g;
 
 static retro_environment_t ds_environ;
+static retro_log_printf_t ds_log;
 static retro_video_refresh_t ds_video;
 static retro_audio_sample_batch_t ds_audio_batch;
 static retro_input_poll_t ds_input_poll;
 static retro_input_state_t ds_input_state;
+
+/* format one diagnostic into a fixed buffer and forward it to the frontend log callback when one was provided; the text never
+ * carries a file path, the repository root, HOME or TMPDIR (T-261210-01), and a NULL callback is a no-op at every call site */
+static void ds_logf(enum retro_log_level level, const char *fmt, ...)
+{
+    char buffer[256];
+    va_list args;
+
+    if (ds_log == NULL) {
+        return;
+    }
+    va_start(args, fmt);
+    (void)vsnprintf(buffer, sizeof buffer, fmt, args);
+    va_end(args);
+    buffer[sizeof buffer - 1u] = '\0';
+    ds_log(level, "%s", buffer);
+}
 
 static uint16_t ds_u16(const uint8_t *p)
 {
@@ -156,6 +180,10 @@ static int ds_boot_machine(void)
     memset(&boot, 0, sizeof boot);
     status = duospool_boot(g.machine_mem, g.machine_mem_size, &request, &boot);
     if (status != DUOSPOOL_OK || boot.machine == NULL) {
+        const char *name = duospool_refusal_name(status);
+
+        ds_logf(RETRO_LOG_ERROR, "duospool: boot refused status=%u (%s) field=%u size=%zu", (unsigned)status,
+                name != NULL ? name : "unknown", (unsigned)boot.field_index, g.content_len);
         return 0;
     }
     g.machine = boot.machine;
@@ -255,6 +283,10 @@ static int ds_skip_boot_frame(void)
     memset(&result, 0, sizeof result);
     status = duospool_run(g.machine, &request, &result);
     if (status != DUOSPOOL_OK || result.reason != DUOSPOOL_RUN_UNTIL || sink.lost != 0u || sink.bytes > (uint64_t)DS_LIBRETRO_VIDEO_CAP) {
+        const char *name = duospool_refusal_name(status);
+
+        ds_logf(RETRO_LOG_ERROR, "duospool: boot-frame run refused status=%u (%s) reason=%u lost=%u", (unsigned)status,
+                name != NULL ? name : "unknown", (unsigned)result.reason, (unsigned)sink.lost);
         return 0;
     }
     g.machine_time = result.machine_time;
@@ -353,7 +385,16 @@ DS_LIBRETRO_EXPORT uint32_t duospool_libretro_last_input_mask(void)
 
 void retro_set_environment(retro_environment_t cb)
 {
+    struct retro_log_callback log_callback;
+
     ds_environ = cb;
+    ds_log = NULL;
+    if (cb != NULL) {
+        memset(&log_callback, 0, sizeof log_callback);
+        if (cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log_callback) && log_callback.log != NULL) {
+            ds_log = log_callback.log;
+        }
+    }
 }
 
 void retro_set_video_refresh(retro_video_refresh_t cb)
@@ -396,6 +437,7 @@ void retro_deinit(void)
 {
     ds_release();
     ds_environ = NULL;
+    ds_log = NULL;
     ds_video = NULL;
     ds_audio_batch = NULL;
     ds_input_poll = NULL;
@@ -458,6 +500,10 @@ void retro_reset(void)
     g.frame_index = 1u;
     g.last_mask = 0u;
     g.have_last_mask = 0;
+    g.frames_run = 0u;
+    g.max_nonblack = 0u;
+    g.black_warned = 0;
+    g.run_fail_warned = 0;
 }
 
 void retro_run(void)
@@ -469,6 +515,7 @@ void retro_run(void)
     uint64_t offset;
     uint32_t status;
     uint32_t pcm_frames;
+    uint32_t nonblack;
     uint32_t i;
     int video_ok;
     int pcm_ok;
@@ -503,6 +550,13 @@ void retro_run(void)
              sinks[1].seq == (uint64_t)sinks[1].count + (uint64_t)sinks[1].lost;
     if (status == DUOSPOOL_OK && result.reason == DUOSPOOL_RUN_UNTIL) {
         g.machine_time = result.machine_time;
+    } else if (!g.run_fail_warned) {
+        const char *name = duospool_refusal_name(status);
+
+        ds_logf(RETRO_LOG_WARN, "duospool: run failed status=%u (%s) reason=%u frame=%llu time=%llu", (unsigned)status,
+                name != NULL ? name : "unknown", (unsigned)result.reason, (unsigned long long)g.frame_index,
+                (unsigned long long)g.machine_time);
+        g.run_fail_warned = 1;
     }
     if (video_ok) {
         if (g.carry_len > 0u) {
@@ -535,6 +589,16 @@ void retro_run(void)
             memset(g.frame, 0, sizeof g.frame);
         }
     }
+    /* count the presented frame's non-black pixels once so a guest that never paints is diagnosable */
+    nonblack = 0u;
+    for (i = 0u; i < DS_LIBRETRO_WIDTH * DS_LIBRETRO_HEIGHT; i++) {
+        if ((g.frame[i] & 0x00FFFFFFu) != 0u) {
+            nonblack++;
+        }
+    }
+    if (nonblack > g.max_nonblack) {
+        g.max_nonblack = nonblack;
+    }
     if (ds_video != NULL) {
         ds_video(g.frame, DS_LIBRETRO_WIDTH, DS_LIBRETRO_HEIGHT, (size_t)DS_LIBRETRO_WIDTH * 4u);
     }
@@ -551,6 +615,14 @@ void retro_run(void)
     }
     if (status == DUOSPOOL_OK && result.reason == DUOSPOOL_RUN_UNTIL) {
         g.frame_index++;
+    }
+    /* after 60 completed runs a guest that never painted a pixel is named once, so a silent black screen leaves a log line */
+    g.frames_run++;
+    if (!g.black_warned && g.frames_run >= 60u && g.max_nonblack == 0u) {
+        ds_logf(RETRO_LOG_WARN, "duospool: black screen frame=%llu time=%llu nonblack=0 status=%u reason=%u video=%s",
+                (unsigned long long)g.frame_index, (unsigned long long)g.machine_time, (unsigned)status, (unsigned)result.reason,
+                ds_video != NULL ? "present" : "absent");
+        g.black_warned = 1;
     }
 }
 
@@ -589,31 +661,49 @@ bool retro_load_game(const struct retro_game_info *game)
     enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
 
     /* every refusal that can be decided before the first allocation is: a NULL game or data pointer, a zero length and content above
-     * the loader cap all return false here and leave no allocated state behind */
-    if (game == NULL || game->data == NULL || game->size == 0u || game->size > (size_t)DS_LIBRETRO_MAX_CONTENT) {
+     * the loader cap all return false here and leave no allocated state behind; each carries its own reason token */
+    if (game == NULL) {
+        ds_logf(RETRO_LOG_ERROR, "duospool: load refused reason=null_game");
+        return false;
+    }
+    if (game->data == NULL) {
+        ds_logf(RETRO_LOG_ERROR, "duospool: load refused reason=null_data");
+        return false;
+    }
+    if (game->size == 0u) {
+        ds_logf(RETRO_LOG_ERROR, "duospool: load refused reason=zero_size");
+        return false;
+    }
+    if (game->size > (size_t)DS_LIBRETRO_MAX_CONTENT) {
+        ds_logf(RETRO_LOG_ERROR, "duospool: load refused reason=oversize size=%zu", (size_t)game->size);
         return false;
     }
     if (g.loaded) {
+        ds_logf(RETRO_LOG_ERROR, "duospool: load refused reason=already_loaded");
         return false;
     }
     g.content = (uint8_t *)malloc((size_t)game->size);
     if (g.content == NULL) {
+        ds_logf(RETRO_LOG_ERROR, "duospool: load refused reason=content_alloc size=%zu", (size_t)game->size);
         ds_release();
         return false;
     }
     memcpy(g.content, game->data, (size_t)game->size);
     g.content_len = (size_t)game->size;
     if (!ds_alloc_machine()) {
+        ds_logf(RETRO_LOG_ERROR, "duospool: load refused reason=machine_alloc");
         ds_release();
         return false;
     }
     g.video_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, (size_t)DS_LIBRETRO_VIDEO_CAP);
     if (g.video_sink == NULL) {
+        ds_logf(RETRO_LOG_ERROR, "duospool: load refused reason=video_alloc");
         ds_release();
         return false;
     }
     g.pcm_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, DS_LIBRETRO_PCM_BYTES);
     if (g.pcm_sink == NULL) {
+        ds_logf(RETRO_LOG_ERROR, "duospool: load refused reason=pcm_alloc");
         ds_release();
         return false;
     }
@@ -622,6 +712,7 @@ bool retro_load_game(const struct retro_game_info *game)
         return false;
     }
     if (ds_environ == NULL || !ds_environ(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt)) {
+        ds_logf(RETRO_LOG_ERROR, "duospool: load refused reason=pixel_format");
         ds_release();
         return false;
     }
@@ -630,6 +721,10 @@ bool retro_load_game(const struct retro_game_info *game)
     g.frame_index = 1u;
     g.last_mask = 0u;
     g.have_last_mask = 0;
+    g.frames_run = 0u;
+    g.max_nonblack = 0u;
+    g.black_warned = 0;
+    g.run_fail_warned = 0;
     g.loaded = 1;
     return true;
 }

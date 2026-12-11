@@ -26,6 +26,7 @@ LIBRETRO_COLOUR ok neutral=92b6db held=ff0000 other=0000ff released=00ff00
 LIBRETRO_INPUT_DESCRIPTORS ok count=8
 LIBRETRO_SERIALIZE ok size=0
 LIBRETRO_REFUSAL ok null_game=refused null_data=refused zero_size=refused oversize=refused
+LIBRETRO_DIAGNOSTIC ok boot_refusal=load.size_unsupported size=524288
 LIBRETRO_REGION ok region=ntsc
 LIBRETRO_UNLOAD ok
 LIBRETRO_RESET ok digest_match=1
@@ -74,6 +75,7 @@ sample() {
   echo "LIBRETRO_SERIALIZE ok size=0"
   echo "LIBRETRO_RESULT ok frames=60 cycles=2 evidence=E0-repeatability-only"
   echo "LIBRETRO_REFUSAL ok null_game=refused null_data=refused zero_size=refused oversize=refused"
+  echo "LIBRETRO_DIAGNOSTIC ok boot_refusal=load.size_unsupported size=524288"
   echo "LIBRETRO_REGION ok region=ntsc"
 }
 
