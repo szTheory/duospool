@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Toy control (D-85): a library that records the wrong size class, made from the live src/core/boot.c by scripts/control-mutate. The
+# anchor is the one live assignment of the classified size; the replacement adds one, so a 131072-byte image is accepted (the
+# unmutated classifier still admits it) but the instance records size class 5 and the mapper uses b mod 64. The case in EXPECT must
+# come out guest_failure on the toy, not a harness error, or the size-class proof means nothing.
+tag=rule-size-class-off-by-one
+file=src/core/boot.c
+anchor=inst->size_class = ds_size_classify(request->len);
+replace=inst->size_class = ds_size_classify(request->len) + 1u;

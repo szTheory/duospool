@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Toy control (D-85): a library whose 512K mirror is wrong, made from the live src/core/mapper.c by scripts/control-mutate. The anchor
+# is the one live line of the 512K rule (file bank = b mod 64); the replacement makes it b mod 32. The case in EXPECT must come out
+# guest_failure on the toy, or the mirror case proves nothing.
+tag=rule-wrong-mirror-512k
+file=src/core/mapper.c
+anchor=return b % 64u;
+replace=return b % 32u;
