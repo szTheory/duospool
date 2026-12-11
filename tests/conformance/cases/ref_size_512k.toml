@@ -7,8 +7,8 @@ kind = "refuse"
 fixture = "plain-256k"
 request = "len=524288"
 expect = "load.size_unsupported"
-meaning = "A fully declared request of 524288 bytes is within the 1 MiB cap and a multiple of the bank size, is not one of the three supported sizes, and is refused as load.size_unsupported with no instance created; no claim is made about a 512 KiB card"
+meaning = "A fully declared request of 524288 bytes is within the 1 MiB cap and a multiple of the bank size; the 512 KiB rule is recorded in LED-LOAD-0007 and the refusal is temporary until Phase 18 implements the size class, so no instance is created and no claim is made about a 512 KiB card"
 required = true
 control = false
 expect_outcome = "pass"
-pins = ["LED-LOAD-0004"]
+pins = []
