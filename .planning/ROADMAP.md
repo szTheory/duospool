@@ -62,7 +62,10 @@ v1.6 extends the plain HuCard mapper from three size classes to five. It starts 
   2. Conformance cases accept both sizes — recorded size, bank signatures over banks 0–127 against the independent oracle, and tracer reads — and the former 128K/512K refusal rows become acceptance cases with new boundary refusals around them.
   3. Negative controls — wrong mirror arithmetic, an off-by-one bank, and a wrong size — each turn the gate red and are shown to fail closed.
   4. The fixtures and inventory stages pass with the new manifest entries and cases, and `sh scripts/check` is green.
-**Plans**: TBD
+**Plans:** 1 plan
+
+Plans:
+- [ ] 19-01-PLAN.md — Add tagged 128K/512K fixtures, banksig cases, the five-size unmapped kind, red-capable controls, and ledger pins
 
 ### Phase 20: Host Integration, Documentation, and Preview Release
 
