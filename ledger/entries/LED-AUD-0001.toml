@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 # Seed entry for research conflict C1 (PSG clock). A modelling assumption, not an established hardware fact.
 # Amended by plan 05-01 (05-CONTEXT D-183, D-213): the statement names the literal divisor; P8-9, P8-12 and H8-23 are image-read FACT sources; the disagreement is rewritten (DX-1). Status unchanged (ER-14).
-# Phase 7 source review: .planning/milestones/v1.1-phases/07-source-review-and-claim-reconciliation/07-SOURCE-REVIEW.md
+# Phase 7 source review: docs/evidence/v1.1/07-SOURCE-REVIEW.md
 # P8-12 cross-checks the ordinary waveform arithmetic at its stated 7.16 MHz PSG input.
 id = "LED-AUD-0001"
 statement = "DuoSpool models one PSG counter tick per d OSC1 ticks (rate OSC1/d). At d = 6 an ordinary waveform at positive F takes 6F OSC1 ticks per word and 192F per 32-word cycle, matching P8-9 when its PSG input is CLKP = OSC1/3 (H8-23). Modelling assumption."

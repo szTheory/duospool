@@ -1,0 +1,77 @@
+# Planning is private
+
+DuoSpool's GSD planning artifacts live in a **separate private repository** and
+are mounted at `.planning/` in this checkout. The public repository carries this
+pointer and the published evidence, not the planning tree.
+
+- Private planning repo: `https://github.com/szTheory/duospool-planning` (private)
+- Public evidence: `docs/evidence/` (safe to publish; cited by the ledger)
+- Owner-local data: `.local/` (gitignored; never committed)
+
+## Why
+
+`.planning/` accumulates owner-specific material over time: library and ROM
+inventory, private paths, logs, test results, and notes about owned games. The
+public repository should contain only code, tests, and evidence we deliberately
+publish. `.planning/` is gitignored here and tracked only in the private repo.
+
+## Setup
+
+Once per checkout:
+
+```sh
+sh scripts/planning-bootstrap
+```
+
+This clones `szTheory/duospool-planning` into `.planning/` (requires access to
+the private repo). If `.planning/` already exists as a checkout, it fetches and
+fast-forwards instead.
+
+## Committing planning changes
+
+GSD's `commit_docs` policy sees that `.planning/` is gitignored and **skips**
+planning commits in the public repository. That is intentional: planning commits
+go to the private repo.
+
+```sh
+sh scripts/planning-sync "docs(phase-NN): ..."
+```
+
+`planning-sync` stages everything under `.planning/`, commits it (if anything
+changed), and pushes to the private repo's current branch.
+
+Optional automation: install a `pre-push` hook that syncs planning before every
+public push.
+
+```sh
+sh scripts/planning-install-hook
+```
+
+The hook is best-effort: a missing private checkout or an offline remote prints
+a warning and does not block the public push.
+
+## Rules
+
+- **Never** put owner-specific data (library inventory, ROM lists, machine
+  paths, logs, private notes, game screenshots) in a tracked public file.
+- Put it in `.planning/` (private) or `.local/` (gitignored, never committed).
+- A public claim that cites evidence must cite a file in `docs/evidence/`, not a
+  `.planning/` path.
+- `.planning/` is ignored by the public repo. Do not `git add -f` it.
+- `workflow.use_worktrees` stays `false` unless the worktree setup is changed to
+  make the private `.planning/` checkout visible to executor worktrees.
+
+## CI
+
+No CI job reads `.planning/`. The fast gate (`sh scripts/check`) and the staged
+workflow run from a public clone without the private repo. The one gate stage
+that used to read an archived planning file now reads
+`docs/evidence/v1.1/08-ELIGIBILITY.md`.
+
+## History caveat
+
+This migration stops **future** planning commits from entering the public repo.
+It does **not** remove `.planning/` blobs from the public repository's existing
+git history; those remain retrievable until a history rewrite, which is a
+separate owner decision. The audit allowlist (`.gitleaksignore`,
+`scripts/audit-history.allow`) still names those historical paths.

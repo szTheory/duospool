@@ -1656,7 +1656,7 @@ stage_profile_inventory_negatives() {
     "$pi_root/fixtures/lib" \
     "$pi_root/docs/decisions" \
     "$pi_root/docs/claim-inventory" \
-    "$pi_root/.planning/milestones/v1.1-phases/08-psg-diagnostic-eligibility"; then :; else
+    "$pi_root/docs/evidence/v1.1"; then :; else
     echo "HARNESS_ERROR cannot create profile inventory mini-root"
     return 2
   fi
@@ -1666,7 +1666,7 @@ stage_profile_inventory_negatives() {
     profiles/pce-hucard-2btn/r1.toml \
     fixtures/lib/cites.txt \
     docs/decisions/0008-evidence-tier-policy.md \
-    .planning/milestones/v1.1-phases/08-psg-diagnostic-eligibility/08-ELIGIBILITY.md; do
+    docs/evidence/v1.1/08-ELIGIBILITY.md; do
     if cp "$root/$pi_file" "$pi_root/$pi_file"; then :; else
       echo "HARNESS_ERROR cannot copy profile inventory input $pi_file"
       return 2
@@ -1697,7 +1697,7 @@ stage_profile_inventory_negatives() {
       profiles/pce-hucard-2btn/r1.toml \
       fixtures/lib/cites.txt \
       docs/decisions/0008-evidence-tier-policy.md \
-      .planning/milestones/v1.1-phases/08-psg-diagnostic-eligibility/08-ELIGIBILITY.md; then :; else
+      docs/evidence/v1.1/08-ELIGIBILITY.md; then :; else
     echo "HARNESS_ERROR cannot prepare tracked-path profile inventory control"
     return 2
   fi
@@ -1715,7 +1715,7 @@ stage_profile_inventory_negatives() {
   }
   pi_e2_ok=$(awk '
     index($0, "| [LED-AUD-0006](") {
-      if (index($0, "E2 — [.planning/milestones/v1.1-phases/08-psg-diagnostic-eligibility/08-ELIGIBILITY.md](../../.planning/milestones/v1.1-phases/08-psg-diagnostic-eligibility/08-ELIGIBILITY.md)") > 0) matched++
+      if (index($0, "E2 — [docs/evidence/v1.1/08-ELIGIBILITY.md](../../docs/evidence/v1.1/08-ELIGIBILITY.md)") > 0) matched++
     }
     END { print matched + 0 }
   ' "$pi_pos") || {

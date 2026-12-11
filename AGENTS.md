@@ -2,12 +2,22 @@
 
 ## Start here
 
-Read .planning/bootstrap/START-HERE.md, then review the self-contained
-.planning/bootstrap/PROJECT-SEED.md and .planning/bootstrap/EMULATOR-DNA.md
-before initializing OpenGSD. These bootstrap files are kickoff context, not
-generated GSD project artifacts. Let the installed $gsd-new-project workflow
-create and validate .planning/PROJECT.md, REQUIREMENTS.md, ROADMAP.md, and
-STATE.md. Preserve existing planning configuration and user work.
+Planning artifacts are private. `.planning/` is a separate private git checkout
+(gitignored here) mounted at the repo root; see [PLANNING.md](PLANNING.md). Run
+`sh scripts/planning-bootstrap` once to clone it, and `sh scripts/planning-sync`
+to commit and push planning changes. Public tracked files must not contain
+owner-specific data (library inventory, machine paths, logs, notes about owned
+games); put that in the private planning checkout or in the gitignored
+`.local/` directory. Public evidence that a claim cites belongs in
+`docs/evidence/`, not `.planning/`.
+
+If the private checkout is present, read `.planning/bootstrap/START-HERE.md`,
+then review the self-contained `.planning/bootstrap/PROJECT-SEED.md` and
+`.planning/bootstrap/EMULATOR-DNA.md` before initializing OpenGSD. These
+bootstrap files are kickoff context, not generated GSD project artifacts. Let
+the installed $gsd-new-project workflow create and validate
+`.planning/PROJECT.md`, REQUIREMENTS.md, ROADMAP.md, and STATE.md. Preserve
+existing planning configuration and user work.
 
 DuoSpool is the owner-selected working name for a PC Engine / TurboGrafx-16
 emulator. The name is not trademark clearance. Keep the base PC Engine/TG-16

@@ -1,0 +1,37 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# planning-install-hook - install a best-effort pre-push hook that syncs planning.
+# usage: sh scripts/planning-install-hook
+#
+# The hook is local to this checkout (git does not share .git/hooks), so it must
+# be installed once per clone. It never blocks a public push.
+
+set -eu
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || {
+  echo "planning-install-hook: not inside a git worktree" >&2
+  exit 1
+}
+hooks=$(git rev-parse --git-path hooks)
+mkdir -p "$hooks"
+hook="$hooks/pre-push"
+
+if [ -e "$hook" ] && ! grep -q "planning-sync" "$hook" 2>/dev/null; then
+  echo "planning-install-hook: $hook already exists and is not ours; not overwriting" >&2
+  exit 1
+fi
+
+cat > "$hook" <<'HOOK'
+#!/bin/sh
+# Installed by scripts/planning-install-hook. Best effort: never block a push.
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+if [ -d "$root/.planning/.git" ] && [ -f "$root/scripts/planning-sync" ]; then
+  sh "$root/scripts/planning-sync" "chore(planning): sync before push" || \
+    echo "pre-push: planning sync failed; public push continues" >&2
+fi
+exit 0
+HOOK
+chmod +x "$hook"
+echo "planning-install-hook: installed $hook"

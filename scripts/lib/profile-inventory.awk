@@ -61,8 +61,8 @@ function finish_file(    id, p, st) {
 
 function safe_target(path,    mapped) {
   mapped = path
-  if (mapped == "research/SUMMARY.md" || mapped == "SUMMARY.md") mapped = ".planning/research/SUMMARY.md"
-  if (mapped == "research/PITFALLS.md" || mapped == "PITFALLS.md") mapped = ".planning/research/PITFALLS.md"
+  if (mapped == "research/SUMMARY.md" || mapped == "SUMMARY.md") mapped = "docs/evidence/research/SUMMARY.md"
+  if (mapped == "research/PITFALLS.md" || mapped == "PITFALLS.md") mapped = "docs/evidence/research/PITFALLS.md"
   if (mapped == "" || mapped ~ /^\// || mapped ~ /(^|\/)\.\.?($|\/)/ || mapped !~ /^[A-Za-z0-9_.\/-]+$/ || !(mapped in safe_path)) return ""
   return mapped
 }
