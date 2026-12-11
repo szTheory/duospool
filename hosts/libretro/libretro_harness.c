@@ -94,6 +94,7 @@ struct harness {
     unsigned quiet_polls;
     unsigned quiet_runs;
     int first_frame_logged;
+    int first_record_logged;
     int capture_hash;
     uint32_t capture_pixel;
     struct ds_sha256 capture_hasher;
@@ -125,6 +126,9 @@ static void RETRO_CALLCONV harness_log(enum retro_log_level level, const char *f
     (void)snprintf(h_last_log, sizeof h_last_log, "%s", buffer);
     if (strstr(buffer, "duospool: first frame") != NULL) {
         h.first_frame_logged = 1;
+    }
+    if (strstr(buffer, "duospool: first record") != NULL) {
+        h.first_record_logged = 1;
     }
     fprintf(stderr, "%s\n", buffer);
 }
@@ -446,6 +450,7 @@ static int check_input(struct retro_api *api, const struct retro_game_info *game
     h.quiet = 1;
     h.capture_hash = 0;
     h.first_frame_logged = 0;
+    h.first_record_logged = 0;
     memset(h.key, 0, sizeof h.key);
     if (api->load_game(game) != true) {
         printf("LIBRETRO_RESULT FAIL reason=input_load\n");
@@ -462,6 +467,16 @@ static int check_input(struct retro_api *api, const struct retro_game_info *game
         printf("LIBRETRO_DIAGNOSTIC_FRAME ok first_frame=1\n");
     } else {
         printf("LIBRETRO_RESULT FAIL reason=first_frame_log\n");
+        api->unload_game();
+        h.quiet = 0;
+        return 1;
+    }
+    /* the first completed run must also name the first valid DSVR record (or none) at the same level, so a black frame can be
+     * classified from the log alone: no record, only non-display lines, black display lines, or a stuck CPU (an unchanged digest) */
+    if (h.first_record_logged) {
+        printf("LIBRETRO_DIAGNOSTIC_RECORD ok first_record=1\n");
+    } else {
+        printf("LIBRETRO_RESULT FAIL reason=first_record_log\n");
         api->unload_game();
         h.quiet = 0;
         return 1;
