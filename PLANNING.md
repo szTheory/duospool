@@ -58,8 +58,15 @@ a warning and does not block the public push.
 - A public claim that cites evidence must cite a file in `docs/evidence/`, not a
   `.planning/` path.
 - `.planning/` is ignored by the public repo. Do not `git add -f` it.
+- Run GSD from the public repo root, not from inside `.planning/`.
 - `workflow.use_worktrees` stays `false` unless the worktree setup is changed to
   make the private `.planning/` checkout visible to executor worktrees.
+- **Do not run `git clean -fdx` in the public checkout** — it would delete the
+  ignored `.planning/` private checkout. Clean build artifacts selectively.
+- Public evidence is a deliberate copy. When a planning evidence doc changes and
+  a public claim cites it, update `docs/evidence/` and the ledger together.
+- The pre-push hook is local to a clone; install it once with
+  `sh scripts/planning-install-hook`.
 
 ## CI
 
