@@ -1,0 +1,44 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# planning-bootstrap - clone or update the private planning checkout at .planning.
+# usage: sh scripts/planning-bootstrap
+#
+# The public repository gitignores .planning; planning artifacts live in the
+# private repo named in PLANNING.md. This script is idempotent.
+
+set -eu
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || {
+  echo "planning-bootstrap: not inside a git worktree" >&2
+  exit 1
+}
+cd "$root"
+
+remote="szTheory/duospool-planning"
+url="https://github.com/${remote}.git"
+
+if [ -d .planning/.git ]; then
+  echo "planning-bootstrap: updating .planning"
+  git -C .planning fetch --quiet origin
+  if ! git -C .planning pull --ff-only --quiet; then
+    echo "planning-bootstrap: local planning commits or changes present; not pulling" >&2
+    echo "planning-bootstrap: commit them with scripts/planning-sync, then re-run" >&2
+  fi
+  exit 0
+fi
+
+if [ -e .planning ] && [ -n "$(ls -A .planning 2>/dev/null)" ]; then
+  echo "planning-bootstrap: .planning exists but is not a git checkout" >&2
+  echo "planning-bootstrap: move it aside (for example to .planning.local-backup) and re-run" >&2
+  exit 1
+fi
+
+if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+  gh repo clone "$remote" .planning -- --quiet
+else
+  git clone --quiet "$url" .planning
+fi
+
+echo "planning-bootstrap: .planning ready ($(git -C .planning rev-parse --short HEAD))"

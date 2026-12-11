@@ -1,0 +1,42 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# planning-sync - commit and push the private planning checkout at .planning.
+# usage: sh scripts/planning-sync ["commit message"]
+#
+# GSD skips planning commits in the public repository because .planning is
+# gitignored. Run this after a GSD session, or install the optional pre-push
+# hook with scripts/planning-install-hook.
+
+set -eu
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || {
+  echo "planning-sync: not inside a git worktree" >&2
+  exit 1
+}
+cd "$root"
+
+if [ ! -d .planning/.git ]; then
+  echo "planning-sync: no .planning checkout; run scripts/planning-bootstrap first" >&2
+  exit 1
+fi
+
+message=${1:-"chore(planning): sync $(date -u +%Y-%m-%dT%H:%M:%SZ)"}
+
+git -C .planning add -A
+
+if git -C .planning diff --cached --quiet; then
+  echo "planning-sync: nothing to commit"
+else
+  git -C .planning commit -m "$message"
+fi
+
+branch=$(git -C .planning rev-parse --abbrev-ref HEAD)
+if git -C .planning rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
+  git -C .planning push origin "$branch"
+else
+  git -C .planning push -u origin "$branch"
+fi
+
+echo "planning-sync: pushed $branch ($(git -C .planning rev-parse --short HEAD))"

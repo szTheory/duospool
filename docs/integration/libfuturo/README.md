@@ -4,7 +4,7 @@
 
 `MISMATCHES.tsv` is a mismatch record. It is not an adapter, not a contract and not a ledger entry. It holds one row for each place where the shape of the DuoSpool
 public header may differ from the shape of an outside C interface, recorded here from one historical secondhand paragraph
-(`.planning/bootstrap/EMULATOR-DNA.md`, section LibFuturo integration assessment) and, for the current rows, from a read of the local LibFuturo header pin
+(`docs/evidence/EMULATOR-DNA.md`, section LibFuturo integration assessment) and, for the current rows, from a read of the local LibFuturo header pin
 described below.
 
 ## What the file states

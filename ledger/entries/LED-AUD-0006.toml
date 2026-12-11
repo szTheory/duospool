@@ -3,7 +3,7 @@
 # PSG periods at psg_tick_divisor 6 (05-CONTEXT D-182, D-183, D-184; AUD-01). ER-14 hold: the statement gives periods, so the status stays assumed until the owner settles the PSG clock (decision 10).
 # Evidence will list the MAN period rows (MAN:P8-9+H8-23) as they land; MAN row classes are allowed under the hold, promotion and claim words are not.
 # Phase 5 review fix WR-06 (2026-11-14) moved the LFO-coupled step to the assumption field, since no LFO ran before 05.1-01 (D-234); plan 05.1-01 (2026-11-14) returned it to the statement with the coupled fold (05.1-CONTEXT C-10).
-# Phase 7 source review: .planning/milestones/v1.1-phases/07-source-review-and-claim-reconciliation/07-SOURCE-REVIEW.md
+# Phase 7 source review: docs/evidence/v1.1/07-SOURCE-REVIEW.md
 # Waveform (P8-9 + H8-23): F is 12-bit and F = 0 is forbidden. P8-12 cross-checks only the ordinary waveform at 7.16 MHz PSG input.
 # Noise (P8-9 + H8-23): NFc complements the five R7 NOISE FRQ bits. NFc = 0 is undefined. The interval is between noise counter clocks.
 # LFO (P8-9 + H8-23): the reciprocal of fLFO gives the full 192 x F2 x FLF OSC1-tick cycle. One select-1 word takes 1/32 of that cycle.
@@ -12,7 +12,7 @@ statement = "At psg_tick_divisor = 6, DuoSpool models these periods in OSC1 tick
 profile = "pce-hucard-2btn"
 status = "assumed"
 sources = ["FACT|P8-9|gsd-executor image 2026-11-13: fOUT = fmaster/(2 x 32 x F), fLFO = fmaster/(2 x 32 x F2 x FLF), fNCL = fmaster/(2 x 32 x 2 x NF), fmaster 7.16 MHz from the CPU", "FACT|H8-23|same read: the CPU supplies CLKP with f = OSC1/3", "FACT|P8-12|same read: A4 F 254 at 440.45 Hz and C1 F 3,421 at 32.70 Hz, both 7.16 MHz/(64 F)"]
-evidence = ["E2|.planning/milestones/v1.1-phases/08-psg-diagnostic-eligibility/08-ELIGIBILITY.md: select 0, F=256, psg_tick_divisor=6, audio_tone_sel0 host raw DSPA PCM period judge, 1024 sample indices across four rising-crossing intervals on each side"]
+evidence = ["E2|docs/evidence/v1.1/08-ELIGIBILITY.md: select 0, F=256, psg_tick_divisor=6, audio_tone_sel0 host raw DSPA PCM period judge, 1024 sample indices across four rising-crossing intervals on each side"]
 disagreement = "P8-9 describes the LFO interval under the frequency label. The rate equation yields the full 32-word interval by reciprocation. The documented positive-input periods agree with the model at d = 6. The physical clock remains unmeasured (DX-1, LED-AUD-0001)."
 pinning_test = "TEST:audio_tone_sel0"
 updated = "2026-12-03"

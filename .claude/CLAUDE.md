@@ -318,7 +318,7 @@ and evidenced is not supported, regardless of how it looks in a frontend.
 - [lu-zero/cargo-c](https://github.com/lu-zero/cargo-c) README: HIGH
 - [CMake presets manual](https://cmake.org/cmake/help/latest/manual/cmake-presets.7.html): HIGH
 - Local machine observations (toolchains present or absent, Apple clang lacking the libFuzzer runtime, Homebrew bottle versions): CO, 2026-11-09
-- Project inputs: `.planning/PROJECT.md`, `AGENTS.md`, `.planning/bootstrap/PROJECT-SEED.md`, `.planning/bootstrap/EMULATOR-DNA.md`
+- Project inputs: `AGENTS.md`, the private planning checkout at `.planning/` (see `PLANNING.md`), and the published evidence in `docs/evidence/`
 
 <!-- GSD:stack-end -->
 

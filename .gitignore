@@ -25,3 +25,12 @@ fuzz/corpus/
 *.chd
 *.sav
 *.srm
+
+# Private planning checkout (see PLANNING.md). Planning artifacts never enter
+# the public repo; GSD reads and writes this directory locally.
+/.planning/
+
+# Owner-local data: library inventory, machine paths, logs, private notes.
+# Nothing here is committed; put owner-specific material in this directory or
+# outside the repository.
+/.local/
