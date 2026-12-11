@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Toy control (D-85): a library whose 128K bank is off by one, made from the live src/core/mapper.c by scripts/control-mutate. The
+# anchor is the one live line of the 128K rule (file bank = b mod 16); the replacement makes it (b + 1) mod 16, so every window bank
+# reads the next file bank. The case in EXPECT must come out guest_failure on the toy, or the mirror case proves nothing.
+tag=rule-bank-off-by-one-128k
+file=src/core/mapper.c
+anchor=return b % 16u;
+replace=return (b + 1u) % 16u;
