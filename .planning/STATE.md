@@ -4,17 +4,18 @@ milestone: v1.6
 milestone_name: HuCard Size-Class Coverage
 current_phase: 19
 current_phase_name: Synthetic Fixtures and Conformance
+current_plan: 1
 status: executing
-stopped_at: Phase 18 complete, ready to plan Phase 19
-last_updated: "2026-12-11T07:21:25.852Z"
+stopped_at: Completed 19-01-PLAN.md, awaiting phase verification
+last_updated: "2026-12-11T07:44:50.795Z"
 last_activity: 2026-12-11
 last_activity_desc: Phase 18 complete, transitioned to Phase 19
-state_head: a5e94532be8f24c88446c2d5a39cd6593d97a13f
+state_head: 522a610d92d6fffe0e675938ecbc6e59b5c13efa
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 3
-  completed_plans: 2
+  completed_plans: 3
 ---
 
 # Project State
@@ -28,12 +29,14 @@ See: .planning/PROJECT.md (updated 2026-12-10)
 
 ## Current Position
 
-Phase: 19 (Synthetic Fixtures and Conformance) — READY TO EXECUTE
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-11 — Phase 18 complete, transitioned to Phase 19
+Phase: 19 (Synthetic Fixtures and Conformance) — PLAN 01 COMPLETE, AWAITING VERIFICATION
+Current Plan: 1
+Total Plans in Phase: 1
+Plan: 01 complete
+Status: Executing (phase not yet marked complete)
+Last activity: 2026-12-11 — 19-01 executed: 128K/512K fixtures, banksig cases, five-size unmapped case and four red controls; full gate green
 
-Progress: [█████░░░░░] 50% (Phase 18: 1/1 plan complete, phase not yet marked complete)
+Progress: [██████░░░░] 60% (Phase 19: 1/1 plan executed, phase awaiting verification)
 
 
 ## Performance Metrics
@@ -216,6 +219,7 @@ Progress: [█████░░░░░] 50% (Phase 18: 1/1 plan complete, pha
 | Phase 16 P04 | 16min | 2 tasks | 2 files |
 | Phase 17 P01 | 17 min | 3 tasks | 10 files |
 | Phase 18 P01 | 33m 46s | 3 tasks | 12 files |
+| Phase 19 P01 | 21min | 3 tasks | 23 files |
 
 ## Accumulated Context
 
@@ -548,6 +552,7 @@ Recent decisions affecting current work:
 - [Phase 17]: Phase 17 plan 01: 128K (b mod 16) and 512K (b mod 64) mirror rules recorded as assumed/E0 ledger entries LED-LOAD-0006/0007 with PENDING:19 pins; the 512K three-emulator partial-mirror disagreement is recorded, not voted away
 - [Phase 17]: Phase 17 plan 01: the open LED-LOAD-0004 is narrowed to the unresolved 768K/192K sizes and pinned to ref_size_768k; ref_size_512k/ref_size_128k point at the recorded rules; claim inventory regenerated to 77/15/57/3/2/0/0
 - [Phase 18]: 18-01: appended DS_SIZE_128K=4 and DS_SIZE_512K=5 after DS_SIZE_1M=3 (no serial bump), added mirror_128k (b mod 16) and mirror_512k (b mod 64), flipped ref_size_128k/ref_size_512k to acceptance rows, added size-lenient and size-cap controls, and moved the libretro/gate refusal probes from 512K to 768K after 512K acceptance
+- [Phase 19]: Phase 19 plan 01: plain-128k/plain-512k tagged fixtures and banksig cases added; kind_unmapped widened to five sizes; four red-capable controls; LED-LOAD-0006/0007 pins resolve and the claim inventory is unchanged in counts (77/15/57/3/2/0/0)
 
 ### Pending Todos
 
@@ -580,8 +585,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-11T06:39:53.344Z
-Stopped at: Phase 18 complete, ready to plan Phase 19
+Last session: 2026-12-11T07:44:50.724Z
+Stopped at: Completed 19-01-PLAN.md, awaiting phase verification
 Resume file: None
 
 ## Operator Next Steps

@@ -19,9 +19,9 @@
 
 ### Fixtures and conformance
 
-- [ ] **FIX-01**: `plain_128k` and `plain_512k` synthetic fixtures carry bank tags, manifest hashes, and provenance.
-- [ ] **FIX-02**: Conformance cases cover both sizes, mirror signatures, tracer reads, and boundary refusals.
-- [ ] **FIX-03**: Negative controls (wrong mirror, off-by-one, wrong size) turn the gate red.
+- [x] **FIX-01**: `plain_128k` and `plain_512k` synthetic fixtures carry bank tags, manifest hashes, and provenance.
+- [x] **FIX-02**: Conformance cases cover both sizes, mirror signatures, tracer reads, and boundary refusals.
+- [x] **FIX-03**: Negative controls (wrong mirror, off-by-one, wrong size) turn the gate red.
 
 ### Host integration
 
@@ -65,9 +65,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | LOAD-04 | Phase 18 | Complete |
 | EVID-01 | Phase 17 | Complete |
 | EVID-02 | Phase 17 | Complete |
-| FIX-01 | Phase 19 | Pending |
-| FIX-02 | Phase 19 | Pending |
-| FIX-03 | Phase 19 | Pending |
+| FIX-01 | Phase 19 | Complete |
+| FIX-02 | Phase 19 | Complete |
+| FIX-03 | Phase 19 | Complete |
 | INT-01 | Phase 20 | Pending |
 | INT-02 | Phase 20 | Pending |
 | DOC-01 | Phase 20 | Pending |
