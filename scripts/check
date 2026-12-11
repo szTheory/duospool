@@ -198,6 +198,17 @@ pf_empty_path_control() {
 stage_preflight() {
   checker sh "$here/preflight" || return $?
   pf_rc=0
+  # A syntax error in any helper script must fail here, in about a second, not when its stage first runs.
+  # Only files whose first line is a POSIX sh shebang are parsed; data and awk files are not shell.
+  for pf_f in "$here"/*; do
+    [ -f "$pf_f" ] || continue
+    head -n 1 "$pf_f" 2>/dev/null | grep -qx '#!/bin/sh' || continue
+    if ! sh -n "$pf_f" 2> "$tmp/pf-syntax.out"; then
+      echo "PREFLIGHT_SYNTAX $(basename "$pf_f")"
+      sed 's/^/  /' "$tmp/pf-syntax.out"
+      pf_rc=1
+    fi
+  done
   if pf_empty_path_control "$here/preflight"; then :; else
     echo "CONTROL BROKEN preflight-empty-path-ca65 (wanted exit 2 with PREFLIGHT_MISSING ca65 and ld65 and no STATUS line)"
     sed 's/^/  /' "$tmp/pf.out"
