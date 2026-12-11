@@ -1,5 +1,17 @@
 # Milestones
 
+## v1.6 HuCard Size-Class Coverage (Shipped: 2026-12-11)
+
+**Phases completed:** 4 phases, 4 plans, 12 tasks
+
+**Key accomplishments:**
+- Recorded the 128 KiB (`b mod 16`) and 512 KiB (`b mod 64`) plain-mapper mirror rules as assumed/E0 ledger entries, guarded both clauses in the independent oracle, and narrowed the open size conflict to 768K/192K.
+- Added `DS_SIZE_128K` (4) and `DS_SIZE_512K` (5) with `b % 16` / `b % 64` mapping, flipped both former refusal rows to acceptance, and kept every unsupported boundary typed under the size-lenient and size-cap controls.
+- Deterministic 128 KiB and 512 KiB tagged fixtures, oracle-backed banksig cases, a five-size unmapped case and four red-capable controls, with both ledger pins resolved and the full gate green.
+- Both host adapters load and boot 128 KiB and 512 KiB content twice with equal independent frame/audio digests; README, the rolling roadmap, the v1.6 integration report and the release notes state the five-size scope under E0; `v1.6-preview.1` is published from the verified commit.
+
+---
+
 ## v1.5 Host Integration Breadth (Shipped: 2026-12-10)
 
 **Phases completed:** 4 phases, 15 plans, 36 tasks

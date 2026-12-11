@@ -24,18 +24,22 @@ and evidenced is not supported, regardless of how it looks in a frontend.
 
 ## Current State
 
-v1.5 (Host Integration Breadth) is complete. Its four phases delivered adapter-ready hygiene, a libretro core, a LibFuturo adapter fit-check, and the integration evidence and documentation that record both adapters under the E0 label. A libretro frontend can load the core and observe one fixed 256×240 XRGB8888 frame per `retro_run` with s16 stereo audio, a 2-button pad, and save states explicitly unsupported; a LibFuturo adapter implements the pinned basic profile over the public C API with media and snapshot refusals. The durable record is [the v1.5 integration report](docs/integration/v1.5-integration-report.md), with the measured local stage cost in `docs/ci-timings.md` and the vendored notices enforced by the gate. Every result remains E0 repeatability/integration evidence, not accuracy, compatibility, adoption, or hardware qualification; the LibFuturo pin `f13f3a8` is local and unpushed and must be re-verified before reliance. See the [archived v1.4 audit](.planning/v1.4-MILESTONE-AUDIT.md) and `.planning/ROLLING-ROADMAP.md` for current direction. Recheck volatile branch, remote, and CI state before external actions.
+v1.6 (HuCard Size-Class Coverage) is complete and archived. The plain HuCard mapper now covers five size classes — 128 KiB, 256 KiB, 384 KiB, 512 KiB and 1 MiB — with the two new mirror rules (`b mod 16`, `b mod 64`) recorded as assumed/E0 ledger entries, proved by deterministic tagged fixtures against an independent oracle, and loaded by both host adapters twice with equal independent frame/audio digests. `v1.6-preview.1` is published from the verified commit, and the Deck smoke test confirmed 128K/512K admission and gameplay. Every result remains E0 repeatability/integration evidence, not accuracy, compatibility, adoption, or hardware qualification. The [milestone audit](milestones/v1.6-MILESTONE-AUDIT.md) records the remaining non-blocking tech debt, including the libretro size-check vacuity warning (Phase 18 review WR-01) and the stale `boot_order.def` comment (WR-02). See `.planning/ROLLING-ROADMAP.md` for current direction. Recheck volatile branch, remote, and CI state before external actions.
 
-## Current Milestone: v1.6 HuCard Size-Class Coverage
+## Current Milestone
+
+None active. The next milestone is not yet defined; `/gsd-new-milestone` creates its requirements and phase roadmap. The rolling roadmap's known candidate is the core video/audio triage from the Deck findings (black screens with admission OK and weak/garbled SFX), which is a separate defect from the size-class work.
+
+<details>
+<summary>Completed milestone record: v1.6 HuCard Size-Class Coverage</summary>
 
 **Goal:** A user can load 128 KiB and 512 KiB plain HuCard images and observe the same deterministic bank mapping, typed refusals, and evidence coverage as the existing 256K/384K/1M classes.
 
-**Target features:**
-- Plain-mapper size classes for 128 KiB and 512 KiB, with the mirror rules recorded as ledger entries and checked by an independent oracle.
-- Synthetic `plain_128k` and `plain_512k` fixtures with bank tags, manifest hashes, conformance cases, and negative controls; unsupported boundaries stay typed.
-- libretro and LibFuturo verification for the new sizes, README/rolling-roadmap/integration-report updates, and a `v1.6-preview.1` Deck release.
+**Delivered:** Two new plain-mapper size classes (`DS_SIZE_128K` = 4 with `b % 16`, `DS_SIZE_512K` = 5 with `b % 64`), recorded as assumed/E0 ledger entries (`LED-LOAD-0006`, `LED-LOAD-0007`) and guarded clause-for-clause by the independent `mirror-oracle.awk`. Deterministic `plain-128k` / `plain-512k` tagged fixtures with manifest hashes; oracle-backed banksig cases (256 assertions each); a five-size unmapped case (655 assertions); four red-capable controls; and typed refusals for 192K/768K/8192/1M+8K/2M/2.5M/size_max. Both host adapters load the emitted bytes twice and compare independent frame/audio digests, and `v1.6-preview.1` is published with the module, `.info`, fixture, `SHA256SUMS`, `REVISION`, and `PREVIEW.md`. The milestone audit is `tech_debt` with 13/13 requirements satisfied, 15/15 integration connections WIRED, and 3/3 E2E flows complete.
 
-**Out of scope for this milestone:** special mappers (SF2, Populous, Tennokoe, Arcade Card, MCGenjin), CD-ROM², SuperGrafx, multitap/turbo, save states, accuracy or broad-compatibility claims, and Bonk's black-screen core triage. The plain mapper only.
+**Exclusions:** special mappers (SF2, Populous, Tennokoe, Arcade Card, MCGenjin), CD-ROM², SuperGrafx, multitap/turbo, save states, accuracy or broad-compatibility claims, and Bonk's black-screen core triage. The plain mapper only.
+
+</details>
 
 <details>
 <summary>Completed milestone record: v1.4 Native macOS Local Play</summary>
@@ -160,22 +164,18 @@ v1.5 (Host Integration Breadth) is complete. Its four phases delivered adapter-r
   or adoption claim is made. See the
   [integration report](docs/integration/v1.5-integration-report.md) and the
   [requirements](.planning/REQUIREMENTS.md).
+- ✓ **LOAD-01..LOAD-04, EVID-01, EVID-02, FIX-01..FIX-03, INT-01, INT-02,
+  DOC-01, DOC-02:** v1.6 HuCard Size-Class Coverage added the 128 KiB and
+  512 KiB plain-mapper classes with `b % 16` / `b % 64` mirror rules,
+  deterministic tagged fixtures and oracle-backed conformance, both adapters
+  verified with independent frame/audio digests, and `v1.6-preview.1`
+  published. Every result is E0 repeatability/integration evidence only. See
+  the [audit](.planning/milestones/v1.6-MILESTONE-AUDIT.md) and
+  [requirements](.planning/milestones/v1.6-REQUIREMENTS.md).
 
 ### Active
 
-- [ ] **LOAD-01**: A 128 KiB plain HuCard image is accepted and classified as its own size class.
-- [ ] **LOAD-02**: A 512 KiB plain HuCard image is accepted and classified as its own size class.
-- [ ] **LOAD-03**: The 128 KiB and 512 KiB bank-mirror rules are implemented and match an independent oracle.
-- [ ] **LOAD-04**: Unsupported sizes and boundaries still return the typed loader refusals, with negative controls.
-- [ ] **EVID-01**: Ledger entries record the 128 KiB and 512 KiB mirror rules with their evidence tier, source, and pins.
-- [ ] **EVID-02**: The claim inventory and profile records stay accurate; no unqualified compatibility claim is added.
-- [ ] **FIX-01**: `plain_128k` and `plain_512k` synthetic fixtures carry bank tags, manifest hashes, and provenance.
-- [ ] **FIX-02**: Conformance cases cover both sizes, mirror signatures, tracer reads, and boundary refusals.
-- [ ] **FIX-03**: Negative controls (wrong mirror, off-by-one, wrong size) turn the gate red.
-- [ ] **INT-01**: The libretro adapter loads and boots 128 KiB and 512 KiB content within its existing cap.
-- [ ] **INT-02**: The LibFuturo adapter/fit-check accepts the new sizes through the public API or records the same bounded limit.
-- [ ] **DOC-01**: README, the rolling roadmap, the integration report, and release notes state the new scope under E0.
-- [ ] **DOC-02**: `v1.6-preview.1` ships the new size classes for a Deck smoke test.
+(None — the next milestone's requirements will be created by `/gsd-new-milestone`.)
 
 ### Out of Scope
 
@@ -242,7 +242,7 @@ raster-timed behavior, multitap/turbo input, single content span vs HuCard +
 system card + CD tracks, PC Engine palette/geometry/variable timing, audio
 cadence.
 
-**Project state.** v1, v1.1, v1.2, v1.3, and v1.4 are complete. The repository has a C11/CMake/Ninja core, the named base HuCard profile, HuC6280 execution and input, raw VCE/VDC video and PSG audio outputs, authored diagnostics, snapshot/restore, a headless runner, a relocated installed-consumer proof for provisional input/video, and staged fuzzing and benchmarking. A native macOS AppKit host in `consumer/macos/` now builds against the installed package and demonstrates fixture-bounded local play (selection, input, raw-video presentation, bounded audio, reset/quit); it is not a release, compatibility, or stable-API/ABI claim. Claim evidence and fixture provenance live in `ledger/`, `profiles/`, `fixtures/`, and `docs/decisions/`; `sh scripts/check` is the local fail-closed gate. Treat profile and milestone records as the authority for exact support claims, and `.planning/ROLLING-ROADMAP.md` as the dated source for changing remote integration status.
+**Project state.** v1, v1.1, v1.2, v1.3, v1.4, v1.5, and v1.6 are complete. The repository has a C11/CMake/Ninja core, the named base HuCard profile, HuC6280 execution and input, raw VCE/VDC video and PSG audio outputs, authored diagnostics, snapshot/restore, a headless runner, a relocated installed-consumer proof for provisional input/video, staged fuzzing and benchmarking, a libretro core, and a LibFuturo fit-check. The plain HuCard mapper covers five sizes (128 KiB, 256 KiB, 384 KiB, 512 KiB, 1 MiB). A native macOS AppKit host in `consumer/macos/` builds against the installed package and demonstrates fixture-bounded local play (selection, input, raw-video presentation, bounded audio, reset/quit); it is not a release, compatibility, or stable-API/ABI claim. Claim evidence and fixture provenance live in `ledger/`, `profiles/`, `fixtures/`, and `docs/decisions/`; `sh scripts/check` is the local fail-closed gate. Treat profile and milestone records as the authority for exact support claims, and `.planning/ROLLING-ROADMAP.md` as the dated source for changing remote integration status.
 
 ## Constraints
 
@@ -302,6 +302,10 @@ cadence.
 | Libretro core (v1.5 Phase 14) | A loadable core over the installed C package: 25 `retro_*` entry points, 256×240 XRGB8888, 111,862 Hz s16 stereo, 2-button pad, no save states, a dlopen harness and fail-closed gate stages; E0 integration evidence only | ✓ Phase 14 complete |
 | LibFuturo adapter fit (v1.5 Phase 15) | A thin adapter over the public C API against the pinned non-durable `f13f3a8` contract; media/snapshot `LF_UNSUPPORTED`; fit-check matches direct runs; E0 only, no adoption claim | ✓ Phase 15 complete |
 | Evidence and documentation (v1.5 Phase 16) | One durable v1.5 integration report indexes both adapters' evidence, limits, and owner gates under the E0 label; README and docs describe them without a support claim; the vendored notices are enforced in the existing stages; the added stage cost is measured (13 of 599 s) and no CI job or dependency was added | ✓ Phase 16 complete |
+| 128K/512K mirror rules (v1.6 Phase 17) | Both rules are assumed/E0 ledger entries with cited sources and the 512K partial-mirror disagreement recorded; the oracle guards each clause literally and re-derives `b % 16` / `b % 64` independently; the open 768K/192K conflict is narrowed and pinned | ✓ Phase 17 complete |
+| Size classes in the loader and mapper (v1.6 Phase 18) | `DS_SIZE_128K` = 4 and `DS_SIZE_512K` = 5 are appended so existing serialized values and digests are unchanged; `mirror_128k` / `mirror_512k` are table-selected at runtime; every unsupported size and boundary stays a typed refusal under size-lenient and size-cap controls | ✓ Phase 18 complete |
+| Size-class fixtures and conformance (v1.6 Phase 19) | Tagged synthetic `plain-128k` / `plain-512k` recipes with manifest hashes; banksig cases compare against a freshly generated 640-row oracle; four red-capable controls; both ledger pins resolve as `TEST:` in both directions | ✓ Phase 19 complete |
+| Adapter verification and preview release (v1.6 Phase 20) | Both adapters load the emitted bytes twice and compare independent frame/audio digests; README, rolling roadmap, integration report, and release notes state the five-size E0 scope; `v1.6-preview.1` published from the verified commit. The Phase 18 review flags the two-load comparison as able to pass without hashing output (WR-01) — recorded tech debt for the next milestone | ✓ Phase 20 complete |
 | Release policy | Owner-recorded cadence: a preview release at the end of each milestone, after the audit and archive, from the merged `main` commit, as a `vX.Y-preview.N` GitHub pre-release; built and published locally by `scripts/release-preview`; no CI release job; E0 only | → docs/decisions/0010-release-policy.md (owner-recorded 2026-12-10) |
 
 ## Evolution
@@ -325,4 +329,4 @@ This document evolves at phase transitions and milestone boundaries.
    requirements and phase roadmap; a rolling-roadmap candidate is not approval
 
 ---
-*Last updated: 2026-12-10 after starting milestone v1.6 (HuCard Size-Class Coverage).*
+*Last updated: 2026-12-11 after completing and archiving milestone v1.6 (HuCard Size-Class Coverage).*
