@@ -1,7 +1,7 @@
 # DuoSpool Rolling Roadmap
 
-Updated: 2026-12-09
-Status: v1.4 is complete and archived. Under the owner's standing delegation, this refresh proposes v1.5 **Host Integration Breadth** — a RetroArch/libretro core as the first external frontend, plus a bounded LibFuturo adapter fit-check against a pinned local contract (re-verified before use; no durable public ref yet), preceded by an adapter-ready evidence/gate hygiene phase. This is a directional proposal, not an approval of a public compatibility promise, a release, or LibFuturo adoption. Requirements and the phase roadmap are created by the GSD milestone workflow after owner confirmation.
+Updated: 2026-12-11
+Status: v1.4 is complete and archived, and v1.5 **Host Integration Breadth** is complete and archived (a libretro core plus a bounded LibFuturo fit-check, all E0). Under the owner's standing delegation, v1.6 **HuCard Size-Class Coverage** is complete locally: Phases 17–20 recorded the 128 KiB and 512 KiB plain-mapper mirror rules with ledger evidence, added the two size classes to the loader and mapper, proved them with synthetic fixtures and an independent oracle, verified both host adapters, and prepared `v1.6-preview.1 is prepared for publication from the verified commit`. This is a directional record, not an approval of a public compatibility promise or of any release beyond the prepared preview. Requirements and the phase roadmap are created by the GSD milestone workflow under the owner's standing delegation.
 
 This document tracks direction across milestones. `.planning/ROADMAP.md` tracks
 the phase plan for the active GSD milestone. Routine candidate selection and
@@ -151,10 +151,7 @@ separate authority gates.
 
 ## Immediate — v1.6 HuCard Size-Class Coverage
 
-**Status:** Active under the owner's standing delegation on 2026-12-10. The GSD
-milestone is v1.6, Phases 17–20. This is not a broad compatibility claim; every
-result is E0 repeatability/integration evidence for the named plain-mapper
-profile.
+**Status:** Phases 17–20 are complete locally under the owner's standing delegation on 2026-12-11. The GSD milestone is v1.6, Phases 17–20. The five plain HuCard size classes (128 KiB, 256 KiB, 384 KiB, 512 KiB and 1 MiB) are recorded and gate-tested. Both host adapters load the emitted `plain-128k` and `plain-512k` images twice and compare two independent frame and audio digests (E0), with two red-capable controls per adapter; see [the v1.6 integration report](docs/integration/v1.6-integration-report.md). `v1.6-preview.1 is prepared for publication from the verified commit`. This is not a broad compatibility claim; every result is E0 repeatability/integration evidence for the named plain-mapper profile. After `scripts/release-preview v1.6-preview.1` succeeds, the orchestrator updates this roadmap to `v1.6-preview.1 published`.
 
 **User outcome:** A user can load 128 KiB and 512 KiB plain HuCard images and see
 the same deterministic bank mapping, typed refusals, and evidence coverage as the

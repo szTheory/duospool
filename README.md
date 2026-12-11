@@ -158,9 +158,8 @@ Ubuntu's clang needs the separate package `libclang-rt-18-dev` (a link error nam
 
 ## Host adapters
 
-Two host adapters sit over the public C API, both under `hosts/`, both limited to
-the project-owned 0BSD `consumer_io` fixture. Each is a host layer: it does no
-file I/O, never blocks, and spawns no thread.
+Two host adapters sit over the public C API, both under `hosts/`. Each is a host
+layer: it does no file I/O, never blocks, and spawns no thread.
 
 - `hosts/libretro/` is a loadable libretro core that presents one complete video
   frame per `retro_run` and declares its geometry, frame rate and audio rate to
@@ -171,20 +170,25 @@ file I/O, never blocks, and spawns no thread.
   it has no stable ABI. Its contract, limits and evidence limit are in
   [hosts/libfuturo/README.md](hosts/libfuturo/README.md).
 
-Every adapter result is E0 repeatability and integration evidence only. A
-matching digest, a complete frame or a gate PASS does not establish accuracy,
-compatibility or a support claim. The ledger gains no entry and the claim
-inventory gains no row, because an E0 result cannot qualify an entry for
-`supported` and an adapter result is host integration, not a named hardware
-behaviour. That omission is deliberate.
+Both adapters run the owned 0BSD `consumer_io` fixture for the fixed 60-frame
+integration path, and the deterministic synthetic `plain-128k` and `plain-512k`
+images for a two-load size-class repeatability check. That check covers the five
+plain HuCard size classes: 128 KiB, 256 KiB, 384 KiB, 512 KiB and 1 MiB, under
+the plain mapper only. The synthetic images are determinism-only; they are not
+required to draw a meaningful picture. Every adapter result is E0 repeatability
+and integration evidence only. A matching digest, a complete frame or a gate
+PASS does not establish accuracy, compatibility or a support claim. The ledger
+gains no entry and the claim inventory gains no row, because an E0 result cannot
+qualify an entry for `supported` and an adapter result is host integration, not
+a named hardware behaviour. That omission is deliberate.
 
 ## Where things are
 
 - `docs/decisions/` holds the decision records and their index.
 - `include/duospool/` holds the provisional public header and `api/` its reviewed function list and pin; `src/api/` is the wrapper over the private core and `src/runner/` the headless runner.
 - `consumer/` and `packaging/` hold the independent installed-package consumer and the pkg-config template; `tests/api/`, `tests/fuzz/` and `tests/bench/` hold the wrapper tests, the fuzz targets with their seeds and the benchmark.
-- `hosts/` holds the two host adapters, libretro and LibFuturo, each with its own gate-enforced README; `docs/integration/v1.5-integration-report.md` records the v1.5 integration evidence.
-- `docs/integration/` holds the mismatch record of the outside C interface and the v1.5 integration report `docs/integration/v1.5-integration-report.md`; `docs/ci-timings.md` records the gate timings.
+- `hosts/` holds the two host adapters, libretro and LibFuturo, each with its own gate-enforced README; `docs/integration/v1.5-integration-report.md` and `docs/integration/v1.6-integration-report.md` record the v1.5 and v1.6 integration evidence.
+- `docs/integration/` holds the mismatch record of the outside C interface and the v1.5 and v1.6 integration reports; `docs/ci-timings.md` records the gate timings.
 - `ledger/` holds the claim ledger and its schema.
 - `PROVENANCE.md` is the register of any code copied from another project.
 

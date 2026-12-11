@@ -79,7 +79,7 @@ revision: $rev
 short: $short
 built: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 build: ubuntu-24.04, gcc, CMake/Ninja, gate preset
-scope: HuCard only; 256x240 XRGB8888; 59.826 fps; 111862 Hz s16 stereo; 2-button pad; no save states
+scope: plain HuCard only (128 KiB, 256 KiB, 384 KiB, 512 KiB, 1 MiB); 256x240 XRGB8888; 59.826 fps; 111862 Hz s16 stereo; 2-button pad; no save states
 evidence: E0 integration/repeatability only; no accuracy, compatibility or support claim
 EOF
 
@@ -94,7 +94,8 @@ accuracy, compatibility, or support claim, and no game is included.
 
 ## Scope
 
-- HuCard only: one content span up to 1 MiB.
+- Plain HuCard only: 128 KiB, 256 KiB, 384 KiB, 512 KiB and 1 MiB in one content span, plain mapper.
+- The 128 KiB and 512 KiB sizes are exercised by deterministic synthetic images with a two-load digest comparison; this is E0 repeatability only, not a picture or an accuracy claim.
 - Fixed 256x240 XRGB8888 video, 59.826 fps.
 - s16 interleaved stereo audio at 111,862 Hz; the frontend resamples.
 - 2-button pad: D-pad, I, II, RUN, SELECT.

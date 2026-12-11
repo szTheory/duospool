@@ -23,11 +23,11 @@
 #                              documentary comparison and not a hardware measurement. Skipped when ROOT has no ledger/entries.
 #     DOCS_PROFILE_SUPPORT     when ROOT has profiles/pce-hucard-2btn/r1.toml, the Status section names that profile, links the existing
 #                              claim inventory, and states the bounded evidence and support clauses for the published scope.
-#     DOCS_REPORT_CLAIM_WORD   ROOT/docs/integration/v1.5-integration-report.md contains a withheld claim word under the same expression
-#                              and boundaries as DOCS_CLAIM_WORD, with no quoted allowance. Skipped when ROOT has no report.
-#     DOCS_REPORT_E0_LABEL     an existing ROOT/docs/integration/v1.5-integration-report.md lacks a visible table block with a Tier/Does not prove
-#                              header line and an E0 evidence row in that same block (HTML comments and fenced code are skipped first). Skipped
-#                              when ROOT has no report.
+#     DOCS_REPORT_CLAIM_WORD   an existing ROOT/docs/integration/v1.5-integration-report.md or v1.6-integration-report.md contains a withheld
+#                              claim word under the same expression and boundaries as DOCS_CLAIM_WORD, with no quoted allowance. Skipped when the report
+#                              is absent.
+#     DOCS_REPORT_E0_LABEL     an existing integration report lacks a visible table block with a Tier/Does not prove header line and an E0 evidence
+#                              row in that same block (HTML comments and fenced code are skipped first). Skipped when the report is absent.
 #     DOCS_REPORT_MISSING      --require-report is set and ROOT has no regular, non-symlink docs/integration/v1.5-integration-report.md
 #                              (the real tree sets the flag; the docs mini-roots do not)
 #     LFM_SHAPE LFM_DUP_ID LFM_STATUS LFM_VERDICT LFM_VERIFIED_NO_REF LFM_SOURCE LFM_PIN_UNRESOLVED LFM_ARITH LFM_CLAIM_WORD LFM_NO_DISCLAIMER
@@ -360,29 +360,25 @@ if [ -f "$lfm" ]; then
   fi
 fi
 
-# the v1.5 integration report (plan 16-01; EVID-05): the report is E0-only prose, so it may hold no withheld claim word and an existing
-# report must carry a visible table block with a Tier/Does not prove header line and at least one E0 evidence row in that same block. The report must be a regular
-# file reached without a symlink component (the same guard DOCS_PROFILE_SUPPORT applies to its inventory target), so a deleted or externally
-# symlinked report cannot turn both rules green. --require-report makes a missing or symlinked report a violation; the real tree sets it and
-# the docs mini-roots do not, so the report stays optional in a mini-root. Each rule is one shell line, not a loop body, so the mutation
-# selftest can delete it alone without leaving an empty block.
-rpt_rel=docs/integration/v1.5-integration-report.md
-rpt_regular=0
-if [ -f "$root/$rpt_rel" ] && [ -r "$root/$rpt_rel" ]; then
-  rpt_regular=1
-  for rpt_component in docs docs/integration "$rpt_rel"; do
-    [ ! -L "$root/$rpt_component" ] || rpt_regular=0
-  done
-fi
-if [ "$require_report" -eq 1 ] && [ "$rpt_regular" -ne 1 ]; then addv "$rpt_rel" DOCS_REPORT_MISSING 0 "the real tree has no regular, non-symlink report"; fi # rule-report-required
-if [ "$rpt_regular" -eq 1 ]; then awk -v re="$claim_re" -v rel="$rpt_rel" 'tolower($0) ~ re { printf "%s\tDOCS_REPORT_CLAIM_WORD\t%d\t%s\n", rel, NR, "a withheld claim word" }' "$root/$rpt_rel" >> "$viol0"; fi # rule-report-claim
-rpt_table="$tmp/report-table"
-rpt_table_ok=0
-if [ "$rpt_regular" -eq 1 ]; then
+# report_rules REL: apply the withheld-claim expression and the visible Tier/Does not prove E0-table rule to one integration report.
+# Each tagged rule is one shell line, so the mutation selftest can delete it alone. A missing report is a no-op here: the v1.6 report is
+# optional, and the v1.5 report's presence is enforced separately by --require-report.
+report_rules() {
+  rr_rel=$1
+  rr_regular=0
+  if [ -f "$root/$rr_rel" ] && [ -r "$root/$rr_rel" ]; then
+    rr_regular=1
+    for rr_component in docs docs/integration "$rr_rel"; do
+      [ ! -L "$root/$rr_component" ] || rr_regular=0
+    done
+  fi
+  [ "$rr_regular" -eq 1 ] || return 0
+  awk -v re="$claim_re" -v rel="$rr_rel" 'tolower($0) ~ re { printf "%s\tDOCS_REPORT_CLAIM_WORD\t%d\t%s\n", rel, NR, "a withheld claim word" }' "$root/$rr_rel" >> "$viol0" # rule-report-claim
+  rr_table="$tmp/report-table-$(printf '%s' "$rr_rel" | tr '/.' '__')"
   # The E0 row must belong to the same contiguous table block as the Tier/Does not prove header line, so a separate
   # adapter-summary table holding an E0 cell cannot satisfy the rule. A blank or non-table line ends the block, and a
   # fenced code block is skipped, so a table quoted as an example is not mistaken for the evidence table.
-  awk -v out="$rpt_table" '
+  awk -v out="$rr_table" '
     {
       line = $0
       visible = ""
@@ -420,10 +416,25 @@ if [ "$rpt_regular" -eq 1 ]; then
       if (in_table && header && row) ok = 1
       print ok + 0 > out; close(out)
     }
-  ' "$root/$rpt_rel" || { echo "HARNESS_AWK_FAILED docs-check (report table)" >&2; exit 2; }
-  read -r rpt_table_ok < "$rpt_table"
+  ' "$root/$rr_rel" || { echo "HARNESS_AWK_FAILED docs-check (report table)" >&2; exit 2; }
+  read -r rr_table_ok < "$rr_table"
+  [ "$rr_table_ok" -eq 1 ] || addv "$rr_rel" DOCS_REPORT_E0_LABEL 0 "the report lacks a visible Tier/Does not prove header table with an E0 evidence row" # rule-report-e0
+  return 0
+}
+
+# the v1.5 integration report (plan 16-01; EVID-05): --require-report makes a missing or symlinked v1.5 report a violation (the real
+# tree sets it; the docs mini-roots do not). The v1.6 report (plan 20-01) is checked by the same rules when it exists.
+rpt_rel=docs/integration/v1.5-integration-report.md
+rpt_regular=0
+if [ -f "$root/$rpt_rel" ] && [ -r "$root/$rpt_rel" ]; then
+  rpt_regular=1
+  for rpt_component in docs docs/integration "$rpt_rel"; do
+    [ ! -L "$root/$rpt_component" ] || rpt_regular=0
+  done
 fi
-if [ "$rpt_regular" -eq 1 ]; then [ "$rpt_table_ok" -eq 1 ] || addv "$rpt_rel" DOCS_REPORT_E0_LABEL 0 "the report lacks a visible Tier/Does not prove header table with an E0 evidence row"; fi # rule-report-e0
+if [ "$require_report" -eq 1 ] && [ "$rpt_regular" -ne 1 ]; then addv "$rpt_rel" DOCS_REPORT_MISSING 0 "the real tree has no regular, non-symlink report"; fi # rule-report-required
+report_rules "$rpt_rel"
+report_rules docs/integration/v1.6-integration-report.md
 
 sort -u "$viol0" > "$viol"
 
