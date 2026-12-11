@@ -5,11 +5,11 @@ milestone_name: HuCard Size-Class Coverage
 current_phase: 18
 current_phase_name: Loader and Mapper Size Classes
 status: executing
-stopped_at: Phase 17 complete, ready to plan Phase 18
-last_updated: "2026-12-11T06:03:11.676Z"
+stopped_at: 18-01 Tasks 1-2 committed; Task 3 full gate red on stale out-of-scope 512K-refusal expectations (libretro contract, cancel-spin first_ok)
+last_updated: "2026-12-11T06:22:20.981Z"
 last_activity: 2026-12-11
 last_activity_desc: Phase 17 complete, transitioned to Phase 18
-state_head: e73fc8f36f84f483ffcd29e90d249db3a30bc883
+state_head: 5b8cd12009d23e552cde21841f5c5e6a9a466e7f
 progress:
   total_phases: 4
   completed_phases: 1
@@ -558,6 +558,7 @@ Recent decisions affecting current work:
 - v1.2 is complete. The exact owner image, provenance, declarations, named action, expected response, and time bound remain prerequisites for any later owner-content acceptance. See [the rolling roadmap](ROLLING-ROADMAP.md) for the recommended next candidate and evidence limits.
 - v1.3 verification and audit are complete. v1.4 is complete and archived: Phase 12 shipped a native macOS AppKit host over the installed C package. The milestone audit recorded tech debt but no blocker — rendered system `NSOpenPanel` automation waived as a platform limitation, a `native-host` device-callback timing flake, host/image refusal-copy conflation, an unasserted no-copy/no-bookmark property, and an opt-in app-seam proof mode not gate-run. See [the v1.4 audit](milestones/v1.4-MILESTONE-AUDIT.md).
 - No owner-input blocker is open. Owner-content acceptance, external content use, physical capture and qualification, signing, notarization, distribution packaging, publication, and release require separate authority.
+- 18-01 Task 3 BLOCKED: full gate is red (CHECK RESULT FAIL, exit 2) because the correct 512 KiB acceptance invalidates two out-of-scope stale expectations. (1) hosts/libretro/libretro_harness.c contract mode loads a 524288-byte image and requires the core to refuse it as load.size_unsupported with the size in the log; now accepted, so LIBRETRO_RESULT FAIL reason=diagnostic, which fails CHECK libretro, CHECK libretro-negatives (unmutated baseline) and CHECK sanitizers (sanitize contract run). (2) tests/gate/cancel-spin/tests/conformance/cases/first_ok.toml requests len=524288 expecting load.size_unsupported; now accept, so CHECK named-controls fails (cancelled-spin NOT_RED). Fix: point both at a still-unsupported bank multiple (786432 = 768K, still load.size_unsupported) and update scripts/libretro-check's required/sample diagnostic line. That touches hosts/, tests/gate/ and scripts/libretro-check, all outside the plan file allowlist and the explicit 'do not change hosts' constraint, so it needs an orchestrator/owner decision. Tasks 1 and 2 are committed and their stage verifications pass; conformance is green.
 
 ### Quick Tasks Completed
 
@@ -577,8 +578,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-11T05:11:39.091Z
-Stopped at: Phase 17 complete, ready to plan Phase 18
+Last session: 2026-12-11T06:22:20.941Z
+Stopped at: 18-01 Tasks 1-2 committed; Task 3 full gate red on stale out-of-scope 512K-refusal expectations (libretro contract, cancel-spin first_ok)
 Resume file: None
 
 ## Operator Next Steps
