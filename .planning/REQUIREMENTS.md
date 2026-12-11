@@ -14,8 +14,8 @@
 
 ### Evidence
 
-- [ ] **EVID-01**: Ledger entries record the 128 KiB and 512 KiB mirror rules with their evidence tier, source, and pins.
-- [ ] **EVID-02**: The claim inventory and profile records stay accurate; no unqualified compatibility claim is added.
+- [x] **EVID-01**: Ledger entries record the 128 KiB and 512 KiB mirror rules with their evidence tier, source, and pins.
+- [x] **EVID-02**: The claim inventory and profile records stay accurate; no unqualified compatibility claim is added.
 
 ### Fixtures and conformance
 
@@ -63,8 +63,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | LOAD-02 | Phase 18 | Pending |
 | LOAD-03 | Phase 18 | Pending |
 | LOAD-04 | Phase 18 | Pending |
-| EVID-01 | Phase 17 | Pending |
-| EVID-02 | Phase 17 | Pending |
+| EVID-01 | Phase 17 | Complete |
+| EVID-02 | Phase 17 | Complete |
 | FIX-01 | Phase 19 | Pending |
 | FIX-02 | Phase 19 | Pending |
 | FIX-03 | Phase 19 | Pending |

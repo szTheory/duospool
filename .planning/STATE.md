@@ -5,16 +5,16 @@ milestone_name: HuCard Size-Class Coverage
 current_phase: 17
 current_phase_name: Evidence and Mirror-Rule Research
 status: executing
-stopped_at: Phase 16 complete — all phases complete
-last_updated: "2026-12-11T04:52:30.494Z"
-last_activity: 2026-12-10
-last_activity_desc: "v1.6 roadmap created: 4 phases, 13 requirements mapped"
-state_head: 56ac21bae1c62dbc0b835e98c228d4579629af6a
+stopped_at: Completed 17-01-PLAN.md (mirror rules recorded, full gate green); phase awaiting orchestrator verification
+last_updated: "2026-12-11T05:11:39.130Z"
+last_activity: 2026-12-11
+last_activity_desc: "Phase 17 plan 01 complete: mirror rules recorded, full gate green"
+state_head: 621434bca9dc13e51075dbe5e9bb5534f0fd1f27
 progress:
   total_phases: 4
   completed_phases: 0
   total_plans: 1
-  completed_plans: 0
+  completed_plans: 1
 ---
 
 # Project State
@@ -28,12 +28,12 @@ See: .planning/PROJECT.md (updated 2026-12-10)
 
 ## Current Position
 
-Phase: 17 (Evidence and Mirror-Rule Research) — READY TO EXECUTE
-Plan: —
-Status: Ready to execute
-Last activity: 2026-12-10 — v1.6 roadmap created: 4 phases, 13 requirements mapped
+Phase: 17 (Evidence and Mirror-Rule Research) — IN PROGRESS
+Plan: 1 of 1 complete
+Status: Plan 17-01 complete; phase awaiting orchestrator verification
+Last activity: 2026-12-11 — Phase 17 plan 01 complete: mirror rules recorded, full gate green
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [░░░░░░░░░░] 0% (Phase 17: 1/1 plan complete, phase not yet marked complete)
 
 
 ## Performance Metrics
@@ -212,6 +212,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 16 P02 | 2 min | 2 tasks | 1 files |
 | Phase 16 P03 | 3 min | 2 tasks | 1 files |
 | Phase 16 P04 | 16min | 2 tasks | 2 files |
+| Phase 17 P01 | 17 min | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -541,6 +542,8 @@ Recent decisions affecting current work:
 - [Phase 16]: 16-02: README states the adapter ledger and claim-inventory omission as deliberate; E0 adapter results cannot qualify for supported and are host integration, not a named hardware behaviour.
 - [Phase 16]: 16-03: vendored libretro.h MIT and libfuturo.h Apache-2.0 notices are enforced fail-closed by libretro_notice_ok/libfuturo_notice_ok in the existing adapter stages; body hash after the fixed notice lines is the drift detector, with four mutation controls (controls=10 and 12).
 - [Phase 16]: 16-04: one warm full sh scripts/check --timing at b3789da measured the four adapter stages at 2/3/3/4 s (sum 12); recorded as a local-not-CI measurement of record in docs/ci-timings.md and cited by the report, with no CI row, projection, cache, dependency or workflow change.
+- [Phase 17]: Phase 17 plan 01: 128K (b mod 16) and 512K (b mod 64) mirror rules recorded as assumed/E0 ledger entries LED-LOAD-0006/0007 with PENDING:19 pins; the 512K three-emulator partial-mirror disagreement is recorded, not voted away
+- [Phase 17]: Phase 17 plan 01: the open LED-LOAD-0004 is narrowed to the unresolved 768K/192K sizes and pinned to ref_size_768k; ref_size_512k/ref_size_128k point at the recorded rules; claim inventory regenerated to 77/15/57/3/2/0/0
 
 ### Pending Todos
 
@@ -573,8 +576,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T17:41:11.793Z
-Stopped at: Phase 16 complete — all phases complete
+Last session: 2026-12-11T05:11:39.091Z
+Stopped at: Completed 17-01-PLAN.md (mirror rules recorded, full gate green); phase awaiting orchestrator verification
 Resume file: None
 
 ## Operator Next Steps
