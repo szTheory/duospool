@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v1.5
 status: Awaiting next milestone
 stopped_at: Phase 16 complete — all phases complete
-last_updated: "2026-12-11T03:02:37.438Z"
+last_updated: "2026-12-11T03:47:23.770Z"
 last_activity: 2026-12-10
 last_activity_desc: Milestone v1.5 completed and archived
-state_head: 722e3f706201c2b04bb65c969bf96822351bf7a9
+state_head: 029a41c75a75a24ba6e2f72937db07a6a4ce5019
 milestone_name: Host Integration Breadth
 current_phase: 16
 progress:
@@ -557,6 +557,7 @@ Recent decisions affecting current work:
 |---|-------------|------|--------|-----------|
 | 261210-s2j | Fix the v1.5-preview.1 Steam Deck findings (GGGRRRBBB colour order and libretro diagnostics) | 2026-12-10 | ef868e8, a0d1c31 | .planning/quick/261210-s2j-fix-the-v1-5-preview-1-steam-deck-findin/ |
 | 261210-txp | Make the libretro black-screen diagnostic reliable (ERROR-level lines, first-frame/frame-60 status, record-skip logs) | 2026-12-10 | 722e3f7 | [261210-txp-make-the-libretro-black-screen-diagnosti](./quick/261210-txp-make-the-libretro-black-screen-diagnosti/) |
+| 261210-uym | Add deeper libretro black-screen diagnostics (first DSVR record, first display record, state digest) | 2026-12-10 | 029a41c | [261210-uym-add-deeper-libretro-black-screen-diagnos](./quick/261210-uym-add-deeper-libretro-black-screen-diagnos/) |
 
 ## Deferred Items
 
