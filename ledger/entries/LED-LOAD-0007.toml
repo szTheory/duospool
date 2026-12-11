@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# The 512K plain mapper rule (v1.6 EVID-01). A modelling assumption: the single-ROM mirror model is chosen and the emulator partial-mirror disagreement is recorded. The independent oracle tests/conformance/mirror-oracle.awk guards the clause literally.
+id = "LED-LOAD-0007"
+statement = "DuoSpool models the 512K plain mapper window of banks 0 to 127 as: 512K file bank = b mod 64."
+profile = "pce-hucard-2btn"
+status = "assumed"
+sources = ["CODE|MAME|512K generic: b mod 64 (02-RESEARCH)", "REPORT|na6ko|type 1 4 Mbit: ROM #0 fills 0x000000-0x07FFFF, upper half mirrors ROM #0", "REPORT|skaman ROM reader|512K mirror point 0x80000", "CODE|Beetle PCE|512K upper: file banks 32-63 (huc.cpp)", "CODE|Geargrafx|512K upper: file banks 32-63 (media.cpp)", "CODE|Mesen2|512K blocks 0,1,2,3,2,3,2,3"]
+evidence = []
+disagreement = "512K: MAME, na6ko and pcetech give the full mirror b mod 64; Beetle, Geargrafx and Mesen2 give banks 64 and above file banks 32 to 63 (32 + (b and 0x1F)); no primary Hudson document settles it"
+pinning_test = "PENDING:19"
+updated = "2026-12-10"
+assumption = "The rule is a modelling assumption: the console-side 21-bit bus and 8 KiB window are documented, but the card-side mirror is not stated in a primary Hudson document. The candidate follows the single-ROM mirror model and the MAME/na6ko reading; it is fixed behaviour of the mapper named plain (mapper_rule plain-v1), not a profile setting."
+revisit_phase = 19
+withheld = ["any claim that the rule matches hardware"]
+origin = "v1.6 EVID-01"
