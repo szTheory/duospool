@@ -84,8 +84,13 @@ struct ds_libretro_state {
     int have_last_mask;
     uint64_t frames_run;    /* completed retro_run calls since load/reset */
     uint32_t max_nonblack;  /* the maximum non-black pixels of a presented frame since load/reset */
-    int black_warned;       /* one-shot: the black-screen WARN has been emitted */
-    int run_fail_warned;    /* one-shot: the failed-run WARN has been emitted */
+    int black_warned;       /* one-shot: the black-screen ERROR has been emitted */
+    int run_fail_warned;    /* one-shot: the failed-run ERROR has been emitted */
+    int first_frame_logged;       /* one-shot: the first-frame status line has been emitted */
+    int frame60_logged;           /* one-shot: the frame-60 status line has been emitted */
+    int skip_active_k_logged;     /* one-shot: the active_k record-skip line has been emitted */
+    int skip_bounds_logged;       /* one-shot: the payload-bounds record-skip line has been emitted */
+    int malformed_record_logged;  /* one-shot: the malformed-record line has been emitted */
 };
 
 static struct ds_libretro_state g;
@@ -248,9 +253,21 @@ static void ds_present_record(const uint8_t *record, size_t length)
     uint32_t j;
 
     if (active_k == 0xFFFFu || active_k >= DS_LIBRETRO_HEIGHT) {
+        /* 0xFFFF is the documented non-display line of every DSVR frame (src/core/vid.c), so it is skipped silently; a display index
+         * past the surface is a record the adapter rejects, and naming it once at ERROR is what makes a black frame diagnosable. */
+        if (active_k != 0xFFFFu && !g.skip_active_k_logged) {
+            ds_logf(RETRO_LOG_ERROR, "duospool: video record skipped reason=active_k active_k=%u active_w=%u record_bytes=%u",
+                    (unsigned)active_k, (unsigned)raw_w, (unsigned)ds_u16(record + 16u));
+            g.skip_active_k_logged = 1;
+        }
         return;
     }
-    if ((size_t)DS_LIBRETRO_VIDEO_HEADER + (size_t)raw_w * 4u > length) {
+    if (raw_w == 0u || (size_t)DS_LIBRETRO_VIDEO_HEADER + (size_t)raw_w * 4u > length) {
+        if (!g.skip_bounds_logged) {
+            ds_logf(RETRO_LOG_ERROR, "duospool: video record skipped reason=bounds active_k=%u active_w=%u record_bytes=%u",
+                    (unsigned)active_k, (unsigned)raw_w, (unsigned)ds_u16(record + 16u));
+            g.skip_bounds_logged = 1;
+        }
         return;
     }
     colours = record + DS_LIBRETRO_VIDEO_HEADER + (size_t)raw_w * 2u;
@@ -504,6 +521,11 @@ void retro_reset(void)
     g.max_nonblack = 0u;
     g.black_warned = 0;
     g.run_fail_warned = 0;
+    g.first_frame_logged = 0;
+    g.frame60_logged = 0;
+    g.skip_active_k_logged = 0;
+    g.skip_bounds_logged = 0;
+    g.malformed_record_logged = 0;
 }
 
 void retro_run(void)
@@ -553,7 +575,7 @@ void retro_run(void)
     } else if (!g.run_fail_warned) {
         const char *name = duospool_refusal_name(status);
 
-        ds_logf(RETRO_LOG_WARN, "duospool: run failed status=%u (%s) reason=%u frame=%llu time=%llu", (unsigned)status,
+        ds_logf(RETRO_LOG_ERROR, "duospool: run failed status=%u (%s) reason=%u frame=%llu time=%llu", (unsigned)status,
                 name != NULL ? name : "unknown", (unsigned)result.reason, (unsigned long long)g.frame_index,
                 (unsigned long long)g.machine_time);
         g.run_fail_warned = 1;
@@ -571,6 +593,11 @@ void retro_run(void)
             uint32_t line;
 
             if (!ds_record_valid(record, sinks[0].bytes - offset)) {
+                if (!g.malformed_record_logged) {
+                    ds_logf(RETRO_LOG_ERROR, "duospool: video record malformed offset=%llu record_bytes=%u sink_bytes=%llu",
+                            (unsigned long long)offset, (unsigned)ds_u16(record + 16u), (unsigned long long)sinks[0].bytes);
+                    g.malformed_record_logged = 1;
+                }
                 video_ok = 0;
                 break;
             }
@@ -618,8 +645,25 @@ void retro_run(void)
     }
     /* after 60 completed runs a guest that never painted a pixel is named once, so a silent black screen leaves a log line */
     g.frames_run++;
+    /* the first completed run names the real video state once, at ERROR when nothing painted, so a black frame is diagnosable */
+    if (!g.first_frame_logged && g.frames_run == 1u) {
+        ds_logf(nonblack == 0u ? RETRO_LOG_ERROR : RETRO_LOG_INFO,
+                "duospool: first frame frame=%llu nonblack=%u records=%u bytes=%llu time=%llu status=%u reason=%u video=%s",
+                (unsigned long long)g.frame_index, (unsigned)nonblack, (unsigned)sinks[0].count, (unsigned long long)sinks[0].bytes,
+                (unsigned long long)g.machine_time, (unsigned)status, (unsigned)result.reason, ds_video != NULL ? "present" : "absent");
+        g.first_frame_logged = 1;
+    }
+    /* the 60th completed run names the same video state plus the running maximum, at ERROR when the current or best frame is black */
+    if (!g.frame60_logged && g.frames_run == 60u) {
+        ds_logf((nonblack == 0u || g.max_nonblack == 0u) ? RETRO_LOG_ERROR : RETRO_LOG_INFO,
+                "duospool: frame 60 frame=%llu nonblack=%u max_nonblack=%u records=%u bytes=%llu time=%llu status=%u reason=%u video=%s",
+                (unsigned long long)g.frame_index, (unsigned)nonblack, (unsigned)g.max_nonblack, (unsigned)sinks[0].count,
+                (unsigned long long)sinks[0].bytes, (unsigned long long)g.machine_time, (unsigned)status, (unsigned)result.reason,
+                ds_video != NULL ? "present" : "absent");
+        g.frame60_logged = 1;
+    }
     if (!g.black_warned && g.frames_run >= 60u && g.max_nonblack == 0u) {
-        ds_logf(RETRO_LOG_WARN, "duospool: black screen frame=%llu time=%llu nonblack=0 status=%u reason=%u video=%s",
+        ds_logf(RETRO_LOG_ERROR, "duospool: black screen frame=%llu time=%llu nonblack=0 status=%u reason=%u video=%s",
                 (unsigned long long)g.frame_index, (unsigned long long)g.machine_time, (unsigned)status, (unsigned)result.reason,
                 ds_video != NULL ? "present" : "absent");
         g.black_warned = 1;
@@ -725,6 +769,11 @@ bool retro_load_game(const struct retro_game_info *game)
     g.max_nonblack = 0u;
     g.black_warned = 0;
     g.run_fail_warned = 0;
+    g.first_frame_logged = 0;
+    g.frame60_logged = 0;
+    g.skip_active_k_logged = 0;
+    g.skip_bounds_logged = 0;
+    g.malformed_record_logged = 0;
     g.loaded = 1;
     return true;
 }
