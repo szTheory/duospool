@@ -129,11 +129,12 @@ static uint64_t ds_lf_u64(const uint8_t *p)
     return (uint64_t)ds_lf_u32(p) | ((uint64_t)ds_lf_u32(p + 4u) << 32u);
 }
 
-/* the 9-bit VCE colour RRRGGGBBB expanded by the native host's integer rule (v * 255 + 3) / 7, into 3 RGB bytes */
+/* the 9-bit VCE colour GGGRRRBBB (green bits 8-6, red bits 5-3, blue bits 2-0), expanded by the native host's integer
+ * rule (v * 255 + 3) / 7, into 3 RGB bytes */
 static void ds_lf_rgb24(uint16_t colour, uint8_t out[3])
 {
-    uint32_t red = ((uint32_t)colour >> 6u) & 7u;
-    uint32_t green = ((uint32_t)colour >> 3u) & 7u;
+    uint32_t green = ((uint32_t)colour >> 6u) & 7u;
+    uint32_t red = ((uint32_t)colour >> 3u) & 7u;
     uint32_t blue = (uint32_t)colour & 7u;
 
     out[0] = (uint8_t)((red * 255u + 3u) / 7u);

@@ -118,10 +118,10 @@ with input:
 
 | State | Colour |
 |-------|--------|
-| no input | lavender, about RGB 182,146,219 |
-| Button I held | green, RGB 0,255,0 |
+| no input | lavender, about RGB 146,182,219 |
+| Button I held | red, RGB 255,0,0 |
 | any other mapped button | blue, RGB 0,0,255 |
-| release after a held button | red, RGB 255,0,0 |
+| release after a held button | green, RGB 0,255,0 |
 
 The core maps RetroPad B to Button I, A to II, START to RUN, SELECT to SELECT,
 and the D-pad to directions. Check Quick Menu -> Controls if your Deck mapping

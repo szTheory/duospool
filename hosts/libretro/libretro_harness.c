@@ -266,11 +266,12 @@ static void install_callbacks(struct retro_api *api)
     api->set_input_state(input_state_cb);
 }
 
-/* the 9-bit VCE colour expanded exactly as the adapter does, so a captured XRGB8888 pixel maps back to a fixture colour */
+/* the 9-bit VCE colour GGGRRRBBB (green bits 8-6, red bits 5-3, blue bits 2-0) expanded exactly as the adapter does, so a
+ * captured XRGB8888 pixel maps back to a fixture colour */
 static uint32_t fixture_xrgb(uint16_t colour)
 {
-    uint32_t red = ((uint32_t)colour >> 6u) & 7u;
-    uint32_t green = ((uint32_t)colour >> 3u) & 7u;
+    uint32_t green = ((uint32_t)colour >> 6u) & 7u;
+    uint32_t red = ((uint32_t)colour >> 3u) & 7u;
     uint32_t blue = (uint32_t)colour & 7u;
     uint32_t r = (red * 255u + 3u) / 7u;
     uint32_t g = (green * 255u + 3u) / 7u;
@@ -395,6 +396,10 @@ static int check_input(struct retro_api *api, const struct retro_game_info *game
     };
     uint32_t observed[8];
     uint32_t contradictory_mask;
+    uint32_t neutral_pixel;
+    uint32_t held_pixel;
+    uint32_t other_pixel;
+    uint32_t released_pixel;
     unsigned p0;
     unsigned r0;
     unsigned p;
@@ -419,22 +424,46 @@ static int check_input(struct retro_api *api, const struct retro_game_info *game
         harness_run(api);
     }
     neutral = colour_code(h.capture_pixel);
+    neutral_pixel = h.capture_pixel;
     h.key[RETRO_DEVICE_ID_JOYPAD_B] = 1;
     for (i = 0u; i < 3u; i++) {
         harness_run(api);
     }
     held = colour_code(h.capture_pixel);
+    held_pixel = h.capture_pixel;
     h.key[RETRO_DEVICE_ID_JOYPAD_B] = 0;
     for (i = 0u; i < 3u; i++) {
         harness_run(api);
     }
     released = colour_code(h.capture_pixel);
+    released_pixel = h.capture_pixel;
     if (neutral != 0x0166 || held != 0x0038 || released != 0x01C0) {
         printf("LIBRETRO_RESULT FAIL reason=input_colour\n");
         api->unload_game();
         h.quiet = 0;
         return 1;
     }
+    /* a non-I button (II, mask 0x02) renders the fixture's 0x0007 word; three held frames then a release paint it */
+    memset(h.key, 0, sizeof h.key);
+    h.key[RETRO_DEVICE_ID_JOYPAD_A] = 1;
+    for (i = 0u; i < 3u; i++) {
+        harness_run(api);
+    }
+    other_pixel = h.capture_pixel;
+    h.key[RETRO_DEVICE_ID_JOYPAD_A] = 0;
+    for (i = 0u; i < 3u; i++) {
+        harness_run(api);
+    }
+    /* the literal XRGB8888 values below are hand-written from the GGGRRRBBB mapping, never the adapter's conversion, so a
+     * consistent red/green channel swap in both the adapter and fixture_xrgb still fails here */
+    if (neutral_pixel != 0x0092B6DBu || held_pixel != 0x00FF0000u || other_pixel != 0x000000FFu ||
+        released_pixel != 0x0000FF00u) {
+        printf("LIBRETRO_RESULT FAIL reason=input_rgb\n");
+        api->unload_game();
+        h.quiet = 0;
+        return 1;
+    }
+    printf("LIBRETRO_COLOUR ok neutral=92b6db held=ff0000 other=0000ff released=00ff00\n");
     /* each declared button alone for one frame, then a release frame; the observed mask is the adapter's pushed absolute level */
     for (i = 0u; i < 8u; i++) {
         memset(h.key, 0, sizeof h.key);

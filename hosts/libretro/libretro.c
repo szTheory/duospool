@@ -105,11 +105,12 @@ static uint64_t ds_u64(const uint8_t *p)
     return (uint64_t)ds_u32(p) | ((uint64_t)ds_u32(p + 4u) << 32u);
 }
 
-/* the 9-bit VCE colour RRRGGGBBB expanded by the native host's integer rule (v * 255 + 3) / 7, into XRGB8888 */
+/* the 9-bit VCE colour GGGRRRBBB (green bits 8-6, red bits 5-3, blue bits 2-0), expanded by the native host's integer
+ * rule (v * 255 + 3) / 7, into XRGB8888 */
 static uint32_t ds_xrgb8888(uint16_t colour)
 {
-    uint32_t red = ((uint32_t)colour >> 6u) & 7u;
-    uint32_t green = ((uint32_t)colour >> 3u) & 7u;
+    uint32_t green = ((uint32_t)colour >> 6u) & 7u;
+    uint32_t red = ((uint32_t)colour >> 3u) & 7u;
     uint32_t blue = (uint32_t)colour & 7u;
     uint32_t r = (red * 255u + 3u) / 7u;
     uint32_t gr = (green * 255u + 3u) / 7u;

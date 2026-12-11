@@ -149,9 +149,9 @@ static BOOL ds_media_pixel(const DSFrameSnapshot *snapshot, uint16_t x, uint16_t
 static void ds_media_video_cases(void)
 {
     static const uint16_t blueGreenIndices[2] = {0u, 1u};
-    static const uint16_t blueGreenColors[2] = {0x0007u, 0x0038u};
+    static const uint16_t blueRedColors[2] = {0x0007u, 0x0038u};
     static const uint16_t redWhiteIndices[2] = {2u, 3u};
-    static const uint16_t redWhiteColors[2] = {0x01C0u, 0x01FFu};
+    static const uint16_t greenWhiteColors[2] = {0x01C0u, 0x01FFu};
     uint8_t record[DSMediaRecordCapacity];
     DSFrameAssembler assembler;
     DSFrameSnapshot snapshot;
@@ -161,12 +161,12 @@ static void ds_media_video_cases(void)
     /* A complete frame crosses two sink calls and publishes once. */
     ds_media_case("video-complete");
     ds_media_assert("video-complete", "init", DSFrameAssemblerInit(&assembler, DSMediaRecordCapacity) ? 1u : 0u, 1u);
-    length = ds_media_record(record, 7u, 0u, 2u, 1000u, 16u, 2u, 0u, 2u, 0x0000u, blueGreenIndices, blueGreenColors,
+    length = ds_media_record(record, 7u, 0u, 2u, 1000u, 16u, 2u, 0u, 2u, 0x0000u, blueGreenIndices, blueRedColors,
                              1u, 0u, 0);
     ds_media_sink(&sink, record, length, 1u, 0u, 1u, 0u, DSMediaRecordCapacity);
     ds_media_assert_int("video-complete", "line0-accepted", DSFrameAssemblerAppend(&assembler, &sink, &snapshot), 0);
     ds_media_assert("video-complete", "line0-not-published", snapshot.pixels != NULL ? 1u : 0u, 0u);
-    length = ds_media_record(record, 7u, 1u, 2u, 1016u, 16u, 2u, 2u, 2u, 0x0000u, redWhiteIndices, redWhiteColors, 1u,
+    length = ds_media_record(record, 7u, 1u, 2u, 1016u, 16u, 2u, 2u, 2u, 0x0000u, redWhiteIndices, greenWhiteColors, 1u,
                              0u, 0);
     ds_media_sink(&sink, record, length, 1u, 0u, 1u, 0u, DSMediaRecordCapacity);
     ds_media_assert_int("video-complete", "line1-published", DSFrameAssemblerAppend(&assembler, &sink, &snapshot), 1);
@@ -176,11 +176,11 @@ static void ds_media_video_cases(void)
     ds_media_assert("video-complete", "origin", snapshot.originMclk, 1000u);
     ds_media_assert("video-complete", "pixel-0-0-blue", ds_media_pixel(&snapshot, 0u, 0u, 0u, 0u, 255u, 255u) ? 1u : 0u,
                     1u);
-    ds_media_assert("video-complete", "pixel-1-0-green", ds_media_pixel(&snapshot, 1u, 0u, 0u, 255u, 0u, 255u) ? 1u : 0u,
+    ds_media_assert("video-complete", "pixel-1-0-red", ds_media_pixel(&snapshot, 1u, 0u, 255u, 0u, 0u, 255u) ? 1u : 0u,
                     1u);
     ds_media_assert("video-complete", "pixel-2-0-border", ds_media_pixel(&snapshot, 2u, 0u, 0u, 0u, 0u, 255u) ? 1u : 0u,
                     1u);
-    ds_media_assert("video-complete", "pixel-2-1-red", ds_media_pixel(&snapshot, 2u, 1u, 255u, 0u, 0u, 255u) ? 1u : 0u,
+    ds_media_assert("video-complete", "pixel-2-1-green", ds_media_pixel(&snapshot, 2u, 1u, 0u, 255u, 0u, 255u) ? 1u : 0u,
                     1u);
     ds_media_assert("video-complete", "pixel-3-1-white",
                     ds_media_pixel(&snapshot, 3u, 1u, 255u, 255u, 255u, 255u) ? 1u : 0u, 1u);
@@ -218,12 +218,12 @@ static void ds_media_video_cases(void)
     }
     ds_media_assert("video-variable-width", "width", snapshot.width, 16u);
     ds_media_assert("video-variable-width", "height", snapshot.height, 2u);
-    ds_media_assert("video-variable-width", "row0-red",
-                    ds_media_pixel(&snapshot, 0u, 0u, 255u, 0u, 0u, 255u) ? 1u : 0u, 1u);
+    ds_media_assert("video-variable-width", "row0-green",
+                    ds_media_pixel(&snapshot, 0u, 0u, 0u, 255u, 0u, 255u) ? 1u : 0u, 1u);
     ds_media_assert("video-variable-width", "row0-tail-black",
                     ds_media_pixel(&snapshot, 15u, 0u, 0u, 0u, 0u, 255u) ? 1u : 0u, 1u);
-    ds_media_assert("video-variable-width", "row1-red",
-                    ds_media_pixel(&snapshot, 15u, 1u, 255u, 0u, 0u, 255u) ? 1u : 0u, 1u);
+    ds_media_assert("video-variable-width", "row1-green",
+                    ds_media_pixel(&snapshot, 15u, 1u, 0u, 255u, 0u, 255u) ? 1u : 0u, 1u);
     DSFrameSnapshotDestroy(&snapshot);
     DSFrameAssemblerDestroy(&assembler);
 
@@ -235,7 +235,7 @@ static void ds_media_video_cases(void)
         static const uint16_t oneIndex[1] = {0u};
         static const uint16_t oneColor[1] = {0x0007u};
 
-        length = ds_media_record(record, 1u, 0u, 2u, 100u, 16u, 2u, 0u, 2u, 0u, blueGreenIndices, blueGreenColors, 1u, 0u,
+        length = ds_media_record(record, 1u, 0u, 2u, 100u, 16u, 2u, 0u, 2u, 0u, blueGreenIndices, blueRedColors, 1u, 0u,
                                  0);
         ds_media_sink(&sink, record, 32u, 1u, 0u, 1u, 0u, 4096u);
         ds_media_assert_int("video-malformed", "truncated-header", DSFrameAssemblerAppend(&assembler, &sink, &snapshot),
@@ -254,30 +254,30 @@ static void ds_media_video_cases(void)
         ds_media_assert_int("video-malformed", "bytes-over-capacity",
                             DSFrameAssemblerAppend(&assembler, &sink, &snapshot), -1);
         ds_media_sink(&sink, record, length, 1u, 0u, 1u, 0u, 4096u);
-        length = ds_media_record(record, 1u, 0u, 2u, 100u, 16u, 2u, 0u, 2u, 0u, blueGreenIndices, blueGreenColors, 2u, 0u,
+        length = ds_media_record(record, 1u, 0u, 2u, 100u, 16u, 2u, 0u, 2u, 0u, blueGreenIndices, blueRedColors, 2u, 0u,
                                  0);
         ds_media_assert_int("video-malformed", "bad-version", DSFrameAssemblerAppend(&assembler, &sink, &snapshot), -1);
-        length = ds_media_record(record, 1u, 0u, 2u, 100u, 16u, 2u, 0u, 2u, 0u, blueGreenIndices, blueGreenColors, 1u, 1u,
+        length = ds_media_record(record, 1u, 0u, 2u, 100u, 16u, 2u, 0u, 2u, 0u, blueGreenIndices, blueRedColors, 1u, 1u,
                                  0);
         ds_media_assert_int("video-malformed", "bad-reserved", DSFrameAssemblerAppend(&assembler, &sink, &snapshot), -1);
-        length = ds_media_record(record, 1u, 0u, 0u, 100u, 16u, 2u, 0u, 2u, 0u, blueGreenIndices, blueGreenColors, 1u, 0u,
+        length = ds_media_record(record, 1u, 0u, 0u, 100u, 16u, 2u, 0u, 2u, 0u, blueGreenIndices, blueRedColors, 1u, 0u,
                                  0);
         ds_media_assert_int("video-malformed", "bad-frame-lines-zero",
                             DSFrameAssemblerAppend(&assembler, &sink, &snapshot), -1);
         length = ds_media_record(record, 1u, 0u, (uint16_t)(DSMediaMaxLines + 1u), 100u, 16u, 2u, 0u, 2u, 0u,
-                                 blueGreenIndices, blueGreenColors, 1u, 0u, 0);
+                                 blueGreenIndices, blueRedColors, 1u, 0u, 0);
         ds_media_assert_int("video-malformed", "bad-frame-lines-high",
                             DSFrameAssemblerAppend(&assembler, &sink, &snapshot), -1);
-        length = ds_media_record(record, 1u, 2u, 2u, 100u, 16u, 2u, 0u, 2u, 0u, blueGreenIndices, blueGreenColors, 1u, 0u,
+        length = ds_media_record(record, 1u, 2u, 2u, 100u, 16u, 2u, 0u, 2u, 0u, blueGreenIndices, blueRedColors, 1u, 0u,
                                  0);
         ds_media_assert_int("video-malformed", "bad-line", DSFrameAssemblerAppend(&assembler, &sink, &snapshot), -1);
-        length = ds_media_record(record, 1u, 0u, 2u, 100u, 16u, 0u, 0u, 2u, 0u, blueGreenIndices, blueGreenColors, 1u, 0u,
+        length = ds_media_record(record, 1u, 0u, 2u, 100u, 16u, 0u, 0u, 2u, 0u, blueGreenIndices, blueRedColors, 1u, 0u,
                                  0);
         ds_media_assert_int("video-malformed", "bad-div-zero", DSFrameAssemblerAppend(&assembler, &sink, &snapshot), -1);
-        length = ds_media_record(record, 1u, 0u, 2u, 100u, 16u, 5u, 0u, 2u, 0u, blueGreenIndices, blueGreenColors, 1u, 0u,
+        length = ds_media_record(record, 1u, 0u, 2u, 100u, 16u, 5u, 0u, 2u, 0u, blueGreenIndices, blueRedColors, 1u, 0u,
                                  0);
         ds_media_assert_int("video-malformed", "bad-div-high", DSFrameAssemblerAppend(&assembler, &sink, &snapshot), -1);
-        length = ds_media_record(record, 1u, 0u, 2u, 100u, 16u, 2u, 7u, 2u, 0u, blueGreenIndices, blueGreenColors, 1u, 0u,
+        length = ds_media_record(record, 1u, 0u, 2u, 100u, 16u, 2u, 7u, 2u, 0u, blueGreenIndices, blueRedColors, 1u, 0u,
                                  0);
         ds_media_assert_int("video-malformed", "bad-window", DSFrameAssemblerAppend(&assembler, &sink, &snapshot), -1);
         {

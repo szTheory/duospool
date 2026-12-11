@@ -27,6 +27,7 @@ LF_LOAD ok loaded=1 bytes=262144 config=duospool-hucard-default
 LF_REFUSAL ok copy_media=unsupported import_media=unsupported snapshot_size=unsupported capture=unsupported restore=unsupported
 LF_UNLOADED ok snapshot_size=invalid_argument capture=invalid_argument restore=invalid_argument
 LF_INPUT ok neutral_color=0166 held_color=0038 released_color=01C0
+LF_INPUT_RGB ok neutral=92b6db held=ff0000 released=00ff00
 LF_COMPARE ok frames=60 frame_digest_match=1 audio_digest_match=1
 LF_RESULT ok frames=60 evidence=E0-repeatability-only'
 
@@ -54,6 +55,7 @@ sample() {
   done
   echo "LF_AUDIO ok frames=112186 min=1869 max=1870 digest=1111111111111111111111111111111111111111111111111111111111111111 nonzero=1"
   echo "LF_INPUT ok neutral_color=0166 held_color=0038 released_color=01C0"
+  echo "LF_INPUT_RGB ok neutral=92b6db held=ff0000 released=00ff00"
   echo "LF_COMPARE ok frames=60 frame_digest_match=1 audio_digest_match=1"
   echo "LF_RESULT ok frames=60 evidence=E0-repeatability-only"
 }
