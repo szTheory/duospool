@@ -93,6 +93,7 @@ struct harness {
     int quiet;
     unsigned quiet_polls;
     unsigned quiet_runs;
+    int first_frame_logged;
     int capture_hash;
     uint32_t capture_pixel;
     struct ds_sha256 capture_hasher;
@@ -122,6 +123,9 @@ static void RETRO_CALLCONV harness_log(enum retro_log_level level, const char *f
     va_end(args);
     buffer[sizeof buffer - 1u] = '\0';
     (void)snprintf(h_last_log, sizeof h_last_log, "%s", buffer);
+    if (strstr(buffer, "duospool: first frame") != NULL) {
+        h.first_frame_logged = 1;
+    }
     fprintf(stderr, "%s\n", buffer);
 }
 
@@ -441,6 +445,7 @@ static int check_input(struct retro_api *api, const struct retro_game_info *game
 
     h.quiet = 1;
     h.capture_hash = 0;
+    h.first_frame_logged = 0;
     memset(h.key, 0, sizeof h.key);
     if (api->load_game(game) != true) {
         printf("LIBRETRO_RESULT FAIL reason=input_load\n");
@@ -451,6 +456,15 @@ static int check_input(struct retro_api *api, const struct retro_game_info *game
     r0 = h.quiet_runs;
     for (i = 0u; i < 3u; i++) {
         harness_run(api);
+    }
+    /* the adapter must name the first frame through the frontend log callback, so a black frame at the Error log level leaves a line */
+    if (h.first_frame_logged) {
+        printf("LIBRETRO_DIAGNOSTIC_FRAME ok first_frame=1\n");
+    } else {
+        printf("LIBRETRO_RESULT FAIL reason=first_frame_log\n");
+        api->unload_game();
+        h.quiet = 0;
+        return 1;
     }
     neutral = colour_code(h.capture_pixel);
     neutral_pixel = h.capture_pixel;
