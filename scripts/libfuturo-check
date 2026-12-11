@@ -14,6 +14,8 @@
 #
 # usage: libfuturo-check FILE
 #        libfuturo-check --sample
+#        libfuturo-check --sizes FILE
+#        libfuturo-check --sizes --sample
 # exit  : 0 every required marker is present and unique | 1 a marker is missing,
 #         duplicated or wrong | 2 a usage or file error
 set -eu
@@ -61,8 +63,16 @@ sample() {
 }
 
 usage() {
-  echo "usage: libfuturo-check FILE | libfuturo-check --sample" >&2
+  echo "usage: libfuturo-check FILE | libfuturo-check --sample | libfuturo-check --sizes FILE | libfuturo-check --sizes --sample" >&2
   exit 2
+}
+
+# the canonical size-class log: one exact line per size (both runs agree) and one summary line
+sizes_sample() {
+  d=0000000000000000000000000000000000000000000000000000000000000000
+  echo "LF_SIZE ok size=131072 frames=8 loads=2 frame_digest=$d audio_digest=$d"
+  echo "LF_SIZE ok size=524288 frames=8 loads=2 frame_digest=$d audio_digest=$d"
+  echo "LF_SIZE_RESULT ok sizes=2 frames=8 evidence=E0-repeatability-only"
 }
 
 fail() {
@@ -77,7 +87,34 @@ file_error() {
   exit 2
 }
 
+sizes=0
+if [ $# -ge 1 ] && [ "$1" = "--sizes" ]; then
+  sizes=1
+  shift
+fi
 [ $# -eq 1 ] || usage
+if [ "$sizes" -eq 1 ]; then
+  case $1 in
+    --sample)
+      sizes_sample
+      exit 0
+      ;;
+    -*) usage ;;
+  esac
+  sfile=$1
+  [ -f "$sfile" ] || file_error missing_file
+  [ -s "$sfile" ] || file_error empty_file
+  # exactly two size lines, one per size, each from two agreeing runs with 64-hex digests
+  size_count=$(grep -c '^LF_SIZE ' "$sfile" || true)
+  [ "$size_count" -eq 2 ] || fail "size_count_$size_count"
+  grep -Eq '^LF_SIZE ok size=131072 frames=8 loads=2 frame_digest=[0-9a-f]{64} audio_digest=[0-9a-f]{64}$' "$sfile" || fail size_131072
+  grep -Eq '^LF_SIZE ok size=524288 frames=8 loads=2 frame_digest=[0-9a-f]{64} audio_digest=[0-9a-f]{64}$' "$sfile" || fail size_524288
+  result_count=$(grep -c '^LF_SIZE_RESULT ' "$sfile" || true)
+  [ "$result_count" -eq 1 ] || fail "size_result_count_$result_count"
+  grep -qx 'LF_SIZE_RESULT ok sizes=2 frames=8 evidence=E0-repeatability-only' "$sfile" || fail size_result
+  echo "LIBFUTURO_RESULTS ok"
+  exit 0
+fi
 case $1 in
   --sample)
     sample
