@@ -560,11 +560,14 @@ void retro_run(void)
     const char *digest_text;
     int have_first_record;
     uint32_t first_record_frame, first_record_line, first_record_bytes, first_record_active_w, first_record_active_k;
+    int have_first_display;
+    uint32_t first_display_frame, first_display_line, first_display_bytes, first_display_active_w, first_display_active_k;
 
     if (!g.loaded) {
         return;
     }
     have_first_record = 0;
+    have_first_display = 0;
     ds_poll_input();
     /* the run boundary is the end of the frame being presented, plus one master clock to force the next line-0 fold into this call */
     boundary = (g.frame_index + UINT64_C(1)) * DS_LIBRETRO_FRAME_MCLK;
@@ -634,6 +637,16 @@ void retro_run(void)
                 first_record_active_k = (uint32_t)ds_u16(record + 28u);
                 have_first_record = 1;
             }
+            /* the first display record (active_k not the 0xFFFF non-display sentinel) tells "only non-display lines" apart from
+             * "display lines programmed but black", which the first-record line alone cannot show when the first record is 0xFFFF */
+            if (!have_first_display && (uint32_t)ds_u16(record + 28u) != 0xFFFFu) {
+                first_display_frame = frame_field;
+                first_display_line = line;
+                first_display_bytes = record_bytes;
+                first_display_active_w = (uint32_t)ds_u16(record + 24u);
+                first_display_active_k = (uint32_t)ds_u16(record + 28u);
+                have_first_display = 1;
+            }
             if (frame_field == (uint32_t)g.frame_index) {
                 ds_present_record(record, (size_t)record_bytes);
             } else if (frame_field == (uint32_t)(g.frame_index + UINT64_C(1)) && line == 0u && (size_t)record_bytes <= sizeof g.carry) {
@@ -697,6 +710,16 @@ void retro_run(void)
                     (unsigned)first_record_active_k, (unsigned)first_record_bytes);
         } else {
             ds_logf(nonblack == 0u ? RETRO_LOG_ERROR : RETRO_LOG_INFO, "duospool: first record none");
+        }
+        /* the first display record, or none: with the first-record line this separates no video records, only non-display lines,
+         * and display lines that were programmed but stayed black */
+        if (have_first_display) {
+            ds_logf(nonblack == 0u ? RETRO_LOG_ERROR : RETRO_LOG_INFO,
+                    "duospool: first display record frame=%u line=%u active_w=%u active_k=%u record_bytes=%u",
+                    (unsigned)first_display_frame, (unsigned)first_display_line, (unsigned)first_display_active_w,
+                    (unsigned)first_display_active_k, (unsigned)first_display_bytes);
+        } else {
+            ds_logf(nonblack == 0u ? RETRO_LOG_ERROR : RETRO_LOG_INFO, "duospool: first display record none");
         }
         g.first_frame_logged = 1;
     }

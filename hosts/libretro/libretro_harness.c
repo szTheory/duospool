@@ -95,6 +95,7 @@ struct harness {
     unsigned quiet_runs;
     int first_frame_logged;
     int first_record_logged;
+    int first_display_logged;
     int capture_hash;
     uint32_t capture_pixel;
     struct ds_sha256 capture_hasher;
@@ -129,6 +130,9 @@ static void RETRO_CALLCONV harness_log(enum retro_log_level level, const char *f
     }
     if (strstr(buffer, "duospool: first record") != NULL) {
         h.first_record_logged = 1;
+    }
+    if (strstr(buffer, "duospool: first display record") != NULL) {
+        h.first_display_logged = 1;
     }
     fprintf(stderr, "%s\n", buffer);
 }
@@ -451,6 +455,7 @@ static int check_input(struct retro_api *api, const struct retro_game_info *game
     h.capture_hash = 0;
     h.first_frame_logged = 0;
     h.first_record_logged = 0;
+    h.first_display_logged = 0;
     memset(h.key, 0, sizeof h.key);
     if (api->load_game(game) != true) {
         printf("LIBRETRO_RESULT FAIL reason=input_load\n");
@@ -477,6 +482,16 @@ static int check_input(struct retro_api *api, const struct retro_game_info *game
         printf("LIBRETRO_DIAGNOSTIC_RECORD ok first_record=1\n");
     } else {
         printf("LIBRETRO_RESULT FAIL reason=first_record_log\n");
+        api->unload_game();
+        h.quiet = 0;
+        return 1;
+    }
+    /* the same run must also name the first display record (or none), so "only non-display lines" is distinguishable from
+     * "display lines programmed but black" even when the first record is the 0xFFFF sentinel */
+    if (h.first_display_logged) {
+        printf("LIBRETRO_DIAGNOSTIC_DISPLAY ok first_display=1\n");
+    } else {
+        printf("LIBRETRO_RESULT FAIL reason=first_display_log\n");
         api->unload_game();
         h.quiet = 0;
         return 1;

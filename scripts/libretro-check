@@ -29,6 +29,7 @@ LIBRETRO_REFUSAL ok null_game=refused null_data=refused zero_size=refused oversi
 LIBRETRO_DIAGNOSTIC ok boot_refusal=load.size_unsupported size=524288
 LIBRETRO_DIAGNOSTIC_FRAME ok first_frame=1
 LIBRETRO_DIAGNOSTIC_RECORD ok first_record=1
+LIBRETRO_DIAGNOSTIC_DISPLAY ok first_display=1
 LIBRETRO_REGION ok region=ntsc
 LIBRETRO_UNLOAD ok
 LIBRETRO_RESET ok digest_match=1
@@ -80,6 +81,7 @@ sample() {
   echo "LIBRETRO_DIAGNOSTIC ok boot_refusal=load.size_unsupported size=524288"
   echo "LIBRETRO_DIAGNOSTIC_FRAME ok first_frame=1"
   echo "LIBRETRO_DIAGNOSTIC_RECORD ok first_record=1"
+  echo "LIBRETRO_DIAGNOSTIC_DISPLAY ok first_display=1"
   echo "LIBRETRO_REGION ok region=ntsc"
 }
 
