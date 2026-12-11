@@ -5,9 +5,9 @@
 id = "first_ok"
 kind = "refuse"
 fixture = "plain-256k"
-request = "len=524288"
+request = "len=786432"
 expect = "load.size_unsupported"
-meaning = "A 524288-byte request is refused as load.size_unsupported; this case finishes first so that the control can see that the runner has started"
+meaning = "A 786432-byte (768 KiB) request is a bank multiple within the cap but is not in the size enum, so it is refused as load.size_unsupported; this case finishes first so that the control can see that the runner has started"
 required = true
 control = true
 expect_outcome = "pass"

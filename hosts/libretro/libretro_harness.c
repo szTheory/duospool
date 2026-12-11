@@ -736,10 +736,11 @@ static int check_contract(struct retro_api *api)
         return 1;
     }
     printf("LIBRETRO_REFUSAL ok null_game=refused null_data=refused zero_size=refused oversize=refused\n");
-    /* a 512 KiB image passes the adapter cap and is refused by the core's size classifier; the adapter must log the boot refusal
-     * with the core status name and the content size, and the harness must see it through the frontend log callback */
+    /* a 768 KiB image passes the adapter cap and is refused by the core's size classifier (it is not in the size enum, LED-LOAD-0004);
+     * the adapter must log the boot refusal with the core status name and the content size, and the harness must see it through the
+     * frontend log callback. (The probe moved from 512 KiB to 768 KiB when Phase 18 began accepting 512 KiB.) */
     {
-        uint8_t *big = (uint8_t *)calloc(1u, 524288u);
+        uint8_t *big = (uint8_t *)calloc(1u, 786432u);
         struct retro_game_info big_game;
         int big_refused;
         int big_named;
@@ -750,15 +751,15 @@ static int check_contract(struct retro_api *api)
         }
         memset(&big_game, 0, sizeof big_game);
         big_game.data = big;
-        big_game.size = 524288u;
+        big_game.size = 786432u;
         big_refused = api->load_game(&big_game) == false;
-        big_named = strstr(h_last_log, "load.size_unsupported") != NULL && strstr(h_last_log, "524288") != NULL;
+        big_named = strstr(h_last_log, "load.size_unsupported") != NULL && strstr(h_last_log, "786432") != NULL;
         free(big);
         if (!big_refused || !big_named) {
             printf("LIBRETRO_RESULT FAIL reason=diagnostic\n");
             return 1;
         }
-        printf("LIBRETRO_DIAGNOSTIC ok boot_refusal=load.size_unsupported size=524288\n");
+        printf("LIBRETRO_DIAGNOSTIC ok boot_refusal=load.size_unsupported size=786432\n");
     }
     if (api->serialize_size() != 0u || api->serialize(&byte, 0u) != false || api->unserialize(&byte, 0u) != false) {
         printf("LIBRETRO_RESULT FAIL reason=serialize\n");
