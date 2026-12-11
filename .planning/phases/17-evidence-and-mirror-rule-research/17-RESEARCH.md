@@ -581,33 +581,38 @@ function mirror(sz, b) {
 | A5 | The na6ko card-type model applies to the named 512K games | Summary / Open Questions | The model is a community analysis; the games were not inspected |
 | A6 | Appending enum values 4/5 does not change existing serial output | Implementation notes | A digest or record test that encodes `DS_SIZE_COUNT` or assumes a value could break; the serial layout is unchanged, but verify the full gate |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Does any primary Hudson/NEC document state the card-side decode?**
    - What we know: the HuC6280 Hardware Manual and the HuCard pinout establish the 21-bit bus, the 8 KiB window and PA20=/CE; the HuC62 System Outline Note and Tech Notes are silent.
    - What's unclear: whether a HuCard developer manual, a card schematic or a Hudson internal document exists outside the archive checked.
    - Recommendation: keep the rule `assumed`; if such a document is found, it becomes an E1 `FACT` source and can promote the entry.
+   - RESOLVED: no primary Hudson/NEC document was found in this session; keep the rule `assumed` and record it with E0 evidence.
 
 2. **Is the Beetle/Geargrafx/Mesen2 512K partial mirror a real board variant or a shared quirk?**
    - What we know: three emulators use `32 + (b and 0x1F)` for banks 64-127; the reverseengineering.wiki calls the tables compatibility choices; MAME, na6ko, pcetech and the ROM-reader evidence support `b mod 64`.
    - What's unclear: whether a specific 512K board uses the partial mirror, and whether the named 512K games depend on banks 64-127.
    - Recommendation: record the disagreement in `LED-LOAD-0007`; a hardware measurement (E3, owner gate) or a board teardown is the promotion path.
+   - RESOLVED: record the disagreement in `LED-LOAD-0007` and keep the entry `assumed`/E0; the three-emulator agreement is not treated as an oracle.
 
 3. **Do the named 512K games read banks 64-127?**
    - What we know: a 512K ROM fits in banks 0-63; a game can map those with MPR0-6 and use MPR7 for bank 0. Most games may never touch 64-127.
    - What's unclear: whether any named title relies on the mirror (e.g., for a reset-vector alias or a bank probe).
    - Recommendation: Phase 20's Deck smoke test is the practical check; if a title fails, the device log and first-fault diagnostics localize the read.
+   - RESOLVED: defer the practical check to Phase 20's Deck smoke test; this phase makes no claim about whether any title reads banks 64-127.
 
 4. **Should the two new rules be one entry or two?**
    - What we know: the inventory rule allows one `pinning_test` per entry; a case may only pin the entry whose `pinning_test` names that case.
    - What's unclear: whether the planner prefers a single amended `LED-LOAD-0003` (fewer entries, one pin) or two new entries (one pin each).
    - Recommendation: two new entries, as proposed; it gives each rule its own pin, source and disagreement.
+   - RESOLVED: use two new entries, `LED-LOAD-0006` and `LED-LOAD-0007`, as planned; each gets its own pin, source and disagreement.
 
 5. **What promotes an assumed rule later?**
    - E1: a primary Hudson/NEC document stating the card-side decode.
    - E3: a hardware measurement with a recorded setup and an owner-gate decision record (e.g., reading a 512K card's banks 64-127 on a real console).
    - E2: an authored diagnostic ROM with a verdict independent of DuoSpool's model (e.g., a test run on real hardware, which is E3-adjacent).
    - E4 alone never promotes (decision 0008).
+   - RESOLVED: only E1, E2 or E3 promotes a rule; E4 alone never promotes (decision 0008), and this phase adds no promotion.
 
 ## Environment Availability
 
