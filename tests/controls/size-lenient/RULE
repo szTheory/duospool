@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Toy control (D-85): the live ds_size_classify exact-size comparison changed to an at-or-below comparison, so a length below a
+# supported size classifies as that size and the loader accepts it instead of refusing load.size_unsupported. The anchor is the one
+# live comparison of size_row[i].mirror and size_row[i].bytes; the replacement changes the exact-match operator to less-than-or-equal.
+tag=rule-size-lenient
+file=src/core/mapper.c
+anchor=if (size_row[i].mirror != NULL && len == (size_t)size_row[i].bytes)
+replace=if (size_row[i].mirror != NULL && len <= (size_t)size_row[i].bytes)
