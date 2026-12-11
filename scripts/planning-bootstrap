@@ -20,6 +20,9 @@ remote="szTheory/duospool-planning"
 url="https://github.com/${remote}.git"
 
 if [ -d .planning/.git ]; then
+  if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+    git -C .planning config credential.helper '!gh auth git-credential'
+  fi
   echo "planning-bootstrap: updating .planning"
   git -C .planning fetch --quiet origin
   if ! git -C .planning pull --ff-only --quiet; then
@@ -37,6 +40,7 @@ fi
 
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
   gh repo clone "$remote" .planning -- --quiet
+  git -C .planning config credential.helper '!gh auth git-credential'
 else
   git clone --quiet "$url" .planning
 fi
