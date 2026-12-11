@@ -27,10 +27,11 @@ static uint64_t ds_u64(const uint8_t *bytes)
     return (uint64_t)ds_u32(bytes) | ((uint64_t)ds_u32(bytes + 4u) << 32u);
 }
 
+/* the 9-bit VCE colour GGGRRRBBB (green bits 8-6, red bits 5-3, blue bits 2-0), expanded by (v * 255 + 3) / 7 into RGBA */
 static void ds_color_rgba(uint16_t color, uint8_t *out)
 {
-    uint32_t red = ((uint32_t)color >> 6u) & 7u;
-    uint32_t green = ((uint32_t)color >> 3u) & 7u;
+    uint32_t green = ((uint32_t)color >> 6u) & 7u;
+    uint32_t red = ((uint32_t)color >> 3u) & 7u;
     uint32_t blue = (uint32_t)color & 7u;
 
     out[0] = (uint8_t)((red * 255u + 3u) / 7u);

@@ -160,11 +160,12 @@ struct lf_direct {
     uint32_t last_mask;
 };
 
-/* the 9-bit VCE colour expanded by the integer rule (v * 255 + 3) / 7 into 3 RGB bytes; the direct path's own copy */
+/* the 9-bit VCE colour GGGRRRBBB (green bits 8-6, red bits 5-3, blue bits 2-0), expanded by the integer rule
+ * (v * 255 + 3) / 7 into 3 RGB bytes; the direct path's own copy */
 static void lf_direct_rgb24(uint16_t colour, uint8_t out[3])
 {
-    uint32_t red = ((uint32_t)colour >> 6u) & 7u;
-    uint32_t green = ((uint32_t)colour >> 3u) & 7u;
+    uint32_t green = ((uint32_t)colour >> 6u) & 7u;
+    uint32_t red = ((uint32_t)colour >> 3u) & 7u;
     uint32_t blue = (uint32_t)colour & 7u;
 
     out[0] = (uint8_t)((red * 255u + 3u) / 7u);
@@ -440,8 +441,8 @@ static int lf_colour_code(const uint8_t pixel[3])
     unsigned i;
 
     for (i = 0u; i < 4u; i++) {
-        uint32_t red = ((uint32_t)colours[i] >> 6u) & 7u;
-        uint32_t green = ((uint32_t)colours[i] >> 3u) & 7u;
+        uint32_t green = ((uint32_t)colours[i] >> 6u) & 7u;
+        uint32_t red = ((uint32_t)colours[i] >> 3u) & 7u;
         uint32_t blue = (uint32_t)colours[i] & 7u;
 
         if (pixel[0] == (uint8_t)((red * 255u + 3u) / 7u) && pixel[1] == (uint8_t)((green * 255u + 3u) / 7u) &&
@@ -642,6 +643,7 @@ int main(int argc, char **argv)
     int neutral_code = -1;
     int held_code = -1;
     int released_code = -1;
+    int rgb_ok = 1;
     int audio_nonzero = 0;
     int code = 2;
     int j;
@@ -878,11 +880,27 @@ int main(int argc, char **argv)
             goto done;
         }
         if (i == 29u) {
-            neutral_code = lf_colour_code(video_buf + (size_t)LF_SAMPLE_ROW * LF_STRIDE + (size_t)LF_SAMPLE_COLUMN * 3u);
+            const uint8_t *sample = video_buf + (size_t)LF_SAMPLE_ROW * LF_STRIDE + (size_t)LF_SAMPLE_COLUMN * 3u;
+
+            neutral_code = lf_colour_code(sample);
+            /* the literal RGB24 bytes are hand-written from the GGGRRRBBB mapping, never the adapter's conversion */
+            if (sample[0] != 0x92u || sample[1] != 0xB6u || sample[2] != 0xDBu) {
+                rgb_ok = 0;
+            }
         } else if (i == 39u) {
-            held_code = lf_colour_code(video_buf + (size_t)LF_SAMPLE_ROW * LF_STRIDE + (size_t)LF_SAMPLE_COLUMN * 3u);
+            const uint8_t *sample = video_buf + (size_t)LF_SAMPLE_ROW * LF_STRIDE + (size_t)LF_SAMPLE_COLUMN * 3u;
+
+            held_code = lf_colour_code(sample);
+            if (sample[0] != 0xFFu || sample[1] != 0x00u || sample[2] != 0x00u) {
+                rgb_ok = 0;
+            }
         } else if (i == 49u) {
-            released_code = lf_colour_code(video_buf + (size_t)LF_SAMPLE_ROW * LF_STRIDE + (size_t)LF_SAMPLE_COLUMN * 3u);
+            const uint8_t *sample = video_buf + (size_t)LF_SAMPLE_ROW * LF_STRIDE + (size_t)LF_SAMPLE_COLUMN * 3u;
+
+            released_code = lf_colour_code(sample);
+            if (sample[0] != 0x00u || sample[1] != 0xFFu || sample[2] != 0x00u) {
+                rgb_ok = 0;
+            }
         }
         adapter_samples = run_result.audio_produced_samples;
         /* IN-04: a non-zero SHA-256 digest does not prove the stream is not silent; record whether any
@@ -924,8 +942,14 @@ int main(int argc, char **argv)
         code = 1;
         goto done;
     }
+    if (!rgb_ok) {
+        printf("LF_RESULT FAIL reason=input_rgb\n");
+        code = 1;
+        goto done;
+    }
     printf("LF_INPUT ok neutral_color=%04X held_color=%04X released_color=%04X\n", (unsigned)neutral_code,
            (unsigned)held_code, (unsigned)released_code);
+    printf("LF_INPUT_RGB ok neutral=92b6db held=ff0000 released=00ff00\n");
     printf("LF_COMPARE ok frames=%u frame_digest_match=1 audio_digest_match=1\n", frames);
 
     /* both instances are destroyed before exit; a second destroy of the cleared handle is a no-op LF_OK */

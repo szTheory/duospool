@@ -22,6 +22,7 @@ required_lines='LIBRETRO_API ok version=1
 LIBRETRO_SYSTEM_INFO ok need_fullpath=false
 LIBRETRO_AV_INFO ok width=256 height=240 aspect=0.000 fps=59.826 sample_rate=111862
 LIBRETRO_INPUT_CONTRADICTORY ok mask=01 color=0038
+LIBRETRO_COLOUR ok neutral=92b6db held=ff0000 other=0000ff released=00ff00
 LIBRETRO_INPUT_DESCRIPTORS ok count=8
 LIBRETRO_SERIALIZE ok size=0
 LIBRETRO_REFUSAL ok null_game=refused null_data=refused zero_size=refused oversize=refused
@@ -54,6 +55,7 @@ sample() {
   echo "LIBRETRO_AV_INFO ok width=256 height=240 aspect=0.000 fps=59.826 sample_rate=111862"
   echo "LIBRETRO_INPUT ok polls=25 runs=25 outcome_color=0038 released_color=01C0"
   echo "LIBRETRO_INPUT_CONTRADICTORY ok mask=01 color=0038"
+  echo "LIBRETRO_COLOUR ok neutral=92b6db held=ff0000 other=0000ff released=00ff00"
   printf '%s\n' "$button_lines"
   echo "LIBRETRO_RESET ok digest_match=1"
   i=0
