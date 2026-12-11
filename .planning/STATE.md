@@ -555,6 +555,7 @@ Recent decisions affecting current work:
 
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
+| 261210-s2j | Fix the v1.5-preview.1 Steam Deck findings (GGGRRRBBB colour order and libretro diagnostics) | 2026-12-10 | ef868e8, a0d1c31 | .planning/quick/261210-s2j-fix-the-v1-5-preview-1-steam-deck-findin/ |
 
 ## Deferred Items
 
