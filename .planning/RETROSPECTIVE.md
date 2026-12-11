@@ -170,3 +170,49 @@ A separate Objective-C/AppKit host that builds and runs through the relocated in
 ### Cost Observations
 - Final full gate: 74 stages, 599 summed stage seconds on the shared Darwin host; adapter stages `libretro` 3, `libretro-negatives` 3, `libfuturo` 3, `libfuturo-negatives` 4.
 - Model mix, session count, and token cost were not recorded.
+
+## Milestone: v1.6 — HuCard Size-Class Coverage
+
+**Shipped:** 2026-12-11
+**Phases:** 4 | **Plans:** 4 | **Tasks:** 12
+
+### What Was Built
+- The 128 KiB (`b mod 16`) and 512 KiB (`b mod 64`) plain-mapper mirror rules, recorded as assumed/E0 ledger entries (`LED-LOAD-0006`, `LED-LOAD-0007`) with cited sources and the 512K partial-mirror disagreement, and guarded clause-for-clause by the independent `mirror-oracle.awk`.
+- `DS_SIZE_128K` (4) and `DS_SIZE_512K` (5) appended to the loader and mapper, with the two mirror rows selected at runtime; every unsupported size and boundary still returns a typed refusal, proved by size-lenient and size-cap controls.
+- Deterministic `plain-128k` / `plain-512k` tagged fixtures with manifest hashes, oracle-backed banksig cases (256 assertions each), a five-size unmapped case (655 assertions), and four red-capable controls; both ledger pins resolve as `TEST:` in both directions.
+- Both host adapters load the emitted bytes twice and compare independent frame/audio digests; README, the rolling roadmap, the v1.6 integration report, and the release notes state the five-size E0 scope; `v1.6-preview.1` is published with the module, `.info`, fixture, `SHA256SUMS`, `REVISION`, and `PREVIEW.md`.
+
+### What Worked
+- The ledger-clause ↔ oracle-guard ↔ independent-arithmetic pattern made the mirror rules change together: a reworded clause makes the oracle refuse to judge, and the drift control exits 1.
+- Append-only enum values kept every existing 256K/384K/1M serialized value, digest, and snapshot unchanged.
+- Tagged synthetic fixtures plus a freshly generated 640-row oracle gave the banksig cases a real independent comparison rather than a literal echo.
+- The two-session adapter check (fresh `retro_init` after `deinit`; two independent `lf_create` runs) compares genuinely independent frame/audio digests.
+- The integration checker traced all 15 expected connections and three E2E flows through production code and found no blocker.
+- The stale-verification route (`execute-phase` resuming at the gates) refreshed Phases 17 and 18 without re-running any plan work.
+
+### What Was Inefficient
+- The verification-digest treadmill returned: Phase 19 changed the ledger pins and inventory covered by Phase 17, and Phase 20 changed the libretro harness/checker covered by Phase 18, so both reports were stale at audit time and needed a full re-verification cycle.
+- The original Phase 17/18 execution produced no `REVIEW.md`, so the code review ran only at close. That review then found WR-01, a real coverage gap in the Phase 20 libretro size check (the two-load digest comparison can pass without hashing output).
+- `18-01-SUMMARY.md` omitted `requirements-completed`, so LOAD-01..04 had to be verified from the PLAN and code.
+- `20-VERIFICATION.md` frontmatter said `passed` while its body said `human_needed`; the completed UAT closed the human item, but the two records disagreed.
+- The `boot_order.def` comment still said the supported set was "exactly its three members" long after the enum had five.
+
+### Patterns Established
+- A new size-class rule changes the ledger entry, the oracle guard, and the oracle arithmetic in one commit.
+- A new size class earns evidence the same way as the existing ones: tagged synthetic recipe, manifest hash, banksig case against the awk oracle, and a control that turns it red.
+- Append new enum members after the existing ones so serialized values, digests, and snapshots do not churn.
+- A two-load adapter check must open a fresh frontend session for the second load, not hash one run twice.
+- Keep a separate size log so the existing 60-frame marker inventories are unaffected.
+
+### Key Lessons
+- Freeze the shared gate scripts and ledger before the final verification pass; any later edit restarts the digest chain for the phases that covered those files.
+- A digest-equality check needs an assertion that output was actually hashed. Equal digests over two empty streams are a vacuous pass; count hashed frames/batches and require them nonzero (Phase 18 WR-01).
+- Run code review inside the phase, not at milestone close, so its findings can be fixed while the phase context is fresh.
+- Record `requirements-completed` in every SUMMARY frontmatter; the 3-source cross-reference degrades to manual verification without it.
+- Keep verification frontmatter and body status consistent; a `passed`/`human_needed` split is a record defect even when the UAT closes it.
+
+### Cost Observations
+- 49 commits, 78 files changed, +5,568/−185 across the milestone.
+- The Phase 18 re-verification ran the full gate: 74/74 stages PASS, `CHECK RESULT PASS`, exit 0. The adapter stage cost stayed unchanged from v1.5 (13 summed seconds for the four adapter stages).
+- Code review at close: Phase 17 found 1 warning and 5 info; Phase 18 found 2 warnings and 2 info. All are open, advisory, and recorded in the phase disposition ledgers.
+- Model mix, session count, and token cost were not recorded.
