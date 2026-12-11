@@ -108,18 +108,18 @@ void kind_banksig(const struct kase *k, struct ctx *c, char *got, size_t gotcap)
 }
 
 /*
- * kind unmapped (D-44, T-02-11): for each of the three sizes (the recipes plain-256k, plain-384k, plain-1m, each booted with the
- * default request) every bank 0x80 to 0xFF must give DS_MAP_UNMAPPED, bank 0xFFFFFFFF must too, an offset of 8192 and the largest
+ * kind unmapped (D-44, T-02-11): for each of the five sizes (the recipes plain-128k, plain-256k, plain-384k, plain-512k and plain-1m,
+ * each booted with the default request) every bank 0x80 to 0xFF must give DS_MAP_UNMAPPED, bank 0xFFFFFFFF must too, an offset of 8192 and the largest
  * offset in a mapped bank must give DS_MAP_BAD_OFFSET, and none of these statuses may write the output byte (it keeps its
  * sentinel), which also shows that the ROM array was not read. The case names no value for an unmapped read: Phase 3 owns it.
  */
 void kind_unmapped(const struct kase *k, struct ctx *c, char *got, size_t gotcap)
 {
-    static const char *const recipe[3] = {"plain-256k", "plain-384k", "plain-1m"};
+    static const char *const recipe[5] = {"plain-128k", "plain-256k", "plain-384k", "plain-512k", "plain-1m"};
     size_t r;
 
     (void)k;
-    for (r = 0u; r < 3u; r++) {
+    for (r = 0u; r < 5u; r++) {
         struct booted b;
         struct spec s;
         const struct ds_instance *inst = NULL;
@@ -147,5 +147,5 @@ void kind_unmapped(const struct kase *k, struct ctx *c, char *got, size_t gotcap
               "the largest offset is not a bad offset");
         release_boot(&b);
     }
-    snprintf(got, gotcap, "sizes=3");
+    snprintf(got, gotcap, "sizes=5");
 }
