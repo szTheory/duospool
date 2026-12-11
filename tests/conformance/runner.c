@@ -997,9 +997,10 @@ const char *boot_accepted(const char *fixture, const char *request, struct boote
 
 /*
  * The lengths of the hash sweep: 0 and 1, the padding boundaries of SHA-256 (55, 56, 57 around the length field, 63, 64, 65 at the
- * block edge, and the same pair of edges one and two blocks on), the bank-size neighbours, and the three supported image sizes.
- * This array is the ONE definition: scripts/conformance-run reads it through --sweep-lengths and plan 17 builds the fixture
- * manifest from the same output, so the two can never disagree.
+ * block edge, and the same pair of edges one and two blocks on), the bank-size neighbours, and the supported image sizes that the
+ * sweep carries (256K, 384K and 1M; the 128K and 512K images are hashed through their tagged recipes, not as a sweep length).
+ * The five supported sizes are 128 KiB, 256 KiB, 384 KiB, 512 KiB and 1 MiB. This array is the ONE definition: scripts/conformance-run
+ * reads it through --sweep-lengths and plan 17 builds the fixture manifest from the same output, so the two can never disagree.
  */
 static const size_t sweep_len[] = {0u,   1u,    54u,   55u,   56u,   57u,   63u,    64u,     65u,      119u,    120u,
                                    121u, 127u,  128u,  129u,  8191u, 8192u, 8193u,  262144u, 393216u, 1048576u};

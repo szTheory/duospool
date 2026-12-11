@@ -7,7 +7,7 @@ kind = "refuse"
 fixture = "plain-256k"
 request = "len=8192"
 expect = "load.size_unsupported"
-meaning = "A fully declared request of 8192 bytes, one 8 KiB bank, is a multiple of the bank size and within the cap, is not one of the three supported sizes, and is refused as load.size_unsupported with no instance created and caller memory untouched"
+meaning = "A fully declared request of 8192 bytes, one 8 KiB bank, is a multiple of the bank size and within the cap, is not one of the five supported sizes (128 KiB, 256 KiB, 384 KiB, 512 KiB and 1 MiB), and is refused as load.size_unsupported with no instance created and caller memory untouched"
 required = true
 control = false
 expect_outcome = "pass"

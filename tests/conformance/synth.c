@@ -5,7 +5,8 @@
  * every process on every host. The generator is the one named by SYNTH_SPEC, and that string is part of every recipe: a change
  * of seed, multiplier, increment or byte selection is a change of recipe, so the fixture manifest hashes the spec with the bytes.
  *   plain-128k  131072 bytes (16 file banks), plain-256k 262144 bytes (32 file banks), then the bank tags below.
- *   plain-384k  393216 bytes (48 file banks) and plain-1m 1048576 bytes (128 file banks): the same stream and the same tags.
+ *   plain-384k  393216 bytes (48 file banks), plain-512k 524288 bytes (64 file banks) and plain-1m 1048576 bytes (128 file banks):
+ *               the same stream and the same tags.
  *   len:N       N bytes of the same stream, N written in decimal without a leading zero (len:0 is the empty image); used by the
  *               hash sweep, whose lengths straddle the padding boundaries of SHA-256.
  *   plain-*:N   the first N bytes of a plain-* image (N above its natural size continues the stream; the bank tags stay those of the
@@ -31,6 +32,7 @@ static const struct {
     {"plain-128k", 131072u},
     {"plain-256k", 262144u},
     {"plain-384k", 393216u},
+    {"plain-512k", 524288u},
     {"plain-1m", 1048576u},
 };
 
