@@ -11,6 +11,13 @@ authority.
 
 ## Current footing and evidence freshness
 
+- **v1.6 start (2026-12-10):** The Deck smoke tests of the v1.5 previews
+  confirmed the GGGRRRBBB palette fix and the libretro load/black-screen
+  diagnostics, and exposed the next compatibility gap: 128 KiB and 512 KiB
+  plain HuCards are refused by `ds_size_classify`. v1.6 (Phases 17–20) adds
+  those size classes with ledger evidence, synthetic fixtures, an independent
+  oracle, adapter verification, and `v1.6-preview.1`. Bonk's black-screen core
+  triage remains open and is not in this milestone.
 - **Owner decisions:** The base profile remains pce-hucard-2btn@r1. Its selected
   and open values remain unchanged. E4 remains differential triage only. The
   core remains independent of host devices, clocks, filesystems and UI; public
@@ -142,7 +149,36 @@ Owner-game acceptance, external content, physical capture/qualification,
 signing, notarization, distribution packaging, publication, and release remain
 separate authority gates.
 
-## Immediate — v1.5 Host Integration Breadth
+## Immediate — v1.6 HuCard Size-Class Coverage
+
+**Status:** Active under the owner's standing delegation on 2026-12-10. The GSD
+milestone is v1.6, Phases 17–20. This is not a broad compatibility claim; every
+result is E0 repeatability/integration evidence for the named plain-mapper
+profile.
+
+**User outcome:** A user can load 128 KiB and 512 KiB plain HuCard images and see
+the same deterministic bank mapping, typed refusals, and evidence coverage as the
+existing 256K/384K/1M classes. The Deck sample makes this the largest explicit
+gap: 512 KiB for Dead Moon, Final Soldier, Dragon Saber, Download, Coryoon,
+Cadash and Bonk's Revenge; 128 KiB for Blodia and Boxyboy.
+
+**Bounded goal:** Research and record the 128 KiB and 512 KiB plain-mapper mirror
+rules in the ledger, implement the two size classes in `src/core/mapper.c` and
+the loader, prove them with tagged synthetic `plain-128k`/`plain-512k` fixtures
+and an independent oracle, keep unsupported boundaries typed, verify both host
+adapters, and ship `v1.6-preview.1`.
+
+**Out of scope:** special HuCard mappers (SF2, Populous, Tennokoe, Arcade Card,
+MCGenjin), CD-ROM², SuperGrafx, multitap/turbo, save states, accuracy or
+broad-compatibility claims, and Bonk's black-screen core triage. The plain
+mapper only.
+
+## Completed milestone record — v1.5 Host Integration Breadth
+
+**Completed 2026-12-10.** Delivered adapter-ready hygiene, the libretro core, the
+LibFuturo fit-check, and the integration report; see [the archived
+roadmap](milestones/v1.5-ROADMAP.md), [audit](milestones/v1.5-MILESTONE-AUDIT.md),
+and [integration report](docs/integration/v1.5-integration-report.md).
 
 ### RetroArch (libretro) core and LibFuturo adapter fit
 
