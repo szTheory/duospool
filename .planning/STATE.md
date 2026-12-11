@@ -5,17 +5,17 @@ milestone_name: HuCard Size-Class Coverage
 current_phase: 20
 current_phase_name: Host Integration, Documentation, and Preview Release
 current_plan: Not started
-status: executing
-stopped_at: Phase 19 complete, ready to plan Phase 20
-last_updated: "2026-12-11T08:38:49.830Z"
+status: verifying
+stopped_at: Completed 20-01-PLAN.md
+last_updated: "2026-12-11T08:58:01.485Z"
 last_activity: 2026-12-11
 last_activity_desc: Phase 19 complete, transitioned to Phase 20
-state_head: a5d72212cb1c8d23f12baabce743f47e048f4c17
+state_head: d986f714aaf0ded62b73e4e9d4575a13a2ea20bb
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 4
-  completed_plans: 3
+  completed_plans: 4
 ---
 
 # Project State
@@ -30,10 +30,10 @@ See: .planning/PROJECT.md (updated 2026-12-10)
 ## Current Position
 
 Phase: 20 (Host Integration, Documentation, and Preview Release) — READY TO EXECUTE
-Current Plan: Not started
+Current Plan: 1
 Total Plans in Phase: 1
 Plan: 01 complete
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-11 — Phase 19 complete, transitioned to Phase 20
 
 Progress: [████████░░] 75% (Phase 19: 1/1 plan executed, phase awaiting verification)
@@ -221,6 +221,7 @@ Progress: [████████░░] 75% (Phase 19: 1/1 plan executed, pha
 | Phase 17 P01 | 17 min | 3 tasks | 10 files |
 | Phase 18 P01 | 33m 46s | 3 tasks | 12 files |
 | Phase 19 P01 | 21min | 3 tasks | 23 files |
+| Phase 20 P01 | 16m | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -554,6 +555,8 @@ Recent decisions affecting current work:
 - [Phase 17]: Phase 17 plan 01: the open LED-LOAD-0004 is narrowed to the unresolved 768K/192K sizes and pinned to ref_size_768k; ref_size_512k/ref_size_128k point at the recorded rules; claim inventory regenerated to 77/15/57/3/2/0/0
 - [Phase 18]: 18-01: appended DS_SIZE_128K=4 and DS_SIZE_512K=5 after DS_SIZE_1M=3 (no serial bump), added mirror_128k (b mod 16) and mirror_512k (b mod 64), flipped ref_size_128k/ref_size_512k to acceptance rows, added size-lenient and size-cap controls, and moved the libretro/gate refusal probes from 512K to 768K after 512K acceptance
 - [Phase 19]: Phase 19 plan 01: plain-128k/plain-512k tagged fixtures and banksig cases added; kind_unmapped widened to five sizes; four red-capable controls; LED-LOAD-0006/0007 pins resolve and the claim inventory is unchanged in counts (77/15/57/3/2/0/0)
+- [Phase 20]: 20-01: the libretro size check compares two independent frontend sessions (callbacks re-installed plus retro_init between loads); the LibFuturo check compares two independent create/load/advance/destroy runs
+- [Phase 20]: 20-01: the size logs are separate from the 60-frame logs, so the existing adapter marker inventories are unchanged; both negatives stages report controls=14
 
 ### Pending Todos
 
@@ -586,8 +589,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-11T07:44:50.724Z
-Stopped at: Phase 19 complete, ready to plan Phase 20
+Last session: 2026-12-11T08:58:01.416Z
+Stopped at: Completed 20-01-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

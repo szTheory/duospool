@@ -25,13 +25,13 @@
 
 ### Host integration
 
-- [ ] **INT-01**: The libretro adapter loads and boots 128 KiB and 512 KiB content within its existing cap.
-- [ ] **INT-02**: The LibFuturo adapter/fit-check accepts the new sizes through the public API or records the same bounded limit.
+- [x] **INT-01**: The libretro adapter loads and boots 128 KiB and 512 KiB content within its existing cap.
+- [x] **INT-02**: The LibFuturo adapter/fit-check accepts the new sizes through the public API or records the same bounded limit.
 
 ### Documentation and release
 
-- [ ] **DOC-01**: README, the rolling roadmap, the integration report, and release notes state the new scope under E0.
-- [ ] **DOC-02**: `v1.6-preview.1` ships the new size classes for a Deck smoke test.
+- [x] **DOC-01**: README, the rolling roadmap, the integration report, and release notes state the new scope under E0.
+- [x] **DOC-02**: `v1.6-preview.1` ships the new size classes for a Deck smoke test.
 
 ## Future Requirements
 
@@ -68,10 +68,10 @@ Which phases cover which requirements. Updated during roadmap creation.
 | FIX-01 | Phase 19 | Complete |
 | FIX-02 | Phase 19 | Complete |
 | FIX-03 | Phase 19 | Complete |
-| INT-01 | Phase 20 | Pending |
-| INT-02 | Phase 20 | Pending |
-| DOC-01 | Phase 20 | Pending |
-| DOC-02 | Phase 20 | Pending |
+| INT-01 | Phase 20 | Complete |
+| INT-02 | Phase 20 | Complete |
+| DOC-01 | Phase 20 | Complete |
+| DOC-02 | Phase 20 | Complete |
 
 **Coverage:**
 - v1 requirements: 13 total
