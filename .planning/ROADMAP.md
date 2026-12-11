@@ -19,7 +19,7 @@ v1.6 extends the plain HuCard mapper from three size classes to five. It starts 
 **Phase Numbering:** integer phases are planned milestone work; phase numbering continues from v1.5 (which ended at Phase 16).
 
 - [x] **Phase 17: Evidence and Mirror-Rule Research** - Establish and record the 128 KiB and 512 KiB mirror rules with sources, tiers, and pins before implementation (completed 2026-12-11)
-- [ ] **Phase 18: Loader and Mapper Size Classes** - Accept, classify, and map 128 KiB and 512 KiB images while keeping every unsupported boundary typed
+- [x] **Phase 18: Loader and Mapper Size Classes** - Accept, classify, and map 128 KiB and 512 KiB images while keeping every unsupported boundary typed (completed 2026-12-11)
 - [ ] **Phase 19: Synthetic Fixtures and Conformance** - Generate tagged 128K/512K fixtures and prove both classes, mirror signatures, tracer reads, and refusals with red-capable controls
 - [ ] **Phase 20: Host Integration, Documentation, and Preview Release** - Verify both adapters on the new sizes, state the scope under E0, and ship `v1.6-preview.1`
 
@@ -49,7 +49,7 @@ v1.6 extends the plain HuCard mapper from three size classes to five. It starts 
   3. The size enum, classifier, and size-indexed table gain the two classes without changing existing 256K/384K/1M classification, mapping, digests, or conformance results.
   4. Unsupported sizes and boundaries still return typed refusals (e.g. 192 KiB, 768 KiB, 8192 bytes, 1 MiB + 8 KiB, above the 1 MiB cap), each observed by a negative control, and banks `0x80` and above stay unmapped.
   5. `sh scripts/check` passes with the new classes and no new dependency or recurring CI job.
-**Plans:** 1/1 plans executed
+**Plans:** 1/1 plans complete
 - [x] 18-01-PLAN.md — Add the 128 KiB and 512 KiB size classes, flip both former refusal rows to acceptance, prove the boundary refusals with a size-lenient control, and run the full gate
 
 ### Phase 19: Synthetic Fixtures and Conformance
@@ -81,7 +81,7 @@ v1.6 extends the plain HuCard mapper from three size classes to five. It starts 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 17. Evidence and Mirror-Rule Research | 1/1 | Complete    | 2026-12-11 |
-| 18. Loader and Mapper Size Classes | 1/1 | In Progress | - |
+| 18. Loader and Mapper Size Classes | 1/1 | Complete    | 2026-12-11 |
 | 19. Synthetic Fixtures and Conformance | 0/TBD | Not started | - |
 | 20. Host Integration, Documentation, and Preview Release | 0/TBD | Not started | - |
 
