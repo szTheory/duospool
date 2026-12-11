@@ -18,7 +18,7 @@ v1.6 extends the plain HuCard mapper from three size classes to five. It starts 
 
 **Phase Numbering:** integer phases are planned milestone work; phase numbering continues from v1.5 (which ended at Phase 16).
 
-- [ ] **Phase 17: Evidence and Mirror-Rule Research** - Establish and record the 128 KiB and 512 KiB mirror rules with sources, tiers, and pins before implementation
+- [x] **Phase 17: Evidence and Mirror-Rule Research** - Establish and record the 128 KiB and 512 KiB mirror rules with sources, tiers, and pins before implementation (completed 2026-12-11)
 - [ ] **Phase 18: Loader and Mapper Size Classes** - Accept, classify, and map 128 KiB and 512 KiB images while keeping every unsupported boundary typed
 - [ ] **Phase 19: Synthetic Fixtures and Conformance** - Generate tagged 128K/512K fixtures and prove both classes, mirror signatures, tracer reads, and refusals with red-capable controls
 - [ ] **Phase 20: Host Integration, Documentation, and Preview Release** - Verify both adapters on the new sizes, state the scope under E0, and ship `v1.6-preview.1`
@@ -35,7 +35,7 @@ v1.6 extends the plain HuCard mapper from three size classes to five. It starts 
   2. Each rule is stated precisely enough to implement (exact bank arithmetic and boundary behavior) and is either source-backed or explicitly labelled an assumption with its disagreements recorded — the arithmetic is a Phase 17 research outcome, not assumed in this roadmap.
   3. The claim inventory and profile records stay accurate: no new size class is listed as supported and no unqualified compatibility claim is added; new and amended ledger IDs resolve in both directions under the existing checks.
   4. The ledger statement is written in the clause form the independent oracle guards, so the two must change together on purpose and a drifted rule makes the oracle refuse to judge.
-**Plans**: 1/1 plans executed
+**Plans**: 1/1 plans complete
 - [x] 17-01-PLAN.md — Record the 128 KiB and 512 KiB mirror rules, guard the clauses in the oracle, reconcile the open conflict and pins, and regenerate the claim inventory
 
 ### Phase 18: Loader and Mapper Size Classes
@@ -79,7 +79,7 @@ v1.6 extends the plain HuCard mapper from three size classes to five. It starts 
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 17. Evidence and Mirror-Rule Research | 1/1 | In Progress | - |
+| 17. Evidence and Mirror-Rule Research | 1/1 | Complete    | 2026-12-11 |
 | 18. Loader and Mapper Size Classes | 0/TBD | Not started | - |
 | 19. Synthetic Fixtures and Conformance | 0/TBD | Not started | - |
 | 20. Host Integration, Documentation, and Preview Release | 0/TBD | Not started | - |
