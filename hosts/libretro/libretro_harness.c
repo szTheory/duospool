@@ -12,8 +12,9 @@
  * frame count as load/run/unload cycles, with an unload, a double deinit and a fresh load between the first and second cycle. The input check
  * and the reset probe are quiet: they emit only their own markers and advance none of the main run/refresh/batch counters.
  *
- * usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--check-contract]
+ * usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--check-contract] | --core PATH --check-sizes ROM_A ROM_B
  *   --check-contract  runs the save-state/region/load-refusal contract checks instead of the run
+ *   --check-sizes     loads each image twice and compares two independent frame and audio digests (size-class check)
  * exit : 0 pass | 1 a check failed | 2 usage or a missing artifact
  */
 #include "libretro.h"
@@ -38,6 +39,7 @@ _Static_assert(DS_LIBRETRO_MAX_CONTENT == DS_ROM_CAP, "the libretro content cap 
 #define DS_HARNESS_ROW 120u
 #define DS_HARNESS_DESCRIPTORS 8u
 #define DS_HARNESS_KEYS 16u
+#define DS_SIZE_FRAMES 8u
 
 struct retro_api {
     void (*set_environment)(retro_environment_t);
@@ -88,6 +90,9 @@ struct harness {
     unsigned audio_min;
     unsigned audio_max;
     int have_audio_min;
+
+    /* the size-class check: hashes frames and audio into the cycle hashers and emits no marker or main counter */
+    int size_check;
 
     /* the quiet input and reset probes: their frames and audio never touch the main counters */
     int quiet;
@@ -190,6 +195,13 @@ static void video_cb(const void *data, unsigned width, unsigned height, size_t p
     unsigned index = h.video_count;
     unsigned nonblack = 0u;
 
+    if (h.size_check) {
+        /* the size-class check hashes each load's concatenated frames and emits no marker or main counter */
+        if (data != NULL && width == DS_HARNESS_WIDTH && height == DS_HARNESS_HEIGHT && pitch == DS_HARNESS_PITCH) {
+            ds_sha256_update(&h.cycle_frame_hasher, data, (size_t)pitch * (size_t)height);
+        }
+        return;
+    }
     if (h.quiet) {
         /* the probes capture one pixel and, for the reset probe, one frame digest; they emit no marker and touch no main counter */
         if (data != NULL && width == DS_HARNESS_WIDTH && height == DS_HARNESS_HEIGHT && pitch == DS_HARNESS_PITCH) {
@@ -246,6 +258,12 @@ static void audio_cb(int16_t left, int16_t right)
 
 static size_t audio_batch_cb(const int16_t *data, size_t frames)
 {
+    if (h.size_check) {
+        if (data != NULL && frames > 0u) {
+            ds_sha256_update(&h.cycle_audio_hasher, (const uint8_t *)data, frames * 2u * sizeof(int16_t));
+        }
+        return frames;
+    }
     if (h.quiet) {
         return frames;
     }
@@ -624,6 +642,89 @@ static int check_reset(struct retro_api *api, const struct retro_game_info *game
     return 0;
 }
 
+/* the size-class check: one image is loaded twice through the real load path, a fixed frame count is run per load, and the two
+ * independent frame and audio digests are compared. The second load is a fresh frontend session (callbacks re-installed, then
+ * retro_init) after the first is unloaded and deinit'd, so the comparison is not one run hashed twice. */
+static int check_one_size(struct retro_api *api, const char *path, unsigned frames)
+{
+    uint8_t *rom = NULL;
+    size_t rom_size = 0u;
+    struct retro_game_info game;
+    uint8_t frame_digest[2][32];
+    uint8_t audio_digest[2][32];
+    char frame_hex[65];
+    char audio_hex[65];
+    unsigned pass;
+    unsigned i;
+    int code = 0;
+
+    if (!read_rom(path, &rom, &rom_size)) {
+        printf("LIBRETRO_RESULT FAIL reason=size_rom_read\n");
+        return 1;
+    }
+    memset(&game, 0, sizeof game);
+    game.path = path;
+    game.data = rom;
+    game.size = rom_size;
+    h.size_check = 1;
+    for (pass = 0u; pass < 2u; pass++) {
+        if (pass > 0u) {
+            /* a fresh frontend session after deinit: re-install the callbacks, then init */
+            install_callbacks(api);
+            api->init();
+        }
+        ds_sha256_init(&h.cycle_frame_hasher);
+        ds_sha256_init(&h.cycle_audio_hasher);
+        if (api->load_game(&game) != true) {
+            printf("LIBRETRO_RESULT FAIL reason=size_load\n");
+            code = 1;
+            break;
+        }
+        for (i = 0u; i < frames; i++) {
+            api->run();
+        }
+        ds_sha256_final(&h.cycle_frame_hasher, frame_digest[pass]);
+        ds_sha256_final(&h.cycle_audio_hasher, audio_digest[pass]);
+        api->unload_game();
+        if (pass == 0u) {
+            api->deinit();
+        }
+    }
+    h.size_check = 0;
+    free(rom);
+    if (code != 0) {
+        return code;
+    }
+    if (memcmp(frame_digest[0], frame_digest[1], 32u) != 0) {
+        printf("LIBRETRO_RESULT FAIL reason=size_frame_digest\n");
+        return 1;
+    }
+    if (memcmp(audio_digest[0], audio_digest[1], 32u) != 0) {
+        printf("LIBRETRO_RESULT FAIL reason=size_audio_digest\n");
+        return 1;
+    }
+    hex32(frame_digest[0], frame_hex);
+    hex32(audio_digest[0], audio_hex);
+    printf("LIBRETRO_SIZE ok size=%zu frames=%u loads=2 frame_digest=%s audio_digest=%s\n", rom_size, frames, frame_hex, audio_hex);
+    return 0;
+}
+
+static int check_sizes_run(struct retro_api *api, const char *a, const char *b)
+{
+    int code;
+
+    code = check_one_size(api, a, DS_SIZE_FRAMES);
+    if (code != 0) {
+        return code;
+    }
+    code = check_one_size(api, b, DS_SIZE_FRAMES);
+    if (code != 0) {
+        return code;
+    }
+    printf("LIBRETRO_SIZE_RESULT ok sizes=2 frames=%u evidence=E0-repeatability-only\n", DS_SIZE_FRAMES);
+    return 0;
+}
+
 static int run_frames(struct retro_api *api, const struct retro_game_info *game, unsigned frames, unsigned cycles)
 {
     unsigned per_cycle;
@@ -789,9 +890,12 @@ int main(int argc, char **argv)
     struct retro_game_info game;
     const char *core_path = NULL;
     const char *rom_path = NULL;
+    const char *size_a = NULL;
+    const char *size_b = NULL;
     unsigned frames = 60u;
     unsigned cycles = 2u;
     int check = 0;
+    int check_sizes = 0;
     uint8_t *rom = NULL;
     size_t rom_size = 0u;
     void *handle;
@@ -822,13 +926,26 @@ int main(int argc, char **argv)
             i++;
         } else if (strcmp(arg, "--check-contract") == 0) {
             check = 1;
+        } else if (strcmp(arg, "--check-sizes") == 0 && i + 2 < argc) {
+            size_a = argv[i + 1];
+            size_b = argv[i + 2];
+            check_sizes = 1;
+            i += 2;
         } else {
-            fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--check-contract]\n");
+            fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--check-contract] | "
+                            "--core PATH --check-sizes ROM_A ROM_B\n");
             return 2;
         }
     }
-    if (core_path == NULL || rom_path == NULL || frames == 0u || cycles == 0u) {
-        fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--check-contract]\n");
+    if (check_sizes) {
+        if (core_path == NULL || size_a == NULL || size_b == NULL) {
+            fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--check-contract] | "
+                            "--core PATH --check-sizes ROM_A ROM_B\n");
+            return 2;
+        }
+    } else if (core_path == NULL || rom_path == NULL || frames == 0u || cycles == 0u) {
+        fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--check-contract] | "
+                        "--core PATH --check-sizes ROM_A ROM_B\n");
         return 2;
     }
     handle = dlopen(core_path, RTLD_NOW | RTLD_LOCAL);
@@ -851,6 +968,10 @@ int main(int argc, char **argv)
     if (api.api_version() != RETRO_API_VERSION) {
         printf("LIBRETRO_RESULT FAIL reason=api_version\n");
         code = 1;
+        goto done;
+    }
+    if (check_sizes) {
+        code = check_sizes_run(&api, size_a, size_b);
         goto done;
     }
     if (!check) {

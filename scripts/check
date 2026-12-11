@@ -2911,6 +2911,37 @@ stage_libretro() {
     return 1
   fi
   cat build/gate/libretro-contract.out >> build/gate/libretro.out
+  # size-class check: emit the Phase 19 plain-128k and plain-512k bytes, load each twice through the real adapter, and compare two
+  # independent frame and audio digests. The size log is separate from the 60-frame combined log, so the existing inventory is unchanged.
+  lr_sizes_dir="$tmp/libretro-sizes"
+  mkdir -p "$lr_sizes_dir" || {
+    echo "HARNESS_ERROR cannot create the libretro size scratch"
+    return 2
+  }
+  if ! build/gate/ds_runner --emit plain-128k > "$lr_sizes_dir/plain-128k.pce"; then
+    echo "HARNESS_ERROR build/gate/ds_runner --emit plain-128k failed"
+    return 2
+  fi
+  if ! build/gate/ds_runner --emit plain-512k > "$lr_sizes_dir/plain-512k.pce"; then
+    echo "HARNESS_ERROR build/gate/ds_runner --emit plain-512k failed"
+    return 2
+  fi
+  if env -i PATH="$PATH" HOME="$lr_home" TMPDIR="$lr_tmp" build/gate/hosts/libretro/libretro_harness \
+      --core "$lr_core" --check-sizes "$lr_sizes_dir/plain-128k.pce" "$lr_sizes_dir/plain-512k.pce" > build/gate/libretro-sizes.out 2>&1; then lr_s=0; else lr_s=$?; fi
+  cat build/gate/libretro-sizes.out
+  if [ "$lr_s" -ne 0 ]; then
+    [ "$lr_s" -eq 2 ] && return 2
+    return 1
+  fi
+  if sh "$here/libretro-check" --sizes build/gate/libretro-sizes.out > "$tmp/libretro-sizes-check.out" 2>&1; then lr_sc=0; else lr_sc=$?; fi
+  if [ "$lr_sc" -ne 0 ]; then
+    cat "$tmp/libretro-sizes-check.out"
+    if [ "$lr_sc" -eq 1 ]; then
+      return 1
+    fi
+    echo "HARNESS_ERROR scripts/libretro-check --sizes could not run"
+    return 2
+  fi
   if sh "$here/libretro-check" build/gate/libretro.out > "$tmp/libretro-check.out" 2>&1; then lr_check=0; else lr_check=$?; fi
   if [ "$lr_check" -ne 0 ]; then
     cat "$tmp/libretro-check.out"
@@ -3005,7 +3036,24 @@ stage_libretro_negatives() {
   # 7. api version 1 -> 2
   sed 's/^LIBRETRO_API ok version=1$/LIBRETRO_API ok version=2/' "$lr_log" > "$lr_neg/api-version.out"
   if sh "$here/libretro-check" "$lr_neg/api-version.out" > "$lr_neg/api-version.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-api-version"; fi
-  for lr_ctl in no-serialize geometry frame-nonblack duplicate-frame cycle-digest reset api-version; do
+  # 8/9. the size-mode log mutations: the real size log when it passes --sizes, otherwise the canonical size sample. Removing the
+  # 512 KiB line or changing the summary to sizes=1 must fail the size checker, so the two-load check is load-bearing.
+  if [ -f build/gate/libretro-sizes.out ] && sh "$here/libretro-check" --sizes build/gate/libretro-sizes.out > /dev/null 2>&1; then
+    lr_size_log=build/gate/libretro-sizes.out
+  else
+    lr_size_log=$lr_neg/sizes-sample.out
+    sh "$here/libretro-check" --sizes --sample > "$lr_size_log"
+  fi
+  if ! sh "$here/libretro-check" --sizes "$lr_size_log" > "$lr_neg/sizes-valid.out" 2>&1; then
+    cat "$lr_neg/sizes-valid.out"
+    echo "HARNESS_ERROR the libretro size log does not pass its own checker"
+    return 2
+  fi
+  grep -v '^LIBRETRO_SIZE ok size=524288 ' "$lr_size_log" > "$lr_neg/size-remove-512k.out"
+  if sh "$here/libretro-check" --sizes "$lr_neg/size-remove-512k.out" > "$lr_neg/size-remove-512k.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-size-remove-512k"; fi
+  sed 's/^LIBRETRO_SIZE_RESULT ok sizes=2 /LIBRETRO_SIZE_RESULT ok sizes=1 /' "$lr_size_log" > "$lr_neg/size-summary.out"
+  if sh "$here/libretro-check" --sizes "$lr_neg/size-summary.out" > "$lr_neg/size-summary.check" 2>&1; then lr_bad=1; echo "CONTROL BROKEN libretro-size-summary"; fi
+  for lr_ctl in no-serialize geometry frame-nonblack duplicate-frame cycle-digest reset api-version size-remove-512k size-summary; do
     if ! grep -q '^LIBRETRO_RESULTS FAIL reason=' "$lr_neg/$lr_ctl.check"; then
       lr_bad=1
       echo "CONTROL BROKEN libretro-$lr_ctl-reason"
@@ -3100,7 +3148,7 @@ stage_libretro_negatives() {
     echo "CONTROL BROKEN libretro-readme-refused-features"
   fi
   [ "$lr_bad" -eq 0 ] || return 1
-  echo "LIBRETRO_NEG_RESULT ok controls=12 evidence=E0-repeatability-only"
+  echo "LIBRETRO_NEG_RESULT ok controls=14 evidence=E0-repeatability-only"
   return 0
 }
 
