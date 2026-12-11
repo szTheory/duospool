@@ -3,8 +3,9 @@
 /*
  * mapper.c - the size-enum indexed mirror tables of the plain mapper (rule plain-v1, D-44) and ds_mapper_read.
  * One row per size enum value: the byte size and the function that maps a bank index b of the window to a file bank. The rows
- * are the assumed rules of LED-LOAD-0003; the independent oracle of the conformance suite carries its own copy of the
- * arithmetic and refuses to run when the ledger text of the rule changes. The core never inspects content to choose a row.
+ * are the assumed rules of LED-LOAD-0003, LED-LOAD-0006 and LED-LOAD-0007; the independent oracle of the conformance suite carries
+ * its own copy of the arithmetic and refuses to run when the ledger text of the rule changes. The core never inspects content to
+ * choose a row.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -32,6 +33,18 @@ static uint32_t mirror_1m(uint32_t b)
     return b;
 }
 
+/* 128K: file bank = b mod 16, the LED-LOAD-0006 rule, kept on a single line so that a control can mutate exactly this expression */
+static uint32_t mirror_128k(uint32_t b)
+{
+    return b % 16u;
+}
+
+/* 512K: file bank = b mod 64, the LED-LOAD-0007 rule, kept on a single line so that a control can mutate exactly this expression */
+static uint32_t mirror_512k(uint32_t b)
+{
+    return b % 64u;
+}
+
 /* the table, indexed by the size enum; a row that is not filled stays zero and is never mapped */
 static const struct {
     uint32_t bytes;
@@ -40,6 +53,8 @@ static const struct {
     [DS_SIZE_256K] = {262144u, mirror_256k},
     [DS_SIZE_384K] = {393216u, mirror_384k},
     [DS_SIZE_1M] = {1048576u, mirror_1m},
+    [DS_SIZE_128K] = {131072u, mirror_128k},
+    [DS_SIZE_512K] = {524288u, mirror_512k},
 };
 
 uint32_t ds_size_classify(size_t len)
