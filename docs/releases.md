@@ -19,8 +19,8 @@ stable release is a separate owner decision.
 ## Command
 
 ```
-sh scripts/release-preview v1.5-preview.1
-sh scripts/release-preview v1.5-preview.2 --build-only
+sh scripts/release-preview v1.6-preview.1
+sh scripts/release-preview v1.6-preview.2 --build-only
 ```
 
 - `<version>` must look like `vX.Y-preview.N`.
@@ -51,12 +51,15 @@ pkgconf. It configures the `gate` preset, builds `duospool_libretro`, and runs
 
 ## Scope and limits
 
-The release is HuCard only, one content span up to 1 MiB, 256x240 XRGB8888 at
-59.826 fps, s16 stereo at 111,862 Hz, and a 2-button pad. Save states, rewind,
-run-ahead, core options, CD-ROM², SuperGrafx, firmware and persistent media are
-not supported. Every result is E0 integration/repeatability evidence only; the
-release makes no accuracy, compatibility, or support claim and includes no game
-content.
+The release is plain HuCard only, with the plain mapper and one content span
+covering the five plain size classes: 128 KiB, 256 KiB, 384 KiB, 512 KiB and
+1 MiB. Video is 256x240 XRGB8888 at 59.826 fps, audio is s16 stereo at
+111,862 Hz, and input is a 2-button pad. Save states, rewind, run-ahead, core
+options, CD-ROM², SuperGrafx, firmware and persistent media are not supported.
+The 128 KiB and 512 KiB classes are exercised by deterministic synthetic images
+with a two-load digest comparison. Every result is E0 integration/repeatability
+evidence only; the release makes no accuracy, compatibility, or support claim
+and includes no game content.
 
 ## Versioning
 
