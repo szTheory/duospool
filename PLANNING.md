@@ -40,15 +40,18 @@ sh scripts/planning-sync "docs(phase-NN): ..."
 `planning-sync` stages everything under `.planning/`, commits it (if anything
 changed), and pushes to the private repo's current branch.
 
-Optional automation: install a `pre-push` hook that syncs planning before every
-public push.
+Optional automation: one command installs both a `pre-push` backstop and Claude
+Code `Stop`/`SessionEnd` hooks that commit and push planning after each response
+and at session end.
 
 ```sh
 sh scripts/planning-install-hook
 ```
 
-The hook is best-effort: a missing private checkout or an offline remote prints
-a warning and does not block the public push.
+The hooks are best-effort: a missing private checkout or an offline remote
+prints a warning and does not block work. The Claude hooks live in
+`.claude/settings.local.json` (gitignored), so re-run the installer on each
+machine.
 
 ## Rules
 
@@ -65,7 +68,7 @@ a warning and does not block the public push.
   ignored `.planning/` private checkout. Clean build artifacts selectively.
 - Public evidence is a deliberate copy. When a planning evidence doc changes and
   a public claim cites it, update `docs/evidence/` and the ledger together.
-- The pre-push hook is local to a clone; install it once with
+- The hooks are local to a clone; install them once with
   `sh scripts/planning-install-hook`.
 
 ## CI
