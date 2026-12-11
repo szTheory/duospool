@@ -20,10 +20,10 @@ current_phase: 20
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-10)
+See: .planning/PROJECT.md (updated 2026-12-11)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** v1.6 HuCard Size-Class Coverage — Phase 17 Evidence and Mirror-Rule Research
+**Current focus:** Planning next milestone — none active; v1.6 HuCard Size-Class Coverage is complete and archived
 
 ## Current Position
 
