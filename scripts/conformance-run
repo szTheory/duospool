@@ -23,7 +23,7 @@
 #   flatten tests/conformance/cases into cases.tsv (the only parser of hand-edited data, D-51), derive ids.txt from it, flatten the
 #   frozen profiles/pce-hucard-2btn/r1.toml into r1.tsv and cut the 13 field names of scripts/lib/profile-rules.awk into
 #   rules-fields.txt (both handed to the runner for the profile kinds), write oracle.tsv from tests/conformance/mirror-oracle.awk
-#   (the independent bank-signature oracle, 384 rows, handed to the runner as --oracle), write bankclass.tsv from tests/conformance/bankclass-oracle.awk (the bank-class oracle re-derived from the ledger text, 256 rows, --bank-oracle; plan 03-20), configure
+#   (the independent bank-signature oracle, 640 rows, handed to the runner as --oracle), write bankclass.tsv from tests/conformance/bankclass-oracle.awk (the bank-class oracle re-derived from the ledger text, 256 rows, --bank-oracle; plan 03-20), configure
 #   and build the preset incrementally (so a stale binary is never judged), run ds_runner under the supervise mode below with
 #   its stdout in results.txt, judge results.txt with conformance-ingest against tests/conformance/REQUIRED and the case
 #   inventory (with --mode gate --excluded tests/conformance/EXCLUDED_IN_MODE, so that the exclusion file is validated on every gate run), run the hash sweep (hash_sweep below: the core SHA-256 against the host sha tool for every length of the runner's
@@ -248,15 +248,15 @@ run_mode() {
   # (KiB) before the runner starts and its rows go to oracle.tsv, which the runner reads with --oracle; the awk script shares no
   # code or table with the core
   : > "$bd/oracle.tsv"
-  for ks in 256 384 1024; do
+  for ks in 128 256 384 512 1024; do
     if awk -v size="$ks" -f tests/conformance/mirror-oracle.awk >> "$bd/oracle.tsv" 2>> "$bd/oracle.err"; then :; else
       cat "$bd/oracle.err"
       rm -f "$bd/oracle.tsv"
       exit 1
     fi
   done
-  if [ "$(sed -n '$=' "$bd/oracle.tsv")" != 384 ]; then
-    echo "HARNESS_ERROR the oracle did not give exactly 384 rows (128 banks for each of 3 sizes)" >&2
+  if [ "$(sed -n '$=' "$bd/oracle.tsv")" != 640 ]; then
+    echo "HARNESS_ERROR the oracle did not give exactly 640 rows (128 banks for each of 5 sizes)" >&2
     exit 2
   fi
   # the independent oracle of the bank classes (plan 03-20; D-103, ER-7, T-03-55): tests/conformance/bankclass-oracle.awk re-derives the class of banks 0 to 255 from the statement of LED-CPU-0011 and is run here, in this run, before the
