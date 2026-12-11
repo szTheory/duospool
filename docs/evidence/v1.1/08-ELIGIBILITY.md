@@ -13,7 +13,7 @@ This is an independent model-bound expectation from the cited manual equation an
 
 ## Source facts and scope
 
-Manual identity and source limits are inherited from the [Phase 7 source review](../07-source-review-and-claim-reconciliation/07-SOURCE-REVIEW.md): the Hardware Manual and PSG Manual scans were byte/hash checked against the pinned mirror and the cited page labels were reviewed. The publisher, edition, scan origin, and redistribution rights remain unknown. This record adds no manual scan, page image, or copied manual text.
+Manual identity and source limits are inherited from the [Phase 7 source review](07-SOURCE-REVIEW.md): the Hardware Manual and PSG Manual scans were byte/hash checked against the pinned mirror and the cited page labels were reviewed. The publisher, edition, scan origin, and redistribution rights remain unknown. This record adds no manual scan, page image, or copied manual text.
 
 The existing [`tone_sel0` AEXP rows](../../../fixtures/src/psg_tone.aexp#L68) carry the fixed `f=256;k=4;d=1024` literal for both sides. The existing positive case binds divisor 6 through the runner's `default_binding`; the divisor-3 case explicitly binds 3. Both use the same authored `psg-tone` fixture and select-0 rows. The [raw PCM period judge](../../../tests/conformance/audiokinds.c#L1440-L1457) uses the first select-0 key-on as a window anchor, then checks first-to-fifth rising crossings independently in left and right raw DSPA PCM. DSPE supplies only that window anchor. The [positive case](../../../tests/conformance/cases/audio_tone_sel0.toml) binds the request default divisor 6; the [divisor-3 control](../../../tests/conformance/cases/audio_tone_sel0_d3.toml) binds 3 and names exactly `period_L` and `period_R` as expected failures. The runner's [expected-red set check](../../../tests/conformance/audiokinds.c#L2460-L2482) rejects any other failing-group set.
 
@@ -21,7 +21,7 @@ The fixture's guest DSV1 checks concern guest-owned table data and writes. The g
 
 ## Required record fields
 
-Manual facts: [P8-9](../../../fixtures/lib/cites.txt#L170) (PSG Manual PDF 11) gives fOUT = fmaster / (2 x 32 x F), or 64F PSG input clocks per cycle. [H8-23](../../../fixtures/lib/cites.txt#L37) (Hardware Manual PDF 26) gives CLKP = OSC1/3. See the [Phase 7 source review](../07-source-review-and-claim-reconciliation/07-SOURCE-REVIEW.md).
+Manual facts: [P8-9](../../../fixtures/lib/cites.txt#L170) (PSG Manual PDF 11) gives fOUT = fmaster / (2 x 32 x F), or 64F PSG input clocks per cycle. [H8-23](../../../fixtures/lib/cites.txt#L37) (Hardware Manual PDF 26) gives CLKP = OSC1/3. See the [Phase 7 source review](07-SOURCE-REVIEW.md).
 Project cadence: DuoSpool DSPA emits one raw frame per 192 master-clock units as defined by psg_mclk_per_sample in [constants.def](../../../src/core/constants.def). This is a project format and model observation.
 Independent derivation: At select 0, F=256 and psg_tick_divisor=6, 64 x 256 x 3 = 49,152 master-clock units/cycle. 49,152 / 192 = 256 raw samples/cycle. 4 x 256 = 1,024 raw samples from the first to the fifth rising crossing (AEXP k=4, d=1024). The manual facts and project cadence determine this literal independently of emulator output and trace data.
 Window and judge: DSPE serves only as the period-window anchor. The host runner judges the first-to-fifth rising-crossing distance separately in left and right raw DSPA PCM.

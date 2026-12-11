@@ -5,7 +5,7 @@
 **Researched:** 2026-12-03
 **Confidence:** MEDIUM overall
 
-Inputs: [STACK.md](STACK.md), [FEATURES.md](FEATURES.md), [ARCHITECTURE.md](ARCHITECTURE.md), [PITFALLS.md](PITFALLS.md), [PROJECT.md](../PROJECT.md), and [ROLLING-ROADMAP.md](../ROLLING-ROADMAP.md). This summary guides v1.1 requirement scoping; it does not make the final claim, fixture, or phase selection.
+Inputs: the private planning research notes (STACK.md, FEATURES.md, ARCHITECTURE.md, PROJECT.md, ROLLING-ROADMAP.md; see [PLANNING.md](../../../PLANNING.md)) and the published [PITFALLS.md](PITFALLS.md). This summary guides v1.1 requirement scoping; it does not make the final claim, fixture, or phase selection.
 
 ## Executive Summary
 
@@ -139,8 +139,8 @@ The PSG period is a conditional candidate inside this phase, not an assumed sele
 
 ### Owner decisions and project context
 
-- [Decision 0001: language and build](../../docs/decisions/0001-language-build.md), [decision 0002: first profile](../../docs/decisions/0002-first-profile.md), [decision 0005: fixture rights](../../docs/decisions/0005-fixture-rights.md), [decision 0007: copied-code provenance](../../docs/decisions/0007-copied-code-provenance.md), and [decision 0008: evidence tiers](../../docs/decisions/0008-evidence-tier-policy.md).
-- [Profile `pce-hucard-2btn@r1`](../../profiles/pce-hucard-2btn/r1.toml), [ledger schema](../../ledger/SCHEMA.md), [fixture source/tool records](../../fixtures/lib/TOOLS.md), and [page citation registry](../../fixtures/lib/cites.txt). These establish owner choices and repository behavior, not hardware truth.
+- [Decision 0001: language and build](../../../docs/decisions/0001-language-build.md), [decision 0002: first profile](../../../docs/decisions/0002-first-profile.md), [decision 0005: fixture rights](../../../docs/decisions/0005-fixture-rights.md), [decision 0007: copied-code provenance](../../../docs/decisions/0007-copied-code-provenance.md), and [decision 0008: evidence tiers](../../../docs/decisions/0008-evidence-tier-policy.md).
+- [Profile `pce-hucard-2btn@r1`](../../../profiles/pce-hucard-2btn/r1.toml), [ledger schema](../../../ledger/SCHEMA.md), [fixture source/tool records](../../../fixtures/lib/TOOLS.md), and [page citation registry](../../../fixtures/lib/cites.txt). These establish owner choices and repository behavior, not hardware truth.
 
 ### Primary technical sources and tooling
 
