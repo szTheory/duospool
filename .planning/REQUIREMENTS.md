@@ -7,10 +7,10 @@
 
 ### Loader and mapper
 
-- [ ] **LOAD-01**: A 128 KiB plain HuCard image is accepted and classified as its own size class.
-- [ ] **LOAD-02**: A 512 KiB plain HuCard image is accepted and classified as its own size class.
-- [ ] **LOAD-03**: The 128 KiB and 512 KiB bank-mirror rules are implemented and match an independent oracle.
-- [ ] **LOAD-04**: Unsupported sizes and boundaries still return the typed loader refusals, with negative controls.
+- [x] **LOAD-01**: A 128 KiB plain HuCard image is accepted and classified as its own size class.
+- [x] **LOAD-02**: A 512 KiB plain HuCard image is accepted and classified as its own size class.
+- [x] **LOAD-03**: The 128 KiB and 512 KiB bank-mirror rules are implemented and match an independent oracle.
+- [x] **LOAD-04**: Unsupported sizes and boundaries still return the typed loader refusals, with negative controls.
 
 ### Evidence
 
@@ -59,10 +59,10 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| LOAD-01 | Phase 18 | Pending |
-| LOAD-02 | Phase 18 | Pending |
-| LOAD-03 | Phase 18 | Pending |
-| LOAD-04 | Phase 18 | Pending |
+| LOAD-01 | Phase 18 | Complete |
+| LOAD-02 | Phase 18 | Complete |
+| LOAD-03 | Phase 18 | Complete |
+| LOAD-04 | Phase 18 | Complete |
 | EVID-01 | Phase 17 | Complete |
 | EVID-02 | Phase 17 | Complete |
 | FIX-01 | Phase 19 | Pending |

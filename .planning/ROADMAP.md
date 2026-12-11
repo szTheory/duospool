@@ -49,8 +49,8 @@ v1.6 extends the plain HuCard mapper from three size classes to five. It starts 
   3. The size enum, classifier, and size-indexed table gain the two classes without changing existing 256K/384K/1M classification, mapping, digests, or conformance results.
   4. Unsupported sizes and boundaries still return typed refusals (e.g. 192 KiB, 768 KiB, 8192 bytes, 1 MiB + 8 KiB, above the 1 MiB cap), each observed by a negative control, and banks `0x80` and above stay unmapped.
   5. `sh scripts/check` passes with the new classes and no new dependency or recurring CI job.
-**Plans:** 1 plan
-- [ ] 18-01-PLAN.md — Add the 128 KiB and 512 KiB size classes, flip both former refusal rows to acceptance, prove the boundary refusals with a size-lenient control, and run the full gate
+**Plans:** 1/1 plans executed
+- [x] 18-01-PLAN.md — Add the 128 KiB and 512 KiB size classes, flip both former refusal rows to acceptance, prove the boundary refusals with a size-lenient control, and run the full gate
 
 ### Phase 19: Synthetic Fixtures and Conformance
 
@@ -81,7 +81,7 @@ v1.6 extends the plain HuCard mapper from three size classes to five. It starts 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 17. Evidence and Mirror-Rule Research | 1/1 | Complete    | 2026-12-11 |
-| 18. Loader and Mapper Size Classes | 0/1 | Planned | - |
+| 18. Loader and Mapper Size Classes | 1/1 | In Progress | - |
 | 19. Synthetic Fixtures and Conformance | 0/TBD | Not started | - |
 | 20. Host Integration, Documentation, and Preview Release | 0/TBD | Not started | - |
 

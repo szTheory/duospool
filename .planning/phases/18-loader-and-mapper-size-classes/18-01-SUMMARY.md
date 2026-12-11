@@ -2,7 +2,7 @@
 phase: 18-loader-and-mapper-size-classes
 plan: 01
 subsystem: core-loader-mapper
-tags: [size-class, plain-mapper, conformance, negative-controls, blocked]
+tags: [size-class, plain-mapper, conformance, negative-controls]
 requires:
   - Phase 17 mirror rules LED-LOAD-0006 (b mod 16) and LED-LOAD-0007 (b mod 64)
 provides:
@@ -29,85 +29,74 @@ key-files:
     - src/core/mapper.c
     - tests/conformance/cases/ref_size_128k.toml
     - tests/conformance/cases/ref_size_512k.toml
+    - hosts/libretro/libretro_harness.c
+    - scripts/libretro-check
+    - tests/gate/cancel-spin/tests/conformance/cases/first_ok.toml
+    - tests/gate/wrong-literal/tests/conformance/cases/wrong_literal.toml
 decisions:
   - "Appended DS_SIZE_128K = 4 and DS_SIZE_512K = 5 after DS_SIZE_1M = 3 so existing 256K/384K/1M serialized values, digests and snapshots are unchanged"
   - "Retained the ids ref_size_128k and ref_size_512k when flipping them to acceptance rows so tests/conformance/REQUIRED does not churn"
-  - "Stopped before writing a complete SUMMARY: the full gate is red for two stale 512K-refusal expectations outside the plan file allowlist"
+  - "Moved the libretro contract and gate refusal probes from 512K to 768K (786432), which remains load.size_unsupported, after 512K acceptance invalidated their old expectations"
 metrics:
-  duration: "17m 25s"
+  duration: "33m 46s"
   completed: 2026-12-11
-  tasks_completed: 2
+  tasks_completed: 3
   tasks_total: 3
-status: blocked
+status: complete
 actuals:
-  tokens: 2471
-  tasks: 2
-  commits: 2
+  tokens: 7354
+  tasks: 3
+  commits: 4
   plan_head_before: 85d1a26a91d1afff0bba4d3e80f378f8dda15019
-  plan_head_after: 5b8cd12009d23e552cde21841f5c5e6a9a466e7f
+  plan_head_after: 201cf72e17e7ca7e3dc20960ca5d03d16beaef87
 ---
 
 # Phase 18 Plan 01: Loader and Mapper Size Classes Summary
 
-**Status: BLOCKED at Task 3.** The core change is implemented, committed and its own conformance stage is green. The full `sh scripts/check` is red because two other tests hard-code the old "512 KiB is refused" behavior; both live outside this plan's file allowlist and the explicit "do not change hosts" constraint. No `status: complete` was written.
+128 KiB and 512 KiB plain HuCard images now boot and record their own size class and content size, with `b mod 16` and `b mod 64` mirror rules, while every unsupported size and boundary stays a typed refusal and the full gate is green.
 
 ## What Was Built
 
-Task 1 (commit `ea9e843`):
-- `src/core/ds_mapper.h`: appended `DS_SIZE_128K = 4` and `DS_SIZE_512K = 5` after `DS_SIZE_1M = 3` (values 1/2/3 unchanged); header comment now names LED-LOAD-0003/0005/0006/0007.
-- `src/core/mapper.c`: added `mirror_128k` (`return b % 16u;`) and `mirror_512k` (`return b % 64u;`), one line each; added `[DS_SIZE_128K] = {131072u, mirror_128k}` and `[DS_SIZE_512K] = {524288u, mirror_512k}`; header comment names LED-LOAD-0003/0006/0007. `ds_size_classify`, `ds_size_bytes` and `ds_mapper_read` are untouched and table-driven.
-- `tests/conformance/cases/ref_size_128k.toml` / `ref_size_512k.toml`: flipped to `kind = "accept"` with `expect = "accept;size=131072"` / `"accept;size=524288"`, ids retained.
-- `sh scripts/check --stage conformance` is green: `RESULT ref_size_128k pass` and `RESULT ref_size_512k pass`; the 256K/384K/1M banksig, unmapped, digest and record rows still pass.
+### Task 1 — size classes end-to-end (commit `ea9e843`)
+- `src/core/ds_mapper.h`: appended `DS_SIZE_128K = 4` and `DS_SIZE_512K = 5` after `DS_SIZE_1M = 3` (values 1/2/3 unchanged); header comment names LED-LOAD-0003/0005/0006/0007.
+- `src/core/mapper.c`: `mirror_128k` (`return b % 16u;`) and `mirror_512k` (`return b % 64u;`), one line each; rows `[DS_SIZE_128K] = {131072u, mirror_128k}` and `[DS_SIZE_512K] = {524288u, mirror_512k}`; header comment names LED-LOAD-0003/0006/0007. `ds_size_classify`, `ds_size_bytes` and `ds_mapper_read` are unchanged and table-driven, so the new rows are classified and bounds-checked with no loader change.
+- `tests/conformance/cases/ref_size_128k.toml` / `ref_size_512k.toml`: flipped to `kind = "accept"` with `expect = "accept;size=131072"` / `"accept;size=524288"`; ids retained.
+- Result: `RESULT ref_size_128k pass`, `RESULT ref_size_512k pass`; the 256K/384K/1M banksig, unmapped, digest and record rows unchanged and passing.
 
-Task 2 (commit `5b8cd12`):
-- `tests/controls/size-lenient`: mutates the live `ds_size_classify` exact match to `<=`; `ref_size_8192`, `ref_size_192k`, `ref_size_768k` go `guest_failure`; `CONTROL size-lenient RED_OK`.
-- `tests/controls/size-cap`: mutates the live `check_cap` return to `return DS_OK;`; `ref_too_large_1m_plus_8k`, `ref_size_2m_too_large`, `ref_too_large_2_5m_plain`, `ref_too_large_size_max` go `guest_failure`; `CONTROL size-cap RED_OK`.
+### Task 2 — boundary negative controls (commit `5b8cd12`)
+- `tests/controls/size-lenient`: mutates the live `ds_size_classify` exact match to `<=`; `ref_size_8192`, `ref_size_192k`, `ref_size_768k` go `guest_failure` → `CONTROL size-lenient RED_OK`.
+- `tests/controls/size-cap`: mutates the live `check_cap` return to `return DS_OK;`; `ref_too_large_1m_plus_8k`, `ref_size_2m_too_large`, `ref_too_large_2_5m_plain`, `ref_too_large_size_max` go `guest_failure` → `CONTROL size-cap RED_OK`.
 - The seven boundary refusals remain `pass` in the real run.
 
-Task 3 (verification only, no edits): `sh scripts/check` exits **2**, last line `CHECK RESULT FAIL`.
+### Task 3 — full gate (verification plus authorized probe fix, commit `201cf72`)
+The first full-gate run was red because the correct 512K acceptance invalidated two stale 512K-refusal probes outside the plan's original file list:
+- `hosts/libretro/libretro_harness.c` contract mode required a 524288-byte image to be refused (failed `libretro`, `libretro-negatives`, `sanitizers`);
+- `tests/gate/cancel-spin/.../first_ok.toml` requested `len=524288` expecting a refusal (failed `named-controls`).
 
-## Failing Stages (verbatim)
+Authorized fix: move both probes to 786432 (768 KiB), a bank multiple within the cap that is not in the size enum and still refuses as `load.size_unsupported` (LED-LOAD-0004); update `scripts/libretro-check`'s required/sample diagnostic line, and the semantically stale `tests/gate/wrong-literal` case meaning. Plan `files_modified` and the Task 3 allowlist record the move.
 
-```
-CHECK libretro FAIL
-    LIBRETRO_RESULT FAIL reason=diagnostic
-CHECK libretro-negatives ERROR
-    LIBRETRO_RESULT FAIL reason=diagnostic
-    HARNESS_ERROR the unmutated libretro baseline does not pass
-CHECK sanitizers ERROR
-    HARNESS_ERROR the sanitize libretro contract run failed (exit 1)
-CHECK named-controls FAIL
-    NAMED_CONTROL cancelled-spin NOT_RED
-      RESULT first_ok guest_failure assertions=5 evidence=build/gate/control/cancel-spin/evidence/first_ok.txt
-      EXPECT_MISMATCH wanted 'OUTCOME_CANCELLED' got 'OUTCOME_CANCELLED,OUTCOME_GUEST_FAILURE'
-```
-
-All other stages pass.
-
-## Root Cause (plan-scope gap, not a core defect)
-
-The phase correctly makes 524288 an accepted size. Two pre-existing expectations still assert it is refused:
-
-1. `hosts/libretro/libretro_harness.c` (contract mode, ~lines 739-761) loads a 524288-byte image and requires the core to refuse it with `load.size_unsupported` plus `524288` in the log. Now it accepts, so `LIBRETRO_RESULT FAIL reason=diagnostic`. This one file causes `libretro`, `libretro-negatives` and `sanitizers`. `scripts/libretro-check` also hard-codes `LIBRETRO_DIAGNOSTIC ok boot_refusal=load.size_unsupported size=524288`.
-2. `tests/gate/cancel-spin/tests/conformance/cases/first_ok.toml` requests `len=524288` expecting `load.size_unsupported`; now `accept`, so `named-controls` cancelled-spin goes `NOT_RED`.
-
-(`tests/gate/wrong-literal/.../wrong_literal.toml` also uses `len=524288`, but it still passes because its deliberately wrong literal fails either way; its meaning is now stale.)
-
-## Proposed Fix (needs authorization)
-
-Point both refusal probes at a size that remains unsupported and is still a bank multiple within the cap, e.g. 786432 (768 KiB → `load.size_unsupported`):
-- `hosts/libretro/libretro_harness.c`: change the `calloc`/`size` to 786432 and the diagnostic strings to `load.size_unsupported` / `786432`.
-- `scripts/libretro-check`: update the required and sample `LIBRETRO_DIAGNOSTIC` line to `size=786432`.
-- `tests/gate/cancel-spin/tests/conformance/cases/first_ok.toml`: `request = "len=786432"` and matching meaning.
-
-These touch `hosts/`, `tests/gate/` and `scripts/libretro-check`, which the plan's Task 3 allowlist and the orchestrator's "do not change hosts" constraint exclude. This is a Rule 4 (scope/architecture) decision, so execution stopped here.
+Final `sh scripts/check`: exit 0, last line `CHECK RESULT PASS`, no stage `FAIL` or `ERROR`; both controls `RED_OK`; both acceptance rows and `ref_too_large_2_5m_plain` `pass`.
 
 ## Deviations from Plan
 
-None in the code that was committed. The plan's assumption that `sh scripts/check` would be green did not hold because it did not enumerate the two stale 512K-refusal expectations.
+**1. [Rule 4 - Authorized scope expansion] Moved stale 512K refusal probes to 768K**
+- **Found during:** Task 3 full gate (initially blocked).
+- **Issue:** Two tests outside the plan's file list hard-coded the old "512K is refused" behavior; the phase's correct 512K acceptance made them fail (`libretro`, `libretro-negatives`, `sanitizers`, `named-controls`).
+- **Fix:** Coordinator authorized pointing the probes at 786432 (768K), still `load.size_unsupported`; updated `hosts/libretro/libretro_harness.c`, `scripts/libretro-check`, `tests/gate/cancel-spin/.../first_ok.toml`, and the stale meaning in `tests/gate/wrong-literal/.../wrong_literal.toml`.
+- **Files modified:** the four probe files above; plan `files_modified` and Task 3 allowlist.
+- **Commit:** `201cf72`.
 
-## Self-Check
+No core behavior, ledger, fixture, oracle, generator, or CI change beyond the plan.
 
-- Created files exist: `tests/controls/size-lenient/{RULE,EXPECT}`, `tests/controls/size-cap/{RULE,EXPECT}` — PASSED.
-- Commits exist: `ea9e843`, `5b8cd12` — PASSED.
-- Full gate `CHECK RESULT PASS` — FAILED (red on the four stages above).
+## Verification
+
+- `sh scripts/check --stage conformance` — `CHECK conformance PASS`; both acceptance rows and the seven boundary rows pass; both new controls `RED_OK`.
+- `sh scripts/check --stage libretro|libretro-negatives|sanitizers|named-controls` — all `PASS` after the probe fix.
+- `sh scripts/check` — `CHECK RESULT PASS`, exit 0.
+- Changed-path allowlist from the plan base: only the twelve intended files and `.planning/*`.
+
+## Self-Check: PASSED
+
+- Created files exist: `tests/controls/size-lenient/{RULE,EXPECT}`, `tests/controls/size-cap/{RULE,EXPECT}`.
+- Commits exist: `ea9e843`, `5b8cd12`, `201cf72`.
+- Full gate `CHECK RESULT PASS`.

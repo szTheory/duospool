@@ -5,16 +5,16 @@ milestone_name: HuCard Size-Class Coverage
 current_phase: 18
 current_phase_name: Loader and Mapper Size Classes
 status: executing
-stopped_at: 18-01 Tasks 1-2 committed; Task 3 full gate red on stale out-of-scope 512K-refusal expectations (libretro contract, cancel-spin first_ok)
-last_updated: "2026-12-11T06:22:20.981Z"
+stopped_at: Completed 18-01-PLAN.md
+last_updated: "2026-12-11T06:39:53.385Z"
 last_activity: 2026-12-11
 last_activity_desc: Phase 17 complete, transitioned to Phase 18
-state_head: 5b8cd12009d23e552cde21841f5c5e6a9a466e7f
+state_head: 201cf72e17e7ca7e3dc20960ca5d03d16beaef87
 progress:
   total_phases: 4
   completed_phases: 1
   total_plans: 2
-  completed_plans: 1
+  completed_plans: 2
 ---
 
 # Project State
@@ -28,12 +28,12 @@ See: .planning/PROJECT.md (updated 2026-12-10)
 
 ## Current Position
 
-Phase: 18 (Loader and Mapper Size Classes) — READY TO EXECUTE
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-11 — Phase 17 complete, transitioned to Phase 18
+Phase: 18 (Loader and Mapper Size Classes) — IN PROGRESS
+Plan: 1/1 complete (18-01)
+Status: 18-01 complete; phase not yet marked complete
+Last activity: 2026-12-11 — 18-01 executed, full gate green
 
-Progress: [███░░░░░░░] 25% (Phase 17: 1/1 plan complete, phase not yet marked complete)
+Progress: [███░░░░░░░] 25% (Phase 18: 1/1 plan complete, phase not yet marked complete)
 
 
 ## Performance Metrics
@@ -214,6 +214,7 @@ Progress: [███░░░░░░░] 25% (Phase 17: 1/1 plan complete, pha
 | Phase 16 P03 | 3 min | 2 tasks | 1 files |
 | Phase 16 P04 | 16min | 2 tasks | 2 files |
 | Phase 17 P01 | 17 min | 3 tasks | 10 files |
+| Phase 18 P01 | 33m 46s | 3 tasks | 12 files |
 
 ## Accumulated Context
 
@@ -545,6 +546,7 @@ Recent decisions affecting current work:
 - [Phase 16]: 16-04: one warm full sh scripts/check --timing at b3789da measured the four adapter stages at 2/3/3/4 s (sum 12); recorded as a local-not-CI measurement of record in docs/ci-timings.md and cited by the report, with no CI row, projection, cache, dependency or workflow change.
 - [Phase 17]: Phase 17 plan 01: 128K (b mod 16) and 512K (b mod 64) mirror rules recorded as assumed/E0 ledger entries LED-LOAD-0006/0007 with PENDING:19 pins; the 512K three-emulator partial-mirror disagreement is recorded, not voted away
 - [Phase 17]: Phase 17 plan 01: the open LED-LOAD-0004 is narrowed to the unresolved 768K/192K sizes and pinned to ref_size_768k; ref_size_512k/ref_size_128k point at the recorded rules; claim inventory regenerated to 77/15/57/3/2/0/0
+- [Phase 18]: 18-01: appended DS_SIZE_128K=4 and DS_SIZE_512K=5 after DS_SIZE_1M=3 (no serial bump), added mirror_128k (b mod 16) and mirror_512k (b mod 64), flipped ref_size_128k/ref_size_512k to acceptance rows, added size-lenient and size-cap controls, and moved the libretro/gate refusal probes from 512K to 768K after 512K acceptance
 
 ### Pending Todos
 
@@ -558,7 +560,6 @@ Recent decisions affecting current work:
 - v1.2 is complete. The exact owner image, provenance, declarations, named action, expected response, and time bound remain prerequisites for any later owner-content acceptance. See [the rolling roadmap](ROLLING-ROADMAP.md) for the recommended next candidate and evidence limits.
 - v1.3 verification and audit are complete. v1.4 is complete and archived: Phase 12 shipped a native macOS AppKit host over the installed C package. The milestone audit recorded tech debt but no blocker — rendered system `NSOpenPanel` automation waived as a platform limitation, a `native-host` device-callback timing flake, host/image refusal-copy conflation, an unasserted no-copy/no-bookmark property, and an opt-in app-seam proof mode not gate-run. See [the v1.4 audit](milestones/v1.4-MILESTONE-AUDIT.md).
 - No owner-input blocker is open. Owner-content acceptance, external content use, physical capture and qualification, signing, notarization, distribution packaging, publication, and release require separate authority.
-- 18-01 Task 3 BLOCKED: full gate is red (CHECK RESULT FAIL, exit 2) because the correct 512 KiB acceptance invalidates two out-of-scope stale expectations. (1) hosts/libretro/libretro_harness.c contract mode loads a 524288-byte image and requires the core to refuse it as load.size_unsupported with the size in the log; now accepted, so LIBRETRO_RESULT FAIL reason=diagnostic, which fails CHECK libretro, CHECK libretro-negatives (unmutated baseline) and CHECK sanitizers (sanitize contract run). (2) tests/gate/cancel-spin/tests/conformance/cases/first_ok.toml requests len=524288 expecting load.size_unsupported; now accept, so CHECK named-controls fails (cancelled-spin NOT_RED). Fix: point both at a still-unsupported bank multiple (786432 = 768K, still load.size_unsupported) and update scripts/libretro-check's required/sample diagnostic line. That touches hosts/, tests/gate/ and scripts/libretro-check, all outside the plan file allowlist and the explicit 'do not change hosts' constraint, so it needs an orchestrator/owner decision. Tasks 1 and 2 are committed and their stage verifications pass; conformance is green.
 
 ### Quick Tasks Completed
 
@@ -578,8 +579,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-11T06:22:20.941Z
-Stopped at: 18-01 Tasks 1-2 committed; Task 3 full gate red on stale out-of-scope 512K-refusal expectations (libretro contract, cancel-spin first_ok)
+Last session: 2026-12-11T06:39:53.344Z
+Stopped at: Completed 18-01-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
