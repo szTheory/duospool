@@ -3,18 +3,12 @@ status: complete
 phase: 20-host-integration-documentation-and-preview-release
 source: [20-VERIFICATION.md]
 started: 2026-12-11T09:20:00Z
-updated: 2026-12-11T10:00:00Z
+updated: 2026-12-11T11:35:06.738Z
 ---
 
 ## Current Test
 
-number: 1
-name: Deck smoke test of the new size classes
-expected: |
-  After v1.6-preview.1 ships, load Dead Moon (512 KiB), Blodia (128 KiB) and
-  Boxyboy (128 KiB) on the Steam Deck; each loads and runs, and any diagnostic
-  lines are reported.
-awaiting: none
+[testing complete]
 
 ## Tests
 
