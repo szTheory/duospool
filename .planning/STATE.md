@@ -2,20 +2,21 @@
 gsd_state_version: "1.0"
 milestone: v1.6
 milestone_name: HuCard Size-Class Coverage
-current_phase: 19
-current_phase_name: Synthetic Fixtures and Conformance
-current_plan: 1
-status: executing
-stopped_at: Completed 19-01-PLAN.md, awaiting phase verification
-last_updated: "2026-12-11T07:44:50.795Z"
+current_phase: 20
+current_phase_name: Host Integration, Documentation, and Preview Release
+current_plan: Not started
+status: planning
+stopped_at: Phase 19 complete, ready to plan Phase 20
+last_updated: "2026-12-11T08:06:58.445Z"
 last_activity: 2026-12-11
-last_activity_desc: Phase 18 complete, transitioned to Phase 19
-state_head: 522a610d92d6fffe0e675938ecbc6e59b5c13efa
+last_activity_desc: Phase 19 complete, transitioned to Phase 20
+state_head: ea0f3b30475f7a8a23f7fb3f2af16ac94afc212d
 progress:
   total_phases: 4
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 3
   completed_plans: 3
+  percent: 75
 ---
 
 # Project State
@@ -29,20 +30,20 @@ See: .planning/PROJECT.md (updated 2026-12-10)
 
 ## Current Position
 
-Phase: 19 (Synthetic Fixtures and Conformance) — PLAN 01 COMPLETE, AWAITING VERIFICATION
-Current Plan: 1
+Phase: 20 — Host Integration, Documentation, and Preview Release
+Current Plan: Not started
 Total Plans in Phase: 1
 Plan: 01 complete
-Status: Executing (phase not yet marked complete)
-Last activity: 2026-12-11 — 19-01 executed: 128K/512K fixtures, banksig cases, five-size unmapped case and four red controls; full gate green
+Status: Ready to plan
+Last activity: 2026-12-11 — Phase 19 complete, transitioned to Phase 20
 
-Progress: [██████░░░░] 60% (Phase 19: 1/1 plan executed, phase awaiting verification)
+Progress: [████████░░] 75% (Phase 19: 1/1 plan executed, phase awaiting verification)
 
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 138
+- Total plans completed: 139
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -67,6 +68,7 @@ Progress: [██████░░░░] 60% (Phase 19: 1/1 plan executed, pha
 | 16 | 4 | - | - |
 | 17 | 1 | - | - |
 | 18 | 1 | - | - |
+| 19 | 1 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: -
@@ -586,7 +588,7 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-12-11T07:44:50.724Z
-Stopped at: Completed 19-01-PLAN.md, awaiting phase verification
+Stopped at: Phase 19 complete, ready to plan Phase 20
 Resume file: None
 
 ## Operator Next Steps
