@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Toy control (D-85): the live check_cap return changed to DS_OK, so the 1 MiB cap accepts every length and the too-large rows reach
+# the size or bank-multiple rule and change refusal code. The anchor is the one live cap comparison; the replacement removes it.
+tag=rule-size-cap
+file=src/core/boot.c
+anchor=return c->req->len > (size_t)DS_ROM_CAP ? DS_REFUSE_too_large : DS_OK;
+replace=return DS_OK;

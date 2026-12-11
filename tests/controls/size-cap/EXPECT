@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Case ids that must come out guest_failure on the toy, one per line.
+ref_too_large_1m_plus_8k
+ref_size_2m_too_large
+ref_too_large_2_5m_plain
+ref_too_large_size_max
