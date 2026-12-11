@@ -21,7 +21,7 @@ v1.6 extends the plain HuCard mapper from three size classes to five. It starts 
 - [x] **Phase 17: Evidence and Mirror-Rule Research** - Establish and record the 128 KiB and 512 KiB mirror rules with sources, tiers, and pins before implementation (completed 2026-12-11)
 - [x] **Phase 18: Loader and Mapper Size Classes** - Accept, classify, and map 128 KiB and 512 KiB images while keeping every unsupported boundary typed (completed 2026-12-11)
 - [x] **Phase 19: Synthetic Fixtures and Conformance** - Generate tagged 128K/512K fixtures and prove both classes, mirror signatures, tracer reads, and refusals with red-capable controls (completed 2026-12-11)
-- [ ] **Phase 20: Host Integration, Documentation, and Preview Release** - Verify both adapters on the new sizes, state the scope under E0, and ship `v1.6-preview.1`
+- [x] **Phase 20: Host Integration, Documentation, and Preview Release** - Verify both adapters on the new sizes, state the scope under E0, and ship `v1.6-preview.1` (completed 2026-12-11)
 
 ## Phase Details
 
@@ -77,7 +77,7 @@ Plans:
   2. The LibFuturo adapter/fit-check accepts the new sizes through the public API or records the same bounded limit, with its evidence labelled E0 integration.
   3. README, `ROLLING-ROADMAP.md`, the v1.6 integration report, and release notes state the new size-class scope under E0, with no accuracy, compatibility, or adoption claim.
   4. `v1.6-preview.1` is built and published from a clean merged commit via `scripts/release-preview`, attaching the module, `.info`, fixture, `SHA256SUMS`, `REVISION`, and `PREVIEW.md`, with the release stating E0 only.
-**Plans:** 1/1 plans executed
+**Plans:** 1/1 plans complete
 
 Plans:
 - [x] 20-01-PLAN.md — Verify both adapters on the 128 KiB and 512 KiB sizes, document the five-size scope under E0, and prepare the `v1.6-preview.1` release text
@@ -89,7 +89,7 @@ Plans:
 | 17. Evidence and Mirror-Rule Research | 1/1 | Complete    | 2026-12-11 |
 | 18. Loader and Mapper Size Classes | 1/1 | Complete    | 2026-12-11 |
 | 19. Synthetic Fixtures and Conformance | 1/1 | Complete    | 2026-12-11 |
-| 20. Host Integration, Documentation, and Preview Release | 1/1 | In Progress | - |
+| 20. Host Integration, Documentation, and Preview Release | 1/1 | Complete    | 2026-12-11 |
 
 ## Completed Phases
 
