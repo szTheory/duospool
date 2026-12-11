@@ -1,19 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v1.5
-status: Awaiting next milestone
-stopped_at: Phase 16 complete — all phases complete
-last_updated: "2026-12-11T03:47:23.770Z"
+milestone: v1.6
+milestone_name: HuCard Size-Class Coverage
+status: planning
+last_updated: "2026-12-11T04:02:21.542Z"
 last_activity: 2026-12-10
-last_activity_desc: Milestone v1.5 completed and archived
-state_head: 029a41c75a75a24ba6e2f72937db07a6a4ce5019
-milestone_name: Host Integration Breadth
-current_phase: 16
 progress:
-  total_phases: 4
-  completed_phases: 4
-  total_plans: 15
-  completed_plans: 15
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -23,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-10)
 
 **Core value:** For every hardware/content profile DuoSpool claims to support, a fresh, deterministic, headless run can reproduce the machine's behavior and show the evidence (guest progress, machine time, raw video, raw audio) that backs the claim.
-**Current focus:** No active milestone — v1.5 Host Integration Breadth is complete
+**Current focus:** v1.6 HuCard Size-Class Coverage — defining requirements
 
 ## Current Position
 
-Phase: Milestone v1.5 complete
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-12-10 — Milestone v1.5 completed and archived
+Status: Defining requirements
+Last activity: 2026-12-10 — Milestone v1.6 started
 
 
 ## Performance Metrics

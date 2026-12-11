@@ -26,17 +26,16 @@ and evidenced is not supported, regardless of how it looks in a frontend.
 
 v1.5 (Host Integration Breadth) is complete. Its four phases delivered adapter-ready hygiene, a libretro core, a LibFuturo adapter fit-check, and the integration evidence and documentation that record both adapters under the E0 label. A libretro frontend can load the core and observe one fixed 256×240 XRGB8888 frame per `retro_run` with s16 stereo audio, a 2-button pad, and save states explicitly unsupported; a LibFuturo adapter implements the pinned basic profile over the public C API with media and snapshot refusals. The durable record is [the v1.5 integration report](docs/integration/v1.5-integration-report.md), with the measured local stage cost in `docs/ci-timings.md` and the vendored notices enforced by the gate. Every result remains E0 repeatability/integration evidence, not accuracy, compatibility, adoption, or hardware qualification; the LibFuturo pin `f13f3a8` is local and unpushed and must be re-verified before reliance. See the [archived v1.4 audit](.planning/v1.4-MILESTONE-AUDIT.md) and `.planning/ROLLING-ROADMAP.md` for current direction. Recheck volatile branch, remote, and CI state before external actions.
 
-## Current Milestone: v1.5 Host Integration Breadth
+## Current Milestone: v1.6 HuCard Size-Class Coverage
 
-**Goal:** Make DuoSpool usable through an external libretro frontend (RetroArch) and prove a bounded LibFuturo adapter fit, without changing the core, freezing the API, or claiming LibFuturo adoption.
+**Goal:** A user can load 128 KiB and 512 KiB plain HuCard images and observe the same deterministic bank mapping, typed refusals, and evidence coverage as the existing 256K/384K/1M classes.
 
 **Target features:**
-- Adapter-ready hygiene: refresh the stale LibFuturo integration record against pinned public commits; close the v1.4 gate gaps (W-1 native-host flake, W-4 app-seam gate coverage, stale `WINDOWS.md` #5, the `12-VERIFICATION.md` frontmatter/body contradiction); bound IN-01..IN-05.
-- A libretro core in `hosts/libretro/`: boot from memory, one frame per `retro_run`, DSVR → XRGB8888, PCM → s16 stereo, 2-button input, reset by re-boot, no save states, and a project-owned headless gate harness.
-- A LibFuturo adapter fit-check against a pinned public contract: basic profile (`lf_create`, `lf_load`, `lf_set_input`, `lf_advance`, `lf_get_profile`, `lf_get_capability`), media and snapshots reported unsupported, frame-boundary input and HuCard-only content documented.
-- An integration evidence report and README/ledger updates, with every result labelled E0 repeatability/integration evidence, not accuracy or compatibility.
+- Plain-mapper size classes for 128 KiB and 512 KiB, with the mirror rules recorded as ledger entries and checked by an independent oracle.
+- Synthetic `plain_128k` and `plain_512k` fixtures with bank tags, manifest hashes, conformance cases, and negative controls; unsupported boundaries stay typed.
+- libretro and LibFuturo verification for the new sizes, README/rolling-roadmap/integration-report updates, and a `v1.6-preview.1` Deck release.
 
-**Out of scope for this milestone:** public snapshot/restore and save states, rewind/run-ahead, multitap/turbo/core options, LibFuturo adoption or contract changes, release/signing/notarization/distribution, accuracy or compatibility claims, SuperGrafx and CD-ROM².
+**Out of scope for this milestone:** special mappers (SF2, Populous, Tennokoe, Arcade Card, MCGenjin), CD-ROM², SuperGrafx, multitap/turbo, save states, accuracy or broad-compatibility claims, and Bonk's black-screen core triage. The plain mapper only.
 
 <details>
 <summary>Completed milestone record: v1.4 Native macOS Local Play</summary>
@@ -164,10 +163,19 @@ v1.5 (Host Integration Breadth) is complete. Its four phases delivered adapter-r
 
 ### Active
 
-No milestone is active. v1.5 is complete; the next milestone is an owner
-decision (`/gsd-new-milestone`). Hardware qualification, owner-game acceptance,
-stable API/ABI policy, LibFuturo adoption, and publication remain separate
-gates.
+- [ ] **LOAD-01**: A 128 KiB plain HuCard image is accepted and classified as its own size class.
+- [ ] **LOAD-02**: A 512 KiB plain HuCard image is accepted and classified as its own size class.
+- [ ] **LOAD-03**: The 128 KiB and 512 KiB bank-mirror rules are implemented and match an independent oracle.
+- [ ] **LOAD-04**: Unsupported sizes and boundaries still return the typed loader refusals, with negative controls.
+- [ ] **EVID-01**: Ledger entries record the 128 KiB and 512 KiB mirror rules with their evidence tier, source, and pins.
+- [ ] **EVID-02**: The claim inventory and profile records stay accurate; no unqualified compatibility claim is added.
+- [ ] **FIX-01**: `plain_128k` and `plain_512k` synthetic fixtures carry bank tags, manifest hashes, and provenance.
+- [ ] **FIX-02**: Conformance cases cover both sizes, mirror signatures, tracer reads, and boundary refusals.
+- [ ] **FIX-03**: Negative controls (wrong mirror, off-by-one, wrong size) turn the gate red.
+- [ ] **INT-01**: The libretro adapter loads and boots 128 KiB and 512 KiB content within its existing cap.
+- [ ] **INT-02**: The LibFuturo adapter/fit-check accepts the new sizes through the public API or records the same bounded limit.
+- [ ] **DOC-01**: README, the rolling roadmap, the integration report, and release notes state the new scope under E0.
+- [ ] **DOC-02**: `v1.6-preview.1` ships the new size classes for a Deck smoke test.
 
 ### Out of Scope
 
@@ -317,4 +325,4 @@ This document evolves at phase transitions and milestone boundaries.
    requirements and phase roadmap; a rolling-roadmap candidate is not approval
 
 ---
-*Last updated: 2026-12-10 after Phase 16 (Evidence and Documentation).*
+*Last updated: 2026-12-10 after starting milestone v1.6 (HuCard Size-Class Coverage).*
