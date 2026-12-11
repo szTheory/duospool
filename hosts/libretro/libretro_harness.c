@@ -22,6 +22,7 @@
 #include "ds_sha256.h"
 
 #include <dlfcn.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -103,6 +104,27 @@ static struct harness h;
 /* the harness-only adapter diagnostic resolved by dlsym; it is not a retro_* entry point */
 static uint32_t (*ds_last_input_mask)(void);
 
+/* the last line the adapter sent through the frontend log callback, kept for the contract check */
+#define DS_HARNESS_LOG_MAX 512u
+static char h_last_log[DS_HARNESS_LOG_MAX];
+
+static void RETRO_CALLCONV harness_log(enum retro_log_level level, const char *fmt, ...)
+{
+    char buffer[DS_HARNESS_LOG_MAX];
+    va_list args;
+
+    (void)level;
+    if (fmt == NULL) {
+        return;
+    }
+    va_start(args, fmt);
+    (void)vsnprintf(buffer, sizeof buffer, fmt, args);
+    va_end(args);
+    buffer[sizeof buffer - 1u] = '\0';
+    (void)snprintf(h_last_log, sizeof h_last_log, "%s", buffer);
+    fprintf(stderr, "%s\n", buffer);
+}
+
 static bool env_cb(unsigned cmd, void *data)
 {
     switch (cmd) {
@@ -123,8 +145,15 @@ static bool env_cb(unsigned cmd, void *data)
         h.descriptors = count;
         return true;
     }
-    case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
+    case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: {
+        struct retro_log_callback *log_callback = (struct retro_log_callback *)data;
+
+        if (log_callback == NULL) {
+            return false;
+        }
+        log_callback->log = harness_log;
         return true;
+    }
     case RETRO_ENVIRONMENT_GET_CAN_DUPE: {
         bool *can_dupe = (bool *)data;
 
@@ -663,6 +692,30 @@ static int check_contract(struct retro_api *api)
         return 1;
     }
     printf("LIBRETRO_REFUSAL ok null_game=refused null_data=refused zero_size=refused oversize=refused\n");
+    /* a 512 KiB image passes the adapter cap and is refused by the core's size classifier; the adapter must log the boot refusal
+     * with the core status name and the content size, and the harness must see it through the frontend log callback */
+    {
+        uint8_t *big = (uint8_t *)calloc(1u, 524288u);
+        struct retro_game_info big_game;
+        int big_refused;
+        int big_named;
+
+        if (big == NULL) {
+            printf("LIBRETRO_RESULT FAIL reason=alloc\n");
+            return 1;
+        }
+        memset(&big_game, 0, sizeof big_game);
+        big_game.data = big;
+        big_game.size = 524288u;
+        big_refused = api->load_game(&big_game) == false;
+        big_named = strstr(h_last_log, "load.size_unsupported") != NULL && strstr(h_last_log, "524288") != NULL;
+        free(big);
+        if (!big_refused || !big_named) {
+            printf("LIBRETRO_RESULT FAIL reason=diagnostic\n");
+            return 1;
+        }
+        printf("LIBRETRO_DIAGNOSTIC ok boot_refusal=load.size_unsupported size=524288\n");
+    }
     if (api->serialize_size() != 0u || api->serialize(&byte, 0u) != false || api->unserialize(&byte, 0u) != false) {
         printf("LIBRETRO_RESULT FAIL reason=serialize\n");
         return 1;
