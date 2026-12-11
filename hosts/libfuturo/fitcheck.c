@@ -9,9 +9,10 @@
  * behind a shared implementation. The media and snapshot capabilities and operations are exercised so their refusals are observed,
  * never declared. Every result is E0 repeatability/integration evidence only, never an accuracy, compatibility or adoption claim.
  *
- * usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract]
+ * usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] | --check-sizes ROM_A ROM_B
  *   --check-contract  runs the boundary-refusal checks (profile struct_size, the lf_advance preflight including a wrapping
  *                     stride) instead of the 60-frame run
+ *   --check-sizes     runs two independent create/load/advance/destroy sequences per image and compares their frame and audio digests
  * exit : 0 pass | 1 a check failed | 2 usage or a missing artifact
  */
 #include "libfuturo.h"
@@ -46,6 +47,7 @@ _Static_assert(DS_LIBFUTURO_MAX_CONTENT == DS_ROM_CAP, "the libfuturo content ca
 #define LF_SAMPLE_ROW 120u
 #define LF_SAMPLE_COLUMN 0u
 #define LF_SCHEDULE_FRAMES 60u
+#define LF_SIZE_FRAMES 8u
 
 /* the fixed 60-frame schedule, identical on both paths: frames 0-29 neutral, 30-39 holding I (bit 0), 40-59 released */
 static const uint32_t lf_schedule[LF_SCHEDULE_FRAMES] = {
@@ -603,11 +605,112 @@ done:
     return code;
 }
 
+/* one independent size-class run: create, load, a fixed number of advances, destroy. Each run finalises its own frame and audio
+ * digests, so a second run is a separate session rather than the same run hashed twice. Returns 1 on success, 0 on any refusal. */
+static int lf_size_run(const uint8_t *rom, size_t rom_size, unsigned frames, uint8_t frame_digest[32], uint8_t audio_digest[32])
+{
+    lf_instance *inst = NULL;
+    lf_load_request load_request;
+    lf_load_result load_result;
+    lf_run_request run_request;
+    lf_run_result run_result;
+    uint8_t video[LF_EXTENT];
+    int16_t audio[LF_AUDIO_CAP];
+    struct ds_sha256 frame_hasher;
+    struct ds_sha256 audio_hasher;
+    unsigned i;
+
+    if (lf_create(LF_PROFILE_ID, NULL, &inst) != LF_OK) {
+        return 0;
+    }
+    memset(&load_request, 0, sizeof load_request);
+    load_request.struct_size = sizeof load_request;
+    load_request.content_data = rom;
+    load_request.content_size_bytes = rom_size;
+    memset(&load_result, 0, sizeof load_result);
+    if (lf_load(inst, &load_request, &load_result) != LF_OK || load_result.content_size_bytes != rom_size) {
+        lf_destroy(&inst);
+        return 0;
+    }
+    ds_sha256_init(&frame_hasher);
+    ds_sha256_init(&audio_hasher);
+    for (i = 0u; i < frames; i++) {
+        memset(&run_request, 0, sizeof run_request);
+        run_request.struct_size = sizeof run_request;
+        run_request.work_units = 1u;
+        run_request.video_data = video;
+        run_request.video_capacity_bytes = sizeof video;
+        run_request.video_stride_bytes = LF_STRIDE;
+        run_request.audio_data = audio;
+        run_request.audio_capacity_samples = LF_AUDIO_CAP;
+        memset(&run_result, 0, sizeof run_result);
+        if (lf_advance(inst, &run_request, &run_result) != LF_OK) {
+            lf_destroy(&inst);
+            return 0;
+        }
+        ds_sha256_update(&frame_hasher, video, sizeof video);
+        ds_sha256_update(&audio_hasher, (const uint8_t *)audio, (size_t)run_result.audio_produced_samples * sizeof(int16_t));
+    }
+    ds_sha256_final(&frame_hasher, frame_digest);
+    ds_sha256_final(&audio_hasher, audio_digest);
+    lf_destroy(&inst);
+    return 1;
+}
+
+/* the size-class check: each image is read once and run twice through the adapter's own lifecycle; the two independent frame and
+ * audio digests must match before one marker per image is printed. */
+static int lf_check_sizes(const char *a, const char *b)
+{
+    const char *paths[2];
+    unsigned p;
+
+    paths[0] = a;
+    paths[1] = b;
+    for (p = 0u; p < 2u; p++) {
+        uint8_t *rom = NULL;
+        size_t rom_size = 0u;
+        uint8_t frame_digest[2][32];
+        uint8_t audio_digest[2][32];
+        char frame_hex[65];
+        char audio_hex[65];
+        unsigned run;
+
+        if (!read_rom(paths[p], &rom, &rom_size)) {
+            printf("LF_RESULT FAIL reason=size_rom_read\n");
+            return 1;
+        }
+        for (run = 0u; run < 2u; run++) {
+            if (!lf_size_run(rom, rom_size, LF_SIZE_FRAMES, frame_digest[run], audio_digest[run])) {
+                free(rom);
+                printf("LF_RESULT FAIL reason=size_run\n");
+                return 1;
+            }
+        }
+        free(rom);
+        if (memcmp(frame_digest[0], frame_digest[1], 32u) != 0) {
+            printf("LF_RESULT FAIL reason=size_frame_digest\n");
+            return 1;
+        }
+        if (memcmp(audio_digest[0], audio_digest[1], 32u) != 0) {
+            printf("LF_RESULT FAIL reason=size_audio_digest\n");
+            return 1;
+        }
+        hex32(frame_digest[0], frame_hex);
+        hex32(audio_digest[0], audio_hex);
+        printf("LF_SIZE ok size=%zu frames=%u loads=2 frame_digest=%s audio_digest=%s\n", rom_size, LF_SIZE_FRAMES, frame_hex, audio_hex);
+    }
+    printf("LF_SIZE_RESULT ok sizes=2 frames=%u evidence=E0-repeatability-only\n", LF_SIZE_FRAMES);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *rom_path = NULL;
+    const char *size_a = NULL;
+    const char *size_b = NULL;
     unsigned frames = LF_SCHEDULE_FRAMES;
     int check_contract = 0;
+    int check_sizes = 0;
     uint8_t *rom = NULL;
     size_t rom_size = 0u;
     lf_instance *inst = NULL;
@@ -674,13 +777,25 @@ int main(int argc, char **argv)
             j++;
         } else if (strcmp(arg, "--check-contract") == 0) {
             check_contract = 1;
+        } else if (strcmp(arg, "--check-sizes") == 0 && j + 2 < argc) {
+            size_a = argv[j + 1];
+            size_b = argv[j + 2];
+            check_sizes = 1;
+            j += 2;
         } else {
-            fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract]\n");
+            fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] | --check-sizes ROM_A ROM_B\n");
             return 2;
         }
     }
+    if (check_sizes) {
+        if (size_a == NULL || size_b == NULL) {
+            fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] | --check-sizes ROM_A ROM_B\n");
+            return 2;
+        }
+        return lf_check_sizes(size_a, size_b);
+    }
     if (rom_path == NULL) {
-        fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract]\n");
+        fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] | --check-sizes ROM_A ROM_B\n");
         return 2;
     }
     if (!read_rom(rom_path, &rom, &rom_size)) {

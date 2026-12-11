@@ -3326,6 +3326,37 @@ stage_libfuturo() {
     echo "HARNESS_ERROR libfuturo output contains a repository or scratch path"
     return 2
   fi
+  # size-class check: emit the Phase 19 plain-128k and plain-512k bytes, run two independent create/load/advance/destroy sequences per
+  # image, and compare two independent frame and audio digests. The size log is separate from the 60-frame log.
+  lf_sizes_dir="$tmp/libfuturo-sizes"
+  mkdir -p "$lf_sizes_dir" || {
+    echo "HARNESS_ERROR cannot create the libfuturo size scratch"
+    return 2
+  }
+  if ! build/gate/ds_runner --emit plain-128k > "$lf_sizes_dir/plain-128k.pce"; then
+    echo "HARNESS_ERROR build/gate/ds_runner --emit plain-128k failed"
+    return 2
+  fi
+  if ! build/gate/ds_runner --emit plain-512k > "$lf_sizes_dir/plain-512k.pce"; then
+    echo "HARNESS_ERROR build/gate/ds_runner --emit plain-512k failed"
+    return 2
+  fi
+  if env -i PATH="$PATH" HOME="$lf_home" TMPDIR="$lf_tmp" build/gate/hosts/libfuturo/libfuturo_fitcheck \
+      --check-sizes "$lf_sizes_dir/plain-128k.pce" "$lf_sizes_dir/plain-512k.pce" > build/gate/libfuturo-sizes.out 2>&1; then lf_s=0; else lf_s=$?; fi
+  cat build/gate/libfuturo-sizes.out
+  if [ "$lf_s" -ne 0 ]; then
+    [ "$lf_s" -eq 2 ] && return 2
+    return 1
+  fi
+  if sh "$here/libfuturo-check" --sizes build/gate/libfuturo-sizes.out > "$tmp/libfuturo-sizes-check.out" 2>&1; then lf_sc=0; else lf_sc=$?; fi
+  if [ "$lf_sc" -ne 0 ]; then
+    cat "$tmp/libfuturo-sizes-check.out"
+    if [ "$lf_sc" -eq 1 ]; then
+      return 1
+    fi
+    echo "HARNESS_ERROR scripts/libfuturo-check --sizes could not run"
+    return 2
+  fi
   libfuturo_readme_ok hosts/libfuturo/README.md || return 2
   echo "LIBFUTURO_STAGE ok frames=60 evidence=E0-repeatability-only"
   return 0
@@ -3394,7 +3425,24 @@ stage_libfuturo_negatives() {
   # 8. a silent audio stream (nonzero=0) with an unchanged digest and frame count must be rejected (IN-04)
   sed 's/ nonzero=1$/ nonzero=0/' "$lf_log" > "$lf_neg/audio-nonzero.out"
   if sh "$here/libfuturo-check" "$lf_neg/audio-nonzero.out" > "$lf_neg/audio-nonzero.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-audio-nonzero"; fi
-  for lf_ctl in no-refusal geometry frame-digest duplicate-frame audio-match no-capability audio-window audio-nonzero; do
+  # 9/10. the size-mode log mutations: the real size log when it passes --sizes, otherwise the canonical size sample. Removing the
+  # 512 KiB line or changing the summary to sizes=1 must fail the size checker, so the two-run check is load-bearing.
+  if [ -f build/gate/libfuturo-sizes.out ] && sh "$here/libfuturo-check" --sizes build/gate/libfuturo-sizes.out > /dev/null 2>&1; then
+    lf_size_log=build/gate/libfuturo-sizes.out
+  else
+    lf_size_log=$lf_neg/sizes-sample.out
+    sh "$here/libfuturo-check" --sizes --sample > "$lf_size_log"
+  fi
+  if ! sh "$here/libfuturo-check" --sizes "$lf_size_log" > "$lf_neg/sizes-valid.out" 2>&1; then
+    cat "$lf_neg/sizes-valid.out"
+    echo "HARNESS_ERROR the libfuturo size log does not pass its own checker"
+    return 2
+  fi
+  grep -v '^LF_SIZE ok size=524288 ' "$lf_size_log" > "$lf_neg/size-remove-512k.out"
+  if sh "$here/libfuturo-check" --sizes "$lf_neg/size-remove-512k.out" > "$lf_neg/size-remove-512k.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-size-remove-512k"; fi
+  sed 's/^LF_SIZE_RESULT ok sizes=2 /LF_SIZE_RESULT ok sizes=1 /' "$lf_size_log" > "$lf_neg/size-summary.out"
+  if sh "$here/libfuturo-check" --sizes "$lf_neg/size-summary.out" > "$lf_neg/size-summary.check" 2>&1; then lf_bad=1; echo "CONTROL BROKEN libfuturo-size-summary"; fi
+  for lf_ctl in no-refusal geometry frame-digest duplicate-frame audio-match no-capability audio-window audio-nonzero size-remove-512k size-summary; do
     if ! grep -q '^LIBFUTURO_RESULTS FAIL reason=' "$lf_neg/$lf_ctl.check"; then
       lf_bad=1
       echo "CONTROL BROKEN libfuturo-$lf_ctl-reason"
@@ -3479,7 +3527,7 @@ stage_libfuturo_negatives() {
     echo "CONTROL BROKEN libfuturo-notice-pin"
   fi
   [ "$lf_bad" -eq 0 ] || return 1
-  echo "LIBFUTURO_NEG_RESULT ok controls=12 evidence=E0-repeatability-only"
+  echo "LIBFUTURO_NEG_RESULT ok controls=14 evidence=E0-repeatability-only"
   return 0
 }
 
