@@ -27,6 +27,15 @@ message=${1:-"chore(planning): sync $(date -u +%Y-%m-%dT%H:%M:%SZ)"}
 git -C .planning add -A
 
 if git -C .planning diff --cached --quiet; then
+  # Nothing staged: only push if the branch is ahead of its upstream.
+  if git -C .planning rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
+    local_head=$(git -C .planning rev-parse HEAD)
+    upstream_head=$(git -C .planning rev-parse '@{u}')
+    if [ "$local_head" = "$upstream_head" ]; then
+      echo "planning-sync: nothing to sync"
+      exit 0
+    fi
+  fi
   echo "planning-sync: nothing to commit"
 else
   git -C .planning commit -m "$message"
