@@ -71,7 +71,7 @@ actuals:
 ### Task 3 — full gate (verification plus authorized probe fix, commit `201cf72`)
 The first full-gate run was red because the correct 512K acceptance invalidated two stale 512K-refusal probes outside the plan's original file list:
 - `hosts/libretro/libretro_harness.c` contract mode required a 524288-byte image to be refused (failed `libretro`, `libretro-negatives`, `sanitizers`);
-- `tests/gate/cancel-spin/.../first_ok.toml` requested `len=524288` expecting a refusal (failed `named-controls`).
+- `tests/gate/cancel-spin/tests/conformance/cases/first_ok.toml` requested `len=524288` expecting a refusal (failed `named-controls`).
 
 Authorized fix: move both probes to 786432 (768 KiB), a bank multiple within the cap that is not in the size enum and still refuses as `load.size_unsupported` (LED-LOAD-0004); update `scripts/libretro-check`'s required/sample diagnostic line, and the semantically stale `tests/gate/wrong-literal` case meaning. Plan `files_modified` and the Task 3 allowlist record the move.
 
@@ -82,7 +82,7 @@ Final `sh scripts/check`: exit 0, last line `CHECK RESULT PASS`, no stage `FAIL`
 **1. [Rule 4 - Authorized scope expansion] Moved stale 512K refusal probes to 768K**
 - **Found during:** Task 3 full gate (initially blocked).
 - **Issue:** Two tests outside the plan's file list hard-coded the old "512K is refused" behavior; the phase's correct 512K acceptance made them fail (`libretro`, `libretro-negatives`, `sanitizers`, `named-controls`).
-- **Fix:** Coordinator authorized pointing the probes at 786432 (768K), still `load.size_unsupported`; updated `hosts/libretro/libretro_harness.c`, `scripts/libretro-check`, `tests/gate/cancel-spin/.../first_ok.toml`, and the stale meaning in `tests/gate/wrong-literal/.../wrong_literal.toml`.
+- **Fix:** Coordinator authorized pointing the probes at 786432 (768K), still `load.size_unsupported`; updated `hosts/libretro/libretro_harness.c`, `scripts/libretro-check`, `tests/gate/cancel-spin/tests/conformance/cases/first_ok.toml`, and the stale meaning in `tests/gate/wrong-literal/tests/conformance/cases/wrong_literal.toml`.
 - **Files modified:** the four probe files above; plan `files_modified` and Task 3 allowlist.
 - **Commit:** `201cf72`.
 
