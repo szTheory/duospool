@@ -5,9 +5,9 @@
 id = "wrong_literal"
 kind = "refuse"
 fixture = "plain-256k"
-request = "len=524288"
+request = "len=786432"
 expect = "load.byte_order_unsupported"
-meaning = "A 524288-byte request is refused as load.size_unsupported, so the deliberately wrong literal load.byte_order_unsupported must make the case a guest_failure through the live runner"
+meaning = "A 786432-byte (768 KiB) request is refused as load.size_unsupported, so the deliberately wrong literal load.byte_order_unsupported must make the case a guest_failure through the live runner"
 required = true
 control = true
 expect_outcome = "guest_failure"

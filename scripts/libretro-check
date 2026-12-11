@@ -26,7 +26,7 @@ LIBRETRO_COLOUR ok neutral=92b6db held=ff0000 other=0000ff released=00ff00
 LIBRETRO_INPUT_DESCRIPTORS ok count=8
 LIBRETRO_SERIALIZE ok size=0
 LIBRETRO_REFUSAL ok null_game=refused null_data=refused zero_size=refused oversize=refused
-LIBRETRO_DIAGNOSTIC ok boot_refusal=load.size_unsupported size=524288
+LIBRETRO_DIAGNOSTIC ok boot_refusal=load.size_unsupported size=786432
 LIBRETRO_DIAGNOSTIC_FRAME ok first_frame=1
 LIBRETRO_DIAGNOSTIC_RECORD ok first_record=1
 LIBRETRO_DIAGNOSTIC_DISPLAY ok first_display=1
@@ -78,7 +78,7 @@ sample() {
   echo "LIBRETRO_SERIALIZE ok size=0"
   echo "LIBRETRO_RESULT ok frames=60 cycles=2 evidence=E0-repeatability-only"
   echo "LIBRETRO_REFUSAL ok null_game=refused null_data=refused zero_size=refused oversize=refused"
-  echo "LIBRETRO_DIAGNOSTIC ok boot_refusal=load.size_unsupported size=524288"
+  echo "LIBRETRO_DIAGNOSTIC ok boot_refusal=load.size_unsupported size=786432"
   echo "LIBRETRO_DIAGNOSTIC_FRAME ok first_frame=1"
   echo "LIBRETRO_DIAGNOSTIC_RECORD ok first_record=1"
   echo "LIBRETRO_DIAGNOSTIC_DISPLAY ok first_display=1"
