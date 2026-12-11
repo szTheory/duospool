@@ -64,6 +64,13 @@ jobs:
             echo "nproc: $(nproc)"
             sed -n '/^model name/{p;q;}' /proc/cpuinfo
           } >> "$GITHUB_STEP_SUMMARY"
+      # The base commit of the pull request reaches the command through the environment, never through the script text (D-62).
+      # This runs before the toolchain install and the gate: it needs only git, and a history hit should fail in seconds, not after the gate.
+      - name: Range audit
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: sh scripts/audit-history --range "${BASE_SHA}..HEAD"
       # The fixture assembler (ca65 and ld65 from cc65) comes from the Ubuntu archive with apt signature checking. The gate's preflight stage
       # fails closed without it. Package identity is not trusted by version string: the encoding-matrix bytes and the manifest hash pins are
       # the identity check (fixtures/lib/TOOLS.md, D-128). No action and no secret is involved (D-60, D-62).
@@ -75,12 +82,6 @@ jobs:
           sudo apt-get install -y -qq cc65 pkgconf
       - name: Gate
         run: sh scripts/check
-      # The base commit of the pull request reaches the command through the environment, never through the script text (D-62).
-      - name: Range audit
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: sh scripts/audit-history --range "${BASE_SHA}..HEAD"
       - name: gcc build and conformance
         run: sh scripts/conformance-run run --preset gate-gcc
   gate-mawk:
