@@ -134,6 +134,20 @@ static uint64_t ds_u64(const uint8_t *p)
     return (uint64_t)ds_u32(p) | ((uint64_t)ds_u32(p + 4u) << 32u);
 }
 
+/* the first 8 bytes of a 32-byte state digest as 16 lowercase hex characters; a short prefix keeps the log line compact while still
+ * showing whether the CPU advances between the first frame and frame 60. It writes at most 17 bytes (16 characters and a NUL). */
+static void ds_hex16(const uint8_t digest[DUOSPOOL_DIGEST_BYTES], char out[17])
+{
+    static const char digits[] = "0123456789abcdef";
+    size_t i;
+
+    for (i = 0u; i < 8u; i++) {
+        out[2u * i] = digits[digest[i] >> 4u];
+        out[2u * i + 1u] = digits[digest[i] & 0x0Fu];
+    }
+    out[16] = '\0';
+}
+
 /* the 9-bit VCE colour GGGRRRBBB (green bits 8-6, red bits 5-3, blue bits 2-0), expanded by the native host's integer
  * rule (v * 255 + 3) / 7, into XRGB8888 */
 static uint32_t ds_xrgb8888(uint16_t colour)
@@ -541,10 +555,16 @@ void retro_run(void)
     uint32_t i;
     int video_ok;
     int pcm_ok;
+    uint8_t digest[DUOSPOOL_DIGEST_BYTES];
+    char digest_hex[17];
+    const char *digest_text;
+    int have_first_record;
+    uint32_t first_record_frame, first_record_line, first_record_bytes, first_record_active_w, first_record_active_k;
 
     if (!g.loaded) {
         return;
     }
+    have_first_record = 0;
     ds_poll_input();
     /* the run boundary is the end of the frame being presented, plus one master clock to force the next line-0 fold into this call */
     boundary = (g.frame_index + UINT64_C(1)) * DS_LIBRETRO_FRAME_MCLK;
@@ -604,6 +624,16 @@ void retro_run(void)
             record_bytes = (uint32_t)ds_u16(record + 16u);
             frame_field = ds_u32(record + 8u);
             line = (uint32_t)ds_u16(record + 12u);
+            /* the first valid record the adapter saw in this run, captured even when it is a non-display line (active_k 0xFFFF) or
+             * belongs to the next frame, so the log can say whether the guest programmed display lines at all */
+            if (!have_first_record) {
+                first_record_frame = frame_field;
+                first_record_line = line;
+                first_record_bytes = record_bytes;
+                first_record_active_w = (uint32_t)ds_u16(record + 24u);
+                first_record_active_k = (uint32_t)ds_u16(record + 28u);
+                have_first_record = 1;
+            }
             if (frame_field == (uint32_t)g.frame_index) {
                 ds_present_record(record, (size_t)record_bytes);
             } else if (frame_field == (uint32_t)(g.frame_index + UINT64_C(1)) && line == 0u && (size_t)record_bytes <= sizeof g.carry) {
@@ -647,19 +677,42 @@ void retro_run(void)
     g.frames_run++;
     /* the first completed run names the real video state once, at ERROR when nothing painted, so a black frame is diagnosable */
     if (!g.first_frame_logged && g.frames_run == 1u) {
+        if (duospool_digest(g.machine, digest) == DUOSPOOL_OK) {
+            ds_hex16(digest, digest_hex);
+            digest_text = digest_hex;
+        } else {
+            digest_text = "unavailable";
+        }
         ds_logf(nonblack == 0u ? RETRO_LOG_ERROR : RETRO_LOG_INFO,
-                "duospool: first frame frame=%llu nonblack=%u records=%u bytes=%llu time=%llu status=%u reason=%u video=%s",
+                "duospool: first frame frame=%llu nonblack=%u records=%u bytes=%llu time=%llu status=%u reason=%u video=%s digest=%s",
                 (unsigned long long)g.frame_index, (unsigned)nonblack, (unsigned)sinks[0].count, (unsigned long long)sinks[0].bytes,
-                (unsigned long long)g.machine_time, (unsigned)status, (unsigned)result.reason, ds_video != NULL ? "present" : "absent");
+                (unsigned long long)g.machine_time, (unsigned)status, (unsigned)result.reason, ds_video != NULL ? "present" : "absent",
+                digest_text);
+        /* the first valid DSVR record, or none, at the same level: no record means the guest emitted no video, 0xFFFF means only
+         * non-display lines, and an in-range active_k with active_w > 0 means display lines were programmed but stayed black */
+        if (have_first_record) {
+            ds_logf(nonblack == 0u ? RETRO_LOG_ERROR : RETRO_LOG_INFO,
+                    "duospool: first record frame=%u line=%u active_w=%u active_k=%u record_bytes=%u",
+                    (unsigned)first_record_frame, (unsigned)first_record_line, (unsigned)first_record_active_w,
+                    (unsigned)first_record_active_k, (unsigned)first_record_bytes);
+        } else {
+            ds_logf(nonblack == 0u ? RETRO_LOG_ERROR : RETRO_LOG_INFO, "duospool: first record none");
+        }
         g.first_frame_logged = 1;
     }
     /* the 60th completed run names the same video state plus the running maximum, at ERROR when the current or best frame is black */
     if (!g.frame60_logged && g.frames_run == 60u) {
+        if (duospool_digest(g.machine, digest) == DUOSPOOL_OK) {
+            ds_hex16(digest, digest_hex);
+            digest_text = digest_hex;
+        } else {
+            digest_text = "unavailable";
+        }
         ds_logf((nonblack == 0u || g.max_nonblack == 0u) ? RETRO_LOG_ERROR : RETRO_LOG_INFO,
-                "duospool: frame 60 frame=%llu nonblack=%u max_nonblack=%u records=%u bytes=%llu time=%llu status=%u reason=%u video=%s",
+                "duospool: frame 60 frame=%llu nonblack=%u max_nonblack=%u records=%u bytes=%llu time=%llu status=%u reason=%u video=%s digest=%s",
                 (unsigned long long)g.frame_index, (unsigned)nonblack, (unsigned)g.max_nonblack, (unsigned)sinks[0].count,
                 (unsigned long long)sinks[0].bytes, (unsigned long long)g.machine_time, (unsigned)status, (unsigned)result.reason,
-                ds_video != NULL ? "present" : "absent");
+                ds_video != NULL ? "present" : "absent", digest_text);
         g.frame60_logged = 1;
     }
     if (!g.black_warned && g.frames_run >= 60u && g.max_nonblack == 0u) {
