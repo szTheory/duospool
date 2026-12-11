@@ -7,7 +7,7 @@ kind = "refuse"
 fixture = "plain-256k"
 request = "len=131072"
 expect = "load.size_unsupported"
-meaning = "A fully declared request of 131072 bytes is refused as load.size_unsupported by the exact three-size rule and no instance is created; no claim is made about a 128 KiB card"
+meaning = "A fully declared request of 131072 bytes is refused as load.size_unsupported until Phase 18 implements the 128 KiB rule recorded in LED-LOAD-0006 and no instance is created; no claim is made about a 128 KiB card"
 required = true
 control = false
 expect_outcome = "pass"
