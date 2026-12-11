@@ -17,6 +17,10 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || {
 }
 cd "$root"
 
+# Git hooks export GIT_DIR/GIT_WORK_TREE for the OUTER repository. Clear them so
+# `git -C .planning` operates on the nested private repo, never the public one.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
+
 if [ ! -d .planning/.git ]; then
   echo "planning-sync: no .planning checkout; run scripts/planning-bootstrap first" >&2
   exit 1

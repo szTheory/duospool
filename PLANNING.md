@@ -40,18 +40,21 @@ sh scripts/planning-sync "docs(phase-NN): ..."
 `planning-sync` stages everything under `.planning/`, commits it (if anything
 changed), and pushes to the private repo's current branch.
 
-Optional automation: one command installs both a `pre-push` backstop and Claude
-Code `Stop`/`SessionEnd` hooks that commit and push planning after each response
-and at session end.
+Optional automation: one command installs two git hooks in this checkout — no
+Claude Code dependency, no agent tokens.
 
 ```sh
 sh scripts/planning-install-hook
 ```
 
-The hooks are best-effort: a missing private checkout or an offline remote
-prints a warning and does not block work. The Claude hooks live in
-`.claude/settings.local.json` (gitignored), so re-run the installer on each
-machine.
+- `pre-commit` — commits and pushes planning before each public commit.
+- `pre-push` — does the same before each public push (backstop).
+
+Both are best-effort: a missing private checkout or an offline remote is
+ignored and never blocks a commit or push. Git does not share hooks between
+clones, so re-run the installer on each machine. If a GSD session makes only
+planning changes and no public commit or push, run `scripts/planning-sync` once
+at the end.
 
 ## Rules
 
