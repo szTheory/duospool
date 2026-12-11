@@ -6413,6 +6413,12 @@ run_stage docs-claims-negatives stage_docs_claims_negatives
 run_stage ci-timings-controls stage_ci_timings_controls
 run_stage fixture-build stage_fixture_build
 run_stage build stage_build
+run_stage consumer-proof stage_consumer_proof
+run_stage consumer-negatives stage_consumer_negatives
+run_stage libretro stage_libretro
+run_stage libretro-negatives stage_libretro_negatives
+run_stage libfuturo stage_libfuturo
+run_stage libfuturo-negatives stage_libfuturo_negatives
 run_stage outcome-sync stage_outcome_sync
 run_stage conformance stage_conformance
 run_stage sanitizers stage_sanitizers
@@ -6431,14 +6437,8 @@ run_stage fixtures stage_fixtures
 run_stage fixture-negatives stage_fixture_negatives
 run_stage named-controls stage_named_controls
 run_stage headless stage_headless
-run_stage consumer-proof stage_consumer_proof
-run_stage consumer-negatives stage_consumer_negatives
 run_stage native-host stage_native_host
 run_stage native-host-negatives stage_native_host_negatives
-run_stage libretro stage_libretro
-run_stage libretro-negatives stage_libretro_negatives
-run_stage libfuturo stage_libfuturo
-run_stage libfuturo-negatives stage_libfuturo_negatives
 run_stage native-production-build stage_native_production_build
 
 if [ -n "$only_stage" ]; then
