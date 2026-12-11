@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: 0BSD
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
-# Refusal row: a 512 KiB request, otherwise fully declared (plain, pce, none). The emulator sources disagree about how such a card is wired (LED-LOAD-0004), so the size is refused rather than guessed. Evidence tier E0 (repeatability and a literal), claims nothing about hardware.
+# Acceptance row, 512 KiB: a fully declared plain image of 524288 bytes boots into caller memory, the instance records size class 5
+# and content size 524288, and the supplied bytes are copied in. The mirror rule is LED-LOAD-0007 (file bank b mod 64), an E0
+# assumption, not a hardware claim; the recorded Beetle/Geargrafx/Mesen2 partial-mirror disagreement stands. The id is retained from
+# the former refusal row so tests/conformance/REQUIRED does not churn.
 id = "ref_size_512k"
-kind = "refuse"
+kind = "accept"
 fixture = "plain-256k"
 request = "len=524288"
-expect = "load.size_unsupported"
-meaning = "A fully declared request of 524288 bytes is within the 1 MiB cap and a multiple of the bank size; the 512 KiB rule is recorded in LED-LOAD-0007 and the refusal is temporary until Phase 18 implements the size class, so no instance is created and no claim is made about a 512 KiB card"
+expect = "accept;size=524288"
+meaning = "A fully declared 524288-byte plain image boots into caller memory; the instance records size class 5 and content size 524288 and the supplied bytes are copied in. The mirror rule is LED-LOAD-0007 (b mod 64), an E0 assumption, not a hardware claim; the recorded Beetle/Geargrafx/Mesen2 partial-mirror disagreement stands"
 required = true
 control = false
 expect_outcome = "pass"

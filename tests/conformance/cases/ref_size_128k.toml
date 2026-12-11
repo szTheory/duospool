@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: 0BSD
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
-# Refusal row: 128 KiB, within the 1 MiB cap and a multiple of the bank size but not one of the three supported sizes. Evidence tier E0 (repeatability and a literal), claims nothing about hardware.
+# Acceptance row, 128 KiB: a fully declared plain image of 131072 bytes boots into caller memory, the instance records size class 4
+# and content size 131072, and the supplied bytes are copied in. The mirror rule is LED-LOAD-0006 (file bank b mod 16), an E0
+# assumption, not a hardware claim. The id is retained from the former refusal row so tests/conformance/REQUIRED does not churn.
 id = "ref_size_128k"
-kind = "refuse"
+kind = "accept"
 fixture = "plain-256k"
 request = "len=131072"
-expect = "load.size_unsupported"
-meaning = "A fully declared request of 131072 bytes is refused as load.size_unsupported until Phase 18 implements the 128 KiB rule recorded in LED-LOAD-0006 and no instance is created; no claim is made about a 128 KiB card"
+expect = "accept;size=131072"
+meaning = "A fully declared 131072-byte plain image boots into caller memory; the instance records size class 4 and content size 131072 and the supplied bytes are copied in. The mirror rule is LED-LOAD-0006 (b mod 16), an E0 assumption, not a hardware claim"
 required = true
 control = false
 expect_outcome = "pass"

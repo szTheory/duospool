@@ -4,7 +4,8 @@
  * ds_mapper.h - the plain-HuCard mapper boundary (D-44). The image size is classified once, at boot, into a size enum, and every
  * mirror table is indexed by that enum: no function here takes a raw size except the single classifier ds_size_classify.
  * The mapper window is the 128 banks $00-$7F of 8 KiB; banks $80 and above are not ROM and are reported as unmapped (no value:
- * Phase 3 owns what such a read returns). Every rule is a modelling assumption (LED-LOAD-0003, LED-LOAD-0005), not a hardware fact.
+ * Phase 3 owns what such a read returns). Every rule is a modelling assumption (LED-LOAD-0003, LED-LOAD-0005, LED-LOAD-0006,
+ * LED-LOAD-0007), not a hardware fact.
  * Only stddef.h and stdint.h are reached from here, through ds_core.h (D-54).
  */
 #ifndef DS_MAPPER_H
@@ -19,8 +20,20 @@
 #define DS_BANK_COUNT 128u  /* banks $00-$7F are the HuCard window */
 #define DS_BANK_LIMIT 0x80u /* banks at and above this index are not ROM */
 
-/* the supported plain sizes; the value stored in the instance, never the raw length */
-enum ds_size { DS_SIZE_NONE = 0, DS_SIZE_256K = 1, DS_SIZE_384K = 2, DS_SIZE_1M = 3, DS_SIZE_COUNT };
+/*
+ * the supported plain sizes; the value stored in the instance, never the raw length. The members are appended, never inserted or
+ * renumbered: the value is serialized in the CONT region of the digest stream and compared on restore, so a new member after
+ * DS_SIZE_1M leaves every existing 256K/384K/1M record, digest and snapshot byte-identical.
+ */
+enum ds_size {
+    DS_SIZE_NONE = 0,
+    DS_SIZE_256K = 1,
+    DS_SIZE_384K = 2,
+    DS_SIZE_1M = 3,
+    DS_SIZE_128K = 4,
+    DS_SIZE_512K = 5,
+    DS_SIZE_COUNT
+};
 
 /* the result of ds_mapper_read */
 enum ds_map_status {
