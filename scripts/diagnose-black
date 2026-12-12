@@ -91,7 +91,7 @@ case ",$expect," in
 esac
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+trap 'rc=$?; rm -rf "$tmp"; exit $rc' EXIT HUP INT TERM
 : > "$tmp/report"
 
 # run_one ROM OUTDIR: one runner invocation; the run exit is recorded but not fatal on its own (a black title may time out)
@@ -111,6 +111,15 @@ man_get() {
 # man_rows FILE TABLE PREFIX: the "key=value" rows of TABLE whose key starts with PREFIX
 man_rows() {
   awk -F'\t' -v t="$2" -v p="$3" '$1 == "MAN" && $2 == t && index($3, p) == 1 { print $3 "=" $4 }' "$1"
+}
+
+# is_uint S: true when S is a non-empty run of decimal digits. The manifest numbers are unsigned decimal text; a malformed field is refused
+# before it reaches arithmetic, where a non-numeric word would be read as a variable name and abort under set -u.
+is_uint() {
+  case $1 in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  return 0
 }
 
 # fd_field KEY "FIRST_DISPLAY line": the value of one field of a summary observation
@@ -216,6 +225,10 @@ for side in a b; do
   dev_records=$(man_get "$tmp/man.$side" artifact_trace_dev records)
   insn_bytes=$(man_get "$tmp/man.$side" artifact_trace_insn bytes)
   insn_records=$(man_get "$tmp/man.$side" artifact_trace_insn records)
+  if ! is_uint "$dev_bytes" || ! is_uint "$dev_records" || ! is_uint "$insn_bytes" || ! is_uint "$insn_records"; then
+    printf 'PAIR_REFUSED reason=manifest_field side=%s evidence=none\n' "$side"
+    exit 2
+  fi
   if [ -z "$dev_bytes" ] || [ -z "$dev_records" ] || [ "$dev_wc" -ne "$dev_bytes" ] || [ $((dev_wc % 24)) -ne 0 ] || [ "$dev_records" -ne $((dev_bytes / 24)) ]; then
     printf 'PAIR_REFUSED reason=trace_dev_framing side=%s evidence=none\n' "$side"
     exit 2
@@ -264,6 +277,12 @@ a_until=$(man_get "$tmp/man.a" request until_mclk)
 b_until=$(man_get "$tmp/man.b" request until_mclk)
 a_chunk=$(man_get "$tmp/man.a" manifest progress_grid_mclk)
 b_chunk=$(man_get "$tmp/man.b" manifest progress_grid_mclk)
+for man_num in "$a_until" "$b_until" "$a_chunk" "$b_chunk"; do
+  if ! is_uint "$man_num"; then
+    printf 'PAIR_REFUSED reason=manifest_field evidence=none\n'
+    exit 2
+  fi
+done
 
 emit "PAIR format=1 evidence=none"
 emit "PAIR_INPUT a_sha256=$a_sha b_sha256=$b_sha a_size=$a_size b_size=$b_size profile=$a_profile:$a_rev mapper=$a_mapper byte_order=$a_byte_order header=$a_header until_mclk=$a_until chunk_mclk=$a_chunk evidence=none"
