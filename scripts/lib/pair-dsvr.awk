@@ -38,6 +38,7 @@ BEGIN {
       for (j = 0; j < 14; j++) hdr = hdr sprintf("%c", buf[j])
       if (hdr != "duospool-video" || buf[14] != 0 || (buf[15] + 256 * buf[16] + 65536 * buf[17] + 16777216 * buf[18]) != 1) {
         printf "BAD\twalk_end\n"  # rule-dsvr-header
+        bad = 1
         exit 2
       }
       have_hdr = 1
@@ -49,6 +50,7 @@ BEGIN {
       aw = buf[24] + 256 * buf[25]
       if (rb < 64 || rb > 2792 || aw > 682 || rb != 64 + ((4 * aw + 7) - ((4 * aw + 7) % 8))) {
         printf "BAD\twalk_end\n"  # rule-dsvr-record
+        bad = 1
         exit 2
       }
       if (n == rb) {
