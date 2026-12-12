@@ -93,8 +93,8 @@ FNR == 1 {
   }
 }
 END {
-  # rule 1: the FIRST_DISPLAY observation of the two --summary outputs (the driver writes the DISPLAY row)
-  disp_diff = (disp_a != disp_b)
+  # rule 1: the FIRST_DISPLAY observation of the two --summary outputs (the driver writes one DISPLAY row, whose value is the result)
+  disp_diff = (disp_a == "diff" || disp_b == "diff")
 
   # rule 2: the first differing (reg, value, seq) of the normalized write ledger
   maxn = (acount > bcount) ? acount : bcount
