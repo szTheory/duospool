@@ -40,7 +40,6 @@
 set -eu
 LC_ALL=C; export LC_ALL
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/.." && pwd)
 
 usage() {
   echo "usage: diagnose-black --profile ID --mapper NAME --byte-order NAME --header NAME --until-mclk N [--runner PATH] [--bind K=V]... [--expect LIST] [--window N] ROM_A ROM_B" >&2
@@ -373,12 +372,10 @@ grep '^INSN' "$tmp/win.b" > "$tmp/insn.b" || true
 na_win=$(wc -l < "$tmp/insn.a" | tr -d ' ')
 nb_win=$(wc -l < "$tmp/insn.b" | tr -d ' ')
 if [ "$wa" -eq "$wb" ] && cmp -s "$tmp/insn.a" "$tmp/insn.b"; then
-  cpu=same
   if [ "$wa" -lt "$wb" ]; then cmp_n=$wa; else cmp_n=$wb; fi
   emit "PAIR_SAME layer=cpu kind=insn_window compared=$cmp_n evidence=none"
   cpu_row="same"
 else
-  cpu=diff
   diff_t=$(awk -F'\t' 'FNR == NR { a[FNR] = $0; na = FNR; next } { if (FNR > na || a[FNR] != $0) { print $2; exit } }' "$tmp/insn.a" "$tmp/insn.b")
   if [ -z "$diff_t" ]; then
     diff_t=$(awk -F'\t' -v n="$nb_win" 'NR == n + 1 { print $2; exit }' "$tmp/insn.a")
