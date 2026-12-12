@@ -133,19 +133,58 @@ ident_digest() {
   awk '/^\[machine\]$/ { m = 1; next } /^\[/ { m = 0 } m && /^digest = / { sub(/^digest = "/, ""); sub(/"$/, ""); print; exit }' "$1/identity.record"
 }
 
+# first_stamp FILE: the little-endian u64 start stamp of the first 24-byte instruction record
+first_stamp() {
+  od -An -v -tu1 -j 0 -N 8 "$1" | awk 'NF { v = 0; for (i = 8; i >= 1; i--) v = v * 256 + $i; print v; exit }'
+}
+
+# insn_lower_bound FILE T N: the first record index whose start stamp is at least T, over N fixed 24-byte records (a binary search, never a full scan)
+insn_lower_bound() {
+  ilb_lo=0
+  ilb_hi=$3
+  while [ "$ilb_lo" -lt "$ilb_hi" ]; do
+    ilb_mid=$(( (ilb_lo + ilb_hi) / 2 ))
+    ilb_t=$(od -An -v -tu1 -j $(( ilb_mid * 24 )) -N 8 "$1" | awk 'NF { v = 0; for (i = 8; i >= 1; i--) v = v * 256 + $i; print v; exit }')
+    if [ "$ilb_t" -lt "$2" ]; then ilb_lo=$(( ilb_mid + 1 )); else ilb_hi=$ilb_mid; fi
+  done
+  echo "$ilb_lo"
+}
+
+# center_start LO N WINDOW: the start of a WINDOW-record slice centered on LO, clamped to [0, N - WINDOW]
+center_start() {
+  cs=$(( $1 - $3 / 2 ))
+  if [ "$cs" -lt 0 ]; then cs=0; fi
+  cs_max=$(( $2 - $3 ))
+  if [ "$cs_max" -lt 0 ]; then cs_max=0; fi
+  if [ "$cs" -gt "$cs_max" ]; then cs=$cs_max; fi
+  echo "$cs"
+}
+
+# window_count START N WINDOW: the record count of the slice, at most WINDOW
+window_count() {
+  wcn=$(( $2 - $1 ))
+  if [ "$wcn" -gt "$3" ]; then wcn=$3; fi
+  if [ "$wcn" -lt 0 ]; then wcn=0; fi
+  echo "$wcn"
+}
+
+# extract_and_decode FILE START COUNT OUT: read COUNT 24-byte records from START with tail/head and decode them with pair-insn.awk
+extract_and_decode() {
+  tail -c +$(( $2 * 24 + 1 )) "$1" | head -c $(( $3 * 24 )) > "$tmp/win.raw"
+  if od -An -v -tu1 "$tmp/win.raw" | awk -f "$here/lib/pair-insn.awk" > "$4" 2> "$tmp/win.err"; then :; else
+    echo "HARNESS_ERROR the instruction-window decoder failed" >&2
+    exit 2
+  fi
+}
+
+# emit_window_rows SIDE FILE: one PAIR_WINDOW line per decoded instruction record of one side
+emit_window_rows() {
+  awk -F'\t' -v side="$1" '$1 == "INSN" { printf "PAIR_WINDOW side=%s t=%s pc=%s op=%s evidence=none\n", side, $2, $3, $4 }' "$2" >> "$tmp/report"
+}
+
 # run both inputs
 if run_one "$rom_a" "$tmp/a"; then :; else :; fi
 if run_one "$rom_b" "$tmp/b"; then :; else :; fi
-
-# the completeness judge is --summary, never --verify: a black title is often a timeout, and --summary exits 0 for a complete directory
-if ! "$runner" --summary "$tmp/a" > "$tmp/a.sum" 2>&1; then
-  printf 'PAIR_REFUSED reason=summary_incomplete side=a evidence=none\n'
-  exit 2
-fi
-if ! "$runner" --summary "$tmp/b" > "$tmp/b.sum" 2>&1; then
-  printf 'PAIR_REFUSED reason=summary_incomplete side=b evidence=none\n'
-  exit 2
-fi
 
 # read both manifests as key/value text (never a path out of them)
 if ! awk -f "$here/lib/pair-manifest.awk" "$tmp/a/run.manifest" > "$tmp/man.a" 2> "$tmp/man.a.err"; then
@@ -157,27 +196,45 @@ if ! awk -f "$here/lib/pair-manifest.awk" "$tmp/b/run.manifest" > "$tmp/man.b" 2
   exit 2
 fi
 
-# T-22-01: a trace stream must be exactly bytes / 24 records, cross-checked against the manifest, before any record is decoded
+# T-22-01/T-22-05: the framing guards run immediately after the two runs and before the --summary gate, so a malformed stream is a framing
+# refusal, never misreported as summary_incomplete. A trace stream must be exactly bytes / 24 records, its actual byte count must match the
+# manifest, and both must be a whole number of records, before any record is decoded.
 for side in a b; do
+  dev_file="$tmp/$side/trace.dev"
+  insn_file="$tmp/$side/trace.insn"
+  if [ ! -f "$dev_file" ]; then
+    printf 'PAIR_REFUSED reason=trace_dev_framing side=%s evidence=none\n' "$side"
+    exit 2
+  fi
+  if [ ! -f "$insn_file" ]; then
+    printf 'PAIR_REFUSED reason=trace_insn_framing side=%s evidence=none\n' "$side"
+    exit 2
+  fi
+  dev_wc=$(wc -c < "$dev_file" | tr -d ' ')
+  insn_wc=$(wc -c < "$insn_file" | tr -d ' ')
   dev_bytes=$(man_get "$tmp/man.$side" artifact_trace_dev bytes)
   dev_records=$(man_get "$tmp/man.$side" artifact_trace_dev records)
   insn_bytes=$(man_get "$tmp/man.$side" artifact_trace_insn bytes)
   insn_records=$(man_get "$tmp/man.$side" artifact_trace_insn records)
-  if [ -z "$dev_bytes" ] || [ -z "$dev_records" ]; then
+  if [ -z "$dev_bytes" ] || [ -z "$dev_records" ] || [ "$dev_wc" -ne "$dev_bytes" ] || [ $((dev_wc % 24)) -ne 0 ] || [ "$dev_records" -ne $((dev_bytes / 24)) ]; then
     printf 'PAIR_REFUSED reason=trace_dev_framing side=%s evidence=none\n' "$side"
     exit 2
   fi
-  if [ $((dev_bytes % 24)) -ne 0 ] || [ "$dev_records" -ne $((dev_bytes / 24)) ]; then
-    printf 'PAIR_REFUSED reason=trace_dev_framing side=%s evidence=none\n' "$side"
+  if [ -z "$insn_bytes" ] || [ -z "$insn_records" ] || [ "$insn_wc" -ne "$insn_bytes" ] || [ $((insn_wc % 24)) -ne 0 ] || [ "$insn_records" -ne $((insn_bytes / 24)) ]; then
+    printf 'PAIR_REFUSED reason=trace_insn_framing side=%s evidence=none\n' "$side"
     exit 2
-  fi
-  if [ -n "$insn_bytes" ] && [ -n "$insn_records" ]; then
-    if [ $((insn_bytes % 24)) -ne 0 ] || [ "$insn_records" -ne $((insn_bytes / 24)) ]; then
-      printf 'PAIR_REFUSED reason=trace_insn_framing side=%s evidence=none\n' "$side"
-      exit 2
-    fi
   fi
 done
+
+# the completeness judge is --summary, never --verify: a black title is often a timeout, and --summary exits 0 for a complete directory
+if ! "$runner" --summary "$tmp/a" > "$tmp/a.sum" 2>&1; then
+  printf 'PAIR_REFUSED reason=summary_incomplete side=a evidence=none\n'
+  exit 2
+fi
+if ! "$runner" --summary "$tmp/b" > "$tmp/b.sum" 2>&1; then
+  printf 'PAIR_REFUSED reason=summary_incomplete side=b evidence=none\n'
+  exit 2
+fi
 
 # the host sha tool, probed once (the gate's probe, scripts/run-check)
 if command -v sha256sum > /dev/null 2>&1; then
@@ -267,8 +324,47 @@ if ! grep -q '^END' "$tmp/dsvr.a" || ! grep -q '^END' "$tmp/dsvr.b"; then
   exit 2
 fi
 
-# assemble each side's compare input: the ledger, the DSVR index, the DISPLAY observation and (plan 22-03 task 2) the CPU row
-cpu_row=""
+# the bounded common-time instruction comparison: it runs on every report, so rule 4 (cpu_irq_timing) is reachable on the path where the
+# display and ledger streams agree. T is the earlier of the two first stamps; each side is read as a bounded window from its lower bound.
+a_insn="$tmp/a/trace.insn"
+b_insn="$tmp/b/trace.insn"
+a_ninsn=$(( $(wc -c < "$a_insn" | tr -d ' ') / 24 ))
+b_ninsn=$(( $(wc -c < "$b_insn" | tr -d ' ') / 24 ))
+a_first=$(first_stamp "$a_insn")
+b_first=$(first_stamp "$b_insn")
+if [ -z "$a_first" ] || [ -z "$b_first" ]; then
+  printf 'PAIR_REFUSED reason=trace_insn_framing evidence=none\n'
+  exit 2
+fi
+if [ "$a_first" -lt "$b_first" ]; then t_common=$a_first; else t_common=$b_first; fi
+la=$(insn_lower_bound "$a_insn" "$t_common" "$a_ninsn")
+lb=$(insn_lower_bound "$b_insn" "$t_common" "$b_ninsn")
+wa=$(( a_ninsn - la ))
+if [ "$wa" -gt "$window" ]; then wa=$window; fi
+wb=$(( b_ninsn - lb ))
+if [ "$wb" -gt "$window" ]; then wb=$window; fi
+extract_and_decode "$a_insn" "$la" "$wa" "$tmp/win.a"
+extract_and_decode "$b_insn" "$lb" "$wb" "$tmp/win.b"
+grep '^INSN' "$tmp/win.a" > "$tmp/insn.a" || true
+grep '^INSN' "$tmp/win.b" > "$tmp/insn.b" || true
+na_win=$(wc -l < "$tmp/insn.a" | tr -d ' ')
+nb_win=$(wc -l < "$tmp/insn.b" | tr -d ' ')
+if [ "$wa" -eq "$wb" ] && cmp -s "$tmp/insn.a" "$tmp/insn.b"; then
+  cpu=same
+  if [ "$wa" -lt "$wb" ]; then cmp_n=$wa; else cmp_n=$wb; fi
+  emit "PAIR_SAME layer=cpu kind=insn_window compared=$cmp_n evidence=none"
+  cpu_row="same"
+else
+  cpu=diff
+  diff_t=$(awk -F'\t' 'FNR == NR { a[FNR] = $0; na = FNR; next } { if (FNR > na || a[FNR] != $0) { print $2; exit } }' "$tmp/insn.a" "$tmp/insn.b")
+  if [ -z "$diff_t" ]; then
+    diff_t=$(awk -F'\t' -v n="$nb_win" 'NR == n + 1 { print $2; exit }' "$tmp/insn.a")
+  fi
+  if [ -z "$diff_t" ]; then diff_t="-"; fi
+  cpu_row="diff	$diff_t	$diff_t"
+fi
+
+# assemble each side's compare input: the ledger, the DSVR index, the DISPLAY observation and the CPU row
 { cat "$tmp/led.a"; cat "$tmp/dsvr.a"; printf 'DISPLAY\t%s\n' "$disp"; if [ -n "$cpu_row" ]; then printf 'CPU\t%s\n' "$cpu_row"; fi; } > "$tmp/rows.a"
 { cat "$tmp/led.b"; cat "$tmp/dsvr.b"; printf 'DISPLAY\t%s\n' "$disp"; if [ -n "$cpu_row" ]; then printf 'CPU\t%s\n' "$cpu_row"; fi; } > "$tmp/rows.b"
 if [ "$a_sha" = "$b_sha" ]; then content_diff=0; else content_diff=1; fi
@@ -285,6 +381,38 @@ while IFS= read -r line; do
     PAIR_*) emit "$line" ;;
   esac
 done < "$tmp/cmp.out"
+
+# the bounded instruction window, centered on the divergence's machine time; the CPU window is reused when rule 4 fired, and the none and
+# mapper/content layers emit no records. The multi-MB stream is never scanned: only the chosen slice is decoded.
+div_line=$(grep '^DIVERGENCE' "$tmp/cmp.out" | head -n 1 || true)
+div_layer=$(printf '%s\n' "$div_line" | awk -F'\t' '{ print $2 }')
+div_at=$(printf '%s\n' "$div_line" | awk -F'\t' '{ print $4 }')
+div_bt=$(printf '%s\n' "$div_line" | awk -F'\t' '{ print $5 }')
+case "$div_layer" in
+  video_vdc|vdc_vce)
+    case "$div_at" in ''|-) div_at=0 ;; esac
+    case "$div_bt" in ''|-) div_bt=0 ;; esac
+    ca_lo=$(insn_lower_bound "$a_insn" "$div_at" "$a_ninsn")
+    cb_lo=$(insn_lower_bound "$b_insn" "$div_bt" "$b_ninsn")
+    ca_start=$(center_start "$ca_lo" "$a_ninsn" "$window")
+    cb_start=$(center_start "$cb_lo" "$b_ninsn" "$window")
+    ca_n=$(window_count "$ca_start" "$a_ninsn" "$window")
+    cb_n=$(window_count "$cb_start" "$b_ninsn" "$window")
+    emit "PAIR_WINDOW_COUNT a=$ca_n b=$cb_n window_records=$window evidence=none"
+    extract_and_decode "$a_insn" "$ca_start" "$ca_n" "$tmp/ctr.a"
+    extract_and_decode "$b_insn" "$cb_start" "$cb_n" "$tmp/ctr.b"
+    emit_window_rows a "$tmp/ctr.a"
+    emit_window_rows b "$tmp/ctr.b"
+    ;;
+  cpu_irq_timing)
+    emit "PAIR_WINDOW_COUNT a=$na_win b=$nb_win window_records=$window evidence=none"
+    emit_window_rows a "$tmp/win.a"
+    emit_window_rows b "$tmp/win.b"
+    ;;
+  *)
+    emit "PAIR_WINDOW_COUNT a=0 b=0 window_records=0 evidence=none"
+    ;;
+esac
 
 # per-frame DSVR digests: the raw record bytes of each frame, compared frame by frame
 { awk -F'\t' '$1 == "FRAME" { print $2 }' "$tmp/dsvr.a"; awk -F'\t' '$1 == "FRAME" { print $2 }' "$tmp/dsvr.b"; } | sort -n -u > "$tmp/frame.ids"
@@ -354,5 +482,11 @@ if [ "$obs" -eq 0 ]; then
   echo "HARNESS_ERROR no PAIR_* observation was emitted: a dead differ" >&2
   exit 2
 fi
-cat "$tmp/report"
+# the structural floor is enforced on the final stdout contract, so a crafted or truncated report turns red instead of reading as a pass
+if awk -f "$here/lib/pair-report.awk" < "$tmp/report" > "$tmp/report.out" 2> "$tmp/report.err"; then
+  cat "$tmp/report.out"
+else
+  cat "$tmp/report.err" >&2
+  exit 2
+fi
 exit 0
