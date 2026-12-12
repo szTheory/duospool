@@ -741,7 +741,7 @@ cmd_agree() {
     hl_bad=1
   fi
 
-  echo "HEADLESS_COUNTS agree=$n_agree repeat=$n_repeat xcheck=$n_xcheck timeprog=$n_timeprog flag=$n_flag neg=$n_neg verifiers=$n_ver xopt=$n_xopt"
+  echo "HEADLESS_COUNTS agree=$n_agree repeat=$n_repeat xcheck=$n_xcheck timeprog=$n_timeprog flag=$n_flag neg=$n_neg verifiers=$n_ver xopt=$n_xopt bindings=$n_bindings"
   echo "E0 headless: repeatability of runs, agreement with the independent writers and values of the conformance runner and the two verifiers; no accuracy, compatibility or hardware claim"
   if [ "$hl_bad" -ne 0 ]; then
     exit 1
