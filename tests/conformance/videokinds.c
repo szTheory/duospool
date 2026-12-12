@@ -39,6 +39,7 @@
 #define VK_O_ACTIVE_X 22u
 #define VK_O_ACTIVE_W 24u
 #define VK_O_BORDER 26u
+#define VK_O_ACTIVE_K 28u
 #define VK_O_FLAGS 31u
 #define VK_O_LINE_DIRTY 32u
 #define VK_O_SLOTS 33u
@@ -1185,6 +1186,57 @@ static int vk_s_display_lines(struct vk_rc *rc)
     return complete >= 1u ? VG_PASS : vk_bad(rc, "STRUCT display_lines: the stream holds no complete frame");
 }
 
+/* STRUCT first_display (ASSUMED LED-VID-0005, D-14, D-15): the record at the literal frame and line carries the literal geometry and its first dot; the record is selected by frame and line, so a missing record is a VG_FAIL, never a harness fault. The walker validates only 64 <= rec_bytes <= VK_MAX_REC and off + rec_bytes <= stored, never the payload arithmetic, so the check bounds its own reads before the first payload byte. */
+static int vk_s_first_display(struct vk_rc *rc)
+{
+    static const char *const keys[] = {"active_w", "line", "frame", "frame_lines", "active_x", "active_k", "rec_bytes", "index", "colour"};
+    uint64_t aw = 0u;
+    uint64_t line = 0u;
+    uint64_t frame = 0u;
+    uint64_t fl = 0u;
+    uint64_t ax = 0u;
+    uint64_t ak = 0u;
+    uint64_t rb = 0u;
+    uint64_t idx = 0u;
+    uint64_t col = 0u;
+    uint64_t k;
+
+    if (vk_need(rc, keys, 9u) != 0 || vk_num(rc, "active_w", &aw) != 0 || vk_num(rc, "line", &line) != 0 || vk_num(rc, "frame", &frame) != 0
+        || vk_num(rc, "frame_lines", &fl) != 0 || vk_num(rc, "active_x", &ax) != 0 || vk_num(rc, "active_k", &ak) != 0 || vk_num(rc, "rec_bytes", &rb) != 0
+        || vk_num(rc, "index", &idx) != 0 || vk_num(rc, "colour", &col) != 0) {
+        return vk_bad(rc, "STRUCT first_display needs active_w, line, frame, frame_lines, active_x, active_k, rec_bytes, index and colour");
+    }
+    for (k = 0u; k < rc->w->n; k++) {
+        const uint8_t *r = rc->w->rec[k];
+        uint32_t raw;
+        uint32_t rb_raw;
+
+        if ((uint64_t)vk_u32(r + VK_O_FRAME) != frame || (uint64_t)vk_u16(r + VK_O_LINE) != line) {
+            continue;
+        }
+        raw = vk_u16(r + VK_O_ACTIVE_W);
+        rb_raw = vk_u16(r + VK_O_REC_BYTES);
+        vk_focus(rc, k);
+        if ((uint64_t)raw != aw || (uint64_t)vk_u16(r + VK_O_FRAME_LINES) != fl || (uint64_t)vk_u16(r + VK_O_ACTIVE_X) != ax
+            || (uint64_t)vk_u16(r + VK_O_ACTIVE_K) != ak || (uint64_t)rb_raw != rb || raw == 0u) {
+            snprintf(rc->why, rc->cap, "STRUCT first_display: frame %llu line %llu differs from the literal", (unsigned long long)frame, (unsigned long long)line);
+            return VG_FAIL;
+        }
+        /* the record's own rec_bytes must agree with its own active_w, so a record whose fields contradict each other cannot make the payload reads leave its own bytes */
+        if ((uint64_t)rb_raw != (uint64_t)VK_HDR + (uint64_t)((4u * raw + 7u) & ~7u) || 2u * (uint64_t)raw > (uint64_t)rb_raw - (uint64_t)VK_HDR) {
+            snprintf(rc->why, rc->cap, "STRUCT first_display: frame %llu line %llu has a rec_bytes that contradicts its active_w", (unsigned long long)frame, (unsigned long long)line);
+            return VG_FAIL;
+        }
+        if ((uint64_t)vk_u16(r + VK_HDR) != idx || (uint64_t)vk_u16(r + VK_HDR + 2u * raw) != col) {
+            snprintf(rc->why, rc->cap, "STRUCT first_display: the first dot of frame %llu line %llu differs from the literal", (unsigned long long)frame, (unsigned long long)line);
+            return VG_FAIL;
+        }
+        return VG_PASS;
+    }
+    snprintf(rc->why, rc->cap, "STRUCT first_display: no record has frame %llu line %llu", (unsigned long long)frame, (unsigned long long)line);
+    return VG_FAIL; /* a missing record is a failure, never vk_bad */
+}
+
 /* STRUCT width_set: the set of active widths over the run has at least min_distinct elements (a mid-frame change of the window shows as a second width) */
 static int vk_s_width_set(struct vk_rc *rc)
 {
@@ -1556,6 +1608,7 @@ static const struct vk_chk vk_checks[] = {
     {"spr_line", vk_s_spr_line},
     {"flat_frame", vk_s_flat_frame},
     {"flat_at", vk_s_flat_at},
+    {"first_display", vk_s_first_display},
 };
 
 /* F0 (D-172): the first decimal number of a literal grows by one, so the row is made to claim something its own source does not say; 0 when the text holds a number */
@@ -3321,6 +3374,7 @@ static void jf_struct(struct jf_ctx *jf, const struct jf_stream *s, const struct
         {"line_dirty", "cr_bit=0;pal_bit=4", "cr_bit=1;pal_bit=4"},
         {"display_lines", "vds=0;vdw=1;frame_lines=4", "vds=0;vdw=0;frame_lines=4"},
         {"width_set", "min_distinct=2", "min_distinct=3"},
+        {"first_display", "active_w=4;line=1;frame=0;frame_lines=4;active_x=0;active_k=0;rec_bytes=80;index=4;colour=104", "active_w=5;line=1;frame=0;frame_lines=4;active_x=0;active_k=0;rec_bytes=80;index=4;colour=104"},
     };
     struct vk_run run;
     unsigned i;
@@ -3339,6 +3393,26 @@ static void jf_struct(struct jf_ctx *jf, const struct jf_stream *s, const struct
             snprintf(name, sizeof name, "STRUCT %s with F0 on the right literal fails", t[i].check);
             jf_want(jf, name, jf_eval(jf, "STRUCT", "F0", sel, t[i].ok, &run, 1u, 1), VG_FAIL);
         }
+    }
+    /* first_display selects the record by frame and line, so a missing record is a VG_FAIL, not a harness fault; its literal keys are closed, so an incomplete literal is a harness fault; and it bounds its own payload reads because the walker does not validate the record's payload arithmetic */
+    jf_run1(&run, s, lg);
+    jf_want(jf, "STRUCT first_display with a missing record fails", jf_eval(jf, "STRUCT", "F0", "check=first_display", "active_w=4;line=1;frame=7;frame_lines=4;active_x=0;active_k=0;rec_bytes=80;index=4;colour=104", &run, 1u, 0), VG_FAIL);
+    jf_want(jf, "STRUCT first_display with an incomplete literal is a fault of the case", jf_eval(jf, "STRUCT", "F0", "check=first_display", "active_w=4;line=1;frame=0", &run, 1u, 0), VG_HARNESS);
+    jf_want(jf, "STRUCT first_display with a wrong secondary field fails", jf_eval(jf, "STRUCT", "F0", "check=first_display", "active_w=4;line=1;frame=0;frame_lines=4;active_x=0;active_k=1;rec_bytes=80;index=4;colour=104", &run, 1u, 0), VG_FAIL);
+    {
+        struct jf_stream fresh;
+        struct jf_line fl;
+        struct vk_run frun;
+
+        memset(&fl, 0, sizeof fl);
+        fl.aw = 4u;
+        fl.idx[0] = 4u;
+        fl.col[0] = 104u;
+        jf_init(&fresh);
+        jf_add(&fresh, 0u, 0u, 1u, 4u, &fl);
+        vk_put16(fresh.buf + VK_O_REC_BYTES, 64u); /* the record claims 64 payload bytes while its active_w 4 needs 80 */
+        jf_run1(&frun, &fresh, lg);
+        jf_want(jf, "STRUCT first_display on a record whose rec_bytes contradicts its active_w fails without reading the payload", jf_eval(jf, "STRUCT", "F0", "check=first_display", "active_w=4;line=1;frame=0;frame_lines=4;active_x=0;active_k=0;rec_bytes=64;index=4;colour=104", &frun, 1u, 0), VG_FAIL);
     }
     jf_run1(&run, s, lg); /* frame_flags: the base stream sets no flag bit, frames 0 and 1 are whole and frame 2 holds 2 of its 4 lines */
     jf_want(jf, "STRUCT frame_flags with the right literal passes", jf_eval(jf, "STRUCT", "F0", "check=frame_flags", "want=0;frame=1;bit=4", &run, 1u, 0), VG_PASS);
