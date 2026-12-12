@@ -2680,6 +2680,82 @@ stage_headless() {
   return "$hl_ctl"
 }
 
+# triage-summary helpers (plan 21-05; REPRO-01, D-06, D-07, T-21-09, T-21-10). The stage pair asserts the summary reader of plan 21-01 on the twins of plan 21-03, so a reader that rots without a caller turns the gate red.
+# ts_first FILE WANT LABEL: the first line of FILE is WANT, else the stage is red (a summary that does not open with its format line is not a summary)
+ts_first() {
+  ts_first_got=$(sed -n '1p' "$1")
+  if [ "$ts_first_got" = "$2" ]; then return 0; fi
+  echo "CONTROL BROKEN triage-summary ($3: first line is '$ts_first_got', wanted '$2')"
+  ts_bad=1
+  return 1
+}
+# ts_want FILE MODE PATTERN LABEL: PATTERN is in FILE under grep MODE (-qxF for an exact line, -qE for a predicate), else the stage is red
+ts_want() {
+  if grep "$2" -- "$3" "$1" > /dev/null 2>&1; then return 0; fi
+  echo "CONTROL BROKEN triage-summary ($4: '$3' is absent from $1)"
+  ts_bad=1
+  return 1
+}
+# triage-summary (plan 21-05; REPRO-01, D-07): the post-hoc summary reader of plan 21-01 is exercised by the gate on the two authored twins of plan 21-03. The stage builds the fixtures and the gate preset first (a stale binary is never
+# judged), then runs each twin under the seven OPEN bindings of D-11 (a five-item list would leave the two io fields unbound and the run would be refused as load.open_unbound) with --verdict none --expect progress,time,video, and
+# re-reads each directory through duospool-run --summary. The black twin must show the 8-wide/black power-on default (FIRST_DISPLAY frame=0 line=2 active_w=8 rec_bytes=96), no wider or non-black record, a per-frame VIDEO_FRAME frame=0
+# nonblack=0 active_w_max=8, and a zero window. The work twin must show the same frame-0 line-2 power-on default (the guest writes follow startup.inc's reset loop), then a frame-0 first-wide/first-non-black record at an unpinned line
+# (active_w=256, colour=511), a positive per-frame non-black count with active_w_max=256, and nonblack_max=256. The per-frame line is asserted for both twins so a dropped or miscomputed VIDEO_FRAME line fails the stage. A missing binary
+# or fixture is a harness error (2); a missing or wrong line is a failure (1). Evidence tier E0: repeatability only.
+stage_triage_summary() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  ts_bin=build/gate/duospool-run
+  if [ ! -x "$ts_bin" ]; then
+    echo "HARNESS_ERROR $ts_bin is missing after a clean build"
+    return 2
+  fi
+  ts_bad=0
+  ts_binds="--bind io_1000_d6_value=1 --bind io_1000_d7_value=1 --bind lines_per_frame=263 --bind psg_tick_divisor=6 --bind powerup_policy=zero --bind content_byte_order=pce --bind content_copier_header=refuse"
+  for ts_twin in black-twin work-twin; do
+    ts_img="build/gate/fixtures/$ts_twin.pce"
+    if [ ! -f "$ts_img" ]; then
+      echo "HARNESS_ERROR $ts_img is missing after the fixture build"
+      return 2
+    fi
+    ts_dir="$tmp/ts-$ts_twin"
+    rm -rf "$ts_dir"
+    # shellcheck disable=SC2086
+    if ! "$ts_bin" --rom "$ts_img" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $ts_binds --until-mclk 2000000 --verdict none --expect progress,time,video --out "$ts_dir" > "$tmp/ts-$ts_twin.run" 2>&1; then
+      echo "CONTROL BROKEN triage-summary ($ts_twin run failed)"
+      sed 's/^/  /' "$tmp/ts-$ts_twin.run"
+      ts_bad=1
+      continue
+    fi
+    if ! "$ts_bin" --summary "$ts_dir" > "$tmp/ts-$ts_twin.summary" 2>&1; then
+      echo "CONTROL BROKEN triage-summary ($ts_twin --summary failed)"
+      sed 's/^/  /' "$tmp/ts-$ts_twin.summary"
+      ts_bad=1
+      continue
+    fi
+    ts_file="$tmp/ts-$ts_twin.summary"
+    ts_first "$ts_file" 'SUMMARY format=1 evidence=E0-repeatability-only' "$ts_twin first line" || true
+    # the frame-0 line-2 record is the 8-wide power-on default for both twins (D-15): the guest writes land after startup.inc's reset loop
+    ts_want "$ts_file" -qF 'FIRST_DISPLAY frame=0 line=2 frame_lines=263 rec_bytes=96 active_x=8 active_w=8 active_k=0 ' "$ts_twin FIRST_DISPLAY power-on default" || true
+    if [ "$ts_twin" = black-twin ]; then
+      ts_want "$ts_file" -qxF 'FIRST_WIDE none' 'black FIRST_WIDE none' || true
+      ts_want "$ts_file" -qxF 'VIDEO_FIRST_NONBLACK none' 'black VIDEO_FIRST_NONBLACK none' || true
+      ts_want "$ts_file" -qE '^VIDEO_FRAME frame=0 records=[0-9]+ nonblack=0 active_w_max=8$' 'black VIDEO_FRAME frame=0' || true
+      ts_want "$ts_file" -qE '^VIDEO_WINDOW frames=120 frames_total=[0-9]+ frames_nonblack=0 first_nonblack_frame=none nonblack_max=0$' 'black VIDEO_WINDOW' || true
+    else
+      # the work twin's first wide and first non-black record land on a later frame-0 display line, never a guessed literal line
+      ts_want "$ts_file" -qE '^FIRST_WIDE frame=0 line=[0-9]+ active_x=24 active_w=256 rec_bytes=1088$' 'work FIRST_WIDE' || true
+      ts_want "$ts_file" -qE '^VIDEO_FIRST_NONBLACK frame=0 line=[0-9]+ colour=511$' 'work VIDEO_FIRST_NONBLACK' || true
+      ts_want "$ts_file" -qE '^VIDEO_FRAME frame=0 records=[0-9]+ nonblack=[1-9][0-9]* active_w_max=256$' 'work VIDEO_FRAME frame=0' || true
+      ts_want "$ts_file" -qE '^VIDEO_WINDOW frames=120 frames_total=[0-9]+ frames_nonblack=[1-9][0-9]* first_nonblack_frame=0 nonblack_max=256$' 'work VIDEO_WINDOW' || true
+    fi
+    ts_want "$ts_file" -qxF 'SUMMARY complete=yes reason=ok evidence=E0-repeatability-only' "$ts_twin closing SUMMARY" || true
+  done
+  if [ "$ts_bad" -ne 0 ]; then return 1; fi
+  echo "TRIAGE_SUMMARY_STAGE ok twins=2"
+  return 0
+}
+
 # consumer-proof (plan 11-06; PKG-01, D-259, D-260, D-278, T-06-19 to T-06-22): the independent consumer (consumer/main.c) built and run against the INSTALLED package alone, with the scratch source and build trees deleted, under env -i with PATH, a scratch HOME and
 # PKG_CONFIG_LIBDIR for the prefix only. The stage builds the fixtures and the gate preset runner (the in-tree duospool-run whose machine time and digest the consumer's must equal, computed in this run), makes or reuses the one scratch install of the run (pkg_build_once) and runs
 # scripts/consumer-proof run: sources-absent, deps-under-prefix, pass-line, repeat, evidence-equal, pcm-structure, relocation, cli, leak, io-input, io-video, io-queue, io-video-small and io-video-invalid. Its lines go to build/gate/consumer-proof.out. A run that does not print all fourteen step lines is a dead proof and a harness error, never a pass.
@@ -6544,6 +6620,7 @@ run_stage fixtures stage_fixtures
 run_stage fixture-negatives stage_fixture_negatives
 run_stage named-controls stage_named_controls
 run_stage headless stage_headless
+run_stage triage-summary stage_triage_summary
 run_stage native-host stage_native_host
 run_stage native-host-negatives stage_native_host_negatives
 run_stage native-production-build stage_native_production_build
