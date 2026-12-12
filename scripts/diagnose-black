@@ -47,11 +47,9 @@ usage() {
   exit 2
 }
 
-# emit LINE...: one PAIR_* observation appended to the report, counted so a silent differ is detectable (never a pass)
-obs=0
+# emit LINE...: one PAIR_* observation appended to the report (the structural floor in pair-report.awk is the dead-differ guard)
 emit() {
   printf '%s\n' "$*" >> "$tmp/report"
-  obs=$((obs + 1))
 }
 
 runner=build/gate/duospool-run
@@ -513,11 +511,6 @@ fi
 
 emit "PAIR_COMPLETE evidence=none"
 
-# the determinism-run dead-check discipline: a differ that emitted no observation is dead, never a pass
-if [ "$obs" -eq 0 ]; then
-  echo "HARNESS_ERROR no PAIR_* observation was emitted: a dead differ" >&2
-  exit 2
-fi
 # the structural floor is enforced on the final stdout contract, so a crafted or truncated report turns red instead of reading as a pass
 if awk -f "$here/lib/pair-report.awk" < "$tmp/report" > "$tmp/report.out" 2> "$tmp/report.err"; then
   cat "$tmp/report.out"
