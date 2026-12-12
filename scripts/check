@@ -2696,6 +2696,54 @@ ts_want() {
   ts_bad=1
   return 1
 }
+# tsn_summary LABEL WANT DIR: duospool-run --summary DIR exits WANT and its output is kept for the diagnostic; the count of met cases is tsn_n
+tsn_summary() {
+  if "$tsn_bin" --summary "$3" > "$tsn_work/$1.out" 2>&1; then tsn_got=0; else tsn_got=$?; fi
+  if [ "$tsn_got" -ne "$2" ]; then
+    echo "CONTROL BROKEN triage-summary-negatives ($1 exit $tsn_got, wanted $2)"
+    sed 's/^/  /' "$tsn_work/$1.out"
+    tsn_bad=1
+    return 1
+  fi
+  tsn_n=$((tsn_n + 1))
+  return 0
+}
+# tsn_copy SRC DST: a fresh copy of the good run for one negative (DST is removed first)
+tsn_copy() {
+  rm -rf "$2"
+  if cp -R "$1" "$2"; then return 0; fi
+  echo "HARNESS_ERROR cannot copy $1 to $2"
+  tsn_bad=1
+  return 1
+}
+# tsn_patch_byte FILE OFFSET VALUE: overwrite one byte, then read it back so a silent dd failure cannot turn a case green
+tsn_patch_byte() {
+  printf "\\$(printf '%03o' "$3")" | dd of="$1" bs=1 seek="$2" conv=notrunc 2> /dev/null || return 1
+  [ "$(od -An -tu1 -j "$2" -N 1 "$1" | tr -d ' ')" = "$3" ]
+}
+# tsn_patch_u16 FILE OFFSET VALUE: overwrite one little-endian u16 as two byte patches
+tsn_patch_u16() {
+  tsn_patch_byte "$1" "$2" $(($3 % 256)) && tsn_patch_byte "$1" $(($2 + 1)) $(($3 / 256))
+}
+# tsn_u16 FILE OFFSET: the little-endian u16 at OFFSET (the first od line holds the two bytes; later empty lines are ignored)
+tsn_u16() {
+  od -An -tu1 -j "$2" -N 2 "$1" | awk 'NF { print $1 + 256 * $2; exit }'
+}
+# tsn_rewrite_video DIR: set the [artifact_video] expected/present/bytes/sha256 rows to the current video.dsvr, so a tampered file passes verify and the decoder is exercised (T-21-09)
+tsn_rewrite_video() {
+  tsn_rv_bytes=$(wc -c < "$1/video.dsvr" | tr -d ' ')
+  tsn_rv_sha=$($tsn_sha_cmd "$1/video.dsvr" | awk '{ print $1 }')
+  awk -v bytes="$tsn_rv_bytes" -v sha="$tsn_rv_sha" '
+    /^\[artifact_video\]$/ { m = 1; print; next }
+    /^\[/ { m = 0 }
+    m && /^expected = / { print "expected = \"yes\""; next }
+    m && /^present = / { print "present = \"yes\""; next }
+    m && /^bytes = / { print "bytes = " bytes; next }
+    m && /^sha256 = / { print "sha256 = \"" sha "\""; next }
+    { print }
+  ' "$1/run.manifest" > "$1/run.manifest.new" && mv "$1/run.manifest.new" "$1/run.manifest"
+}
+
 # triage-summary (plan 21-05; REPRO-01, D-07): the post-hoc summary reader of plan 21-01 is exercised by the gate on the two authored twins of plan 21-03. The stage builds the fixtures and the gate preset first (a stale binary is never
 # judged), then runs each twin under the seven OPEN bindings of D-11 (a five-item list would leave the two io fields unbound and the run would be refused as load.open_unbound) with --verdict none --expect progress,time,video, and
 # re-reads each directory through duospool-run --summary. The black twin must show the 8-wide/black power-on default (FIRST_DISPLAY frame=0 line=2 active_w=8 rec_bytes=96), no wider or non-black record, a per-frame VIDEO_FRAME frame=0
@@ -2753,6 +2801,116 @@ stage_triage_summary() {
   done
   if [ "$ts_bad" -ne 0 ]; then return 1; fi
   echo "TRIAGE_SUMMARY_STAGE ok twins=2"
+  return 0
+}
+
+# triage-summary-negatives (plan 21-05; D-06, D-07, T-21-09, T-21-10): the fail-closed exits of duospool-run --summary and the one non-missing/non-harness branch. One good twin run is copied for every negative: (1) an absent directory
+# exits 6; (2) a copy with video.dsvr removed, the manifest still recording it as expected and present, exits 6; (3) a copy whose DSVR file-header version byte (file offset 15) is 2, the manifest [artifact_video] size and sha256 rewritten to
+# match, exits 3; (4) a copy whose first record rec_bytes (file offset 35) differs from 64 + ((4*active_w + 7) & ~7), active_w read at file offset 43, exits 3; (5) a copy whose first record version byte (file offset 54) is 2, the arithmetic
+# still canonical, exits 3 (the record-version refusal, not the arithmetic one); (6) a run that records guest_failure still decodes and exits 0. Case 6 exercises the single non-missing/non-harness branch that dsr_summary_main shares across
+# guest_failure, timeout and cancelled (D-06): all three route to the same decode-and-return-0 path, so one recorded guest_failure covers all three, and the absent timeout and cancelled cases are that shared branch, not a coverage gap. The
+# guest_failure is recorded by the authored ds-proto-badsum image (a wrong DSV1 checksum), because a wrong verdict id is harness_failure (dsv1_id_or_count_differs), not guest_failure. A missing binary, fixture or hash tool is a harness error
+# (2); a case that exits another code is a failure (1). Evidence tier E0: repeatability only.
+stage_triage_summary_negatives() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  tsn_bin=build/gate/duospool-run
+  if [ ! -x "$tsn_bin" ]; then
+    echo "HARNESS_ERROR $tsn_bin is missing after a clean build"
+    return 2
+  fi
+  for tsn_need in build/gate/fixtures/work-twin.pce build/gate/fixtures/ds-proto-badsum.pce; do
+    if [ ! -f "$tsn_need" ]; then
+      echo "HARNESS_ERROR $tsn_need is missing after the fixture build"
+      return 2
+    fi
+  done
+  if command -v sha256sum > /dev/null 2>&1; then
+    tsn_sha_cmd="sha256sum"
+  elif command -v shasum > /dev/null 2>&1; then
+    tsn_sha_cmd="shasum -a 256"
+  else
+    echo "HARNESS_ERROR neither sha256sum nor shasum is on PATH"
+    return 2
+  fi
+  tsn_work="$tmp/tsn"
+  rm -rf "$tsn_work"
+  mkdir -p "$tsn_work" || { echo "HARNESS_ERROR cannot create $tsn_work"; return 2; }
+  tsn_bad=0
+  tsn_n=0
+  tsn_binds="--bind io_1000_d6_value=1 --bind io_1000_d7_value=1 --bind lines_per_frame=263 --bind psg_tick_divisor=6 --bind powerup_policy=zero --bind content_byte_order=pce --bind content_copier_header=refuse"
+  # one good twin run: every negative except the recorded guest_failure derives from a copy of it
+  # shellcheck disable=SC2086
+  if ! "$tsn_bin" --rom build/gate/fixtures/work-twin.pce --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $tsn_binds --until-mclk 2000000 --verdict none --expect progress,time,video --out "$tsn_work/good" > "$tsn_work/good.run" 2>&1; then
+    echo "HARNESS_ERROR the good twin run failed"
+    sed 's/^/  /' "$tsn_work/good.run"
+    return 2
+  fi
+  # the first record's rec_bytes must be the canonical arithmetic before any tamper, so case 4 changes it and case 5 does not
+  tsn_aw=$(tsn_u16 "$tsn_work/good/video.dsvr" 43)
+  tsn_rb=$(tsn_u16 "$tsn_work/good/video.dsvr" 35)
+  tsn_bound=$((64 + ((4 * tsn_aw + 7) & ~7)))
+  if [ "$tsn_rb" -ne "$tsn_bound" ]; then
+    echo "HARNESS_ERROR the good run's first record rec_bytes ($tsn_rb) is not 64 + ((4*active_w + 7) & ~7) ($tsn_bound)"
+    return 2
+  fi
+  # (1) an absent directory exits 6
+  tsn_summary absent 6 "$tsn_work/absent" || true
+  # (2) video.dsvr removed, the manifest still expecting it and recording it present, exits 6
+  if tsn_copy "$tsn_work/good" "$tsn_work/nodsvr"; then
+    rm -f "$tsn_work/nodsvr/video.dsvr"
+    tsn_summary nodsvr 6 "$tsn_work/nodsvr" || true
+  fi
+  # (3) DSVR file-header version byte (file offset 15) = 2, manifest rewritten, exits 3
+  if tsn_copy "$tsn_work/good" "$tsn_work/hdr"; then
+    if tsn_patch_byte "$tsn_work/hdr/video.dsvr" 15 2 && tsn_rewrite_video "$tsn_work/hdr"; then
+      tsn_summary hdr 3 "$tsn_work/hdr" || true
+    else
+      echo "HARNESS_ERROR the header-version tamper did not take"
+      tsn_bad=1
+    fi
+  fi
+  # (4) first record rec_bytes (file offset 35) differs from the arithmetic bound, manifest rewritten, exits 3
+  if [ "$tsn_bound" -lt 2792 ]; then tsn_wrong=$((tsn_bound + 1)); else tsn_wrong=$((tsn_bound - 1)); fi
+  if tsn_copy "$tsn_work/good" "$tsn_work/recb"; then
+    if tsn_patch_u16 "$tsn_work/recb/video.dsvr" 35 "$tsn_wrong" && tsn_rewrite_video "$tsn_work/recb"; then
+      tsn_summary recb 3 "$tsn_work/recb" || true
+    else
+      echo "HARNESS_ERROR the rec_bytes tamper did not take"
+      tsn_bad=1
+    fi
+  fi
+  # (5) first record version byte (file offset 54) = 2, the rec_bytes arithmetic untouched, manifest rewritten, exits 3
+  if tsn_copy "$tsn_work/good" "$tsn_work/recv"; then
+    if tsn_patch_byte "$tsn_work/recv/video.dsvr" 54 2 && tsn_rewrite_video "$tsn_work/recv"; then
+      tsn_summary recv 3 "$tsn_work/recv" || true
+    else
+      echo "HARNESS_ERROR the record-version tamper did not take"
+      tsn_bad=1
+    fi
+  fi
+  # (6) a recorded guest_failure with an intact directory still summarizes and exits 0 (the shared branch of D-06)
+  # shellcheck disable=SC2086
+  if "$tsn_bin" --rom build/gate/fixtures/ds-proto-badsum.pce --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $tsn_binds --until-mclk 4000000 --verdict dsv1:1:8 --expect progress,time,video --out "$tsn_work/guest" > "$tsn_work/guest.run" 2>&1; then
+    echo "CONTROL BROKEN triage-summary-negatives (the ds-proto-badsum run did not record a guest_failure)"
+    sed 's/^/  /' "$tsn_work/guest.run"
+    tsn_bad=1
+  else
+    tsn_grc=$?
+    if [ "$tsn_grc" -ne 1 ] || ! grep -q '^outcome=guest_failure ' "$tsn_work/guest.run"; then
+      echo "CONTROL BROKEN triage-summary-negatives (the ds-proto-badsum run exit $tsn_grc, wanted 1 with outcome=guest_failure)"
+      sed 's/^/  /' "$tsn_work/guest.run"
+      tsn_bad=1
+    else
+      tsn_summary guest 0 "$tsn_work/guest" || true
+      if ! grep -qx 'SUMMARY complete=yes reason=ok evidence=E0-repeatability-only' "$tsn_work/guest.out"; then
+        echo "CONTROL BROKEN triage-summary-negatives (the guest_failure summary did not complete)"
+        tsn_bad=1
+      fi
+    fi
+  fi
+  if [ "$tsn_bad" -ne 0 ]; then return 1; fi
+  echo "TRIAGE_SUMMARY_NEG_RESULT ok cases=$tsn_n"
   return 0
 }
 
@@ -6621,6 +6779,7 @@ run_stage fixture-negatives stage_fixture_negatives
 run_stage named-controls stage_named_controls
 run_stage headless stage_headless
 run_stage triage-summary stage_triage_summary
+run_stage triage-summary-negatives stage_triage_summary_negatives
 run_stage native-host stage_native_host
 run_stage native-host-negatives stage_native_host_negatives
 run_stage native-production-build stage_native_production_build
