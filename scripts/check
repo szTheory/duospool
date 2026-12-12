@@ -2934,9 +2934,11 @@ stage_triage_summary_negatives() {
 # the gate over the authored 0BSD twins, so a differ that rots without a caller turns the gate red. Control 1: identical input (black-twin twice) yields
 # PAIR_DIVERGENCE none, no PAIR_DIFF line, and preserves the plan 22-01 equal-case first-display and write-ledger lines. Control 2: one changed register
 # (black-twin vs work-twin) yields the measured first divergence in the normalized VDC/VCE write ledger plus the frame-0 DSVR record, display-record,
-# frame/chunk/final digest diffs and the bounded instruction window. A report below the PAIR floor or missing PAIR_COMPLETE is a harness error (2); a
-# missing binary, fixture, awk or hash tool is also a harness error (2); a missing or wrong expected line is a failure (1). The stage runs only the
-# authored twins (no commercial content). Evidence tier: owner-local, evidence=none.
+# frame/chunk/final digest diffs and the bounded instruction window. Control 3: a run without --expect trace is refused before any run (exit 2,
+# PAIR_REFUSED trace_not_requested), so the differ fails closed instead of comparing nothing. Every report is checked for evidence=none on each line,
+# no path and no verdict word. A report below the PAIR floor or missing PAIR_COMPLETE is a harness error (2); a missing binary, fixture, awk or hash
+# tool is also a harness error (2); a missing or wrong expected line is a failure (1). The stage runs only the authored twins (no commercial content).
+# Evidence tier: owner-local, evidence=none. Measured 4 s under the 20 s TIMING_WARN (--timing, 2026-12-12).
 # pt_want FILE MODE PATTERN LABEL: PATTERN is in FILE under grep MODE (-qxF for an exact line, -qE for a predicate), else the stage is red
 pt_want() {
   if grep "$2" -- "$3" "$1" > /dev/null 2>&1; then return 0; fi
@@ -2972,6 +2974,22 @@ pt_floor() {
     return 2
   fi
   return 0
+}
+# pt_hygiene FILE LABEL: the owner-local report contract (T-22-08): every non-empty line ends evidence=none, stdout names no path and carries no
+# standalone pass/fixed/accurate verdict word; a breach is a broken control (1)
+pt_hygiene() {
+  if grep -v '^$' "$1" | grep -qv 'evidence=none$'; then
+    echo "CONTROL BROKEN pair-trace (report hygiene: $2 has a line without evidence=none)"
+    pt_bad=1
+  fi
+  if grep -q '/' "$1"; then
+    echo "CONTROL BROKEN pair-trace (report hygiene: $2 names a path)"
+    pt_bad=1
+  fi
+  if grep -qiE '(^|[^a-z])(pass|fixed|accurate)([^a-z]|$)' "$1"; then
+    echo "CONTROL BROKEN pair-trace (report hygiene: $2 uses a verdict word)"
+    pt_bad=1
+  fi
 }
 # pair-trace: build the fixtures and the gate runner first (a stale binary is never judged), then run the owner-local differ over the twins. The seven
 # OPEN bindings are the same as the triage-summary stage (a five-item list would leave the two io fields unbound and the run refused as load.open_unbound);
@@ -3036,8 +3054,22 @@ stage_pair_trace() {
   pt_floor "$tmp/pt-same.out" identical || return 2
   pt_floor "$tmp/pt-pair.out" one-register-change || return 2
 
+  # control 3: a run without --expect trace is refused before any run, so the differ fails closed instead of comparing nothing
+  # shellcheck disable=SC2086
+  if sh "$here/diagnose-black" --runner "$pt_bin" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $pt_binds --until-mclk 2000000 --expect progress,time,video "$pt_black" "$pt_black" > "$tmp/pt-refuse.out" 2> "$tmp/pt-refuse.err"; then pt_refuse_rc=0; else pt_refuse_rc=$?; fi
+  if [ "$pt_refuse_rc" -ne 2 ] || grep -qF 'PAIR_COMPLETE' "$tmp/pt-refuse.out"; then
+    echo "CONTROL BROKEN pair-trace (the differ compared a run without trace: exit $pt_refuse_rc, wanted 2 and no PAIR_COMPLETE)"
+    pt_bad=1
+  fi
+  pt_want "$tmp/pt-refuse.out" -qxF 'PAIR_REFUSED reason=trace_not_requested evidence=none' 'refusal trace_not_requested' || true
+
+  # report hygiene (T-22-08) over the three real reports: every line evidence=none, no path, no verdict word
+  pt_hygiene "$tmp/pt-same.out" identical || true
+  pt_hygiene "$tmp/pt-pair.out" one-register-change || true
+  pt_hygiene "$tmp/pt-refuse.out" refusal || true
+
   if [ "$pt_bad" -ne 0 ]; then return 1; fi
-  echo "PAIR_TRACE_STAGE ok controls=2"
+  echo "PAIR_TRACE_STAGE ok controls=3"
   return 0
 }
 
