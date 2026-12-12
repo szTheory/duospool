@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Case ids that must come out guest_failure on the io-1000-d6 toy, one per line; a second column pass marks a case that must STAY pass (F-4).
+# The toy inverts the bound $1000 bit-6 value, so io_probe_d6_1 takes the VDC/VCE path and io_probe_d6_0 the unmapped-bank path; both observe
+# rows mismatch and both cases are red. Neither has a second column.
+io_probe_d6_1
+io_probe_d6_0
