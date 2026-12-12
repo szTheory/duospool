@@ -83,7 +83,11 @@ done
 rom_a=$1
 rom_b=$2
 [ -n "$profile" ] && [ -n "$mapper" ] && [ -n "$byte_order" ] && [ -n "$header" ] && [ -n "$until" ] || usage
-: "$window"
+# the window is a positive decimal count; a zero or non-numeric value would make the comparison vacuous or error in a test
+case $window in
+  ''|*[!0-9]*) usage ;;
+esac
+[ "$window" -gt 0 ] || usage
 
 # the differ compares trace streams; an --expect without trace would leave nothing to compare, so refuse before any run
 case ",$expect," in
