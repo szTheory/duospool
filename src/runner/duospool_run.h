@@ -167,4 +167,11 @@ void dsr_verify_dir(const char *dir, struct dsr_verify *out);
 /* duospool-run --verify DIR: prints the one line  VERIFY outcome=NAME evidence=E0-repeatability-only  (a reason line on standard error unless the outcome is pass) and returns the outcome ordinal, the exit code */
 int dsr_verify_main(const char *dir);
 
+/* ---- the summary path (summary.c; plan 21-01, D-01 to D-06): the post-hoc DSVR v1 reader, gated by dsr_verify_dir ---- */
+
+/* duospool-run --summary DIR: prints line-oriented TAG key=value observations of DIR/video.dsvr (a first SUMMARY format line, then VIDEO_SOURCE, FIRST_RECORD, FIRST_DISPLAY, FIRST_WIDE, VIDEO_FIRST_NONBLACK,
+ * the first 120 VIDEO_FRAME lines and one VIDEO_WINDOW line, then a closing SUMMARY complete line) and returns 0; an incomplete directory returns the verify outcome ordinal (6 missing_artifact or 3
+ * harness_failure) and a malformed stream returns 3, both with a SUMMARY complete=no line and no observation */
+int dsr_summary_main(const char *dir);
+
 #endif

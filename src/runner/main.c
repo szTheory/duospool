@@ -47,6 +47,7 @@ static void usage(void)
           "                    [--seed N] [--input FILE.dsin] --until-mclk N --verdict dsv1:ID:CHECKS|none [--expect LIST] --out DIR [--stop-on-verdict] [--max-bytes N]\n"
           "       duospool-run --version\n"
           "       duospool-run --verify DIR   (re-read DIR/run.manifest and every expected artifact; exit code as below, missing_artifact when one is absent, short, long or altered)\n"
+          "       duospool-run --summary DIR  (re-read DIR/video.dsvr after the same verify gate and print TAG key=value observations; missing_artifact when the directory is incomplete, harness_failure when the stream is malformed)\n"
           "  --expect is a comma list of progress,time,video,psg,pcm,trace (default: all but trace). The bound is an absolute count of master clocks, at most 2^40.\n"
           "  OUT must not exist or must be an empty directory. Exit code: the ordinal of the outcome (0 pass, 1 guest_failure, 2 timeout, 3 harness_failure, 5 cancelled, 6 missing_artifact).\n"
           "  Unsupported test hooks in 0.x: --chunk-mclk N (divides 2^20), --test-raise-after-chunks N, --test-sink-records N. Every result is E0 repeatability evidence.\n",
@@ -769,6 +770,9 @@ int main(int argc, char **argv)
     }
     if (argc == 3 && strcmp(argv[1], "--verify") == 0) {
         return dsr_verify_main(argv[2]);
+    }
+    if (argc == 3 && strcmp(argv[1], "--summary") == 0) {
+        return dsr_summary_main(argv[2]);
     }
     why = parse_args(argc, argv, &o, &detail);
     if (why != NULL) {
