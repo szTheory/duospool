@@ -12,8 +12,10 @@
 #        PAIR_DIFF layer=video kind=display_record frame=<f> line=<l> a_active_x=.. a_active_w=.. a_rec_bytes=.. a_colour=.. b_active_x=.. b_active_w=.. b_rec_bytes=.. b_colour=.. evidence=none
 #        PAIR_DIVERGENCE layer=<layer> kind=<kind> ... evidence=none                 exactly one, the classifier
 #        DIVERGENCE<TAB>layer<TAB>kind<TAB>a_time<TAB>b_time                        internal to the driver, never printed
-# The order is fixed (CONTEXT D-14): first display, then the write ledger, then (supporting) video diffs, then a CPU window with no earlier divergence,
-# then mapper/content, then none. The first differing display record is supporting evidence and never the classifier (RESEARCH Pitfall 4).
+# The order is fixed (CONTEXT D-14): first display, then the write ledger, then (supporting) video diffs, then a CPU window with no earlier
+# divergence, then mapper/content, then a video fallback, then none. The first differing display record is supporting evidence and never the
+# classifier while an earlier rule fires (RESEARCH Pitfall 4); it becomes the classifier only when every earlier rule agrees and it is the
+# sole remaining difference, so a video-only divergence is never reported as none.
 # POSIX/BWK awk only: no hex literals, no interval expressions, no printf %d on a 64-bit value; stamps stay strings.
 BEGIN {
   side = 0
@@ -203,6 +205,14 @@ END {
   } else if (content_diff) {
     printf "PAIR_DIVERGENCE layer=mapper_content kind=content_hash evidence=none\n"
     printf "DIVERGENCE\tmapper_content\tcontent_hash\t-\t-\n"
+  } else if (rec_div || disp_rec_div) {
+    if (rec_div) {
+      printf "PAIR_DIVERGENCE layer=video kind=record evidence=none\n"
+      printf "DIVERGENCE\tvideo\trecord\t-\t-\n"
+    } else {
+      printf "PAIR_DIVERGENCE layer=video kind=display_record evidence=none\n"
+      printf "DIVERGENCE\tvideo\tdisplay_record\t-\t-\n"
+    }
   } else {
     printf "PAIR_DIVERGENCE none evidence=none\n"
     printf "DIVERGENCE\tnone\t-\t-\t-\n"
