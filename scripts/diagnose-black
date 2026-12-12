@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
-# diagnose-black - the owner-local two-run differ of the v1.7 pair-trace harness (plan 22-01; TRACE-01, TRACE-02, D-14).
+# diagnose-black - the owner-local two-run differ of the v1.7 pair-trace harness (plans 22-01 and 22-03; TRACE-01, TRACE-02, D-14).
 # It runs two inputs under the same profile, bindings, input script and machine-time bound, gates each run directory with
-# `duospool-run --summary`, compares the first display record, and reports the first divergence in the normalized VDC/VCE
-# write ledger. This is the owner-local lane: every line is labelled `evidence=none` and makes no accuracy, compatibility
-# or root-cause claim. The lane writes only to a `mktemp -d` and prints only hashes, register values, machine times,
-# frame/line and geometry to stdout: never a path, a wall-clock time or a verdict word. No commercial content is copied,
-# read into a committed file or printed.
+# `duospool-run --summary`, then reports the first divergence in the fixed decision order: the first display record, the
+# normalized VDC/VCE write ledger, a bounded instruction window with no register-write divergence, then mapper/content, else none.
+# The DSVR record walk (first differing record and first differing display record), per-frame DSVR digests, per-chunk dev+video
+# state digests and the final machine digest are reported as supporting observations. This is the owner-local lane: every line is
+# labelled `evidence=none` and makes no accuracy, compatibility or root-cause claim. The lane writes only to a `mktemp -d` and
+# prints only hashes, register values, machine times, frame/line and geometry to stdout: never a path, a wall-clock time or a
+# verdict word. No commercial content is copied, read into a committed file or printed.
 #
 # usage: diagnose-black --profile ID --mapper NAME --byte-order NAME --header NAME --until-mclk N [OPTIONS] ROM_A ROM_B
 #   --runner PATH    the runner to invoke (default build/gate/duospool-run)
@@ -17,16 +19,21 @@
 #   --bind K=V       repeatable: one open-field binding
 #   --until-mclk N   the machine-time bound, the same for both runs
 #   --expect LIST    the artifact list (default progress,time,video,trace); it must name trace
-#   --window N       the instruction-window bound (default 64); accepted for plan 22-03, unused by this slice
+#   --window N       the bounded instruction-window size (default 64)
 # stdout: line-oriented PAIR_* observations, each ending `evidence=none`:
 #   PAIR format=1 evidence=none
 #   PAIR_INPUT a_sha256=.. b_sha256=.. a_size=.. b_size=.. profile=.. mapper=.. byte_order=.. header=.. until_mclk=.. chunk_mclk=.. evidence=none
 #   PAIR_INPUT_SAME profile=yes|no mapper=.. byte_order=.. header=.. bindings=.. until_mclk=.. chunk_mclk=.. evidence=none
 #   PAIR_SAME layer=video kind=first_display frame=.. line=.. active_x=.. active_w=.. active_k=.. rec_bytes=.. evidence=none
 #   PAIR_SAME layer=vdc_vce kind=write_ledger count=.. evidence=none
-#     or  PAIR_DIVERGENCE layer=vdc_vce kind=write_ledger a_seq=.. a_reg=.. a_value=.. a_time=.. b_seq=.. b_reg=.. b_value=.. b_sel=.. b_time=.. evidence=none
-#         PAIR_DIFF layer=vdc_vce kind=write_ledger_count a=.. b=.. evidence=none
-#   PAIR_DIVERGENCE none evidence=none     (only when neither the first display nor the ledger diverges)
+#   PAIR_DIFF layer=vdc_vce kind=write_ledger_count a=.. b=.. evidence=none
+#   PAIR_DIFF layer=video kind=record frame=.. line=.. field=.. a=.. b=.. evidence=none
+#   PAIR_DIFF layer=video kind=display_record frame=.. line=.. a_active_x=.. .. b_colour=.. evidence=none
+#   PAIR_SAME layer=video kind=records count=.. evidence=none
+#   PAIR_SAME|PAIR_DIFF layer=video kind=frame_digest .. evidence=none
+#   PAIR_SAME|PAIR_DIFF layer=state kind=chunk_digest .. evidence=none
+#   PAIR_SAME|PAIR_DIFF layer=state kind=final_digest .. evidence=none
+#   PAIR_DIVERGENCE layer=.. kind=.. .. evidence=none    (exactly one)
 #   PAIR_COMPLETE evidence=none
 # exit : 0 a complete report (a divergence or none) | 2 usage, a refusal or a harness error
 set -eu
@@ -39,10 +46,10 @@ usage() {
   exit 2
 }
 
-# emit LINE...: one PAIR_* observation on stdout, counted so a silent differ is detectable (never a pass)
+# emit LINE...: one PAIR_* observation appended to the report, counted so a silent differ is detectable (never a pass)
 obs=0
 emit() {
-  printf '%s\n' "$*"
+  printf '%s\n' "$*" >> "$tmp/report"
   obs=$((obs + 1))
 }
 
@@ -85,6 +92,7 @@ esac
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+: > "$tmp/report"
 
 # run_one ROM OUTDIR: one runner invocation; the run exit is recorded but not fatal on its own (a black title may time out)
 run_one() {
@@ -108,6 +116,21 @@ man_rows() {
 # fd_field KEY "FIRST_DISPLAY line": the value of one field of a summary observation
 fd_field() {
   printf '%s\n' "$2" | awk -v k="$1" '{ for (i = 2; i <= NF; i++) { split($i, kv, "="); if (kv[1] == k) { print kv[2]; exit } } }'
+}
+
+# digest_range FILE OFF LEN: the sha256 hex of the LEN bytes at byte offset OFF
+digest_range() {
+  tail -c +$(( $2 + 1 )) "$1" | head -c "$3" | $sha_cmd | awk '{ print $1 }'
+}
+
+# digest_file FILE: the sha256 hex of the whole file
+digest_file() {
+  $sha_cmd "$1" | awk '{ print $1 }'
+}
+
+# ident_digest DIR: the digest line of the [machine] table of the identity record
+ident_digest() {
+  awk '/^\[machine\]$/ { m = 1; next } /^\[/ { m = 0 } m && /^digest = / { sub(/^digest = "/, ""); sub(/"$/, ""); print; exit }' "$1/identity.record"
 }
 
 # run both inputs
@@ -156,6 +179,16 @@ for side in a b; do
   fi
 done
 
+# the host sha tool, probed once (the gate's probe, scripts/run-check)
+if command -v sha256sum > /dev/null 2>&1; then
+  sha_cmd="sha256sum"
+elif command -v shasum > /dev/null 2>&1; then
+  sha_cmd="shasum -a 256"
+else
+  echo "HARNESS_ERROR neither sha256sum nor shasum is on PATH" >&2
+  exit 2
+fi
+
 a_sha=$(man_get "$tmp/man.a" inputs content_sha256)
 b_sha=$(man_get "$tmp/man.b" inputs content_sha256)
 a_size=$(man_get "$tmp/man.a" inputs content_len)
@@ -193,21 +226,20 @@ if [ "$a_chunk" = "$b_chunk" ]; then chunk_same=yes; else chunk_same=no; fi
 emit "PAIR_INPUT_SAME profile=$profile_same mapper=$mapper_same byte_order=$bo_same header=$hdr_same bindings=$bind_same until_mclk=$until_same chunk_mclk=$chunk_same evidence=none"
 
 # decision-rule 1: the FIRST_DISPLAY observation of the two --summary outputs (Pitfall 4: the twins' is identical)
-any_div=0
 fd_a=$(grep '^FIRST_DISPLAY ' "$tmp/a.sum" || true)
 fd_b=$(grep '^FIRST_DISPLAY ' "$tmp/b.sum" || true)
 if [ "$fd_a" = "$fd_b" ]; then
+  disp=same
   if [ "$fd_a" = "FIRST_DISPLAY none" ]; then
     emit "PAIR_SAME layer=video kind=first_display none evidence=none"
   else
     emit "PAIR_SAME layer=video kind=first_display frame=$(fd_field frame "$fd_a") line=$(fd_field line "$fd_a") active_x=$(fd_field active_x "$fd_a") active_w=$(fd_field active_w "$fd_a") active_k=$(fd_field active_k "$fd_a") rec_bytes=$(fd_field rec_bytes "$fd_a") evidence=none"
   fi
 else
-  emit "PAIR_DIVERGENCE layer=video_vdc kind=first_display evidence=none"
-  any_div=1
+  disp=diff
 fi
 
-# decision-rule 2: the normalized VDC/VCE write ledger, compared by (reg, value, seq) only; stamps and sel are printed, never compared (D-14)
+# the normalized VDC/VCE write ledger and the per-chunk dev byte ranges
 if od -An -v -tu1 "$tmp/a/trace.dev" | awk -v chunk_mclk="$a_chunk" -f "$here/lib/pair-dev.awk" > "$tmp/led.a" 2> "$tmp/led.a.err"; then :; else
   printf 'PAIR_REFUSED reason=trace_dev_framing side=a evidence=none\n'
   exit 2
@@ -221,51 +253,100 @@ if ! grep -q '^END' "$tmp/led.a" || ! grep -q '^END' "$tmp/led.b"; then
   exit 2
 fi
 
-if ! awk -F'\t' '
-  FNR == 1 { side++ }
-  $1 == "LEDGER" {
-    s = $2 + 0
-    if (side == 1) { areg[s] = $3; aval[s] = $4; atime[s] = $6; acount++ }
-    else { breg[s] = $3; bval[s] = $4; btime[s] = $6; bsel[s] = $7; bcount++ }
-  }
-  END {
-    maxn = acount > bcount ? acount : bcount
-    div = 0
-    for (s = 0; s < maxn; s++) {
-      if (s >= acount) {
-        printf "PAIR_DIVERGENCE layer=vdc_vce kind=write_ledger a_seq=%d a_reg=absent a_value=absent b_seq=%d b_reg=%s b_value=%s b_sel=%s b_time=%s evidence=none\n", s, s, breg[s], bval[s], bsel[s], btime[s]
-        div = 1
-        break
-      }
-      if (s >= bcount) {
-        printf "PAIR_DIVERGENCE layer=vdc_vce kind=write_ledger a_seq=%d a_reg=%s a_value=%s a_time=%s b_seq=%d b_reg=absent b_value=absent evidence=none\n", s, areg[s], aval[s], atime[s], s
-        div = 1
-        break
-      }
-      if (areg[s] != breg[s] || aval[s] != bval[s]) {
-        printf "PAIR_DIVERGENCE layer=vdc_vce kind=write_ledger a_seq=%d a_reg=%s a_value=%s a_time=%s b_seq=%d b_reg=%s b_value=%s b_sel=%s b_time=%s evidence=none\n", s, areg[s], aval[s], atime[s], s, breg[s], bval[s], bsel[s], btime[s]
-        div = 1
-        break
-      }
-    }
-    if (!div) {
-      printf "PAIR_SAME layer=vdc_vce kind=write_ledger count=%d evidence=none\n", acount
-    } else {
-      printf "PAIR_DIFF layer=vdc_vce kind=write_ledger_count a=%d b=%d evidence=none\n", acount, bcount
-    }
-  }
-' "$tmp/led.a" "$tmp/led.b" > "$tmp/led.cmp" 2> "$tmp/led.cmp.err"; then
-  echo "HARNESS_ERROR the write-ledger comparison failed" >&2
+# the DSVR record walk, per-frame and per-chunk video byte ranges
+if od -An -v -tu1 "$tmp/a/video.dsvr" | awk -v chunk_mclk="$a_chunk" -f "$here/lib/pair-dsvr.awk" > "$tmp/dsvr.a" 2> "$tmp/dsvr.a.err"; then :; else
+  printf 'PAIR_REFUSED reason=dsvr_walk side=a evidence=none\n'
+  exit 2
+fi
+if od -An -v -tu1 "$tmp/b/video.dsvr" | awk -v chunk_mclk="$b_chunk" -f "$here/lib/pair-dsvr.awk" > "$tmp/dsvr.b" 2> "$tmp/dsvr.b.err"; then :; else
+  printf 'PAIR_REFUSED reason=dsvr_walk side=b evidence=none\n'
+  exit 2
+fi
+if ! grep -q '^END' "$tmp/dsvr.a" || ! grep -q '^END' "$tmp/dsvr.b"; then
+  printf 'PAIR_REFUSED reason=dsvr_walk evidence=none\n'
+  exit 2
+fi
+
+# assemble each side's compare input: the ledger, the DSVR index, the DISPLAY observation and (plan 22-03 task 2) the CPU row
+cpu_row=""
+{ cat "$tmp/led.a"; cat "$tmp/dsvr.a"; printf 'DISPLAY\t%s\n' "$disp"; if [ -n "$cpu_row" ]; then printf 'CPU\t%s\n' "$cpu_row"; fi; } > "$tmp/rows.a"
+{ cat "$tmp/led.b"; cat "$tmp/dsvr.b"; printf 'DISPLAY\t%s\n' "$disp"; if [ -n "$cpu_row" ]; then printf 'CPU\t%s\n' "$cpu_row"; fi; } > "$tmp/rows.b"
+if [ "$a_sha" = "$b_sha" ]; then content_diff=0; else content_diff=1; fi
+if awk -v content_diff="$content_diff" -f "$here/lib/pair-compare.awk" "$tmp/rows.a" "$tmp/rows.b" > "$tmp/cmp.out" 2> "$tmp/cmp.err"; then :; else
+  echo "HARNESS_ERROR the first-divergence comparison failed" >&2
+  exit 2
+fi
+if ! grep -q '^DIVERGENCE' "$tmp/cmp.out"; then
+  echo "HARNESS_ERROR the first-divergence comparison emitted no DIVERGENCE row" >&2
   exit 2
 fi
 while IFS= read -r line; do
-  emit "$line"
-done < "$tmp/led.cmp"
-if grep -q '^PAIR_DIVERGENCE ' "$tmp/led.cmp"; then any_div=1; fi
+  case "$line" in
+    PAIR_*) emit "$line" ;;
+  esac
+done < "$tmp/cmp.out"
 
-if [ "$any_div" -eq 0 ]; then
-  emit "PAIR_DIVERGENCE none evidence=none"
+# per-frame DSVR digests: the raw record bytes of each frame, compared frame by frame
+{ awk -F'\t' '$1 == "FRAME" { print $2 }' "$tmp/dsvr.a"; awk -F'\t' '$1 == "FRAME" { print $2 }' "$tmp/dsvr.b"; } | sort -n -u > "$tmp/frame.ids"
+frame_total=$(wc -l < "$tmp/frame.ids" | tr -d ' ')
+frame_bad=0
+while IFS= read -r fr; do
+  a_foff=$(awk -F'\t' -v f="$fr" '$1 == "FRAME" && $2 == f { print $3; exit }' "$tmp/dsvr.a")
+  a_flen=$(awk -F'\t' -v f="$fr" '$1 == "FRAME" && $2 == f { print $4; exit }' "$tmp/dsvr.a")
+  b_foff=$(awk -F'\t' -v f="$fr" '$1 == "FRAME" && $2 == f { print $3; exit }' "$tmp/dsvr.b")
+  b_flen=$(awk -F'\t' -v f="$fr" '$1 == "FRAME" && $2 == f { print $4; exit }' "$tmp/dsvr.b")
+  if [ -n "$a_foff" ] && [ -n "$a_flen" ]; then a_fsha=$(digest_range "$tmp/a/video.dsvr" "$a_foff" "$a_flen"); else a_fsha=absent; fi
+  if [ -n "$b_foff" ] && [ -n "$b_flen" ]; then b_fsha=$(digest_range "$tmp/b/video.dsvr" "$b_foff" "$b_flen"); else b_fsha=absent; fi
+  if [ "$a_fsha" = "$b_fsha" ]; then :; else
+    emit "PAIR_DIFF layer=video kind=frame_digest frame=$fr a_sha=$a_fsha b_sha=$b_fsha evidence=none"
+    frame_bad=1
+  fi
+done < "$tmp/frame.ids"
+if [ "$frame_bad" -eq 0 ]; then
+  emit "PAIR_SAME layer=video kind=frame_digest frames=$frame_total evidence=none"
 fi
+
+# per-chunk state digests: the raw dev records then the raw video records of each int(machine_time / progress_grid_mclk) chunk
+if [ "$a_chunk" -gt 0 ]; then nchunks=$(( (a_until + a_chunk - 1) / a_chunk )); else nchunks=1; fi
+chunk_bad=0
+c=0
+while [ "$c" -lt "$nchunks" ]; do
+  : > "$tmp/chunk.a.$c"
+  : > "$tmp/chunk.b.$c"
+  for side in a b; do
+    if [ "$side" = a ]; then led="$tmp/led.a"; dsvr="$tmp/dsvr.a"; ddir="$tmp/a"; else led="$tmp/led.b"; dsvr="$tmp/dsvr.b"; ddir="$tmp/b"; fi
+    doff=$(awk -F'\t' -v c="$c" '$1 == "CHUNK" && $2 == c { print $3; exit }' "$led")
+    dlen=$(awk -F'\t' -v c="$c" '$1 == "CHUNK" && $2 == c { print $4; exit }' "$led")
+    voff=$(awk -F'\t' -v c="$c" '$1 == "VCHUNK" && $2 == c { print $3; exit }' "$dsvr")
+    vlen=$(awk -F'\t' -v c="$c" '$1 == "VCHUNK" && $2 == c { print $4; exit }' "$dsvr")
+    if [ -n "$doff" ] && [ -n "$dlen" ]; then tail -c +$(( doff + 1 )) "$ddir/trace.dev" | head -c "$dlen" >> "$tmp/chunk.$side.$c"; fi
+    if [ -n "$voff" ] && [ -n "$vlen" ]; then tail -c +$(( voff + 1 )) "$ddir/video.dsvr" | head -c "$vlen" >> "$tmp/chunk.$side.$c"; fi
+  done
+  ca=$(digest_file "$tmp/chunk.a.$c")
+  cb=$(digest_file "$tmp/chunk.b.$c")
+  if [ "$ca" = "$cb" ]; then :; else
+    emit "PAIR_DIFF layer=state kind=chunk_digest chunk=$c a_sha=$ca b_sha=$cb evidence=none"
+    chunk_bad=1
+  fi
+  c=$((c + 1))
+done
+if [ "$chunk_bad" -eq 0 ]; then
+  emit "PAIR_SAME layer=state kind=chunk_digest chunks=$nchunks evidence=none"
+fi
+
+# the final machine digest of each identity.record
+final_a=$(ident_digest "$tmp/a")
+final_b=$(ident_digest "$tmp/b")
+if [ -z "$final_a" ] || [ -z "$final_b" ]; then
+  echo "HARNESS_ERROR an identity.record has no [machine] digest" >&2
+  exit 2
+fi
+if [ "$final_a" = "$final_b" ]; then
+  emit "PAIR_SAME layer=state kind=final_digest sha256=$final_a evidence=none"
+else
+  emit "PAIR_DIFF layer=state kind=final_digest a_sha=$final_a b_sha=$final_b evidence=none"
+fi
+
 emit "PAIR_COMPLETE evidence=none"
 
 # the determinism-run dead-check discipline: a differ that emitted no observation is dead, never a pass
@@ -273,4 +354,5 @@ if [ "$obs" -eq 0 ]; then
   echo "HARNESS_ERROR no PAIR_* observation was emitted: a dead differ" >&2
   exit 2
 fi
+cat "$tmp/report"
 exit 0
