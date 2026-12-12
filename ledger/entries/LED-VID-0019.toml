@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# The first-display record (D-18; REPRO-04): the v1.6 frame-1 8-wide record is the zeroed power-on VDC default, not a diagnosis. A modelling assumption, not a hardware fact. Revisited in phase 23, where the pair trace may confirm it or name the real divergence.
+id = "LED-VID-0019"
+statement = "The v1.6 frame-1 8-wide record is DuoSpool's zeroed power-on VDC default display line: with HSR and HDR at zero the active window is (0+1)*8 = 8 dots wide, rec_bytes = 64 + ((4*8+7)&~7) = 96, and the burst frame makes every active dot the blank index 256. A modelling assumption."
+profile = "pce-hucard-2btn"
+status = "assumed"
+sources = ["UNKNOWN|record format|a project definition; no source describes the first-display record"]
+evidence = ["E0|docs/evidence/v1.7/first-display.md"]
+disagreement = "none: this is a definition of the power-on default and no source is compared"
+pinning_test = "TEST:video_black_twin"
+updated = "2026-12-11"
+assumption = "The power-on VDC registers are zero under every power-up policy, so the first display line is (0+1)*8 = 8 dots wide and 64 + ((4*8+7)&~7) = 96 bytes, and with BB and SB zero the frame is a burst frame so every active dot is the blank index 256 with the colour of palette entry 256; the value is a project default, not a hardware measurement."
+revisit_phase = 23
+withheld = ["any diagnosis of a commercial title", "any accuracy, compatibility or hardware claim"]
+origin = "21-CONTEXT Evidence"
