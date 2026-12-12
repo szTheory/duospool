@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The $1000 bit-6 probe under the bound io_1000_d6_value=0 (plan 25-01; FIX-02, phase 23/24). The same authored fixture fixtures/src/io_probe.s,
+# booted on the core and run to the absolute deadline until_mclk, writes a DSV1 verdict block the runner judges from raw RAM. Under d6 = 0 the
+# guest reads bit 6 clear and takes the normal boot path: it programs HSR $0202 and HDR $031F, writes VCE entry $100 = $1FF by the procedure of
+# H6-5 and reads the low byte $FF back, then still maps MPR2 to the out-of-window bank $90 and reads the unmapped constant $FF at $4000. The four
+# observe rows carry the mechanism: the masked bit-6 byte $00, the path marker $01, the VCE entry $100 low byte $FF and the unmapped read $FF.
+# The bit-6 field is ASSUMED LED-IO-0001 (open), the unmapped read ASSUMED LED-CPU-0012 and the palette read-back MAN H6-5; this is E0
+# repeatability and the gate-enforced reproduction of the Phase 23 finding, not an accuracy, compatibility or hardware claim.
+id = "io_probe_d6_0"
+kind = "guest"
+fixture = "authored:io-probe"
+request = "bind.io_1000_d6_value=0"
+expect = "id=33;observe=1:0;observe=2:1;observe=3:255;observe=4:255"
+meaning = "Under the bound io_1000_d6_value=0 the authored io_probe fixture reads bit 6 of $1000 clear, programs HSR $0202 and HDR $031F, writes VCE entry $100 = $1FF by H6-5 and reads its low byte $FF back, then maps MPR2 to the out-of-window bank $90 and reads the unmapped constant $FF at $4000; observe rows: bit-6 byte $00, path marker $01, VCE low byte $FF, unmapped read $FF, E0"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 2000000
+checks = 4
