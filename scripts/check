@@ -2935,10 +2935,13 @@ stage_triage_summary_negatives() {
 # PAIR_DIVERGENCE none, no PAIR_DIFF line, and preserves the plan 22-01 equal-case first-display and write-ledger lines. Control 2: one changed register
 # (black-twin vs work-twin) yields the measured first divergence in the normalized VDC/VCE write ledger plus the frame-0 DSVR record, display-record,
 # frame/chunk/final digest diffs and the bounded instruction window. Control 3: a run without --expect trace is refused before any run (exit 2,
-# PAIR_REFUSED trace_not_requested), so the differ fails closed instead of comparing nothing. Every report is checked for evidence=none on each line,
-# no path and no verdict word. A report below the PAIR floor or missing PAIR_COMPLETE is a harness error (2); a missing binary, fixture, awk or hash
-# tool is also a harness error (2); a missing or wrong expected line is a failure (1). The stage runs only the authored twins (no commercial content).
-# Evidence tier: owner-local, evidence=none. Measured 4 s under the 20 s TIMING_WARN (--timing, 2026-12-12).
+# PAIR_REFUSED trace_not_requested), so the differ fails closed instead of comparing nothing. Control 4: crafted inputs turn the fail-closed and
+# classification paths red: a CPU<TAB>diff row classifies as cpu_irq_timing only after the earlier rules, a DISPLAY<TAB>diff row wins over it, an
+# identical crafted ledger emits the equal-case write-ledger line, a 4-line report exits 2 at the report floor, and a truncated trace.dev through a
+# delegating wrapper runner is a trace_dev_framing refusal. Every report is checked for evidence=none on each line, no path and no verdict word. A
+# report below the PAIR floor or missing PAIR_COMPLETE is a harness error (2); a missing binary, fixture, awk or hash tool is also a harness error
+# (2); a missing or wrong expected line is a failure (1). The stage runs only the authored twins (no commercial content).
+# Evidence tier: owner-local, evidence=none. Measured 4-8 s under the 20 s TIMING_WARN (--timing, 2026-12-12; 8 s after the crafted controls).
 # pt_want FILE MODE PATTERN LABEL: PATTERN is in FILE under grep MODE (-qxF for an exact line, -qE for a predicate), else the stage is red
 pt_want() {
   if grep "$2" -- "$3" "$1" > /dev/null 2>&1; then return 0; fi
@@ -3068,8 +3071,82 @@ stage_pair_trace() {
   pt_hygiene "$tmp/pt-pair.out" one-register-change || true
   pt_hygiene "$tmp/pt-refuse.out" refusal || true
 
+  # control 4a: crafted rows exercise the fixed decision table at the unit level. A CPU<TAB>diff with no earlier divergence classifies as
+  # cpu_irq_timing (never mapper_content); a DISPLAY<TAB>diff wins over it (rule 1 before rule 4); an identical crafted ledger emits the equal-case
+  # write-ledger line and PAIR_DIVERGENCE none.
+  printf 'DISPLAY\tsame\nCPU\tdiff\n' > "$tmp/pt-rows.a"
+  printf 'DISPLAY\tsame\nCPU\tdiff\n' > "$tmp/pt-rows.b"
+  if awk -v content_diff=0 -f "$here/lib/pair-compare.awk" "$tmp/pt-rows.a" "$tmp/pt-rows.b" > "$tmp/pt-rows.out" 2> "$tmp/pt-rows.err"; then :; else
+    echo "HARNESS_ERROR the crafted comparison failed"
+    return 2
+  fi
+  pt_once "$tmp/pt-rows.out" 'PAIR_DIVERGENCE layer=cpu_irq_timing kind=insn_window evidence=none' 'crafted CPU classification' || true
+  pt_absent "$tmp/pt-rows.out" -qF 'layer=mapper_content' 'crafted CPU is not mapper_content' || true
+  printf 'DISPLAY\tdiff\nCPU\tdiff\n' > "$tmp/pt-rows.a"
+  printf 'DISPLAY\tdiff\nCPU\tdiff\n' > "$tmp/pt-rows.b"
+  if awk -v content_diff=0 -f "$here/lib/pair-compare.awk" "$tmp/pt-rows.a" "$tmp/pt-rows.b" > "$tmp/pt-rows.out" 2> "$tmp/pt-rows.err"; then :; else
+    echo "HARNESS_ERROR the crafted display comparison failed"
+    return 2
+  fi
+  pt_once "$tmp/pt-rows.out" 'PAIR_DIVERGENCE layer=video_vdc kind=first_display evidence=none' 'crafted display classification wins' || true
+  pt_absent "$tmp/pt-rows.out" -qF 'layer=cpu_irq_timing' 'crafted display is not cpu_irq_timing' || true
+  printf 'DISPLAY\tsame\nLEDGER\t0\tVCE:CTA_LO\t00\t1\t100\t-\nLEDGER\t1\tVDC:AR\t0A\t3\t200\tHSR\n' > "$tmp/pt-rows.a"
+  cp "$tmp/pt-rows.a" "$tmp/pt-rows.b"
+  if awk -v content_diff=0 -f "$here/lib/pair-compare.awk" "$tmp/pt-rows.a" "$tmp/pt-rows.b" > "$tmp/pt-rows.out" 2> "$tmp/pt-rows.err"; then :; else
+    echo "HARNESS_ERROR the crafted ledger comparison failed"
+    return 2
+  fi
+  pt_want "$tmp/pt-rows.out" -qxF 'PAIR_SAME layer=vdc_vce kind=write_ledger count=2 evidence=none' 'crafted equal-case ledger line' || true
+  pt_want "$tmp/pt-rows.out" -qxF 'PAIR_DIVERGENCE none evidence=none' 'crafted identical rows diverge not' || true
+
+  # control 4b: the report floor. A 4-line report is exit 2 with the HARNESS_ERROR line and empty stdout; a valid 5-line report passes unchanged.
+  printf 'PAIR format=1 evidence=none\nPAIR_INPUT x\nPAIR_INPUT_SAME y\nPAIR_DIVERGENCE none evidence=none\n' > "$tmp/pt-floor.out"
+  if awk -f "$here/lib/pair-report.awk" < "$tmp/pt-floor.out" > "$tmp/pt-floor.stdout" 2> "$tmp/pt-floor.stderr"; then pt_floor_rc=0; else pt_floor_rc=$?; fi
+  if [ "$pt_floor_rc" -ne 2 ] || [ -s "$tmp/pt-floor.stdout" ] || ! grep -qxF 'HARNESS_ERROR the differ emitted no observations' "$tmp/pt-floor.stderr"; then
+    echo "CONTROL BROKEN pair-trace (the floor is dead: exit $pt_floor_rc)"
+    pt_bad=1
+  fi
+  printf 'PAIR_COMPLETE evidence=none\n' >> "$tmp/pt-floor.out"
+  if awk -f "$here/lib/pair-report.awk" < "$tmp/pt-floor.out" > "$tmp/pt-floor.ok" 2> "$tmp/pt-floor.ok.err"; then pt_floor_ok_rc=0; else pt_floor_ok_rc=$?; fi
+  if [ "$pt_floor_ok_rc" -ne 0 ] || ! cmp -s "$tmp/pt-floor.out" "$tmp/pt-floor.ok"; then
+    echo "CONTROL BROKEN pair-trace (the floor rejects a valid report: exit $pt_floor_ok_rc)"
+    pt_bad=1
+  fi
+
+  # control 4c: a delegating wrapper runner truncates the produced trace.dev by one byte, so the framing guard must refuse the pair (exit 2) before the
+  # --summary gate. The wrapper is created under $tmp and is never committed; nothing outside $tmp is written.
+  cat > "$tmp/pt-wrap-runner" <<'PT_WRAP'
+#!/bin/sh
+real=build/gate/duospool-run
+for a in "$@"; do
+  if [ "$a" = "--summary" ]; then exec "$real" "$@"; fi
+done
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--out" ]; then out=$a; fi
+  prev=$a
+done
+"$real" "$@"
+rc=$?
+if [ "$rc" -eq 0 ] && [ -n "$out" ] && [ -f "$out/trace.dev" ]; then
+  n=$(wc -c < "$out/trace.dev" | tr -d ' ')
+  head -c $((n - 1)) "$out/trace.dev" > "$out/trace.dev.tmp" && mv "$out/trace.dev.tmp" "$out/trace.dev"
+fi
+exit "$rc"
+PT_WRAP
+  chmod +x "$tmp/pt-wrap-runner"
+  # shellcheck disable=SC2086
+  if sh "$here/diagnose-black" --runner "$tmp/pt-wrap-runner" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $pt_binds --until-mclk 2000000 "$pt_black" "$pt_work" > "$tmp/pt-framing.out" 2> "$tmp/pt-framing.err"; then pt_framing_rc=0; else pt_framing_rc=$?; fi
+  if [ "$pt_framing_rc" -ne 2 ]; then
+    echo "CONTROL BROKEN pair-trace (the framing guard is dead: exit $pt_framing_rc, wanted 2)"
+    pt_bad=1
+  fi
+  pt_want "$tmp/pt-framing.out" -qE '^PAIR_REFUSED reason=trace_dev_framing side=[ab] evidence=none$' 'truncated trace.dev framing refusal' || true
+  pt_absent "$tmp/pt-framing.out" -qF 'PAIR_COMPLETE' 'framing refusal has no PAIR_COMPLETE' || true
+
   if [ "$pt_bad" -ne 0 ]; then return 1; fi
-  echo "PAIR_TRACE_STAGE ok controls=3"
+  echo "PAIR_TRACE_STAGE ok controls=4"
   return 0
 }
 
