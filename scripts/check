@@ -2930,6 +2930,117 @@ stage_triage_summary_negatives() {
   return 0
 }
 
+# pair-trace (plan 22-02; TRACE-01, TRACE-02, TRACE-03, T-22-06, T-22-07): the owner-local two-run differ of scripts/diagnose-black is exercised by
+# the gate over the authored 0BSD twins, so a differ that rots without a caller turns the gate red. Control 1: identical input (black-twin twice) yields
+# PAIR_DIVERGENCE none, no PAIR_DIFF line, and preserves the plan 22-01 equal-case first-display and write-ledger lines. Control 2: one changed register
+# (black-twin vs work-twin) yields the measured first divergence in the normalized VDC/VCE write ledger plus the frame-0 DSVR record, display-record,
+# frame/chunk/final digest diffs and the bounded instruction window. A report below the PAIR floor or missing PAIR_COMPLETE is a harness error (2); a
+# missing binary, fixture, awk or hash tool is also a harness error (2); a missing or wrong expected line is a failure (1). The stage runs only the
+# authored twins (no commercial content). Evidence tier: owner-local, evidence=none.
+# pt_want FILE MODE PATTERN LABEL: PATTERN is in FILE under grep MODE (-qxF for an exact line, -qE for a predicate), else the stage is red
+pt_want() {
+  if grep "$2" -- "$3" "$1" > /dev/null 2>&1; then return 0; fi
+  echo "CONTROL BROKEN pair-trace ($4: '$3' is absent from $1)"
+  pt_bad=1
+  return 1
+}
+# pt_absent FILE MODE PATTERN LABEL: PATTERN must not be in FILE, else the stage is red
+pt_absent() {
+  if grep "$2" -- "$3" "$1" > /dev/null 2>&1; then
+    echo "CONTROL BROKEN pair-trace ($4: '$3' is present in $1)"
+    pt_bad=1
+    return 1
+  fi
+  return 0
+}
+# pt_once FILE EXACT LABEL: EXACT occurs exactly once in FILE, else the stage is red (a doubled or missing classifier is never a pass)
+pt_once() {
+  pt_n=$(grep -cxF -- "$2" "$1" || true)
+  if [ "${pt_n:-0}" -eq 1 ]; then return 0; fi
+  echo "CONTROL BROKEN pair-trace ($3: '$2' occurs ${pt_n:-0} times in $1)"
+  pt_bad=1
+  return 1
+}
+# pt_floor FILE LABEL: the structural report floor of plan 22-02 (T-22-06): at least 8 lines beginning PAIR, exactly one PAIR_DIVERGENCE line and
+# exactly one PAIR_COMPLETE evidence=none line; a dead or vacuous report is a harness error (2), never a pass
+pt_floor() {
+  pt_pn=$(grep -c '^PAIR' "$1" || true)
+  pt_pd=$(grep -c '^PAIR_DIVERGENCE ' "$1" || true)
+  pt_pc=$(grep -cxF 'PAIR_COMPLETE evidence=none' "$1" || true)
+  if [ "${pt_pn:-0}" -lt 8 ] || [ "${pt_pd:-0}" -ne 1 ] || [ "${pt_pc:-0}" -ne 1 ]; then
+    echo "HARNESS_ERROR the pair report is dead ($2: pair_lines=${pt_pn:-0} divergence=${pt_pd:-0} complete=${pt_pc:-0})"
+    return 2
+  fi
+  return 0
+}
+# pair-trace: build the fixtures and the gate runner first (a stale binary is never judged), then run the owner-local differ over the twins. The seven
+# OPEN bindings are the same as the triage-summary stage (a five-item list would leave the two io fields unbound and the run refused as load.open_unbound);
+# --until-mclk bounds the machine time so the stage stays cheap. The stage never re-implements a run: it calls scripts/diagnose-black, which runs the
+# runner twice, gates each directory with --summary and reports the PAIR_* observations. A missing binary/fixture/awk/hash tool is a harness error (2).
+stage_pair_trace() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  pt_bin=build/gate/duospool-run
+  pt_black=build/gate/fixtures/black-twin.pce
+  pt_work=build/gate/fixtures/work-twin.pce
+  for pt_need in "$pt_bin" "$pt_black" "$pt_work" \
+      scripts/diagnose-black scripts/lib/pair-manifest.awk scripts/lib/pair-dev.awk \
+      scripts/lib/pair-dsvr.awk scripts/lib/pair-insn.awk scripts/lib/pair-compare.awk scripts/lib/pair-report.awk; do
+    if [ ! -e "$pt_need" ]; then
+      echo "HARNESS_ERROR $pt_need is missing after a clean build"
+      return 2
+    fi
+  done
+  if command -v sha256sum > /dev/null 2>&1; then :; elif command -v shasum > /dev/null 2>&1; then :; else
+    echo "HARNESS_ERROR neither sha256sum nor shasum is on PATH"
+    return 2
+  fi
+  pt_bad=0
+  pt_binds="--bind io_1000_d6_value=1 --bind io_1000_d7_value=1 --bind lines_per_frame=263 --bind psg_tick_divisor=6 --bind powerup_policy=zero --bind content_byte_order=pce --bind content_copier_header=refuse"
+
+  # control 1: identical input (black-twin twice) yields no divergence and preserves the 22-01 equal-case lines, so the refactor cannot drop them
+  # shellcheck disable=SC2086
+  if sh "$here/diagnose-black" --runner "$pt_bin" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $pt_binds --until-mclk 2000000 "$pt_black" "$pt_black" > "$tmp/pt-same.out" 2> "$tmp/pt-same.err"; then pt_same_rc=0; else pt_same_rc=$?; fi
+  if [ "$pt_same_rc" -ne 0 ]; then
+    echo "CONTROL BROKEN pair-trace (identical control exit $pt_same_rc, wanted 0)"
+    sed 's/^/  /' "$tmp/pt-same.err"
+    pt_bad=1
+  fi
+  pt_want "$tmp/pt-same.out" -qxF 'PAIR_DIVERGENCE none evidence=none' 'identical PAIR_DIVERGENCE none' || true
+  pt_want "$tmp/pt-same.out" -qxF 'PAIR_COMPLETE evidence=none' 'identical PAIR_COMPLETE' || true
+  pt_want "$tmp/pt-same.out" -qE '^PAIR_SAME layer=video kind=first_display frame=0 line=[0-9]+ active_x=8 active_w=8 active_k=0 rec_bytes=96 evidence=none$' 'identical first-display equal-case line' || true
+  pt_want "$tmp/pt-same.out" -qxF 'PAIR_SAME layer=vdc_vce kind=write_ledger count=6 evidence=none' 'identical write-ledger equal-case line' || true
+  pt_absent "$tmp/pt-same.out" -qF '^PAIR_DIFF ' 'identical input has no PAIR_DIFF line' || true
+
+  # control 2: one changed register (black-twin vs work-twin) yields the measured first divergence: the seq-0 write ledger, the filtered ledger counts
+  # 6 and 12, the frame-0 hsr record diff, the frame-0 display-record geometry/colour diff, the frame-0 digest, the chunk-0 digest, the final digest and
+  # the 64-record window. Line numbers and machine times are [0-9]+; the structural register and geometry values are exact (RESEARCH A1/A2).
+  # shellcheck disable=SC2086
+  if sh "$here/diagnose-black" --runner "$pt_bin" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $pt_binds --until-mclk 2000000 "$pt_black" "$pt_work" > "$tmp/pt-pair.out" 2> "$tmp/pt-pair.err"; then pt_pair_rc=0; else pt_pair_rc=$?; fi
+  if [ "$pt_pair_rc" -ne 0 ]; then
+    echo "CONTROL BROKEN pair-trace (one-register-change control exit $pt_pair_rc, wanted 0)"
+    sed 's/^/  /' "$tmp/pt-pair.err"
+    pt_bad=1
+  fi
+  pt_want "$tmp/pt-pair.out" -qE '^PAIR_DIVERGENCE layer=vdc_vce kind=write_ledger a_seq=0 a_reg=VCE:CTA_LO a_value=00 a_time=[0-9]+ b_seq=0 b_reg=VDC:AR b_value=0A b_sel=HSR b_time=[0-9]+ evidence=none$' 'measured seq-0 write-ledger divergence' || true
+  pt_want "$tmp/pt-pair.out" -qE '^PAIR_DIFF layer=vdc_vce kind=write_ledger_count a=6 b=12 evidence=none$' 'filtered ledger counts 6 and 12' || true
+  pt_want "$tmp/pt-pair.out" -qE '^PAIR_DIFF layer=video kind=record frame=0 line=[0-9]+ field=hsr a=0 b=514 evidence=none$' 'frame-0 hsr record diff' || true
+  pt_want "$tmp/pt-pair.out" -qE '^PAIR_DIFF layer=video kind=display_record frame=0 line=[0-9]+ a_active_x=8 a_active_w=8 a_rec_bytes=96 a_colour=0 b_active_x=24 b_active_w=256 b_rec_bytes=1088 b_colour=511 evidence=none$' 'frame-0 display-record diff' || true
+  pt_want "$tmp/pt-pair.out" -qE '^PAIR_DIFF layer=video kind=frame_digest frame=0 a_sha=[0-9a-f]+ b_sha=[0-9a-f]+ evidence=none$' 'frame-0 DSVR digest diff' || true
+  pt_want "$tmp/pt-pair.out" -qE '^PAIR_DIFF layer=state kind=chunk_digest chunk=0 a_sha=[0-9a-f]+ b_sha=[0-9a-f]+ evidence=none$' 'chunk-0 state digest diff' || true
+  pt_want "$tmp/pt-pair.out" -qE '^PAIR_DIFF layer=state kind=final_digest a_sha=[0-9a-f]+ b_sha=[0-9a-f]+ evidence=none$' 'final-digest diff' || true
+  pt_want "$tmp/pt-pair.out" -qE '^PAIR_WINDOW_COUNT a=[0-9]+ b=[0-9]+ window_records=64 evidence=none$' '64-record bounded window' || true
+  pt_once "$tmp/pt-pair.out" 'PAIR_COMPLETE evidence=none' 'one-register-change PAIR_COMPLETE' || true
+
+  # the dead-differ guard (T-22-06): a report below the structural floor is a harness error, never a pass
+  pt_floor "$tmp/pt-same.out" identical || return 2
+  pt_floor "$tmp/pt-pair.out" one-register-change || return 2
+
+  if [ "$pt_bad" -ne 0 ]; then return 1; fi
+  echo "PAIR_TRACE_STAGE ok controls=2"
+  return 0
+}
+
 # consumer-proof (plan 11-06; PKG-01, D-259, D-260, D-278, T-06-19 to T-06-22): the independent consumer (consumer/main.c) built and run against the INSTALLED package alone, with the scratch source and build trees deleted, under env -i with PATH, a scratch HOME and
 # PKG_CONFIG_LIBDIR for the prefix only. The stage builds the fixtures and the gate preset runner (the in-tree duospool-run whose machine time and digest the consumer's must equal, computed in this run), makes or reuses the one scratch install of the run (pkg_build_once) and runs
 # scripts/consumer-proof run: sources-absent, deps-under-prefix, pass-line, repeat, evidence-equal, pcm-structure, relocation, cli, leak, io-input, io-video, io-queue, io-video-small and io-video-invalid. Its lines go to build/gate/consumer-proof.out. A run that does not print all fourteen step lines is a dead proof and a harness error, never a pass.
@@ -6796,6 +6907,7 @@ run_stage named-controls stage_named_controls
 run_stage headless stage_headless
 run_stage triage-summary stage_triage_summary
 run_stage triage-summary-negatives stage_triage_summary_negatives
+run_stage pair-trace stage_pair_trace
 run_stage native-host stage_native_host
 run_stage native-host-negatives stage_native_host_negatives
 run_stage native-production-build stage_native_production_build
