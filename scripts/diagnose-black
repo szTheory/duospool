@@ -459,7 +459,7 @@ fi
 # record stamped at an exact multiple of the chunk would fall in a chunk the requested-bound count never visits and be silently dropped.
 chunk_max=-1
 for chunk_f in "$tmp/led.a" "$tmp/led.b" "$tmp/dsvr.a" "$tmp/dsvr.b"; do
-  chunk_m=$(awk -F'\t' '($1 == "CHUNK" || $1 == "VCHUNK") && $2 + 0 > m { m = $2 + 0 } END { print (m == "" ? -1 : m) }' "$chunk_f")
+  chunk_m=$(awk -F'\t' 'BEGIN { m = -1 } ($1 == "CHUNK" || $1 == "VCHUNK") && $2 + 0 > m { m = $2 + 0 } END { print m }' "$chunk_f")
   if [ "$chunk_m" -gt "$chunk_max" ]; then chunk_max=$chunk_m; fi
 done
 if [ "$chunk_max" -lt 0 ]; then
