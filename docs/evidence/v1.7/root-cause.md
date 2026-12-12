@@ -35,3 +35,7 @@ Both size classes share a mechanism. In the 512 KiB pair and in the 128 KiB pair
 ## Branch
 
 **Branch:** no core defect in CPU/MPR/TAM/mapper/timing for either size class. The mechanism is the boot-time `$1000` bit-6 probe under the bound `io_1000_d6_value=1`, a documented modelling assumption, so Phase 24 consumes this branch as a documented evidence finding rather than a core fix.
+
+## No core change
+
+No core change was made and the behaviour epoch is unchanged. See [no-core-change.md](no-core-change.md) for the rights-clean finding and the no-core-change proof.
