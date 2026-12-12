@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Fixture manifest entry (plan 21-07; D-12, D-13, REPRO-03): one authored HuCard image of fixtures/src/work_twin.s, the working half of the v1.7 twin pair. The bytes are assembled in the gate by ca65 and ld65 and are
+# never committed. scripts/fixture-check compares size and sha256 below with the bytes scripts/fixture-build wrote, as hashed by the host sha tool, so a changed source, library or
+# toolchain output turns the gate red. The pin was measured on the Homebrew cc65 2.19 bottle (see fixtures/lib/TOOLS.md); it proves the build is repeatable, nothing more.
+id = "work_twin"
+kind = "authored"
+source = "fixtures/src/work_twin.s"
+recipe = "work-twin: ca65 --cpu huc6280 -D ROMBANKS=32 -I fixtures/lib -o build/gate/fx/work-twin.o fixtures/src/work_twin.s; ld65 -C fixtures/lib/hucard.cfg -D ROMBANKS=32 -o build/gate/fixtures/work-twin.pce build/gate/fx/work-twin.o"
+toolchain = "cc65 V2.19 (ca65 prints V2.18; identity by encoding-matrix bytes, plan 03-08), Homebrew bottle 2.19 locally, hashed by sha256sum or shasum -a 256"
+size = 262144
+sha256 = "cb41f6b54968070fff89b67cd87847d395de2e38e6d9f9b4676890ede4f2e0a1"
+licence = "0BSD"
+notices = "none: assembled at gate time from the project-owned sources fixtures/src/work_twin.s and fixtures/lib/*.inc and hucard.cfg (0BSD); no HuC, PCEAS or cc65 library or startup code, no emulator code, no game content"
+redistribution = "generated-not-committed"
+meaning = "Authored 256 KiB HuCard: the working half of the v1.7 twin pair. It writes HSR $0202 (HDS 2) and HDR $031F (HDW 31), so the active window is 24 dots from the line origin and 256 wide, and VCE entry $100 = $1FF (H6-5). CR stays 0, so the frame is a burst frame (D-157): every active dot is index 256, colour 511. 2 DSV1 checks. The raster is judged by video cases; E0, not a support claim."
+verdict_source = "manual-cite:H6-5+spec-literal:LED-VID-0005"

@@ -418,3 +418,7 @@ script_twin_pad_2btn_none
 script_twin_pad_2btn_wrong
 script_twin_drift_move
 script_twin_drift_drop
+video_black_twin
+video_work_twin
+video_fault_sweep_black_twin
+video_fault_sweep_work_twin
