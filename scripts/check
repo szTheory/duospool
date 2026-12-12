@@ -2696,11 +2696,17 @@ ts_want() {
   ts_bad=1
   return 1
 }
-# tsn_summary LABEL WANT DIR: duospool-run --summary DIR exits WANT and its output is kept for the diagnostic; the count of met cases is tsn_n
+# tsn_summary LABEL WANT DIR [REASON]: duospool-run --summary DIR exits WANT (and, when REASON is given, prints the closing no line with that reason token); its output is kept for the diagnostic; the count of met cases is tsn_n
 tsn_summary() {
   if "$tsn_bin" --summary "$3" > "$tsn_work/$1.out" 2>&1; then tsn_got=0; else tsn_got=$?; fi
   if [ "$tsn_got" -ne "$2" ]; then
     echo "CONTROL BROKEN triage-summary-negatives ($1 exit $tsn_got, wanted $2)"
+    sed 's/^/  /' "$tsn_work/$1.out"
+    tsn_bad=1
+    return 1
+  fi
+  if [ -n "${4:-}" ] && ! grep -qx "SUMMARY complete=no reason=$4 evidence=E0-repeatability-only" "$tsn_work/$1.out"; then
+    echo "CONTROL BROKEN triage-summary-negatives ($1 reason is not $4)"
     sed 's/^/  /' "$tsn_work/$1.out"
     tsn_bad=1
     return 1
@@ -2805,7 +2811,8 @@ stage_triage_summary() {
 }
 
 # triage-summary-negatives (plan 21-05; D-06, D-07, T-21-09, T-21-10): the fail-closed exits of duospool-run --summary and the one non-missing/non-harness branch. One good twin run is copied for every negative: (1) an absent directory
-# exits 6; (2) a copy with video.dsvr removed, the manifest still recording it as expected and present, exits 6; (3) a copy whose DSVR file-header version byte (file offset 15) is 2, the manifest [artifact_video] size and sha256 rewritten to
+# exits 6; (2) a copy with video.dsvr removed, the manifest still recording it as expected and present, exits 6 (reason artifact_absent); (2b) a verify-complete run made with --expect progress,time (no video requested) exits 6 with reason dsvr_absent,
+# so an absent artifact is never classified harness_failure; (3) a copy whose DSVR file-header version byte (file offset 15) is 2, the manifest [artifact_video] size and sha256 rewritten to
 # match, exits 3; (4) a copy whose first record rec_bytes (file offset 35) differs from 64 + ((4*active_w + 7) & ~7), active_w read at file offset 43, exits 3; (5) a copy whose first record version byte (file offset 54) is 2, the arithmetic
 # still canonical, exits 3 (the record-version refusal, not the arithmetic one); (6) a run that records guest_failure still decodes and exits 0. Case 6 exercises the single non-missing/non-harness branch that dsr_summary_main shares across
 # guest_failure, timeout and cancelled (D-06): all three route to the same decode-and-return-0 path, so one recorded guest_failure covers all three, and the absent timeout and cancelled cases are that shared branch, not a coverage gap. The
@@ -2856,10 +2863,19 @@ stage_triage_summary_negatives() {
   fi
   # (1) an absent directory exits 6
   tsn_summary absent 6 "$tsn_work/absent" || true
-  # (2) video.dsvr removed, the manifest still expecting it and recording it present, exits 6
+  # (2) video.dsvr removed, the manifest still expecting it and recording it present, exits 6 (the verify gate names the absent artifact)
   if tsn_copy "$tsn_work/good" "$tsn_work/nodsvr"; then
     rm -f "$tsn_work/nodsvr/video.dsvr"
-    tsn_summary nodsvr 6 "$tsn_work/nodsvr" || true
+    tsn_summary nodsvr 6 "$tsn_work/nodsvr" artifact_absent || true
+  fi
+  # (2b) a verify-complete run that never requested video.dsvr: the summary names the absent stream itself (missing_artifact, dsvr_absent), never harness_failure
+  # shellcheck disable=SC2086
+  if "$tsn_bin" --rom build/gate/fixtures/work-twin.pce --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $tsn_binds --until-mclk 2000000 --verdict none --expect progress,time --out "$tsn_work/novideo" > "$tsn_work/novideo.run" 2>&1; then
+    tsn_summary novideo 6 "$tsn_work/novideo" dsvr_absent || true
+  else
+    echo "HARNESS_ERROR the no-video run failed"
+    sed 's/^/  /' "$tsn_work/novideo.run"
+    return 2
   fi
   # (3) DSVR file-header version byte (file offset 15) = 2, manifest rewritten, exits 3
   if tsn_copy "$tsn_work/good" "$tsn_work/hdr"; then

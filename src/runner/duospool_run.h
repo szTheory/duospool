@@ -171,7 +171,7 @@ int dsr_verify_main(const char *dir);
 
 /* duospool-run --summary DIR: prints line-oriented TAG key=value observations of DIR/video.dsvr (a first SUMMARY format line, then VIDEO_SOURCE, FIRST_RECORD, FIRST_DISPLAY, FIRST_WIDE, VIDEO_FIRST_NONBLACK,
  * the first 120 VIDEO_FRAME lines and one VIDEO_WINDOW line, then a closing SUMMARY complete line) and returns 0; an incomplete directory returns the verify outcome ordinal (6 missing_artifact or 3
- * harness_failure) and a malformed stream returns 3, both with a SUMMARY complete=no line and no observation */
+ * harness_failure), an absent video.dsvr in a verify-complete directory returns 6 (reason dsvr_absent) and a malformed stream returns 3, all with a SUMMARY complete=no line and no observation */
 int dsr_summary_main(const char *dir);
 
 #endif

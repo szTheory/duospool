@@ -7,7 +7,8 @@
  *
  * The directory is gated by dsr_verify_dir first: an absent or incomplete directory (an absent manifest, or an expected artifact that is absent, short, long or digest-mismatched) is missing_artifact
  * and exits 6; a malformed manifest or a recorded lost count is harness_failure and exits 3; a complete directory whose recorded outcome is pass, guest_failure, timeout or cancelled is decoded and
- * exits 0, because a black title is often a timeout and the summary is a reader, not a judge. After the gate the DSVR bytes are untrusted: a malformed 19-byte file header, a record arithmetic that does
+ * exits 0, because a black title is often a timeout and the summary is a reader, not a judge. A verify-complete directory whose run never requested video.dsvr has no stream to decode: an absent
+ * video.dsvr is missing_artifact (6, reason dsvr_absent), never harness_failure, because the directory itself is intact. After the gate the DSVR bytes are untrusted: a malformed 19-byte file header, a record arithmetic that does
  * not match rec_bytes = 64 + ((4 * active_w + 7) & ~7), a record that overruns the file or a walk that does not end exactly at EOF is a refusal (exit 3) and no observation is printed. Evidence tier E0
  * (repeatability): a matching digest proves the same bytes were read back, never that they are right.
  */
@@ -118,6 +119,7 @@ static const char *decode_dsvr(const char *dir, struct summary_out *out)
 
     memset(out, 0, sizeof *out);
     if (strlen(dir) > 900u) {
+        /* belt-and-braces: the only current caller, dsr_summary_main, runs dsr_verify_dir first, which already refuses a name this long (verify_bad_path); a future caller keeps the same bound */
         return "dsvr_path"; /* a longer name is refused, never cut (the same bound as verify.c measure()) */
     }
     n = snprintf(path, sizeof path, "%s/%.40s", dir, dsr_art_file(ART_VIDEO));
@@ -126,7 +128,7 @@ static const char *decode_dsvr(const char *dir, struct summary_out *out)
     }
     fp = fopen(path, "rb");
     if (fp == NULL) {
-        return "dsvr_open";
+        return "dsvr_absent"; /* a complete directory without a video stream: the artifact is missing, not the harness */
     }
     if (fread(hdr, 1u, sizeof hdr, fp) != sizeof hdr) {
         fclose(fp);
@@ -260,8 +262,11 @@ int dsr_summary_main(const char *dir)
     }
     why = decode_dsvr(dir, &out);
     if (why != NULL) {
+        int absent = (strcmp(why, "dsvr_absent") == 0);
+
         printf("SUMMARY complete=no reason=%s " EVIDENCE "\n", why);
-        return (int)DSR_harness_failure;
+        /* an absent video.dsvr is an incomplete evidence set (6); every other decode refusal is a malformed stream (3) */
+        return absent ? (int)DSR_missing_artifact : (int)DSR_harness_failure;
     }
     printf("VIDEO_SOURCE file=%s bytes=%llu records=%llu version=%u\n", dsr_art_file(ART_VIDEO), (unsigned long long)out.bytes, (unsigned long long)out.records, (unsigned)DSVR_VERSION);
     if (out.have_first_record) {
