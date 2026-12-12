@@ -271,6 +271,62 @@ cmd_agree() {
   row psg_tone psg_tone progress,time,psg,pcm
   row spr_limit spr_limit progress,time,video
 
+  # ---- the binding set of the 263-line machine (plan 21-04; D-08 to D-11, REPRO-02): each twin's identity.record field rows must equal the request of
+  # the REQUIRED record_bindings_263 case, field by field, by exact string equality. The expected values are read from the case and never typed here (D-10);
+  # a missing request or expect is a harness error, a mismatch is CONTROL BROKEN and gate red (D-09), and identity.record is not parsed in C (D-08). bind_args
+  # supplies all seven OPEN fields and the case's five values override the defaults, so the two io fields stay bound (a five-item list would be refused as load.open_unbound).
+  n_bindings=0
+  rb_req=$(case_val record_bindings_263 request)
+  rb_exp=$(case_val record_bindings_263 expect)
+  [ -n "$rb_req" ] && [ -n "$rb_exp" ] || harness "HARNESS_ERROR the record_bindings_263 case has no request or expect"
+  # the bind. items of the request without their bind. prefix, as NAME=VALUE overrides for bind_args
+  rb_ov=""
+  rb_old_ifs=$IFS
+  IFS=';'
+  for rb_item in $rb_req; do
+    case $rb_item in
+      bind.*) rb_ov="$rb_ov ${rb_item#bind.}" ;;
+    esac
+  done
+  IFS=$rb_old_ifs
+  # bind_row DIR KEY: the value of the [field_NAME] table of identity.record (KEY is field_NAME.value), empty when absent
+  bind_row() {
+    br_tab="[${2%.value}]"
+    awk -v t="$br_tab" '
+      $0 == t { m = 1; next }
+      /^\[/ { m = 0 }
+      m && /^value = "/ { v = $0; sub(/^value = "/, "", v); sub(/"$/, "", v); print v; exit }
+    ' "$1/identity.record" 2>/dev/null || true
+  }
+  for rb_twin in black_twin work_twin; do
+    rb_img=$fx/$(printf '%s' "$rb_twin" | tr '_' '-').pce
+    # shellcheck disable=SC2086
+    hl_run "bind_$rb_twin" --rom "$rb_img" $prof_args $(bind_args $rb_ov) --until-mclk 2000000 --verdict none --expect progress,time,video
+    rb_ok=1
+    IFS=';'
+    for rb_e in $rb_exp; do
+      case $rb_e in
+        field_*.value=*) ;;
+        *) continue ;;
+      esac
+      rb_key=${rb_e%%=*}
+      rb_want=${rb_e#*=}
+      rb_field=${rb_key#field_}
+      rb_field=${rb_field%.value}
+      rb_got=$(bind_row "$work/bind_$rb_twin" "$rb_key")
+      if [ "$rb_got" != "$rb_want" ]; then
+        echo "CONTROL BROKEN bindings $rb_twin ($rb_field is '$rb_got', wanted '$rb_want')"
+        hl_bad=1
+        rb_ok=0
+      fi
+    done
+    IFS=$rb_old_ifs
+    if [ "$rb_ok" -eq 1 ]; then
+      echo "HEADLESS_BINDINGS $rb_twin ok"
+      n_bindings=$((n_bindings + 1))
+    fi
+  done
+
   # ---- repeatability (E0, not correctness): a second run and a run at the chunk size 2^18 give byte-identical artifacts and manifests ----
   for rp_case in ds_proto psg_tone spr_limit; do
     case $rp_case in

@@ -2620,8 +2620,8 @@ stage_named_controls() {
 # prints only its CHECK line). First the static mini-roots of tests/gate/run-check (text artifacts and a manifest only, no binary committed) through run_controls: ok-* must pass, every other case must give exactly the code of its EXPECT. Then scripts/run-check agree runs the live
 # matrix: HEADLESS_AGREE (eleven runs whose outcome is the verdict the conformance case declares), HEADLESS_REPEAT (two runs and the chunk sizes 2^20 and 2^18 byte identical), HEADLESS_XCHECK (the runner streams equal ds_runner --audio-out, --video-out and --trace-out by host sha256),
 # HEADLESS_TIMEPROG (time.txt and the last progress row against the RESULT line of ds_runner --only), HEADLESS_FLAG (compared flag effects), HEADLESS_NEG (the negative controls) and HEADLESS_VERIFIERS (the C verifier duospool-run --verify and the awk verifier print the same outcome
-# name for every directory), and HEADLESS_XOPT (plan 06-06: the installed -O2 runner of the shared scratch install and the gate build give identical artifacts and manifest for ds_proto and psg_tone, identity.record and the identity table left out).
-# A matrix with fewer rows than the plan names (agree 11, neg 20, xcheck 5, timeprog 4, flag 6, xopt 2, no repeat line) is a dead matrix and a harness error, never a pass. build/gate/audio, video and traces are made and removed by the matrix and removed again here
+# name for every directory), and HEADLESS_XOPT (plan 06-06: the installed -O2 runner of the shared scratch install and the gate build give identical artifacts and manifest for ds_proto and psg_tone, identity.record and the identity table left out), and HEADLESS_BINDINGS (plan 21-04: each twin's identity.record field rows equal the request of the record_bindings_263 case).
+# A matrix with fewer rows than the plan names (agree 11, neg 20, xcheck 5, timeprog 4, flag 6, xopt 2, bindings 2, no repeat line) is a dead matrix and a harness error, never a pass. build/gate/audio, video and traces are made and removed by the matrix and removed again here
 # (the conformance stage requires build/gate/traces absent when it starts). Evidence tier E0: repeatability and agreement with independent writers, no accuracy, compatibility or hardware claim.
 stage_headless() {
   fixture_build_run || return $?
@@ -2665,7 +2665,7 @@ stage_headless() {
   if [ "$hl_r" -eq 0 ]; then
     # a dead matrix is never a pass: every family of rows must be as large as the plan names it
     hl_bad=""
-    for hl_row in HEADLESS_AGREE:11 HEADLESS_NEG:20 HEADLESS_XCHECK:5 HEADLESS_TIMEPROG:4 HEADLESS_FLAG:6 HEADLESS_REPEAT:1 HEADLESS_XOPT:2; do
+    for hl_row in HEADLESS_AGREE:11 HEADLESS_NEG:20 HEADLESS_XCHECK:5 HEADLESS_TIMEPROG:4 HEADLESS_FLAG:6 HEADLESS_REPEAT:1 HEADLESS_XOPT:2 HEADLESS_BINDINGS:2; do
       hl_n=$(awk -v tag="${hl_row%%:*}" '$1 == tag { n++ } END { print n + 0 }' build/gate/headless.out)
       if [ "$hl_n" -lt "${hl_row#*:}" ]; then hl_bad="$hl_bad ${hl_row%%:*}=$hl_n(wanted ${hl_row#*:})"; fi
     done
