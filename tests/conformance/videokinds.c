@@ -1186,7 +1186,7 @@ static int vk_s_display_lines(struct vk_rc *rc)
     return complete >= 1u ? VG_PASS : vk_bad(rc, "STRUCT display_lines: the stream holds no complete frame");
 }
 
-/* STRUCT first_display (ASSUMED LED-VID-0005, D-14, D-15): the record at the literal frame and line carries the literal geometry and its first dot; the record is selected by frame and line, so a missing record is a VG_FAIL, never a harness fault. The walker validates only 64 <= rec_bytes <= VK_MAX_REC and off + rec_bytes <= stored, never the payload arithmetic, so the check bounds its own reads before the first payload byte. */
+/* STRUCT first_display (ASSUMED LED-VID-0005, D-14, D-15): the record at the literal frame and line carries the literal geometry and its first dot; the record is selected by frame and line, so a missing record is a VG_FAIL, never a harness fault. The walker validates only 64 <= rec_bytes <= VK_MAX_REC and off + rec_bytes <= stored, never the payload arithmetic, so the check requires rec_bytes to equal VK_HDR + ((4*active_w + 7) & ~7); that equality is the bound that keeps the payload reads inside the record (the payload is at least 4*active_w bytes and active_w is nonzero). */
 static int vk_s_first_display(struct vk_rc *rc)
 {
     static const char *const keys[] = {"active_w", "line", "frame", "frame_lines", "active_x", "active_k", "rec_bytes", "index", "colour"};
@@ -1223,7 +1223,7 @@ static int vk_s_first_display(struct vk_rc *rc)
             return VG_FAIL;
         }
         /* the record's own rec_bytes must agree with its own active_w, so a record whose fields contradict each other cannot make the payload reads leave its own bytes */
-        if ((uint64_t)rb_raw != (uint64_t)VK_HDR + (uint64_t)((4u * raw + 7u) & ~7u) || 2u * (uint64_t)raw > (uint64_t)rb_raw - (uint64_t)VK_HDR) {
+        if ((uint64_t)rb_raw != (uint64_t)VK_HDR + (uint64_t)((4u * raw + 7u) & ~7u)) {
             snprintf(rc->why, rc->cap, "STRUCT first_display: frame %llu line %llu has a rec_bytes that contradicts its active_w", (unsigned long long)frame, (unsigned long long)line);
             return VG_FAIL;
         }
