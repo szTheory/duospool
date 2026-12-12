@@ -302,6 +302,12 @@ cmd_agree() {
     rb_img=$fx/$(printf '%s' "$rb_twin" | tr '_' '-').pce
     # shellcheck disable=SC2086
     hl_run "bind_$rb_twin" --rom "$rb_img" $prof_args $(bind_args $rb_ov) --until-mclk 2000000 --verdict none --expect progress,time,video
+    # identity.record is written before a late failure (a sink overflow or a budget abort), so the rows are trusted only for a run that actually passed
+    if [ "$hl_rc" -ne 0 ] || [ "$hl_outcome" != pass ]; then
+      echo "CONTROL BROKEN bindings $rb_twin (the run gave outcome '$hl_outcome' exit $hl_rc)"
+      hl_bad=1
+      continue
+    fi
     rb_ok=1
     IFS=';'
     for rb_e in $rb_exp; do
