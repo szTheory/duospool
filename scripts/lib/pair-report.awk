@@ -6,7 +6,7 @@
 # out: the report unchanged on stdout when the floor holds; on a report below the floor, the single line
 #        HARNESS_ERROR the differ emitted no observations
 #      on stderr and exit 2, with nothing on stdout.
-# The floor is a structural minimum, not a verdict: at least 5 lines beginning PAIR, exactly one PAIR_DIVERGENCE line, and the last non-blank
+# The floor is a structural minimum, not a verdict: at least 8 lines beginning PAIR, exactly one PAIR_DIVERGENCE line, and the last non-blank
 # line exactly PAIR_COMPLETE evidence=none. A crafted or truncated report therefore turns red instead of reading as a pass.
 # POSIX/BWK awk only: no hex literals, no interval expressions, no printf %d on a 64-bit value.
 BEGIN {
@@ -23,7 +23,7 @@ BEGIN {
   if ($0 != "") last = $0
 }
 END {
-  if (npair < 5 || ndiv != 1 || last != "PAIR_COMPLETE evidence=none") {
+  if (npair < 8 || ndiv != 1 || last != "PAIR_COMPLETE evidence=none") {
     print "HARNESS_ERROR the differ emitted no observations" > "/dev/stderr"  # rule-report-floor
     exit 2
   }
