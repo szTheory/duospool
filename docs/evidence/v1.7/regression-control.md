@@ -27,4 +27,4 @@ The evidence is E0 repeatability only: the same fixture and binding produce the 
 
 ## Fresh observations
 
-The focused stages are `sh scripts/check --stage ledger-entries`, `--stage inventory`, `--stage profile-inventory`, `--stage docs-claims` and `--stage conformance`. The full gate is `sh scripts/check`; in this environment the only non-passing stage is the pre-existing environment-limited `native-host` stage, and no stage is recorded as not run.
+The focused stages are `sh scripts/check --stage ledger-entries`, `--stage inventory`, `--stage profile-inventory`, `--stage docs-claims` and `--stage conformance`. The full gate is `sh scripts/check`; in this environment it ran 77 stages, with 76 passing and only the pre-existing environment-limited `native-host` stage reporting ERROR (the headless GUI/automation proof), and no stage recorded as not run. The no-core proof was re-run after the gate: the `src/core` and `profiles` diff from the pinned base and the working-tree status over both paths are empty, and `DS_BEHAVIOUR_EPOCH` is `6u`.
