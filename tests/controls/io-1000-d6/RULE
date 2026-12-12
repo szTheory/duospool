@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Toy control (plan 25-01; FIX-02, phase 23/24): the $1000 bit-6 field of ds_io_read made to read the opposite value, made from the live
+# src/core/io.c by scripts/control-mutate. The anchor is the one statement that turns the bound profile field io_1000_d6_value into d6 (the
+# ASSUMED LED-IO-0001 field, open). The replacement inverts the ternary, so the toy reads d6 = 0 where the request binds 1 and d6 = 1 where it
+# binds 0: the io_probe_d6_1 case then takes the VDC/VCE path and the io_probe_d6_0 case the unmapped-bank path, so both cases must come out
+# guest_failure. This proves the two cases are live against the bound bit-6 value, E0. The real core passes both cases (REQUIRED cases).
+tag=rule-io-1000-d6
+file=src/core/io.c
+anchor=uint32_t d6 = inst->profile.field[DS_FIELD_io_1000_d6_value].value[0] == '1' ? 1u : 0u;
+replace=uint32_t d6 = inst->profile.field[DS_FIELD_io_1000_d6_value].value[0] == '1' ? 0u : 1u;
