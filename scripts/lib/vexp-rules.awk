@@ -139,8 +139,9 @@ BEGIN {
   ck["spr_line"] = "slots,covering,ovf,col,k,held"   # plan 04.1-02: slots_used, covering and the OVERFLOW and COLLISION flags of display line k of the frame the author marks held; not a grid check (the line is counted from the first active record of the frame, the frame is the author's mark as ;held= of a ROWS row)
   ck["flat_frame"] = "index,frame,from,count,burst"
   ck["flat_at"] = "index,reg,wr,d,count"
+  ck["first_display"] = "active_w,line,frame,frame_lines,active_x,active_k,rec_bytes,index,colour"   # plan 21-02 (D-14): the record at an exact frame and line; active_w is first so F0 flips it
   # the checks that use the 1365-clock grid, the frame length, the window origin or the join of a write stamp to the grid: their class is ASSUMED (ER-10, the weakest class of the inputs wins)
-  split("count origins frame_lines records_per_frame display_lines div_first line_dirty window display_flags line_dirty_hv cr_change frame_flags flat_frame flat_at", gl, " ")
+  split("count origins frame_lines records_per_frame display_lines div_first line_dirty window display_flags line_dirty_hv cr_change frame_flags flat_frame flat_at first_display", gl, " ")
   for (i = 1; i in gl; i++) {
     gridck[gl[i]] = 1
   }
