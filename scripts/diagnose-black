@@ -325,7 +325,8 @@ if ! grep -q '^END' "$tmp/dsvr.a" || ! grep -q '^END' "$tmp/dsvr.b"; then
 fi
 
 # the bounded common-time instruction comparison: it runs on every report, so rule 4 (cpu_irq_timing) is reachable on the path where the
-# display and ledger streams agree. T is the earlier of the two first stamps; each side is read as a bounded window from its lower bound.
+# display and ledger streams agree. T is the later of the two first stamps, so the earlier-starting side skips records before the common
+# machine time and both sides are read as a bounded window from that shared time.
 a_insn="$tmp/a/trace.insn"
 b_insn="$tmp/b/trace.insn"
 a_ninsn=$(( $(wc -c < "$a_insn" | tr -d ' ') / 24 ))
@@ -336,7 +337,7 @@ if [ -z "$a_first" ] || [ -z "$b_first" ]; then
   printf 'PAIR_REFUSED reason=trace_insn_framing evidence=none\n'
   exit 2
 fi
-if [ "$a_first" -lt "$b_first" ]; then t_common=$a_first; else t_common=$b_first; fi
+if [ "$a_first" -gt "$b_first" ]; then t_common=$a_first; else t_common=$b_first; fi
 la=$(insn_lower_bound "$a_insn" "$t_common" "$a_ninsn")
 lb=$(insn_lower_bound "$b_insn" "$t_common" "$b_ninsn")
 wa=$(( a_ninsn - la ))
