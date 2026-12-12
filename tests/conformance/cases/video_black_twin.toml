@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The failing twin scene (plan 21-07; D-11, D-13, D-14, D-15, REPRO-03, REPRO-04): the authored fixture fixtures/src/black_twin.s writes no VDC register and palette entry $100 = 0,
+# so the power-on VDC registers stay zero and the frame is a burst frame (D-157): active_x = (0 + 1) * 8 = 8, active_w = (0 + 1) * 8 = 8 dots, rec_bytes = 64 + ((4 * 8 + 7) & ~7) = 96,
+# every active dot index 256 with colour 0. The runner kind video (tests/conformance/videokinds.c) judges the line records by the first_display STRUCT group of fixtures/src/black_twin.vexp.
+# The case binds lines_per_frame = 263 explicitly (D-11: the defaults are 262) and pins LED-VID-0019, the assumed E0 "power-on default, not a diagnosis" record (D-18).
+# The literals are not in this file: they live in fixtures/src/black_twin.vexp. The evidence is E0 structural; the word pass is not a support claim.
+id = "video_black_twin"
+kind = "video"
+fixture = "authored:black-twin"
+request = "bind.lines_per_frame=263"
+expect = "rom=black-twin;id=31;scene=video_black_twin"
+meaning = "The black twin writes no VDC register and palette entry $100 = 0, so the power-on VDC registers stay zero and every judged display line is the 8-wide burst-frame default: the frame 1 line 2 record has active_x 8, active_w 8, rec_bytes 96, index 256 and colour 0 (black), asserted by the first_display STRUCT row, E0 structural evidence"
+required = true
+control = false
+expect_outcome = "pass"
+pins = ["LED-VID-0019"]
+until_mclk = 2000000
+checks = 2

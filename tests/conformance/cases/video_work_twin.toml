@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The working twin scene (plan 21-07; D-11, D-13, D-14, D-15, REPRO-03, REPRO-04): the authored fixture fixtures/src/work_twin.s writes HSR $0202 (HDS 2), HDR $031F (HDW 31) and palette entry $100 = $1FF,
+# so the active window is active_x = (2 + 1) * 8 = 24 dots from the line origin and active_w = (31 + 1) * 8 = 256 dots wide, rec_bytes = 64 + ((4 * 256 + 7) & ~7) = 1088, and every active dot is the blank index 256 with colour 511.
+# The runner kind video (tests/conformance/videokinds.c) judges the line records by the first_display STRUCT group of fixtures/src/work_twin.vexp.
+# The case binds lines_per_frame = 263 explicitly (D-11: the defaults are 262). The literals are not in this file: they live in fixtures/src/work_twin.vexp.
+# The evidence is E0 structural; the word pass is not a support claim.
+id = "video_work_twin"
+kind = "video"
+fixture = "authored:work-twin"
+request = "bind.lines_per_frame=263"
+expect = "rom=work-twin;id=32;scene=video_work_twin"
+meaning = "The work twin writes HSR $0202 and HDR $031F and palette entry $100 = $1FF, so the judged display lines are 256 dots wide from dot 24 with the burst-frame index 256 and colour 511 (non-black): the frame 1 line 2 record has active_x 24, active_w 256, rec_bytes 1088, index 256 and colour 511, asserted by the first_display STRUCT row, E0 structural evidence"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 2000000
+checks = 2

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The record fault sweep of the scene video_work_twin of the work_twin ROM (plan 21-07; D-13, D-14, D-17, REPRO-04): the runner kind video_fault_sweep runs the guest of the video case once, captures the raw records and the dev log,
+# and for every group of the scene in fixtures/src/work_twin.vexp applies each fault the group declares in kills= to a copy of the records in memory
+# (F0 perturbs the first number of the first row of the group; F6 widens the focus line's active width, and F3, F4 and F8 act on lines), and requires the group to come out as a failure.
+# A group that a declared fault leaves green, or on which the fault cannot act, is VIDEO_GROUP_VACUOUS and fails the case. The scene must hold exactly one REQUIRED sweep (D-172, VIDEO_SCENE_NO_SWEEP).
+# E0: a mechanism that shows the literal comparison live, no claim about any video, and the word pass is not a support claim.
+id = "video_fault_sweep_work_twin"
+kind = "video_fault_sweep"
+fixture = "authored:work-twin"
+request = "bind.lines_per_frame=263"
+expect = "rom=work-twin;id=32;scene=video_work_twin"
+meaning = "The first_display group of video_work_twin turns into a failure under each record fault it declares (a perturbed literal or a widened focus line), so the literal group of the scene is not vacuous, E0"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 2000000
+checks = 2

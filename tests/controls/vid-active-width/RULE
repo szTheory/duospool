@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Toy control (plan 21-07; D-17, REPRO-04): the active width (HDW + 1) * 8 made (HDW + 2) * 8, one dot group too wide, made from the live src/core/vid.c by scripts/control-mutate. The anchor is the one
+# statement of active_window that computes aw (the width in dots of the divider div from the HDW field of HDR). The replacement widens every active window by 8 dots: the black twin's 8-wide record becomes
+# 16 dots wide and the work twin's 256-wide record becomes 264 dots wide, so the first_display literals (active_w 8 and 256) fail and both twin cases must come out guest_failure. This proves the
+# first_display check is live against the width it asserts, E0. The real core passes both cases (REQUIRED cases).
+tag=rule-vid-active-width
+file=src/core/vid.c
+anchor=uint32_t aw = (hdw + 1u) * 8u;
+replace=uint32_t aw = (hdw + 2u) * 8u;

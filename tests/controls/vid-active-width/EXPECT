@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Case ids that must come out guest_failure on the toy, one per line; a second column pass (a TAB and the word pass) marks a case that must STAY pass (F-4). Both twins assert an exact active_w
+# (8 and 256), so the widened window fails the first_display literal in each and both are red; neither has a second column.
+video_black_twin
+video_work_twin
