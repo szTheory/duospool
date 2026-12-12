@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# io_probe.checks - one row per CHECK of fixtures/src/io_probe.s (plan 25-01; FIX-02, phase 23/24). Columns separated by one TAB: check index
+# (1-based), slug, class tag, meaning and the fifth column observe. Every check is a CHECK_OBSERVE row, so the case supplies its expected byte
+# (observe=IDX:VALUE): the bit-6 mechanism is an assumption, and the palette read-back follows H6-5. A pass is not a support claim (ER-4).
+id=33
+checks=4
+1	io-1000-bit6	ASSUMED:LED-IO-0001	The $1000 read with bit 6 masked: $40 under the bound io_1000_d6_value=1 and $00 under 0	observe
+2	io-probe-path	ASSUMED:LED-IO-0001	The boot path the bit-6 test selects: $02 takes MPR2 = $90 and JMP $4000, $01 programs the VDC/VCE	observe
+3	vce-entry256-low	MAN:H6-5	Entry $100 low byte read back by H6-5 after the clear-path write of $1FF ($FF), or $00 on the set path where no VCE write happens	observe
+4	unmapped-4000	ASSUMED:LED-CPU-0012	The read of logical $4000 while MPR2 = $90 is the unmapped constant $FF	observe

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Fixture manifest entry (plan 25-01; FIX-02, phase 23/24): one authored HuCard image of fixtures/src/io_probe.s, the $1000 bit-6 probe of the
+# v1.7 no-core-defect finding. The bytes are assembled in the gate by ca65 and ld65 and are never committed. scripts/fixture-check compares size
+# and sha256 below with the bytes scripts/fixture-build wrote, as hashed by the host sha tool, so a changed source, library or toolchain output
+# turns the gate red. The pin was measured on the Homebrew cc65 2.19 bottle (see fixtures/lib/TOOLS.md); it proves the build is repeatable,
+# nothing more. The image is 32 banks (256 KiB) of $FF except bank 0, which holds the reset code, the check-literal table and the vectors.
+id = "io_probe"
+kind = "authored"
+source = "fixtures/src/io_probe.s"
+recipe = "io-probe: ca65 --cpu huc6280 -D ROMBANKS=32 -I fixtures/lib -o build/gate/fx/io-probe.o fixtures/src/io_probe.s; ld65 -C fixtures/lib/hucard.cfg -D ROMBANKS=32 -o build/gate/fixtures/io-probe.pce build/gate/fx/io-probe.o"
+toolchain = "cc65 V2.19 (ca65 prints V2.18; identity by encoding-matrix bytes, plan 03-08), Homebrew bottle 2.19 locally, hashed by sha256sum or shasum -a 256"
+size = 262144
+sha256 = "6bd914fafd978d4077cef0eb0d179aa6d767f3774a7f8c1b5023a676b96d7f3b"
+licence = "0BSD"
+notices = "none: assembled at gate time from the project-owned sources fixtures/src/io_probe.s and fixtures/lib/*.inc and hucard.cfg (0BSD); no HuC, PCEAS or cc65 library or startup code, no emulator code, no game content"
+redistribution = "generated-not-committed"
+meaning = "Authored diagnostic HuCard of 256 KiB: the $1000 bit-6 probe of the v1.7 no-core-defect finding. It reads $1000 with MPR0 = $FF, tests bit 6 and either programs HSR/HDR and VCE entry $100 = $1FF (bit 6 clear) or maps MPR2 to the out-of-window bank $90, reads the unmapped constant $FF and ends the set path (bit 6 set). 4 observe-only DSV1 checks; E0, not a support claim."
+verdict_source = "spec-literal:LED-IO-0001+spec-literal:LED-CPU-0012+manual-cite:H6-5"
