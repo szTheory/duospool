@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The full binding set of the 263-line machine (plan 21-04; D-08, D-09, D-10, D-11, REPRO-02): the five open fields the reproducer must
+# record and assert are bound explicitly, because the conformance and run-check defaults are 262. The expect rows are the five literal
+# [field_*] values this case binds; they live here and nowhere else (D-10). No [bindings] table is added and DS_TEXT_FORMAT_VERSION stays 8
+# (D-08): identity.record already prints every field in its own [field_*] table. Evidence tier E0: the record repeats the request and says
+# nothing about the machine.
+id = "record_bindings_263"
+kind = "record_lines"
+fixture = "plain-256k"
+request = "bind.lines_per_frame=263;bind.psg_tick_divisor=6;bind.powerup_policy=zero;bind.content_byte_order=pce;bind.content_copier_header=refuse"
+expect = "field_lines_per_frame.value=263;field_psg_tick_divisor.value=6;field_powerup_policy.value=zero;field_content_byte_order.value=pce;field_content_copier_header.value=refuse"
+meaning = "A 263-line run binds lines_per_frame 263, psg_tick_divisor 6, powerup_policy zero, content_byte_order pce and content_copier_header refuse, and the five field tables show those values; the 262 default would be a different machine, and a second run repeats the record (E0 repeatability)"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
