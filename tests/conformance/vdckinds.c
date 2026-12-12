@@ -2779,7 +2779,7 @@ void kind_vdc_vblank_wrap(const struct kase *k, struct ctx *c, char *got, size_t
 
 /* ---- kind vdc_poweron_policy_diff (plan 04-13; D-167, Pitfall 13, T-04-45) ---- */
 
-#define VP_ITEMS_MAX 8u
+#define VP_ITEMS_MAX 9u /* the seven video fixtures of plan 04-13 plus the two v1.7 twins of plan 21-07 (D-167: every video fixture is judged) */
 #define VP_O_FRAME 8u    /* the layout of D-161 as this file knows it (hand-written, ER-13) */
 #define VP_O_ACTIVE_W 24u
 #define VP_O_BORDER 26u
