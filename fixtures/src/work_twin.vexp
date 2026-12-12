@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# work_twin.vexp - the hand-derived literal row of the work_twin video scene (plan 21-03; D-11, D-12, D-14, D-15, D-16, REPRO-03, REPRO-04).
+# scripts/fixture-build writes this file, comments dropped, as build/gate/fixtures/work-twin.vexp.tsv; the runner kind video (tests/conformance/videokinds.c) reads only that file.
+# One literal scene judges one ROM (work-twin, the fixture fixtures/src/work_twin.s): video_work_twin selects the frame 1 line 2 record and compares its geometry and first dot.
+# Derivation (D-11, D-12, D-15; ASSUMED LED-VID-0005): the fixture writes HSR $0202 (HDS = 2) and HDR $031F (HDW = 31); active_x = (HDS + 1) * 8 = (2 + 1) * 8 = 24 and
+# active_w = (HDW + 1) * 8 = (31 + 1) * 8 = 256 dots; rec_bytes = 64 + ((4 * 256 + 7) & ~7) = 64 + 1024 = 1088.
+# VDS = 0 puts the first display line at line 2 and VDW = 0 makes it the only display line of the vertical cycle's VDW state; the 263-line frame of D-11 is bound, so frame 1 line 2 is a display line with active_k = 0.
+# CR stays 0 (BB = SB = 0), so the frame is a burst frame (D-157): every active dot is the blank index 256, and palette entry $100 was written $1FF (H6-5), so the colour of dot 0 is 511 (non-black).
+# The row is classed ASSUMED:LED-VID-0005 (the window origin and width formula) as E0 structural evidence, never a hardware oracle. active_w is first so the F0 fault flips the literal.
+scene	video_work_twin	case=video_work_twin	role=literal
+group	video_work_twin	first	form=STRUCT	class=ASSUMED:LED-VID-0005	sym=none	kills=F0,F6
+row	video_work_twin	first	check=first_display	active_w=256;line=2;frame=1;frame_lines=263;active_x=24;active_k=0;rec_bytes=1088;index=256;colour=511

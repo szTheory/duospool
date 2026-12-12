@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# black_twin.checks - one row per CHECK of fixtures/src/black_twin.s (plan 21-03; D-12, REPRO-03). Columns separated by one TAB: check index (1-based), slug, class tag, meaning.
+# The two checks read back the palette entry $100 the guest wrote by the procedure of H6-5 (MAN:H6-5); the raster is judged from the line records by the video case (fixtures/src/black_twin.vexp).
+# A pass is not a support claim (ER-4).
+id=31
+checks=2
+1	pal-entry256-low	MAN:H6-5	Entry $100 of the colour table reads back the low byte the guest wrote: 0
+2	pal-entry256-bit8	MAN:H6-5	Entry $100 reads back bit 8 clear: 0 is below 256
