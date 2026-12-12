@@ -3099,8 +3099,8 @@ stage_pair_trace() {
   pt_want "$tmp/pt-rows.out" -qxF 'PAIR_SAME layer=vdc_vce kind=write_ledger count=2 evidence=none' 'crafted equal-case ledger line' || true
   pt_want "$tmp/pt-rows.out" -qxF 'PAIR_DIVERGENCE none evidence=none' 'crafted identical rows diverge not' || true
 
-  # control 4b: the report floor. A 4-line report is exit 2 with the HARNESS_ERROR line and empty stdout; a valid 5-line report passes unchanged.
-  printf 'PAIR format=1 evidence=none\nPAIR_INPUT x\nPAIR_INPUT_SAME y\nPAIR_DIVERGENCE none evidence=none\n' > "$tmp/pt-floor.out"
+  # control 4b: the report floor. A 7-line report is exit 2 with the HARNESS_ERROR line and empty stdout; a valid 8-line report passes unchanged.
+  printf 'PAIR format=1 evidence=none\nPAIR_INPUT x\nPAIR_INPUT_SAME y\nPAIR_SAME layer=vdc_vce kind=write_ledger count=0 evidence=none\nPAIR_SAME layer=video kind=records count=0 evidence=none\nPAIR_SAME layer=state kind=final_digest sha256=00 evidence=none\nPAIR_DIVERGENCE none evidence=none\n' > "$tmp/pt-floor.out"
   if awk -f "$here/lib/pair-report.awk" < "$tmp/pt-floor.out" > "$tmp/pt-floor.stdout" 2> "$tmp/pt-floor.stderr"; then pt_floor_rc=0; else pt_floor_rc=$?; fi
   if [ "$pt_floor_rc" -ne 2 ] || [ -s "$tmp/pt-floor.stdout" ] || ! grep -qxF 'HARNESS_ERROR the differ emitted no observations' "$tmp/pt-floor.stderr"; then
     echo "CONTROL BROKEN pair-trace (the floor is dead: exit $pt_floor_rc)"
