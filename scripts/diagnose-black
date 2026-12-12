@@ -32,6 +32,7 @@
 #   PAIR_SAME layer=video kind=records count=.. evidence=none
 #   PAIR_SAME|PAIR_DIFF layer=video kind=frame_digest .. evidence=none
 #   PAIR_SAME|PAIR_DIFF layer=state kind=chunk_digest .. evidence=none
+#   PAIR_SKIP layer=state kind=chunk_digest chunks=0 evidence=none   no CHUNK/VCHUNK row exists, so no chunk was compared
 #   PAIR_SAME|PAIR_DIFF layer=state kind=final_digest .. evidence=none
 #   PAIR_DIVERGENCE layer=.. kind=.. .. evidence=none    (exactly one)
 #   PAIR_COMPLETE evidence=none
@@ -454,32 +455,43 @@ if [ "$frame_bad" -eq 0 ]; then
   emit "PAIR_SAME layer=video kind=frame_digest frames=$frame_total evidence=none"
 fi
 
-# per-chunk state digests: the raw dev records then the raw video records of each int(machine_time / progress_grid_mclk) chunk
-if [ "$a_chunk" -gt 0 ]; then nchunks=$(( (a_until + a_chunk - 1) / a_chunk )); else nchunks=1; fi
-chunk_bad=0
-c=0
-while [ "$c" -lt "$nchunks" ]; do
-  : > "$tmp/chunk.a.$c"
-  : > "$tmp/chunk.b.$c"
-  for side in a b; do
-    if [ "$side" = a ]; then led="$tmp/led.a"; dsvr="$tmp/dsvr.a"; ddir="$tmp/a"; else led="$tmp/led.b"; dsvr="$tmp/dsvr.b"; ddir="$tmp/b"; fi
-    doff=$(awk -F'\t' -v c="$c" '$1 == "CHUNK" && $2 == c { print $3; exit }' "$led")
-    dlen=$(awk -F'\t' -v c="$c" '$1 == "CHUNK" && $2 == c { print $4; exit }' "$led")
-    voff=$(awk -F'\t' -v c="$c" '$1 == "VCHUNK" && $2 == c { print $3; exit }' "$dsvr")
-    vlen=$(awk -F'\t' -v c="$c" '$1 == "VCHUNK" && $2 == c { print $4; exit }' "$dsvr")
-    if [ -n "$doff" ] && [ -n "$dlen" ]; then tail -c +$(( doff + 1 )) "$ddir/trace.dev" | head -c "$dlen" >> "$tmp/chunk.$side.$c"; fi
-    if [ -n "$voff" ] && [ -n "$vlen" ]; then tail -c +$(( voff + 1 )) "$ddir/video.dsvr" | head -c "$vlen" >> "$tmp/chunk.$side.$c"; fi
-  done
-  ca=$(digest_file "$tmp/chunk.a.$c")
-  cb=$(digest_file "$tmp/chunk.b.$c")
-  if [ "$ca" = "$cb" ]; then :; else
-    emit "PAIR_DIFF layer=state kind=chunk_digest chunk=$c a_sha=$ca b_sha=$cb evidence=none"
-    chunk_bad=1
-  fi
-  c=$((c + 1))
+# per-chunk state digests: the raw dev records then the raw video records of each int(machine_time / progress_grid_mclk) chunk. The chunk count
+# is derived from the highest CHUNK/VCHUNK index actually present, not from the requested --until: the runner stops at or past the bound, so a
+# record stamped at an exact multiple of the chunk would fall in a chunk the requested-bound count never visits and be silently dropped.
+chunk_max=-1
+for chunk_f in "$tmp/led.a" "$tmp/led.b" "$tmp/dsvr.a" "$tmp/dsvr.b"; do
+  chunk_m=$(awk -F'\t' '($1 == "CHUNK" || $1 == "VCHUNK") && $2 + 0 > m { m = $2 + 0 } END { print (m == "" ? -1 : m) }' "$chunk_f")
+  if [ "$chunk_m" -gt "$chunk_max" ]; then chunk_max=$chunk_m; fi
 done
-if [ "$chunk_bad" -eq 0 ]; then
-  emit "PAIR_SAME layer=state kind=chunk_digest chunks=$nchunks evidence=none"
+if [ "$chunk_max" -lt 0 ]; then
+  emit "PAIR_SKIP layer=state kind=chunk_digest chunks=0 evidence=none"
+else
+  nchunks=$((chunk_max + 1))
+  chunk_bad=0
+  c=0
+  while [ "$c" -lt "$nchunks" ]; do
+    : > "$tmp/chunk.a.$c"
+    : > "$tmp/chunk.b.$c"
+    for side in a b; do
+      if [ "$side" = a ]; then led="$tmp/led.a"; dsvr="$tmp/dsvr.a"; ddir="$tmp/a"; else led="$tmp/led.b"; dsvr="$tmp/dsvr.b"; ddir="$tmp/b"; fi
+      doff=$(awk -F'\t' -v c="$c" '$1 == "CHUNK" && $2 == c { print $3; exit }' "$led")
+      dlen=$(awk -F'\t' -v c="$c" '$1 == "CHUNK" && $2 == c { print $4; exit }' "$led")
+      voff=$(awk -F'\t' -v c="$c" '$1 == "VCHUNK" && $2 == c { print $3; exit }' "$dsvr")
+      vlen=$(awk -F'\t' -v c="$c" '$1 == "VCHUNK" && $2 == c { print $4; exit }' "$dsvr")
+      if [ -n "$doff" ] && [ -n "$dlen" ]; then tail -c +$(( doff + 1 )) "$ddir/trace.dev" | head -c "$dlen" >> "$tmp/chunk.$side.$c"; fi
+      if [ -n "$voff" ] && [ -n "$vlen" ]; then tail -c +$(( voff + 1 )) "$ddir/video.dsvr" | head -c "$vlen" >> "$tmp/chunk.$side.$c"; fi
+    done
+    ca=$(digest_file "$tmp/chunk.a.$c")
+    cb=$(digest_file "$tmp/chunk.b.$c")
+    if [ "$ca" = "$cb" ]; then :; else
+      emit "PAIR_DIFF layer=state kind=chunk_digest chunk=$c a_sha=$ca b_sha=$cb evidence=none"
+      chunk_bad=1
+    fi
+    c=$((c + 1))
+  done
+  if [ "$chunk_bad" -eq 0 ]; then
+    emit "PAIR_SAME layer=state kind=chunk_digest chunks=$nchunks evidence=none"
+  fi
 fi
 
 # the final machine digest of each identity.record
