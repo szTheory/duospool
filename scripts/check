@@ -3031,7 +3031,7 @@ stage_pair_trace() {
   pt_want "$tmp/pt-same.out" -qxF 'PAIR_COMPLETE evidence=none' 'identical PAIR_COMPLETE' || true
   pt_want "$tmp/pt-same.out" -qE '^PAIR_SAME layer=video kind=first_display frame=0 line=[0-9]+ active_x=8 active_w=8 active_k=0 rec_bytes=96 evidence=none$' 'identical first-display equal-case line' || true
   pt_want "$tmp/pt-same.out" -qxF 'PAIR_SAME layer=vdc_vce kind=write_ledger count=6 evidence=none' 'identical write-ledger equal-case line' || true
-  pt_absent "$tmp/pt-same.out" -qF '^PAIR_DIFF ' 'identical input has no PAIR_DIFF line' || true
+  pt_absent "$tmp/pt-same.out" -qE '^PAIR_DIFF ' 'identical input has no PAIR_DIFF line' || true
 
   # control 2: one changed register (black-twin vs work-twin) yields the measured first divergence: the seq-0 write ledger, the filtered ledger counts
   # 6 and 12, the frame-0 hsr record diff, the frame-0 display-record geometry/colour diff, the frame-0 digest, the chunk-0 digest, the final digest and
