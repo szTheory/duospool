@@ -46,7 +46,7 @@ SWEEP_TITLE title=title-d role=control class=none frames_nonblack=45 nonblack_ma
 
 ## Classification
 
-Each staged title carries one class. Title A and Title B are `write_ledger` with `frames_nonblack=0`; Title C and Title D are `none` with a positive non-black count. This matches the Phase 23/24 finding in [root-cause.md](root-cause.md): the first divergence is the `vdc_vce` write-ledger layer, the frame-0 line-2 eight-wide record is the shared power-on default and is not the classifier, and the mechanism is the boot-time `$1000` bit-6 probe under `io_1000_d6_value=1`. The sweep confirms the class for the staged titles; it does not claim a fix and does not attribute the class to a core defect.
+Each staged title carries one class. Title A and Title B are `write_ledger` with `frames_nonblack=0`; Title C and Title D are `none` with a positive non-black count. This matches the Phase 23/24 finding in [root-cause.md](root-cause.md): the first divergence is the `vdc_vce` write-ledger layer, the frame-1 line-2 eight-wide record is the shared power-on default and is not the classifier, and the mechanism is the boot-time `$1000` bit-6 probe under `io_1000_d6_value=1`. The sweep confirms the class for the staged titles; it does not claim a fix and does not attribute the class to a core defect.
 
 ## Audio cross-reference
 
