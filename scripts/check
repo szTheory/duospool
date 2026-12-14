@@ -3926,14 +3926,22 @@ stage_libretro() {
     echo "CONTROL BROKEN libretro-audio-dump"
     return 1
   fi
-  lr_map=$(awk 'BEGIN {
-    n = split("0 1 32768 6094848", v, " ");
+  # the map is tied to the adapter's own divisor: read DS_LIBRETRO_PCM_MAX_AMPLITUDE out of libretro.c, so a changed constant turns this
+  # red instead of being re-derived from a literal that can drift from the adapter (WR-04). The four probe samples then map through the
+  # same integer formula the adapter uses, and the third and fourth outputs move when the divisor moves.
+  lr_max_amp=$(sed -n 's/^#define DS_LIBRETRO_PCM_MAX_AMPLITUDE UINT64_C(\([0-9][0-9]*\)).*/\1/p' hosts/libretro/libretro.c | head -n 1)
+  if [ "$lr_max_amp" != "6094848" ]; then
+    echo "CONTROL BROKEN libretro-audio-dump (the adapter DS_LIBRETRO_PCM_MAX_AMPLITUDE is '${lr_max_amp:-missing}', not 6094848)"
+    return 1
+  fi
+  lr_map=$(awk -v max="$lr_max_amp" 'BEGIN {
+    n = split("0 1 32768 " max, v, " ");
     out = "";
-    for (i = 1; i <= n; i++) { m = int((v[i] * 32767) / 6094848); out = out (i > 1 ? " " : "") m }
+    for (i = 1; i <= n; i++) { m = int((v[i] * 32767) / max); out = out (i > 1 ? " " : "") m }
     print out
   }')
   if [ "$lr_map" != "0 0 176 32767" ]; then
-    echo "CONTROL BROKEN libretro-audio-dump"
+    echo "CONTROL BROKEN libretro-audio-dump (the map through the adapter divisor is '$lr_map')"
     return 1
   fi
   # the negative control: --check-sizes with --dump-audio must exit 2 and leave no dump file, so the dump lives only in the main path
