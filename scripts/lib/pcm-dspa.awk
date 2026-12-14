@@ -9,6 +9,8 @@
 #        METRIC side=R scale=u32 peak=<n> dc=<n> clip=<n> crossings=<n> diffmag=<n>
 #        METRIC side=L scale=s16 rms=<n>
 #        METRIC side=R scale=s16 rms=<n>
+#        WINDOW side=L index=<n> rms=<n>   one per 1-second window and one for the final partial window (plan 26-02)
+#        WINDOW side=R index=<n> rms=<n>
 #        END frames=<n>
 #        BAD dspa_header | BAD dspa_framing   a refusal; the driver prints PCM_REFUSED and exits 2
 # The on-disk header is NOT the in-memory sink header: "duospool-pcm" (0-11), NUL (12), u32 version 1 (13), u32 sample_mclk (17), u16 2 (21-22),
@@ -21,6 +23,8 @@ BEGIN {
   nf = 0
   bad = 0
   clip_level = 6094848
+  # one second of the adapter's declared sample_rate (hosts/libretro/libretro.c:509), rounded from the 192-mclk grid
+  window_samples = 111862
 }
 {
   for (i = 1; i <= NF; i++) {
@@ -61,6 +65,8 @@ END {
   metric("R", R)
   printf "METRIC side=L scale=s16 rms=%.0f\n", rms_of(L)
   printf "METRIC side=R scale=s16 rms=%.0f\n", rms_of(R)
+  windows("L", L)
+  windows("R", R)
   printf "END frames=%.0f\n", nf
 }
 # le32(o): the little-endian u32 at byte offset o of the current buffer
@@ -108,4 +114,23 @@ function rms_of(x,   i, v, s) {
   }
   if (nf == 0) return 0
   return sqrt(s / nf)
+}
+# windows(side, x): one WINDOW row per 1-second window and one for the final partial window, each on the s16-mapped domain; a non-empty
+# stream always yields at least one row (the last partial window), so the report always carries the WINDOW family for a real capture
+function windows(side, x,   start, i, cnt, s, v, w) {
+  if (nf == 0) return
+  w = 0
+  start = 1
+  while (start <= nf) {
+    cnt = 0
+    s = 0
+    for (i = start; i <= nf && i < start + window_samples; i++) {
+      v = (x[i] * 32767) / clip_level
+      s += v * v
+      cnt++
+    }
+    printf "WINDOW side=%s index=%.0f rms=%.0f\n", side, w, (cnt > 0) ? sqrt(s / cnt) : 0
+    w++
+    start += window_samples
+  }
 }
