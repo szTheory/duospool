@@ -34,7 +34,8 @@
 #   PCM_METRIC side=R scale=s16 rms=.. evidence=none
 #   PCM_WINDOW side=L|R index=.. rms=.. evidence=none          (one per 1-second window and one for the final partial window, each side)
 #   PCM_EFFECTS side=a|b dda=.. wave_store=.. idx_reset=.. lfo_reset=.. no_target=.. unmodelled=.. evidence=none
-#   PCM_FIRST_DIFF frame=.. mclk=.. side=L|R a=.. b=.. evidence=none   (or PCM_SAME first_diff=none evidence=none)
+#   PCM_FIRST_DIFF frame=.. mclk=.. side=L|R|length a=.. b=.. evidence=none   (or PCM_SAME first_diff=none evidence=none; a length-only difference
+#                                                                             reports side=length with absent on the shorter side)
 #   PCM_EVENTS a=.. b=.. same=yes|no evidence=none
 #   PCM_EVENT_DIFF first=.. a_reg=.. .. b_reg=.. .. evidence=none   (only when the normalized events differ)
 #   PCM_CLASS <weak|garbled|none> reason=<level|rms|clipping|events|discontinuity|period|dc|none> evidence=none   (exactly one, the classifier)
@@ -323,7 +324,9 @@ if od -An -v -tu1 "$tmp/b/psg.dspe" | awk -v side=b -f "$here/lib/pcm-dspe.awk" 
 fi
 
 # the first differing DSPA frame: cmp -l's first byte number is 1-based; the 33-byte header puts the first frame at byte 34, so frame = (byte-34)/8
-# and the byte inside the frame names the side (0-3 L, 4-7 R). A cmp exit 2 is a harness error, never a divergence.
+# and the byte inside the frame names the side (0-3 L, 4-7 R). A cmp exit 2 is a harness error, never a divergence. When the streams share every
+# byte over the shorter prefix and differ only in length, cmp -l prints no differing-byte line (only an EOF note on stderr); that is a first
+# difference at the first missing or extra frame, not a harness error, so derive it from min(frames_a, frames_b) and mark side=length.
 if cmp -s "$tmp/a/pcm.dspa" "$tmp/b/pcm.dspa"; then
   first_diff=none
 else
@@ -333,23 +336,43 @@ else
     exit 2
   fi
   diff_byte=$(cmp -l "$tmp/a/pcm.dspa" "$tmp/b/pcm.dspa" 2>/dev/null | head -n 1 | awk '{ print $1 }')
-  if ! is_uint "$diff_byte" || [ "$diff_byte" -lt 34 ]; then
+  if [ -z "$diff_byte" ]; then
+    # length-only difference: the streams are byte-identical over the shorter prefix and one side has extra trailing frames. The first
+    # differing frame is the first frame the shorter side lacks, at min(frames_a, frames_b); the longer side carries that frame.
+    nf_a=$(sed -n 's/^END frames=//p' "$tmp/dspa.a" | head -n 1)
+    nf_b=$(sed -n 's/^END frames=//p' "$tmp/dspa.b" | head -n 1)
+    if ! is_uint "$nf_a" || ! is_uint "$nf_b" || [ "$nf_a" -eq "$nf_b" ]; then
+      echo "HARNESS_ERROR the pcm.dspa first difference is malformed" >&2
+      exit 2
+    fi
+    if [ "$nf_a" -lt "$nf_b" ]; then frame=$nf_a; else frame=$nf_b; fi
+    frame_off=$(( 33 + 8 * frame ))
+    mclk=$(( (a_first + frame) * a_smclk ))
+    if [ "$nf_a" -gt "$nf_b" ]; then
+      a_val=$(le_u32 "$tmp/a/pcm.dspa" "$frame_off")
+      first_diff="frame=$frame mclk=$mclk side=length a=$a_val b=absent"
+    else
+      b_val=$(le_u32 "$tmp/b/pcm.dspa" "$frame_off")
+      first_diff="frame=$frame mclk=$mclk side=length a=absent b=$b_val"
+    fi
+  elif ! is_uint "$diff_byte" || [ "$diff_byte" -lt 34 ]; then
     echo "HARNESS_ERROR the pcm.dspa first difference is malformed" >&2
     exit 2
-  fi
-  frame=$(( (diff_byte - 34) / 8 ))
-  off=$(( (diff_byte - 34) % 8 ))
-  if [ "$off" -le 3 ]; then
-    diff_side=L
-    frame_off=$(( 33 + 8 * frame ))
   else
-    diff_side=R
-    frame_off=$(( 33 + 8 * frame + 4 ))
+    frame=$(( (diff_byte - 34) / 8 ))
+    off=$(( (diff_byte - 34) % 8 ))
+    if [ "$off" -le 3 ]; then
+      diff_side=L
+      frame_off=$(( 33 + 8 * frame ))
+    else
+      diff_side=R
+      frame_off=$(( 33 + 8 * frame + 4 ))
+    fi
+    a_val=$(le_u32 "$tmp/a/pcm.dspa" "$frame_off")
+    b_val=$(le_u32 "$tmp/b/pcm.dspa" "$frame_off")
+    mclk=$(( (a_first + frame) * a_smclk ))
+    first_diff="frame=$frame mclk=$mclk side=$diff_side a=$a_val b=$b_val"
   fi
-  a_val=$(le_u32 "$tmp/a/pcm.dspa" "$frame_off")
-  b_val=$(le_u32 "$tmp/b/pcm.dspa" "$frame_off")
-  mclk=$(( (a_first + frame) * 192 ))
-  first_diff="frame=$frame mclk=$mclk side=$diff_side a=$a_val b=$b_val"
 fi
 
 # the normalized DSPE event streams: the six judged fields only (reg, value, chan, effect, wave_idx, post), compared byte for byte
