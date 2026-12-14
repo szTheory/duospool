@@ -3155,7 +3155,8 @@ PT_WRAP
 # Control 1: the authored split (black-twin class write_ledger, non-black 0/0; work-twin class none, positive/256) with every line evidence=none,
 # no path and no verdict word. Control 2: every classifier branch is reachable from crafted rows and an unmapped layer/kind is HARNESS_ERROR (2, empty
 # stdout). Control 3: an empty report is exit 2 at the structural floor (HARNESS_ERROR, empty stdout). Control 4: a removed video.dsvr through a
-# delegating wrapper runner is SWEEP_REFUSED summary_incomplete (2, no SWEEP_COMPLETE), so the --summary completeness gate is red-capable. The stage
+# delegating wrapper runner is SWEEP_REFUSED summary_incomplete (2, no SWEEP_COMPLETE), so the --summary completeness gate is red-capable. Control 5: an
+# untrusted label with a path separator, whitespace or a verdict word is SWEEP_REFUSED inventory_row (2, title=-, no raw label in the report). The stage
 # runs only the authored twins from a temp owner-content root (never the gitignored owner-local tree, never a commercial title). Evidence tier E0.
 # sw_want FILE MODE PATTERN LABEL: PATTERN is in FILE under grep MODE, else the stage is red
 sw_want() {
@@ -3318,8 +3319,24 @@ SW_WRAP
   sw_want "$tmp/sw-refuse.out" -qE '^SWEEP_REFUSED reason=summary_incomplete title=[^ ]+ evidence=none$' 'summary_incomplete refusal' || true
   sw_absent "$tmp/sw-refuse.out" -qF 'SWEEP_COMPLETE' 'refusal has no SWEEP_COMPLETE' || true
 
+  # control 5: an untrusted label with a path separator, whitespace or a verdict word is refused before any run, with title=- and no raw
+  # label in the report (the driver's own contract); the authored labels above are accepted, so the rule is red-capable in both directions.
+  sw_badroot="$tmp/sweep-badroot"
+  mkdir -p "$sw_badroot"
+  cp "$sw_black" "$sw_badroot/black-twin.pce"
+  cp "$sw_work" "$sw_badroot/work-twin.pce"
+  for sw_badlabel in 'foo/bar' 'a b' 'compatible'; do
+    printf '%s\tblack\t128\tblack-twin.pce\nwork-twin\tcontrol\t128\twork-twin.pce\n' "$sw_badlabel" > "$sw_badroot/sweep.tsv"
+    # shellcheck disable=SC2086
+    if DUOSPOOL_LOCAL_CONTENT="$sw_badroot" sh "$here/sweep-titles" --runner "$sw_bin" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $sw_binds --until-mclk 2000000 > "$tmp/sw-bad.out" 2> "$tmp/sw-bad.err"; then sw_badrc=0; else sw_badrc=$?; fi
+    if [ "$sw_badrc" -ne 2 ] || ! grep -qxF 'SWEEP_REFUSED reason=inventory_row title=- evidence=none' "$tmp/sw-bad.out" || grep -qF "$sw_badlabel" "$tmp/sw-bad.out" || grep -q 'SWEEP_COMPLETE' "$tmp/sw-bad.out"; then
+      echo "CONTROL BROKEN sweep-titles (bad label '$sw_badlabel' was not refused cleanly: exit $sw_badrc, wanted 2)"
+      sw_bad=1
+    fi
+  done
+
   if [ "$sw_bad" -ne 0 ]; then return 1; fi
-  echo "SWEEP_TITLES_STAGE ok controls=4"
+  echo "SWEEP_TITLES_STAGE ok controls=5"
   return 0
 }
 

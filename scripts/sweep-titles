@@ -17,7 +17,7 @@
 #   --until-mclk N    the machine-time bound, the same for every title
 #   --expect LIST     the artifact list (default progress,time,video,trace); it must name video and trace
 #   --inventory FILE  the owner-local inventory (default $DUOSPOOL_LOCAL_CONTENT/sweep.tsv):
-#                       title<TAB>role<TAB>size<TAB>file   role is black | control | notstaged
+#                       title<TAB>role<TAB>size<TAB>file   title is [A-Za-z0-9_-]+ and carries no verdict word; role is black | control | notstaged
 # stdout: line-oriented SWEEP_* observations, each ending `evidence=none`:
 #   SWEEP format=1 evidence=none
 #   SWEEP_TITLE title=<label> role=<black|control> class=<..> frames_nonblack=<n> nonblack_max=<n> evidence=none
@@ -122,15 +122,28 @@ run_one() {
   fi
 }
 
-# read the owner-local inventory: four tab-separated fields per line; a role outside the closed set, a non-uint size, or a file that is
-# not a contained relative path (no absolute path, no .. component, no empty component, exactly as scripts/control-mutate:101-104) is a
-# refusal before any run. A row is copied to $tmp/inv only after it validates, so nothing later reads an unchecked field.
+# read the owner-local inventory: four tab-separated fields per line; a label that is not a token or that carries a verdict word, a role
+# outside the closed set, a non-uint size, or a file that is not a contained relative path (no absolute path, no .. component, no empty
+# component, exactly as scripts/control-mutate:101-104) is a refusal before any run. A row is copied to $tmp/inv only after it validates,
+# so nothing later reads an unchecked field.
 while IFS= read -r row || [ -n "$row" ]; do
   [ -z "$row" ] && continue
   label=$(printf '%s\n' "$row" | cut -f1)
   ncols=$(printf '%s\n' "$row" | awk -F'\t' '{ print NF }')
-  if [ -z "$label" ] || [ "$ncols" -ne 4 ]; then
-    case $label in '') label=- ;; esac
+  # the untrusted label is printed verbatim into every report row, so it must be a token (no path separator, whitespace, '=' or other
+  # shell metacharacter) and must not carry a verdict word (the contract at :10). A bad label is refused with title=- so the raw label
+  # never reaches a report line; the closed charset mirrors the tag rule of scripts/control-mutate:93-95.
+  case $label in
+    '' | *[!A-Za-z0-9_-]*)
+      printf 'SWEEP_REFUSED reason=inventory_row title=- evidence=none\n'
+      exit 2
+      ;;
+  esac
+  if printf '%s\n' "$label" | grep -qiE '(^|[^a-z])(pass|fixed|accurate|compatible|boots)([^a-z]|$)'; then
+    printf 'SWEEP_REFUSED reason=inventory_row title=- evidence=none\n'
+    exit 2
+  fi
+  if [ "$ncols" -ne 4 ]; then
     printf 'SWEEP_REFUSED reason=inventory_row title=%s evidence=none\n' "$label"
     exit 2
   fi
