@@ -18,6 +18,9 @@
 #   --bind K=V       repeatable: one open-field binding
 #   --input FILE     optional: the input script, the same for both runs
 #   --until-mclk N   the machine-time bound, the same for both runs
+#   --max-bytes N    optional: the runner's byte budget for each run. The runner's pre-run worst-case
+#                    estimate (psg records at one per 6 mclk) exceeds the 256 MiB default well before a
+#                    300,000,000 mclk audio window, so a long capture must raise this; unset leaves the runner default
 #   --expect LIST    the artifact list (default progress,time,psg,pcm); it must name both psg and pcm
 # stdout: line-oriented PCM_* observations, each ending `evidence=none`:
 #   PCM format=1 evidence=none
@@ -42,7 +45,7 @@ LC_ALL=C; export LC_ALL
 here=$(cd "$(dirname "$0")" && pwd)
 
 usage() {
-  echo "usage: pcm-diff --profile ID --mapper NAME --byte-order NAME --header NAME --until-mclk N [--runner PATH] [--bind K=V]... [--input FILE] [--expect LIST] ROM_A ROM_B" >&2
+  echo "usage: pcm-diff --profile ID --mapper NAME --byte-order NAME --header NAME --until-mclk N [--runner PATH] [--bind K=V]... [--input FILE] [--max-bytes N] [--expect LIST] ROM_A ROM_B" >&2
   exit 2
 }
 
@@ -59,6 +62,7 @@ header=""
 binds=""
 until=""
 input=""
+max_bytes=""
 expect="progress,time,psg,pcm"
 while [ $# -gt 0 ]; do
   case $1 in
@@ -69,6 +73,7 @@ while [ $# -gt 0 ]; do
     --header) [ $# -ge 2 ] || usage; header=$2; shift 2 ;;
     --bind) [ $# -ge 2 ] || usage; binds="$binds --bind $2"; shift 2 ;;
     --input) [ $# -ge 2 ] || usage; input=$2; shift 2 ;;
+    --max-bytes) [ $# -ge 2 ] || usage; max_bytes=$2; shift 2 ;;
     --until-mclk) [ $# -ge 2 ] || usage; until=$2; shift 2 ;;
     --expect) [ $# -ge 2 ] || usage; expect=$2; shift 2 ;;
     --) shift; break ;;
@@ -97,11 +102,14 @@ trap 'rc=$?; rm -rf "$tmp"; exit $rc' EXIT HUP INT TERM
 
 # run_one ROM OUTDIR: one runner invocation; the run exit is recorded but not fatal on its own (an audio-only run is a timeout, never a pass claim)
 run_one() {
+  # the optional byte budget is forwarded only when set, so a short capture keeps the runner default
+  mb=""
+  [ -n "$max_bytes" ] && mb="--max-bytes $max_bytes"
   # shellcheck disable=SC2086
   if [ -n "$input" ]; then
-    "$runner" --rom "$1" --profile "$profile" --mapper "$mapper" --byte-order "$byte_order" --header "$header" $binds --input "$input" --until-mclk "$until" --verdict none --expect "$expect" --out "$2" > "$2.run.log" 2>&1
+    "$runner" --rom "$1" --profile "$profile" --mapper "$mapper" --byte-order "$byte_order" --header "$header" $binds --input "$input" --until-mclk "$until" $mb --verdict none --expect "$expect" --out "$2" > "$2.run.log" 2>&1
   else
-    "$runner" --rom "$1" --profile "$profile" --mapper "$mapper" --byte-order "$byte_order" --header "$header" $binds --until-mclk "$until" --verdict none --expect "$expect" --out "$2" > "$2.run.log" 2>&1
+    "$runner" --rom "$1" --profile "$profile" --mapper "$mapper" --byte-order "$byte_order" --header "$header" $binds --until-mclk "$until" $mb --verdict none --expect "$expect" --out "$2" > "$2.run.log" 2>&1
   fi
 }
 
