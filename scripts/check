@@ -3545,8 +3545,9 @@ PD_WRAP
   pd_cmp_floor "$tmp/pd-ps.cmp" partial-silence || true
 
   # control 8: the driver's own cmp -> frame/side/mclk arithmetic, which the crafted pd_cmp_rows controls above bypass. A wrapper runner
-  # flips the low byte of the second run's pcm.dspa frame 0 left and rewrites that run's manifest digest, so scripts/pcm-diff runs end to
-  # end and its real first-diff branch must report byte 34 as frame 0 side L at mclk 0.
+  # flips the low byte of the second run's pcm.dspa frame 3 right (byte 62 = frame 3 offset 4) and rewrites that run's manifest digest, so
+  # scripts/pcm-diff runs end to end and its real first-diff branch must report frame 3 side R at mclk 576. A non-zero frame, the R-side
+  # boundary and the mclk multiplier ((first+frame)*sample_mclk = 3*192) are all insensitive at frame 0 / offset 0, so this byte pins them.
   cat > "$tmp/pd-drv-wrap-runner" <<'PD_DRV_WRAP'
 #!/bin/sh
 real=build/gate/duospool-run
@@ -3568,9 +3569,9 @@ if [ "$rc" -eq 0 ] && [ -n "$out" ] && [ -f "$out/pcm.dspa" ]; then
   cnt=$((cnt + 1))
   printf '%s\n' "$cnt" > "$cnt_file"
   if [ "$cnt" -eq 2 ]; then
-    b0=$(od -An -v -tu1 -j 33 -N 1 "$out/pcm.dspa" | tr -d ' ')
+    b0=$(od -An -v -tu1 -j 61 -N 1 "$out/pcm.dspa" | tr -d ' ')
     nb0=$(( (b0 + 128) % 256 ))
-    printf "\\$(printf '%03o' "$nb0")" | dd of="$out/pcm.dspa" bs=1 seek=33 count=1 conv=notrunc 2>/dev/null
+    printf "\\$(printf '%03o' "$nb0")" | dd of="$out/pcm.dspa" bs=1 seek=61 count=1 conv=notrunc 2>/dev/null
     if command -v sha256sum > /dev/null 2>&1; then newsha=$(sha256sum "$out/pcm.dspa" | awk '{ print $1 }'); else newsha=$(shasum -a 256 "$out/pcm.dspa" | awk '{ print $1 }'); fi
     awk -v new="$newsha" '
       /^\[/ { tbl = $0 }
@@ -3589,12 +3590,14 @@ PD_DRV_WRAP
     sed 's/^/  /' "$tmp/pd-drv.err"
     pd_bad=1
   fi
-  pd_want "$tmp/pd-drv.out" -qE '^PCM_FIRST_DIFF frame=0 mclk=0 side=L a=[0-9]+ b=[0-9]+ evidence=none$' 'end-to-end driver first-diff row' || true
+  pd_want "$tmp/pd-drv.out" -qxF 'PCM_FIRST_DIFF frame=3 mclk=576 side=R a=0 b=128 evidence=none' 'end-to-end driver first-diff row' || true
   pd_hygiene "$tmp/pd-drv.out" end-to-end-first-diff || true
 
   # control 9: a length-only difference. A wrapper runner appends one zero frame to the second run's pcm.dspa and bumps bytes, records and
   # digest in that run's manifest, so scripts/pcm-diff must report the first missing/extra frame as side=length with absent on the shorter
-  # side, not a HARNESS_ERROR. This proves the length branch end to end.
+  # side, not a HARNESS_ERROR. This proves the length branch end to end. The row is pinned to the fixture's actual count (10417 frames at
+  # --until-mclk 2000000, sample_mclk 192) so a min/max swap or an off-by-one in the length branch is red; a fixture or window change must
+  # update the pin.
   cat > "$tmp/pd-len-wrap-runner" <<'PD_LEN_WRAP'
 #!/bin/sh
 real=build/gate/duospool-run
@@ -3638,7 +3641,7 @@ PD_LEN_WRAP
     sed 's/^/  /' "$tmp/pd-len.err"
     pd_bad=1
   fi
-  pd_want "$tmp/pd-len.out" -qE '^PCM_FIRST_DIFF frame=[0-9]+ mclk=[0-9]+ side=length a=absent b=[0-9]+ evidence=none$' 'end-to-end length-difference row' || true
+  pd_want "$tmp/pd-len.out" -qxF 'PCM_FIRST_DIFF frame=10417 mclk=2000064 side=length a=absent b=0 evidence=none' 'end-to-end length-difference row' || true
   pd_hygiene "$tmp/pd-len.out" end-to-end-length-difference || true
 
   if [ "$pd_bad" -ne 0 ]; then return 1; fi
