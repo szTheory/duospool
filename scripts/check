@@ -3150,6 +3150,186 @@ PT_WRAP
   return 0
 }
 
+# pcm-diff (plan 26-01; AUD-01, AUD-02, T-26-01 to T-26-04): the owner-local raw-audio differ of scripts/pcm-diff is exercised by the gate over the
+# authored psg-tone fixture, so the lane cannot rot without a caller. Control 1: the same authored image twice yields PCM_CLASS none, PCM_COMPLETE,
+# the u32 and s16 metric families and the PCM_EVENTS row, with no PCM_FIRST_DIFF. Control 2: a run without --expect psg is refused before any run
+# (exit 2, PCM_REFUSED psg_not_requested), so the differ fails closed instead of comparing nothing. Control 3: a short report exits 2 at the report
+# floor with the HARNESS_ERROR line and empty stdout, a complete report passes unchanged, and a report missing a family still exits 2. Control 4: a
+# delegating wrapper runner truncates the produced pcm.dspa by one byte, so the framing guard refuses the pair (exit 2, pcm_dspa_framing) before
+# the --summary gate. Every real report is checked for evidence=none on each line, no path and no verdict word. A report below the PCM floor or
+# missing PCM_COMPLETE is a harness error (2); a missing binary, fixture, awk or hash tool is also a harness error (2); a missing or wrong expected
+# line is a failure (1). The stage runs only the authored fixture (no commercial content).
+# Evidence tier: owner-local, evidence=none.
+# pd_want FILE MODE PATTERN LABEL: PATTERN is in FILE under grep MODE (-qxF for an exact line, -qE for a predicate), else the stage is red
+pd_want() {
+  if grep "$2" -- "$3" "$1" > /dev/null 2>&1; then return 0; fi
+  echo "CONTROL BROKEN pcm-diff ($4: '$3' is absent from $1)"
+  pd_bad=1
+  return 1
+}
+# pd_absent FILE MODE PATTERN LABEL: PATTERN must not be in FILE, else the stage is red
+pd_absent() {
+  if grep "$2" -- "$3" "$1" > /dev/null 2>&1; then
+    echo "CONTROL BROKEN pcm-diff ($4: '$3' is present in $1)"
+    pd_bad=1
+    return 1
+  fi
+  return 0
+}
+# pd_once FILE EXACT LABEL: EXACT occurs exactly once in FILE, else the stage is red (a doubled or missing class row is never a pass)
+pd_once() {
+  pd_n=$(grep -cxF -- "$2" "$1" || true)
+  if [ "${pd_n:-0}" -eq 1 ]; then return 0; fi
+  echo "CONTROL BROKEN pcm-diff ($3: '$2' occurs ${pd_n:-0} times in $1)"
+  pd_bad=1
+  return 1
+}
+# pd_floor FILE LABEL: the structural report floor of plan 26-01 (T-26-04): at least 8 lines beginning PCM, exactly one PCM_CLASS line and exactly
+# one PCM_COMPLETE evidence=none line; a dead or vacuous report is a harness error (2), never a pass
+pd_floor() {
+  pd_pn=$(grep -c '^PCM' "$1" || true)
+  pd_pc=$(grep -cxF 'PCM_COMPLETE evidence=none' "$1" || true)
+  pd_pcl=$(grep -c '^PCM_CLASS ' "$1" || true)
+  if [ "${pd_pn:-0}" -lt 8 ] || [ "${pd_pc:-0}" -ne 1 ] || [ "${pd_pcl:-0}" -ne 1 ]; then
+    echo "HARNESS_ERROR the pcm report is dead ($2: pcm_lines=${pd_pn:-0} complete=${pd_pc:-0} class=${pd_pcl:-0})"
+    return 2
+  fi
+  return 0
+}
+# pd_hygiene FILE LABEL: the owner-local report contract (T-26-02): every non-empty line ends evidence=none, stdout names no path and carries no
+# standalone pass/fixed/accurate verdict word; a breach is a broken control (1)
+pd_hygiene() {
+  if grep -v '^$' "$1" | grep -qv 'evidence=none$'; then
+    echo "CONTROL BROKEN pcm-diff (report hygiene: $2 has a line without evidence=none)"
+    pd_bad=1
+  fi
+  if grep -q '/' "$1"; then
+    echo "CONTROL BROKEN pcm-diff (report hygiene: $2 names a path)"
+    pd_bad=1
+  fi
+  if grep -qiE '(^|[^a-z])(pass|fixed|accurate)([^a-z]|$)' "$1"; then
+    echo "CONTROL BROKEN pcm-diff (report hygiene: $2 uses a verdict word)"
+    pd_bad=1
+  fi
+}
+# pcm-diff: build the fixtures and the gate runner first (a stale binary is never judged), then run the owner-local differ over the authored fixture.
+# The seven OPEN bindings are the same as the pair-trace and triage-summary stages (a five-item list would leave the two io fields unbound and the run
+# refused as load.open_unbound); --until-mclk bounds the machine time so the stage stays cheap. The stage never re-implements a run: it calls
+# scripts/pcm-diff, which runs the runner twice, gates each directory with --summary and reports the PCM_* observations. A missing binary, fixture,
+# awk or hash tool is a harness error (2).
+stage_pcm_diff() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  pd_bin=build/gate/duospool-run
+  pd_fixture=build/gate/fixtures/psg-tone.pce
+  for pd_need in "$pd_bin" "$pd_fixture" \
+      scripts/pcm-diff scripts/lib/pcm-dspa.awk scripts/lib/pcm-dspe.awk scripts/lib/pcm-compare.awk scripts/lib/pcm-report.awk; do
+    if [ ! -e "$pd_need" ]; then
+      echo "HARNESS_ERROR $pd_need is missing after a clean build"
+      return 2
+    fi
+  done
+  if command -v sha256sum > /dev/null 2>&1; then :; elif command -v shasum > /dev/null 2>&1; then :; else
+    echo "HARNESS_ERROR neither sha256sum nor shasum is on PATH"
+    return 2
+  fi
+  pd_bad=0
+  pd_binds="--bind io_1000_d6_value=1 --bind io_1000_d7_value=1 --bind lines_per_frame=263 --bind psg_tick_divisor=6 --bind powerup_policy=zero --bind content_byte_order=pce --bind content_copier_header=refuse"
+
+  # control 1: the identical authored fixture twice yields PCM_CLASS none and the full metric/event families, so the lane cannot rot
+  # shellcheck disable=SC2086
+  if sh "$here/pcm-diff" --runner "$pd_bin" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $pd_binds --until-mclk 2000000 --expect progress,time,psg,pcm "$pd_fixture" "$pd_fixture" > "$tmp/pd-same.out" 2> "$tmp/pd-same.err"; then pd_same_rc=0; else pd_same_rc=$?; fi
+  if [ "$pd_same_rc" -ne 0 ]; then
+    echo "CONTROL BROKEN pcm-diff (identical control exit $pd_same_rc, wanted 0)"
+    sed 's/^/  /' "$tmp/pd-same.err"
+    pd_bad=1
+  fi
+  pd_want "$tmp/pd-same.out" -qxF 'PCM_CLASS none evidence=none' 'identical PCM_CLASS none' || true
+  pd_want "$tmp/pd-same.out" -qxF 'PCM_COMPLETE evidence=none' 'identical PCM_COMPLETE' || true
+  pd_want "$tmp/pd-same.out" -qE '^PCM_METRIC side=L scale=u32 ' 'identical L u32 metric' || true
+  pd_want "$tmp/pd-same.out" -qE '^PCM_METRIC side=R scale=u32 ' 'identical R u32 metric' || true
+  pd_want "$tmp/pd-same.out" -qE '^PCM_METRIC side=L scale=s16 ' 'identical L s16 metric' || true
+  pd_want "$tmp/pd-same.out" -qE '^PCM_METRIC side=R scale=s16 ' 'identical R s16 metric' || true
+  pd_want "$tmp/pd-same.out" -qE '^PCM_EVENTS ' 'identical PCM_EVENTS' || true
+  pd_absent "$tmp/pd-same.out" -qE '^PCM_FIRST_DIFF ' 'identical input has no PCM_FIRST_DIFF' || true
+  pd_once "$tmp/pd-same.out" 'PCM_CLASS none evidence=none' 'one identical PCM_CLASS' || true
+
+  # the dead-differ guard (T-26-04): a report below the structural floor is a harness error, never a pass
+  pd_floor "$tmp/pd-same.out" identical || return 2
+  # save the identical report for the plan's no-path check (build/ is gitignored; the report itself names no path)
+  if [ -f "$tmp/pd-same.out" ]; then cp "$tmp/pd-same.out" build/gate/pcm-diff.out; fi
+
+  # control 2: a run without --expect psg is refused before any run, so the differ fails closed instead of comparing nothing
+  # shellcheck disable=SC2086
+  if sh "$here/pcm-diff" --runner "$pd_bin" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $pd_binds --until-mclk 2000000 --expect progress,time "$pd_fixture" "$pd_fixture" > "$tmp/pd-refuse.out" 2> "$tmp/pd-refuse.err"; then pd_refuse_rc=0; else pd_refuse_rc=$?; fi
+  if [ "$pd_refuse_rc" -ne 2 ] || grep -qF 'PCM_COMPLETE' "$tmp/pd-refuse.out"; then
+    echo "CONTROL BROKEN pcm-diff (the differ compared a run without psg: exit $pd_refuse_rc, wanted 2 and no PCM_COMPLETE)"
+    pd_bad=1
+  fi
+  pd_want "$tmp/pd-refuse.out" -qxF 'PCM_REFUSED reason=psg_not_requested evidence=none' 'refusal psg_not_requested' || true
+
+  # report hygiene (T-26-02) over the real reports: every line evidence=none, no path, no verdict word
+  pd_hygiene "$tmp/pd-same.out" identical || true
+  pd_hygiene "$tmp/pd-refuse.out" refusal || true
+
+  # control 3: the report floor. A three-line report is exit 2 with the HARNESS_ERROR line and empty stdout; a complete report passes unchanged;
+  # a complete report with one family removed is still exit 2.
+  printf 'PCM format=1 evidence=none\nPCM_CLASS none evidence=none\nPCM_COMPLETE evidence=none\n' > "$tmp/pd-short.out"
+  if awk -f "$here/lib/pcm-report.awk" < "$tmp/pd-short.out" > "$tmp/pd-short.stdout" 2> "$tmp/pd-short.stderr"; then pd_floor_rc=0; else pd_floor_rc=$?; fi
+  if [ "$pd_floor_rc" -ne 2 ] || [ -s "$tmp/pd-short.stdout" ] || ! grep -qxF 'HARNESS_ERROR the differ emitted no observations' "$tmp/pd-short.stderr"; then
+    echo "CONTROL BROKEN pcm-diff (the floor is dead: exit $pd_floor_rc)"
+    pd_bad=1
+  fi
+  printf 'PCM format=1 evidence=none\nPCM_INPUT x evidence=none\nPCM_SAME first_diff=none evidence=none\nPCM_METRIC side=L scale=u32 peak=0 dc=0 clip=0 crossings=0 diffmag=0 evidence=none\nPCM_METRIC side=R scale=u32 peak=0 dc=0 clip=0 crossings=0 diffmag=0 evidence=none\nPCM_METRIC side=L scale=s16 rms=0 evidence=none\nPCM_METRIC side=R scale=s16 rms=0 evidence=none\nPCM_EVENTS a=0 b=0 same=yes evidence=none\nPCM_CLASS none evidence=none\nPCM_COMPLETE evidence=none\n' > "$tmp/pd-full.out"
+  if awk -f "$here/lib/pcm-report.awk" < "$tmp/pd-full.out" > "$tmp/pd-full.ok" 2> "$tmp/pd-full.ok.err"; then pd_full_rc=0; else pd_full_rc=$?; fi
+  if [ "$pd_full_rc" -ne 0 ] || ! cmp -s "$tmp/pd-full.out" "$tmp/pd-full.ok"; then
+    echo "CONTROL BROKEN pcm-diff (the floor rejects a valid report: exit $pd_full_rc)"
+    pd_bad=1
+  fi
+  grep -v '^PCM_EVENTS ' "$tmp/pd-full.out" > "$tmp/pd-missing.out"
+  if awk -f "$here/lib/pcm-report.awk" < "$tmp/pd-missing.out" > /dev/null 2>&1; then pd_missing_rc=0; else pd_missing_rc=$?; fi
+  if [ "$pd_missing_rc" -ne 2 ]; then
+    echo "CONTROL BROKEN pcm-diff (the floor accepts a report with no PCM_EVENTS: exit $pd_missing_rc)"
+    pd_bad=1
+  fi
+
+  # control 4: a delegating wrapper runner truncates the produced pcm.dspa by one byte, so the framing guard must refuse the pair (exit 2) before the
+  # --summary gate. The wrapper is created under $tmp and is never committed; nothing outside $tmp is written.
+  cat > "$tmp/pd-wrap-runner" <<'PD_WRAP'
+#!/bin/sh
+real=build/gate/duospool-run
+for a in "$@"; do
+  if [ "$a" = "--summary" ]; then exec "$real" "$@"; fi
+done
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--out" ]; then out=$a; fi
+  prev=$a
+done
+"$real" "$@"
+rc=$?
+if [ "$rc" -eq 0 ] && [ -n "$out" ] && [ -f "$out/pcm.dspa" ]; then
+  n=$(wc -c < "$out/pcm.dspa" | tr -d ' ')
+  head -c $((n - 1)) "$out/pcm.dspa" > "$out/pcm.dspa.tmp" && mv "$out/pcm.dspa.tmp" "$out/pcm.dspa"
+fi
+exit "$rc"
+PD_WRAP
+  chmod +x "$tmp/pd-wrap-runner"
+  # shellcheck disable=SC2086
+  if sh "$here/pcm-diff" --runner "$tmp/pd-wrap-runner" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $pd_binds --until-mclk 2000000 --expect progress,time,psg,pcm "$pd_fixture" "$pd_fixture" > "$tmp/pd-framing.out" 2> "$tmp/pd-framing.err"; then pd_framing_rc=0; else pd_framing_rc=$?; fi
+  if [ "$pd_framing_rc" -ne 2 ]; then
+    echo "CONTROL BROKEN pcm-diff (the framing guard is dead: exit $pd_framing_rc, wanted 2)"
+    pd_bad=1
+  fi
+  pd_want "$tmp/pd-framing.out" -qE '^PCM_REFUSED reason=pcm_dspa_framing side=[ab] evidence=none$' 'truncated pcm.dspa framing refusal' || true
+  pd_absent "$tmp/pd-framing.out" -qF 'PCM_COMPLETE' 'framing refusal has no PCM_COMPLETE' || true
+
+  if [ "$pd_bad" -ne 0 ]; then return 1; fi
+  echo "PCM_DIFF_STAGE ok controls=4"
+  return 0
+}
+
 # consumer-proof (plan 11-06; PKG-01, D-259, D-260, D-278, T-06-19 to T-06-22): the independent consumer (consumer/main.c) built and run against the INSTALLED package alone, with the scratch source and build trees deleted, under env -i with PATH, a scratch HOME and
 # PKG_CONFIG_LIBDIR for the prefix only. The stage builds the fixtures and the gate preset runner (the in-tree duospool-run whose machine time and digest the consumer's must equal, computed in this run), makes or reuses the one scratch install of the run (pkg_build_once) and runs
 # scripts/consumer-proof run: sources-absent, deps-under-prefix, pass-line, repeat, evidence-equal, pcm-structure, relocation, cli, leak, io-input, io-video, io-queue, io-video-small and io-video-invalid. Its lines go to build/gate/consumer-proof.out. A run that does not print all fourteen step lines is a dead proof and a harness error, never a pass.
@@ -7017,6 +7197,7 @@ run_stage headless stage_headless
 run_stage triage-summary stage_triage_summary
 run_stage triage-summary-negatives stage_triage_summary_negatives
 run_stage pair-trace stage_pair_trace
+run_stage pcm-diff stage_pcm_diff
 run_stage native-host stage_native_host
 run_stage native-host-negatives stage_native_host_negatives
 run_stage native-production-build stage_native_production_build
