@@ -3150,6 +3150,179 @@ PT_WRAP
   return 0
 }
 
+# sweep-titles (plan 27-01; SWEEP-01, SWEEP-03, T-27-01 to T-27-03): the owner-local bounded sweep driver of scripts/sweep-titles and its closed
+# classifier scripts/lib/sweep-classify.awk are exercised by the gate over the authored 0BSD twins, so the lane cannot rot without a caller.
+# Control 1: the authored split (black-twin class write_ledger, non-black 0/0; work-twin class none, positive/256) with every line evidence=none,
+# no path and no verdict word. Control 2: every classifier branch is reachable from crafted rows and an unmapped layer/kind is HARNESS_ERROR (2, empty
+# stdout). Control 3: an empty report is exit 2 at the structural floor (HARNESS_ERROR, empty stdout). Control 4: a removed video.dsvr through a
+# delegating wrapper runner is SWEEP_REFUSED summary_incomplete (2, no SWEEP_COMPLETE), so the --summary completeness gate is red-capable. The stage
+# runs only the authored twins from a temp owner-content root (never the gitignored owner-local tree, never a commercial title). Evidence tier E0.
+# sw_want FILE MODE PATTERN LABEL: PATTERN is in FILE under grep MODE, else the stage is red
+sw_want() {
+  if grep "$2" -- "$3" "$1" > /dev/null 2>&1; then return 0; fi
+  echo "CONTROL BROKEN sweep-titles ($4: '$3' is absent from $1)"
+  sw_bad=1
+  return 1
+}
+# sw_absent FILE MODE PATTERN LABEL: PATTERN must not be in FILE, else the stage is red
+sw_absent() {
+  if grep "$2" -- "$3" "$1" > /dev/null 2>&1; then
+    echo "CONTROL BROKEN sweep-titles ($4: '$3' is present in $1)"
+    sw_bad=1
+    return 1
+  fi
+  return 0
+}
+# sw_once FILE EXACT LABEL: EXACT occurs exactly once in FILE, else the stage is red
+sw_once() {
+  sw_n=$(grep -cxF -- "$2" "$1" || true)
+  if [ "${sw_n:-0}" -eq 1 ]; then return 0; fi
+  echo "CONTROL BROKEN sweep-titles ($3: '$2' occurs ${sw_n:-0} times in $1)"
+  sw_bad=1
+  return 1
+}
+# sw_hygiene FILE LABEL: the owner-local report contract (T-27-02): every non-empty line ends evidence=none, stdout names no path and carries no
+# standalone verdict word; a breach is a broken control (1)
+sw_hygiene() {
+  if grep -v '^$' "$1" | grep -qv 'evidence=none$'; then
+    echo "CONTROL BROKEN sweep-titles (report hygiene: $2 has a line without evidence=none)"
+    sw_bad=1
+  fi
+  if grep -q '/' "$1"; then
+    echo "CONTROL BROKEN sweep-titles (report hygiene: $2 names a path)"
+    sw_bad=1
+  fi
+  if grep -qiE '(^|[^a-z])(pass|fixed|accurate|compatible|boots)([^a-z]|$)' "$1"; then
+    echo "CONTROL BROKEN sweep-titles (report hygiene: $2 uses a verdict word)"
+    sw_bad=1
+  fi
+}
+# sweep-titles: build the fixtures and the gate runner first (a stale binary is never judged), then run the driver over a temp owner-content root
+# that maps the authored twins. A missing binary/fixture/script/awk/hash tool is a harness error (2); a broken control is a failure (1).
+stage_sweep_titles() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  sw_bin=build/gate/duospool-run
+  sw_black=build/gate/fixtures/black-twin.pce
+  sw_work=build/gate/fixtures/work-twin.pce
+  for sw_need in "$sw_bin" "$sw_black" "$sw_work" \
+      scripts/sweep-titles scripts/lib/sweep-classify.awk scripts/diagnose-black \
+      scripts/lib/pair-manifest.awk scripts/lib/pair-dev.awk scripts/lib/pair-dsvr.awk \
+      scripts/lib/pair-insn.awk scripts/lib/pair-compare.awk scripts/lib/pair-report.awk; do
+    if [ ! -e "$sw_need" ]; then
+      echo "HARNESS_ERROR $sw_need is missing after a clean build"
+      return 2
+    fi
+  done
+  if command -v sha256sum > /dev/null 2>&1; then :; elif command -v shasum > /dev/null 2>&1; then :; else
+    echo "HARNESS_ERROR neither sha256sum nor shasum is on PATH"
+    return 2
+  fi
+  sw_bad=0
+  sw_binds="--bind io_1000_d6_value=1 --bind io_1000_d7_value=1 --bind lines_per_frame=263 --bind psg_tick_divisor=6 --bind powerup_policy=zero --bind content_byte_order=pce --bind content_copier_header=refuse"
+
+  # temp owner-content root: sweep.tsv maps the authored twins; no commercial content, no .local/ read
+  sw_root="$tmp/sweep-root"
+  mkdir -p "$sw_root"
+  cp "$sw_black" "$sw_root/black-twin.pce"
+  cp "$sw_work" "$sw_root/work-twin.pce"
+  printf 'black-twin\tblack\t128\tblack-twin.pce\nwork-twin\tcontrol\t128\twork-twin.pce\n' > "$sw_root/sweep.tsv"
+
+  # control 1: the authored split (black twin write_ledger 0/0; work twin none positive/256)
+  # shellcheck disable=SC2086
+  if DUOSPOOL_LOCAL_CONTENT="$sw_root" sh "$here/sweep-titles" --runner "$sw_bin" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $sw_binds --until-mclk 2000000 > "$tmp/sw.out" 2> "$tmp/sw.err"; then sw_rc=0; else sw_rc=$?; fi
+  if [ "$sw_rc" -ne 0 ]; then
+    echo "CONTROL BROKEN sweep-titles (authored split exit $sw_rc, wanted 0)"
+    sed 's/^/  /' "$tmp/sw.err"
+    sw_bad=1
+  fi
+  sw_want "$tmp/sw.out" -qxF 'SWEEP_TITLE title=black-twin role=black class=write_ledger frames_nonblack=0 nonblack_max=0 evidence=none' 'black twin split' || true
+  sw_want "$tmp/sw.out" -qE '^SWEEP_TITLE title=work-twin role=control class=none frames_nonblack=[1-9][0-9]* nonblack_max=256 evidence=none$' 'work twin split' || true
+  sw_want "$tmp/sw.out" -qxF 'SWEEP_COMPLETE evidence=none' 'sweep complete' || true
+  sw_once "$tmp/sw.out" 'SWEEP_COMPLETE evidence=none' 'one SWEEP_COMPLETE' || true
+  sw_absent "$tmp/sw.out" -qF 'SWEEP_REFUSED' 'authored split has no refusal' || true
+  sw_hygiene "$tmp/sw.out" authored-split || true
+
+  # control 2: every classifier branch is reachable from crafted rows; an unmapped pair is HARNESS_ERROR (2, empty stdout)
+  : > "$tmp/sw-rows.in"
+  : > "$tmp/sw-expect"
+  sw_i=0
+  for sw_pair in "video_vdc:first_display:first_display" \
+                 "vdc_vce:write_ledger:write_ledger" \
+                 "cpu_irq_timing:insn_window:insn_window" \
+                 "mapper_content:content_hash:mapper_content" \
+                 "video:record:video_record" \
+                 "video:display_record:display_record" \
+                 "none:-:none"; do
+    sw_i=$((sw_i + 1))
+    sw_layer=${sw_pair%%:*}
+    sw_rest=${sw_pair#*:}
+    sw_kind=${sw_rest%%:*}
+    sw_cls=${sw_rest#*:}
+    printf 'TITLE\tb%s\tblack\t128\t%s\t%s\t0\t0\n' "$sw_i" "$sw_layer" "$sw_kind" >> "$tmp/sw-rows.in"
+    printf 'SWEEP_TITLE title=b%s role=black class=%s frames_nonblack=0 nonblack_max=0 evidence=none\n' "$sw_i" "$sw_cls" >> "$tmp/sw-expect"
+  done
+  if awk -F'\t' -f "$here/lib/sweep-classify.awk" "$tmp/sw-rows.in" > "$tmp/sw-rows.out" 2> "$tmp/sw-rows.err"; then sw_rows_rc=0; else sw_rows_rc=$?; fi
+  if [ "$sw_rows_rc" -ne 0 ]; then
+    echo "CONTROL BROKEN sweep-titles (the classifier branches failed: exit $sw_rows_rc, wanted 0)"
+    sed 's/^/  /' "$tmp/sw-rows.err"
+    sw_bad=1
+  fi
+  while IFS= read -r sw_line; do
+    sw_want "$tmp/sw-rows.out" -qxF "$sw_line" 'classifier branch' || true
+  done < "$tmp/sw-expect"
+  printf 'TITLE\tu\tblack\t128\tbogus\tbogus\t0\t0\n' > "$tmp/sw-unmapped.in"
+  if awk -F'\t' -f "$here/lib/sweep-classify.awk" "$tmp/sw-unmapped.in" > "$tmp/sw-unmapped.out" 2> "$tmp/sw-unmapped.err"; then sw_unmapped_rc=0; else sw_unmapped_rc=$?; fi
+  if [ "$sw_unmapped_rc" -ne 2 ] || [ -s "$tmp/sw-unmapped.out" ] || ! grep -qxF 'HARNESS_ERROR the sweep classifier met an unmapped layer/kind' "$tmp/sw-unmapped.err"; then
+    echo "CONTROL BROKEN sweep-titles (the classifier accepted an unmapped layer/kind: exit $sw_unmapped_rc, wanted 2)"
+    sw_bad=1
+  fi
+
+  # control 3: an empty report is exit 2 at the structural floor, with the HARNESS_ERROR line and empty stdout
+  : > "$tmp/sw-empty.in"
+  if awk -F'\t' -f "$here/lib/sweep-classify.awk" < "$tmp/sw-empty.in" > "$tmp/sw-empty.out" 2> "$tmp/sw-empty.err"; then sw_empty_rc=0; else sw_empty_rc=$?; fi
+  if [ "$sw_empty_rc" -ne 2 ] || [ -s "$tmp/sw-empty.out" ] || ! grep -qxF 'HARNESS_ERROR the sweep emitted no observations' "$tmp/sw-empty.err"; then
+    echo "CONTROL BROKEN sweep-titles (the floor is dead: exit $sw_empty_rc, wanted 2)"
+    sw_bad=1
+  fi
+
+  # control 4: a delegating wrapper runner removes the produced video.dsvr after a non-summary run, so the --summary gate must refuse the title
+  # (exit 2, SWEEP_REFUSED summary_incomplete, no SWEEP_COMPLETE). The wrapper is created under $tmp and is never committed.
+  cat > "$tmp/sw-wrap-runner" <<'SW_WRAP'
+#!/bin/sh
+real=build/gate/duospool-run
+for a in "$@"; do
+  if [ "$a" = "--summary" ]; then exec "$real" "$@"; fi
+done
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--out" ]; then out=$a; fi
+  prev=$a
+done
+"$real" "$@"
+rc=$?
+if [ "$rc" -eq 0 ] && [ -n "$out" ] && [ -f "$out/video.dsvr" ]; then
+  rm -f "$out/video.dsvr"
+fi
+exit "$rc"
+SW_WRAP
+  chmod +x "$tmp/sw-wrap-runner"
+  # shellcheck disable=SC2086
+  if DUOSPOOL_LOCAL_CONTENT="$sw_root" sh "$here/sweep-titles" --runner "$tmp/sw-wrap-runner" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $sw_binds --until-mclk 2000000 > "$tmp/sw-refuse.out" 2> "$tmp/sw-refuse.err"; then sw_refuse_rc=0; else sw_refuse_rc=$?; fi
+  if [ "$sw_refuse_rc" -ne 2 ]; then
+    echo "CONTROL BROKEN sweep-titles (the summary gate is dead: exit $sw_refuse_rc, wanted 2)"
+    sed 's/^/  /' "$tmp/sw-refuse.err"
+    sw_bad=1
+  fi
+  sw_want "$tmp/sw-refuse.out" -qE '^SWEEP_REFUSED reason=summary_incomplete title=[^ ]+ evidence=none$' 'summary_incomplete refusal' || true
+  sw_absent "$tmp/sw-refuse.out" -qF 'SWEEP_COMPLETE' 'refusal has no SWEEP_COMPLETE' || true
+
+  if [ "$sw_bad" -ne 0 ]; then return 1; fi
+  echo "SWEEP_TITLES_STAGE ok controls=4"
+  return 0
+}
+
 # pcm-diff (plan 26-01, grown by 26-02; AUD-01, AUD-02, T-26-01 to T-26-04, T-26-05, T-26-06): the owner-local raw-audio differ of scripts/pcm-diff
 # is exercised by the gate over the authored psg-tone fixture and by crafted streams under $tmp, so the lane cannot rot without a caller. Control 1:
 # the same authored image twice yields PCM_CLASS none reason=none, PCM_COMPLETE, the u32 and s16 metric families, the WINDOW, PCM_EFFECTS and
@@ -7584,6 +7757,7 @@ run_stage headless stage_headless
 run_stage triage-summary stage_triage_summary
 run_stage triage-summary-negatives stage_triage_summary_negatives
 run_stage pair-trace stage_pair_trace
+run_stage sweep-titles stage_sweep_titles
 run_stage pcm-diff stage_pcm_diff
 run_stage native-host stage_native_host
 run_stage native-host-negatives stage_native_host_negatives
