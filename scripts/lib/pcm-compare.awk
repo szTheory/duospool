@@ -18,10 +18,12 @@
 #        PCM_CLASS <weak|garbled|none> reason=<level|rms|clipping|events|discontinuity|period|dc|none> evidence=none   exactly one, the classifier
 # The table is closed and ordered (CONTEXT: weak is lower peak/RMS with an unchanged event stream and no added clipping or discontinuity; garbled
 # is clipping, an event anomaly, a discontinuity, a period change or a DC baseline shift). `a` is the failing candidate, `b` the working reference.
-# The garbled signals are checked in the fixed order clipping, events, discontinuity, period, dc; the first that fires is the reason. Only when no
-# garbled signal fires does the weak check run (level, then rms, the same 10% relation), and only when neither does the class become none. The table
-# divides nothing and compares no decimals: every relation is an exact integer cross-multiplication. POSIX/BWK awk only: no hex literals, no interval
-# expressions, no printf %d on a 64-bit value; stamps stay strings.
+# The garbled signals are checked in the fixed order clipping, events, discontinuity, period, dc; the first that fires is the reason. A side that is
+# silent where the reference is audible is total loss, the maximal level defect: it is weak reason=level unless the event stream itself differs (then
+# events fires first), so an all-zero stream is never misread as a period or discontinuity change. Only when no garbled signal fires does the weak
+# check run (level, then rms, the same 10% relation), and only when neither does the class become none. The table divides nothing and compares no
+# decimals: every relation is an exact integer cross-multiplication. POSIX/BWK awk only: no hex literals, no interval expressions, no printf %d on a
+# 64-bit value; stamps stay strings.
 BEGIN {
   file = 0
   eva = 0
@@ -146,21 +148,31 @@ END {
     print "PCM_FIRST_DIFF " first_diff " evidence=none"
   }
 
+  # total audio loss: a silent side where the reference is audible is the maximal level defect, so it is weak (level), never a
+  # spurious period or discontinuity reading of an all-zero stream. An event-stream anomaly still wins: the events signal is
+  # checked first, and silent_loss is only consulted once no garbled signal has fired.
+  silent_loss = 0
+  if (a_peak["L"] + 0 == 0 && b_peak["L"] + 0 > 0) silent_loss = 1
+  if (a_peak["R"] + 0 == 0 && b_peak["R"] + 0 > 0) silent_loss = 1
+
   # the closed garbled table, in the fixed order; the first signal that fires is the reason
   reason = ""
   if (a_clip["L"] > b_clip["L"] || a_clip["R"] > b_clip["R"]) reason = "clipping"
   if (reason == "" && ev_diff) reason = "events"
-  if (reason == "" && (a_dm["L"] * 100 > b_dm["L"] * 150 || a_dm["R"] * 100 > b_dm["R"] * 150)) reason = "discontinuity"
-  if (reason == "" && (a_cross["L"] != b_cross["L"] || a_cross["R"] != b_cross["R"])) reason = "period"
-  if (reason == "" && a_peak["L"] > 0 && b_peak["L"] > 0 && abs(a_dc["L"] * b_peak["L"] - b_dc["L"] * a_peak["L"]) * 20 > a_peak["L"] * b_peak["L"]) reason = "dc"
-  if (reason == "" && a_peak["R"] > 0 && b_peak["R"] > 0 && abs(a_dc["R"] * b_peak["R"] - b_dc["R"] * a_peak["R"]) * 20 > a_peak["R"] * b_peak["R"]) reason = "dc"
+  if (reason == "" && !silent_loss) {
+    if (a_dm["L"] * 100 > b_dm["L"] * 150 || a_dm["R"] * 100 > b_dm["R"] * 150) reason = "discontinuity"
+    if (reason == "" && (a_cross["L"] != b_cross["L"] || a_cross["R"] != b_cross["R"])) reason = "period"
+    if (reason == "" && a_peak["L"] > 0 && b_peak["L"] > 0 && abs(a_dc["L"] * b_peak["L"] - b_dc["L"] * a_peak["L"]) * 20 > a_peak["L"] * b_peak["L"]) reason = "dc"
+    if (reason == "" && a_peak["R"] > 0 && b_peak["R"] > 0 && abs(a_dc["R"] * b_peak["R"] - b_dc["R"] * a_peak["R"]) * 20 > a_peak["R"] * b_peak["R"]) reason = "dc"
+  }
 
   if (reason != "") {
     print "PCM_CLASS garbled reason=" reason " evidence=none"
   } else {
-    # no garbled signal: weak when a lower peak (then lower RMS) meets the 10% relation with a zero-peak guard
+    # no garbled signal: total loss is weak level; otherwise weak when a lower peak (then lower RMS) meets the 10% relation
     weak = ""
-    if (a_peak["L"] > 0 && b_peak["L"] > 0 && a_peak["L"] * 100 <= b_peak["L"] * 90) weak = "level"
+    if (silent_loss) weak = "level"
+    if (weak == "" && a_peak["L"] > 0 && b_peak["L"] > 0 && a_peak["L"] * 100 <= b_peak["L"] * 90) weak = "level"
     if (weak == "" && a_peak["R"] > 0 && b_peak["R"] > 0 && a_peak["R"] * 100 <= b_peak["R"] * 90) weak = "level"
     if (weak == "") {
       if (a_rms["L"] > 0 && b_rms["L"] > 0 && a_rms["L"] * 100 <= b_rms["L"] * 90) weak = "rms"
