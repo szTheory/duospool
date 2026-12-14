@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# pcm-dspe.awk - the DSPE v1 reader of scripts/pcm-diff (plan 26-01; AUD-01, AUD-02, T-26-01).
+# in : `od -An -v -tu1 DIR/psg.dspe` on stdin (the 17-byte on-disk header then 24-byte records).
+# out: stdout, one record per line:
+#        EVENT i=<n> reg=<n> value=<n> chan=<n> effect=<n> widx=<n> post=<n>   one normalized write record (stamp, pc and sel decoded, not printed)
+#        EVENTS n=<n>                                                          the closing sentinel: a dead or emptied stage prints none
+#        BAD dspe_header | BAD dspe_framing                                    a refusal; the driver prints PCM_REFUSED and exits 2
+# The on-disk header is "duospool-psg" (0-11), NUL (12), u32 version 1 (13). The record layout is the D-196 DSPE v1 record as tests/conformance/audiokinds.c
+# reads it: stamp +0 u64, pc +8 u16, reg +10 u8, value +11 u8, sel +12 u8, chan +13 u8, effect +14 u8, wave_idx +15 u8, post +16 u16, version +18 u8.
+# The walk is exact: a trailing partial record is a framing refusal. POSIX/BWK awk only: no hex literals, no interval expressions, no printf %d on a 64-bit value.
+BEGIN {
+  n = 0
+  phase = 0
+  rec = 0
+  bad = 0
+}
+{
+  for (i = 1; i <= NF; i++) {
+    b[n] = $i + 0
+    n++
+    if (phase == 0 && n == 17) {
+      hdr = ""
+      for (j = 0; j < 12; j++) hdr = hdr sprintf("%c", b[j])
+      if (hdr != "duospool-psg" || b[12] != 0 || le32(13) != 1) {
+        printf "BAD dspe_header\n"  # rule-dspe-header
+        bad = 1
+        exit 2
+      }
+      phase = 1
+      n = 0
+    } else if (phase == 1 && n == 24) {
+      emit_record()
+      n = 0
+    }
+  }
+}
+END {
+  if (bad) exit 2
+  if (phase == 0) {
+    printf "BAD dspe_header\n"  # rule-dspe-header-short
+    exit 2
+  }
+  if (n != 0) {
+    printf "BAD dspe_framing\n"  # rule-dspe-framing
+    exit 2
+  }
+  printf "EVENTS n=%.0f\n", rec
+}
+# le16(o): the little-endian u16 at byte offset o of the current buffer
+function le16(o) {
+  return b[o] + 256 * b[o + 1]
+}
+# le32(o): the little-endian u32 at byte offset o of the current buffer
+function le32(o) {
+  return b[o] + 256 * b[o + 1] + 65536 * b[o + 2] + 16777216 * b[o + 3]
+}
+# emit_record: decode one 24-byte record and print its normalized fields; rec is the 0-based record index
+function emit_record(   reg, value, sel, chan, effect, widx, post, ver) {
+  reg = b[10]
+  value = b[11]
+  sel = b[12]
+  chan = b[13]
+  effect = b[14]
+  widx = b[15]
+  post = le16(16)
+  ver = b[18]
+  printf "EVENT i=%.0f reg=%.0f value=%.0f chan=%.0f effect=%.0f widx=%.0f post=%.0f\n", rec, reg, value, chan, effect, widx, post
+  rec++
+}
