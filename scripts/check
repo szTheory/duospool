@@ -3152,9 +3152,10 @@ PT_WRAP
 
 # sweep-titles (plan 27-01; SWEEP-01, SWEEP-03, T-27-01 to T-27-03): the owner-local bounded sweep driver of scripts/sweep-titles and its closed
 # classifier scripts/lib/sweep-classify.awk are exercised by the gate over the authored 0BSD twins, so the lane cannot rot without a caller.
-# Control 1: the authored split (black-twin class write_ledger, non-black 0/0; work-twin class none, positive/256) with every line evidence=none,
-# no path and no verdict word. Control 2: every classifier branch is reachable from crafted rows and an unmapped layer/kind is HARNESS_ERROR (2, empty
-# stdout). Control 3: an empty report is exit 2 at the structural floor (HARNESS_ERROR, empty stdout). Control 4: a removed video.dsvr through a
+# Control 1: the authored split (black-twin class write_ledger, non-black 0/0; work-twin class none, positive/256; notstaged-twin emits
+# SWEEP_NOT_STAGED) with every line evidence=none, no path and no verdict word. Control 2: every classifier branch is reachable from crafted rows
+# (including a valid NOTSTAGED row), an unmapped layer/kind is HARNESS_ERROR, and a malformed row (wrong field count, a bad role, a non-uint
+# metric) is HARNESS_ERROR (2, empty stdout). Control 3: an empty report is exit 2 at the structural floor (HARNESS_ERROR, empty stdout). Control 4: a removed video.dsvr through a
 # delegating wrapper runner is SWEEP_REFUSED summary_incomplete (2, no SWEEP_COMPLETE), so the --summary completeness gate is red-capable. Control 5: an
 # untrusted label with a path separator, whitespace or a verdict word is SWEEP_REFUSED inventory_row (2, title=-, no raw label in the report). The stage
 # runs only the authored twins from a temp owner-content root (never the gitignored owner-local tree, never a commercial title). Evidence tier E0.
@@ -3227,9 +3228,9 @@ stage_sweep_titles() {
   mkdir -p "$sw_root"
   cp "$sw_black" "$sw_root/black-twin.pce"
   cp "$sw_work" "$sw_root/work-twin.pce"
-  printf 'black-twin\tblack\t128\tblack-twin.pce\nwork-twin\tcontrol\t128\twork-twin.pce\n' > "$sw_root/sweep.tsv"
+  printf 'black-twin\tblack\t128\tblack-twin.pce\nwork-twin\tcontrol\t128\twork-twin.pce\nnotstaged-twin\tnotstaged\t128\tnotstaged-twin.pce\n' > "$sw_root/sweep.tsv"
 
-  # control 1: the authored split (black twin write_ledger 0/0; work twin none positive/256)
+  # control 1: the authored split (black twin write_ledger 0/0; work twin none positive/256) plus a notstaged row that never runs
   # shellcheck disable=SC2086
   if DUOSPOOL_LOCAL_CONTENT="$sw_root" sh "$here/sweep-titles" --runner "$sw_bin" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $sw_binds --until-mclk 2000000 > "$tmp/sw.out" 2> "$tmp/sw.err"; then sw_rc=0; else sw_rc=$?; fi
   if [ "$sw_rc" -ne 0 ]; then
@@ -3239,6 +3240,7 @@ stage_sweep_titles() {
   fi
   sw_want "$tmp/sw.out" -qxF 'SWEEP_TITLE title=black-twin role=black class=write_ledger frames_nonblack=0 nonblack_max=0 evidence=none' 'black twin split' || true
   sw_want "$tmp/sw.out" -qE '^SWEEP_TITLE title=work-twin role=control class=none frames_nonblack=[1-9][0-9]* nonblack_max=256 evidence=none$' 'work twin split' || true
+  sw_want "$tmp/sw.out" -qxF 'SWEEP_NOT_STAGED title=notstaged-twin evidence=none' 'notstaged row emitted' || true
   sw_want "$tmp/sw.out" -qxF 'SWEEP_COMPLETE evidence=none' 'sweep complete' || true
   sw_once "$tmp/sw.out" 'SWEEP_COMPLETE evidence=none' 'one SWEEP_COMPLETE' || true
   sw_absent "$tmp/sw.out" -qF 'SWEEP_REFUSED' 'authored split has no refusal' || true
@@ -3263,6 +3265,9 @@ stage_sweep_titles() {
     printf 'TITLE\tb%s\tblack\t128\t%s\t%s\t0\t0\n' "$sw_i" "$sw_layer" "$sw_kind" >> "$tmp/sw-rows.in"
     printf 'SWEEP_TITLE title=b%s role=black class=%s frames_nonblack=0 nonblack_max=0 evidence=none\n' "$sw_i" "$sw_cls" >> "$tmp/sw-expect"
   done
+  # a valid NOTSTAGED row exercises the classifier's notstaged branch, so its SWEEP_NOT_STAGED line is reachable end to end
+  printf 'NOTSTAGED\tns1\n' >> "$tmp/sw-rows.in"
+  printf 'SWEEP_NOT_STAGED title=ns1 evidence=none\n' >> "$tmp/sw-expect"
   if awk -F'\t' -f "$here/lib/sweep-classify.awk" "$tmp/sw-rows.in" > "$tmp/sw-rows.out" 2> "$tmp/sw-rows.err"; then sw_rows_rc=0; else sw_rows_rc=$?; fi
   if [ "$sw_rows_rc" -ne 0 ]; then
     echo "CONTROL BROKEN sweep-titles (the classifier branches failed: exit $sw_rows_rc, wanted 0)"
@@ -3278,6 +3283,22 @@ stage_sweep_titles() {
     echo "CONTROL BROKEN sweep-titles (the classifier accepted an unmapped layer/kind: exit $sw_unmapped_rc, wanted 2)"
     sw_bad=1
   fi
+  # control 2b: the malformed-row guard is red-capable: a wrong field count (a 7-field row and a 9-field row whose middle fields are otherwise
+  # valid, so only the NF != 8 check rejects it), a role outside {black,control} or a non-uint metric is exit 2 with empty stdout and the
+  # exact malformed-row stderr line.
+  for sw_mal in 7field extrafield rolebad metricbad; do
+    case $sw_mal in
+      7field)    printf 'TITLE\tm1\tblack\t128\tvideo_vdc\tfirst_display\t0\n' > "$tmp/sw-mal.in" ;;
+      extrafield) printf 'TITLE\tm1\tblack\t128\tvideo_vdc\tfirst_display\t0\t0\textra\n' > "$tmp/sw-mal.in" ;;
+      rolebad)   printf 'TITLE\tm2\tbogus\t128\tvideo_vdc\tfirst_display\t0\t0\n' > "$tmp/sw-mal.in" ;;
+      metricbad) printf 'TITLE\tm3\tblack\t128\tvideo_vdc\tfirst_display\tabc\t0\n' > "$tmp/sw-mal.in" ;;
+    esac
+    if awk -F'\t' -f "$here/lib/sweep-classify.awk" "$tmp/sw-mal.in" > "$tmp/sw-mal.out" 2> "$tmp/sw-mal.err"; then sw_mal_rc=0; else sw_mal_rc=$?; fi
+    if [ "$sw_mal_rc" -ne 2 ] || [ -s "$tmp/sw-mal.out" ] || ! grep -qxF 'HARNESS_ERROR the sweep classifier met a malformed row' "$tmp/sw-mal.err"; then
+      echo "CONTROL BROKEN sweep-titles (the malformed-row guard is dead on $sw_mal: exit $sw_mal_rc, wanted 2)"
+      sw_bad=1
+    fi
+  done
 
   # control 3: an empty report is exit 2 at the structural floor, with the HARNESS_ERROR line and empty stdout
   : > "$tmp/sw-empty.in"
