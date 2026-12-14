@@ -12,7 +12,8 @@
  * frame count as load/run/unload cycles, with an unload, a double deinit and a fresh load between the first and second cycle. The input check
  * and the reset probe are quiet: they emit only their own markers and advance none of the main run/refresh/batch counters.
  *
- * usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--check-contract] | --core PATH --check-sizes ROM_A ROM_B
+ * usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | --core PATH --check-sizes ROM_A ROM_B
+ *   --dump-audio PATH writes the exact adapter-delivered s16 batches to PATH (main path only; refused in the check modes)
  *   --check-contract  runs the save-state/region/load-refusal contract checks instead of the run
  *   --check-sizes     loads each image twice and compares two independent frame and audio digests (size-class check)
  * exit : 0 pass | 1 a check failed | 2 usage or a missing artifact
@@ -90,6 +91,9 @@ struct harness {
     unsigned audio_min;
     unsigned audio_max;
     int have_audio_min;
+
+    /* the owner-local dump of the exact adapter-delivered s16 batches; opened only in the main path and never logged */
+    FILE *audio_dump;
 
     /* the size-class check: hashes frames and audio into the cycle hashers and emits no marker or main counter */
     int size_check;
@@ -279,6 +283,10 @@ static size_t audio_batch_cb(const int16_t *data, size_t frames)
     if (data != NULL && frames > 0u) {
         size_t bytes = frames * 2u * sizeof(int16_t);
 
+        /* the owner-local dump receives the exact bytes the hashers below see, before any frontend resampling */
+        if (h.audio_dump != NULL) {
+            (void)fwrite(data, 1u, bytes, h.audio_dump);
+        }
         /* the per-cycle digest and the whole-run digest both hash the raw s16 interleaved stream */
         ds_sha256_update(&h.cycle_audio_hasher, (const uint8_t *)data, bytes);
         ds_sha256_update(&h.audio_hasher, (const uint8_t *)data, bytes);
@@ -892,6 +900,7 @@ int main(int argc, char **argv)
     const char *rom_path = NULL;
     const char *size_a = NULL;
     const char *size_b = NULL;
+    const char *dump_path = NULL;
     unsigned frames = 60u;
     unsigned cycles = 2u;
     int check = 0;
@@ -924,6 +933,9 @@ int main(int argc, char **argv)
 
             cycles = (unsigned)value;
             i++;
+        } else if (strcmp(arg, "--dump-audio") == 0 && next != NULL) {
+            dump_path = next;
+            i++;
         } else if (strcmp(arg, "--check-contract") == 0) {
             check = 1;
         } else if (strcmp(arg, "--check-sizes") == 0 && i + 2 < argc) {
@@ -932,21 +944,35 @@ int main(int argc, char **argv)
             check_sizes = 1;
             i += 2;
         } else {
-            fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--check-contract] | "
+            fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | "
                             "--core PATH --check-sizes ROM_A ROM_B\n");
             return 2;
         }
     }
     if (check_sizes) {
         if (core_path == NULL || size_a == NULL || size_b == NULL) {
-            fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--check-contract] | "
+            fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | "
                             "--core PATH --check-sizes ROM_A ROM_B\n");
             return 2;
         }
     } else if (core_path == NULL || rom_path == NULL || frames == 0u || cycles == 0u) {
-        fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--check-contract] | "
+        fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | "
                         "--core PATH --check-sizes ROM_A ROM_B\n");
         return 2;
+    }
+    if (dump_path != NULL && (check || check_sizes)) {
+        /* the quiet and size-check paths never write a dump: refuse the combination before dlopen */
+        fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | "
+                        "--core PATH --check-sizes ROM_A ROM_B\n");
+        return 2;
+    }
+    if (dump_path != NULL) {
+        h.audio_dump = fopen(dump_path, "wb");
+        if (h.audio_dump == NULL) {
+            fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | "
+                            "--core PATH --check-sizes ROM_A ROM_B\n");
+            return 2;
+        }
     }
     handle = dlopen(core_path, RTLD_NOW | RTLD_LOCAL);
     if (handle == NULL) {
@@ -1006,5 +1032,8 @@ done:
     api.deinit();
     dlclose(handle);
     free(rom);
+    if (h.audio_dump != NULL) {
+        fclose(h.audio_dump);
+    }
     return code;
 }
