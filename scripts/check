@@ -3522,6 +3522,28 @@ PD_WRAP
   pd_want "$tmp/pd-ev.cmp" -qE '^PCM_EVENT_DIFF first=0 a_reg=8 a_value=0 a_effect=1 b_reg=absent b_value=absent b_effect=absent evidence=none$' 'crafted event-diff row' || true
   pd_cmp_floor "$tmp/pd-ev.cmp" event-anomaly || true
 
+  # control 7d: a dead channel must not mask a real waveform defect on the other channel. Side a's L channel is all-zero while its R channel
+  # carries a discontinuity (0 -> 6000000 -> 0); side b is flat 1000 on both. A single-boolean silence guard skipped the whole
+  # discontinuity/period/dc block and reported weak level; the per-channel guard skips only the silent L channel and still reports garbled
+  # reason=discontinuity from the audible R channel.
+  pd_dspa_hdr "$tmp/pd-ps-a.dspa" 0
+  pd_dspa_hdr "$tmp/pd-ps-b.dspa" 0
+  for pd_i in 0 1 2 3 4 5 6 7; do
+    pd_ar=0
+    if [ "$pd_i" -eq 3 ]; then pd_ar=6000000; fi
+    pd_frame "$tmp/pd-ps-a.dspa" 0 "$pd_ar"
+    pd_frame "$tmp/pd-ps-b.dspa" 1000 1000
+  done
+  pd_dspe_hdr "$tmp/pd-ps-a.dspe"
+  pd_dspe_hdr "$tmp/pd-ps-b.dspe"
+  if pd_cmp_rows "$tmp/pd-ps-a.dspa" "$tmp/pd-ps-b.dspa" "$tmp/pd-ps-a.dspe" "$tmp/pd-ps-b.dspe" 'none' "$tmp/pd-ps.cmp"; then :; else
+    echo "HARNESS_ERROR the crafted partial-silence comparison failed"
+    return 2
+  fi
+  pd_want "$tmp/pd-ps.cmp" -qxF 'PCM_CLASS garbled reason=discontinuity evidence=none' 'crafted partial-silence classification' || true
+  pd_absent "$tmp/pd-ps.cmp" -qF 'PCM_CLASS weak' 'crafted partial-silence is not weak' || true
+  pd_cmp_floor "$tmp/pd-ps.cmp" partial-silence || true
+
   # control 8: the driver's own cmp -> frame/side/mclk arithmetic, which the crafted pd_cmp_rows controls above bypass. A wrapper runner
   # flips the low byte of the second run's pcm.dspa frame 0 left and rewrites that run's manifest digest, so scripts/pcm-diff runs end to
   # end and its real first-diff branch must report byte 34 as frame 0 side L at mclk 0.

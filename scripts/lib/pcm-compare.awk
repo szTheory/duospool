@@ -18,10 +18,11 @@
 #        PCM_CLASS <weak|garbled|none> reason=<level|rms|clipping|events|discontinuity|period|dc|none> evidence=none   exactly one, the classifier
 # The table is closed and ordered (CONTEXT: weak is lower peak/RMS with an unchanged event stream and no added clipping or discontinuity; garbled
 # is clipping, an event anomaly, a discontinuity, a period change or a DC baseline shift). `a` is the failing candidate, `b` the working reference.
-# The garbled signals are checked in the fixed order clipping, events, discontinuity, period, dc; the first that fires is the reason. A side that is
-# silent where the reference is audible is total loss, the maximal level defect: it is weak reason=level unless the event stream itself differs (then
-# events fires first), so an all-zero stream is never misread as a period or discontinuity change. Only when no garbled signal fires does the weak
-# check run (level, then rms, the same 10% relation), and only when neither does the class become none. The table divides nothing and compares no
+# The garbled signals are checked in the fixed order clipping, events, discontinuity, period, dc; the first that fires is the reason. A channel that
+# is silent where the reference is audible is total loss on that channel, the maximal level defect: that channel's discontinuity/period/dc
+# comparison is skipped so an all-zero stream is never misread as a period or discontinuity change, while the other (audible) channel's checks still
+# run. The event stream is checked before the silence fallback; if any channel is silent and no garbled signal fired the class is weak reason=level.
+# Only when no garbled signal fires does the weak check run (level, then rms, the same 10% relation), and only when neither does the class become none. The table divides nothing and compares no
 # decimals: every relation is an exact integer cross-multiplication. POSIX/BWK awk only: no hex literals, no interval expressions, no printf %d on a
 # 64-bit value; stamps stay strings.
 BEGIN {
@@ -148,22 +149,23 @@ END {
     print "PCM_FIRST_DIFF " first_diff " evidence=none"
   }
 
-  # total audio loss: a silent side where the reference is audible is the maximal level defect, so it is weak (level), never a
-  # spurious period or discontinuity reading of an all-zero stream. An event-stream anomaly still wins: the events signal is
-  # checked first, and silent_loss is only consulted once no garbled signal has fired.
-  silent_loss = 0
-  if (a_peak["L"] + 0 == 0 && b_peak["L"] + 0 > 0) silent_loss = 1
-  if (a_peak["R"] + 0 == 0 && b_peak["R"] + 0 > 0) silent_loss = 1
+  # total audio loss on a channel: a channel that is silent where the reference is audible is the maximal level defect, so its own comparisons
+  # are skipped and it never yields a spurious period or discontinuity reading of an all-zero stream. The guard is per channel, so a dead channel
+  # never masks a real waveform defect on the audible channel. An event-stream anomaly still wins: the events signal is checked first, and
+  # silent_loss is only consulted once no garbled signal has fired.
+  silent_l = (a_peak["L"] + 0 == 0 && b_peak["L"] + 0 > 0)
+  silent_r = (a_peak["R"] + 0 == 0 && b_peak["R"] + 0 > 0)
+  silent_loss = (silent_l || silent_r)
 
   # the closed garbled table, in the fixed order; the first signal that fires is the reason
   reason = ""
   if (a_clip["L"] > b_clip["L"] || a_clip["R"] > b_clip["R"]) reason = "clipping"
   if (reason == "" && ev_diff) reason = "events"
-  if (reason == "" && !silent_loss) {
-    if (a_dm["L"] * 100 > b_dm["L"] * 150 || a_dm["R"] * 100 > b_dm["R"] * 150) reason = "discontinuity"
-    if (reason == "" && (a_cross["L"] != b_cross["L"] || a_cross["R"] != b_cross["R"])) reason = "period"
-    if (reason == "" && a_peak["L"] > 0 && b_peak["L"] > 0 && abs(a_dc["L"] * b_peak["L"] - b_dc["L"] * a_peak["L"]) * 20 > a_peak["L"] * b_peak["L"]) reason = "dc"
-    if (reason == "" && a_peak["R"] > 0 && b_peak["R"] > 0 && abs(a_dc["R"] * b_peak["R"] - b_dc["R"] * a_peak["R"]) * 20 > a_peak["R"] * b_peak["R"]) reason = "dc"
+  if (reason == "") {
+    if ((!silent_l && a_dm["L"] * 100 > b_dm["L"] * 150) || (!silent_r && a_dm["R"] * 100 > b_dm["R"] * 150)) reason = "discontinuity"
+    if (reason == "" && ((!silent_l && a_cross["L"] != b_cross["L"]) || (!silent_r && a_cross["R"] != b_cross["R"]))) reason = "period"
+    if (reason == "" && !silent_l && a_peak["L"] > 0 && b_peak["L"] > 0 && abs(a_dc["L"] * b_peak["L"] - b_dc["L"] * a_peak["L"]) * 20 > a_peak["L"] * b_peak["L"]) reason = "dc"
+    if (reason == "" && !silent_r && a_peak["R"] > 0 && b_peak["R"] > 0 && abs(a_dc["R"] * b_peak["R"] - b_dc["R"] * a_peak["R"]) * 20 > a_peak["R"] * b_peak["R"]) reason = "dc"
   }
 
   if (reason != "") {
