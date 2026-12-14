@@ -1,0 +1,235 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# sweep-titles - the owner-local bounded sweep of the staged black titles (plan 27-01; SWEEP-01).
+# It reads a tab-separated owner-local inventory (title, role, size, file) from under DUOSPOOL_LOCAL_CONTENT, runs each staged title
+# once through `duospool-run` and gates the directory with `duospool-run --summary` for its non-black metrics, then runs each black
+# title and its one same-size control through `scripts/diagnose-black` for the single PAIR_DIVERGENCE row. `scripts/lib/sweep-classify.awk`
+# maps that pair to exactly one closed class per title. The lane writes only to a `mktemp -d` and prints only metrics: never a path,
+# a hash, a wall-clock time or a verdict word. No commercial content is copied, read into a committed file or printed.
+#
+# usage: sweep-titles --profile ID --mapper NAME --byte-order NAME --header NAME --until-mclk N [OPTIONS]
+#   --runner PATH     the runner to invoke (default build/gate/duospool-run)
+#   --profile ID      the profile id:rev, e.g. pce-hucard-2btn:1
+#   --mapper NAME     --byte-order NAME    --header NAME
+#   --bind K=V        repeatable: one open-field binding
+#   --until-mclk N    the machine-time bound, the same for every title
+#   --expect LIST     the artifact list (default progress,time,video,trace); it must name video and trace
+#   --inventory FILE  the owner-local inventory (default $DUOSPOOL_LOCAL_CONTENT/sweep.tsv):
+#                       title<TAB>role<TAB>size<TAB>file   role is black | control | notstaged
+# stdout: line-oriented SWEEP_* observations, each ending `evidence=none`:
+#   SWEEP format=1 evidence=none
+#   SWEEP_TITLE title=<label> role=<black|control> class=<..> frames_nonblack=<n> nonblack_max=<n> evidence=none
+#   SWEEP_NOT_STAGED title=<label> evidence=none
+#   SWEEP_COMPLETE evidence=none
+# exit : 0 a complete sweep | 2 usage, a refusal or a harness error
+set -eu
+LC_ALL=C; export LC_ALL
+here=$(cd "$(dirname "$0")" && pwd)
+
+usage() {
+  echo "usage: sweep-titles --profile ID --mapper NAME --byte-order NAME --header NAME --until-mclk N [--runner PATH] [--bind K=V]... [--expect LIST] [--inventory FILE]" >&2
+  exit 2
+}
+
+# emit LINE: one tab-separated title row appended to the classifier input (the classifier floor is the dead-driver guard)
+emit() {
+  printf '%s\n' "$*" >> "$tmp/titles"
+}
+
+# is_uint S: true when S is a non-empty run of decimal digits (the summary and inventory numbers are unsigned decimal text)
+is_uint() {
+  case $1 in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  return 0
+}
+
+# fd_field KEY "TAG k=v ...": the value of one field of a summary observation
+fd_field() {
+  printf '%s\n' "$2" | awk -v k="$1" '{ for (i = 2; i <= NF; i++) { split($i, kv, "="); if (kv[1] == k) { print kv[2]; exit } } }'
+}
+
+# pd_field KEY "PAIR_DIVERGENCE k=v ...": the value of one field of the divergence row
+pd_field() {
+  printf '%s\n' "$2" | awk -v k="$1" '{ for (i = 2; i <= NF; i++) { split($i, kv, "="); if (kv[1] == k) { print kv[2]; exit } } }'
+}
+
+runner=build/gate/duospool-run
+profile=""
+mapper=""
+byte_order=""
+header=""
+binds=""
+until=""
+expect="progress,time,video,trace"
+inventory=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --runner) [ $# -ge 2 ] || usage; runner=$2; shift 2 ;;
+    --profile) [ $# -ge 2 ] || usage; profile=$2; shift 2 ;;
+    --mapper) [ $# -ge 2 ] || usage; mapper=$2; shift 2 ;;
+    --byte-order) [ $# -ge 2 ] || usage; byte_order=$2; shift 2 ;;
+    --header) [ $# -ge 2 ] || usage; header=$2; shift 2 ;;
+    --bind) [ $# -ge 2 ] || usage; binds="$binds --bind $2"; shift 2 ;;
+    --until-mclk) [ $# -ge 2 ] || usage; until=$2; shift 2 ;;
+    --expect) [ $# -ge 2 ] || usage; expect=$2; shift 2 ;;
+    --inventory) [ $# -ge 2 ] || usage; inventory=$2; shift 2 ;;
+    --) shift; break ;;
+    -*) usage ;;
+    *) usage ;;
+  esac
+done
+[ $# -eq 0 ] || usage
+[ -n "$profile" ] && [ -n "$mapper" ] && [ -n "$byte_order" ] && [ -n "$header" ] && [ -n "$until" ] || usage
+
+# the sweep takes its owner-local directory from the environment only; an unset root or an absent inventory is a clean refusal
+if [ -z "${DUOSPOOL_LOCAL_CONTENT:-}" ]; then
+  printf 'SWEEP_REFUSED reason=inventory_absent evidence=none\n'
+  exit 2
+fi
+if [ -z "$inventory" ]; then
+  inventory=$DUOSPOOL_LOCAL_CONTENT/sweep.tsv
+fi
+if [ ! -f "$inventory" ]; then
+  printf 'SWEEP_REFUSED reason=inventory_absent evidence=none\n'
+  exit 2
+fi
+
+# the sweep needs video (the non-black count) and trace (the pair classifier); refuse before any run so it never sweeps nothing
+case ",$expect," in
+  *,video,*) : ;;
+  *) printf 'SWEEP_REFUSED reason=video_not_requested evidence=none\n'; exit 2 ;;
+esac
+case ",$expect," in
+  *,trace,*) : ;;
+  *) printf 'SWEEP_REFUSED reason=trace_not_requested evidence=none\n'; exit 2 ;;
+esac
+
+tmp=$(mktemp -d)
+trap 'rc=$?; rm -rf "$tmp"; exit $rc' EXIT HUP INT TERM
+: > "$tmp/titles"
+: > "$tmp/inv"
+mkdir -p "$tmp/run"
+
+# run_one ROM OUTDIR: one runner invocation; the run exit is recorded but not fatal on its own (a black title may time out)
+run_one() {
+  if "$runner" --rom "$1" --profile "$profile" --mapper "$mapper" --byte-order "$byte_order" --header "$header" $binds --until-mclk "$until" --verdict none --expect "$expect" --out "$2" > "$2.run.log" 2>&1; then # shellcheck disable=SC2086
+    return 0
+  else
+    return $?
+  fi
+}
+
+# read the owner-local inventory: four tab-separated fields per line; a role outside the closed set, a non-uint size, or a file that is
+# not a contained relative path (no absolute path, no .. component, no empty component, exactly as scripts/control-mutate:101-104) is a
+# refusal before any run. A row is copied to $tmp/inv only after it validates, so nothing later reads an unchecked field.
+while IFS= read -r row || [ -n "$row" ]; do
+  [ -z "$row" ] && continue
+  label=$(printf '%s\n' "$row" | cut -f1)
+  ncols=$(printf '%s\n' "$row" | awk -F'\t' '{ print NF }')
+  if [ -z "$label" ] || [ "$ncols" -ne 4 ]; then
+    case $label in '') label=- ;; esac
+    printf 'SWEEP_REFUSED reason=inventory_row title=%s evidence=none\n' "$label"
+    exit 2
+  fi
+  role=$(printf '%s\n' "$row" | cut -f2)
+  size=$(printf '%s\n' "$row" | cut -f3)
+  file=$(printf '%s\n' "$row" | cut -f4)
+  case $role in
+    black|control)
+      if ! is_uint "$size"; then
+        printf 'SWEEP_REFUSED reason=inventory_row title=%s evidence=none\n' "$label"
+        exit 2
+      fi
+      case $file in
+        '' | /* | ../* | */../* | */.. | .. | */ | *//*)
+          printf 'SWEEP_REFUSED reason=inventory_row title=%s evidence=none\n' "$label"
+          exit 2
+          ;;
+      esac
+      ;;
+    notstaged)
+      ;;
+    *)
+      printf 'SWEEP_REFUSED reason=inventory_row title=%s evidence=none\n' "$label"
+      exit 2
+      ;;
+  esac
+  printf '%s\t%s\t%s\t%s\n' "$label" "$role" "$size" "$file" >> "$tmp/inv"
+done < "$inventory"
+
+# per staged title: one bounded run, one --summary gate for the non-black metrics; a black title also runs its one same-size control
+# through diagnose-black for the single PAIR_DIVERGENCE. The run directory is indexed, not named from the label, so an untrusted label
+# never becomes a path component (T-27-01); the label still appears verbatim in the report rows.
+idx=0
+while IFS= read -r row; do
+  [ -z "$row" ] && continue
+  label=$(printf '%s\n' "$row" | cut -f1)
+  role=$(printf '%s\n' "$row" | cut -f2)
+  size=$(printf '%s\n' "$row" | cut -f3)
+  file=$(printf '%s\n' "$row" | cut -f4)
+  if [ "$role" = "notstaged" ]; then
+    emit "$(printf 'NOTSTAGED\t%s' "$label")"
+    continue
+  fi
+  idx=$((idx + 1))
+  outdir="$tmp/run/$idx"
+  if run_one "$DUOSPOOL_LOCAL_CONTENT/$file" "$outdir"; then :; else :; fi
+  if ! "$runner" --summary "$outdir" > "$outdir.sum" 2>&1; then
+    printf 'SWEEP_REFUSED reason=summary_incomplete title=%s evidence=none\n' "$label"
+    exit 2
+  fi
+  vw=$(grep '^VIDEO_WINDOW ' "$outdir.sum" || true)
+  frames_nonblack=$(fd_field frames_nonblack "$vw")
+  nonblack_max=$(fd_field nonblack_max "$vw")
+  if ! is_uint "$frames_nonblack" || ! is_uint "$nonblack_max"; then
+    printf 'SWEEP_REFUSED reason=summary_incomplete title=%s evidence=none\n' "$label"
+    exit 2
+  fi
+  layer=none
+  kind=-
+  if [ "$role" = "black" ]; then
+    ctrl_count=$(awk -F'\t' -v sz="$size" '$2 == "control" && $3 == sz { n++ } END { print n + 0 }' "$tmp/inv")
+    if [ "$ctrl_count" -ne 1 ]; then
+      printf 'SWEEP_REFUSED reason=no_control title=%s evidence=none\n' "$label"
+      exit 2
+    fi
+    ctrl_file=$(awk -F'\t' -v sz="$size" '$2 == "control" && $3 == sz { print $4; exit }' "$tmp/inv")
+    pair_out="$tmp/pair.$idx.out"
+    if sh "$here/diagnose-black" --runner "$runner" --profile "$profile" --mapper "$mapper" --byte-order "$byte_order" --header "$header" $binds --until-mclk "$until" --expect progress,time,video,trace "$DUOSPOOL_LOCAL_CONTENT/$file" "$DUOSPOOL_LOCAL_CONTENT/$ctrl_file" > "$pair_out" 2> "$tmp/pair.$idx.err"; then # shellcheck disable=SC2086
+      pair_rc=0
+    else
+      pair_rc=$?
+    fi
+    ndiv=$(grep -c '^PAIR_DIVERGENCE ' "$pair_out" || true)
+    if [ "$pair_rc" -ne 0 ] || [ "${ndiv:-0}" -ne 1 ] || ! grep -qxF 'PAIR_COMPLETE evidence=none' "$pair_out" || grep -q '^PAIR_REFUSED' "$pair_out"; then
+      printf 'SWEEP_REFUSED reason=pair_refused title=%s evidence=none\n' "$label"
+      exit 2
+    fi
+    div=$(grep '^PAIR_DIVERGENCE ' "$pair_out" | head -n 1)
+    if [ "$div" = "PAIR_DIVERGENCE none evidence=none" ]; then
+      layer=none
+      kind=-
+    else
+      layer=$(pd_field layer "$div")
+      kind=$(pd_field kind "$div")
+      if [ -z "$layer" ] || [ -z "$kind" ]; then
+        printf 'SWEEP_REFUSED reason=pair_refused title=%s evidence=none\n' "$label"
+        exit 2
+      fi
+    fi
+  fi
+  emit "$(printf 'TITLE\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$label" "$role" "$size" "$layer" "$kind" "$frames_nonblack" "$nonblack_max")"
+done < "$tmp/inv"
+
+# the classifier maps each title to exactly one closed class and enforces the structural floor; on a refusal or a harness error it prints
+# one HARNESS_ERROR line on stderr and nothing on stdout, so a dead sweep turns red instead of reading as a pass
+if awk -F'\t' -f "$here/lib/sweep-classify.awk" "$tmp/titles" > "$tmp/report.out" 2> "$tmp/report.err"; then
+  cat "$tmp/report.out"
+else
+  cat "$tmp/report.err" >&2
+  exit 2
+fi
+exit 0
