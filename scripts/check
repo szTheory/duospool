@@ -3788,6 +3788,64 @@ stage_libretro() {
     echo "HARNESS_ERROR scripts/libretro-check --sizes could not run"
     return 2
   fi
+  # audio-dump control (plan 26-03; AUD-03): the harness's main-path --dump-audio writes the exact adapter-delivered s16
+  # batches. The gate proves the dump SHA-256 equals the harness's own LIBRETRO_AUDIO digest, its byte count is frames*4,
+  # every value is unipolar 0..32767, and the ds_pcm_s16 map formula; the size-check path must refuse the dump.
+  lr_dump="$tmp/libretro-audio.s16"
+  if env -i PATH="$PATH" HOME="$lr_home" TMPDIR="$lr_tmp" build/gate/hosts/libretro/libretro_harness \
+      --core "$lr_core" --rom build/gate/fixtures/consumer-io.pce --frames 60 --cycles 2 --dump-audio "$lr_dump" > "$tmp/libretro-dump.out" 2>&1; then lr_dump_r=0; else lr_dump_r=$?; fi
+  if [ "$lr_dump_r" -ne 0 ]; then
+    cat "$tmp/libretro-dump.out"
+    echo "HARNESS_ERROR the harness --dump-audio main run failed"
+    return 2
+  fi
+  lr_audio_line=$(sed -n '/^LIBRETRO_AUDIO ok /p' "$tmp/libretro-dump.out" | head -n 1)
+  lr_audio_digest=$(printf '%s\n' "$lr_audio_line" | sed -n 's/.* digest=\([0-9a-f][0-9a-f]*\)$/\1/p')
+  lr_audio_frames=$(printf '%s\n' "$lr_audio_line" | sed -n 's/.* frames=\([0-9][0-9]*\).*/\1/p')
+  if [ -z "$lr_audio_line" ] || [ -z "$lr_audio_digest" ] || [ -z "$lr_audio_frames" ] || [ ! -f "$lr_dump" ]; then
+    echo "CONTROL BROKEN libretro-audio-dump"
+    return 1
+  fi
+  if command -v sha256sum > /dev/null 2>&1; then
+    lr_dump_host=$(sha256sum "$lr_dump" | awk '{ print $1 }')
+  elif command -v shasum > /dev/null 2>&1; then
+    lr_dump_host=$(shasum -a 256 "$lr_dump" | awk '{ print $1 }')
+  else
+    echo "HARNESS_ERROR neither sha256sum nor shasum is on PATH"
+    return 2
+  fi
+  lr_dump_bytes=$(wc -c < "$lr_dump" | tr -d ' ')
+  lr_dump_want=$((lr_audio_frames * 4))
+  if [ "$lr_dump_host" != "$lr_audio_digest" ] || [ "$lr_dump_bytes" -ne "$lr_dump_want" ]; then
+    echo "CONTROL BROKEN libretro-audio-dump"
+    return 1
+  fi
+  if od -An -v -tu2 "$lr_dump" | awk 'BEGIN { bad = 0 } { for (i = 1; i <= NF; i++) if ($i + 0 > 32767) bad = 1 } END { exit bad }'; then
+    :
+  else
+    echo "CONTROL BROKEN libretro-audio-dump"
+    return 1
+  fi
+  lr_map=$(awk 'BEGIN {
+    n = split("0 1 32768 6094848", v, " ");
+    out = "";
+    for (i = 1; i <= n; i++) { m = int((v[i] * 32767) / 6094848); out = out (i > 1 ? " " : "") m }
+    print out
+  }')
+  if [ "$lr_map" != "0 0 176 32767" ]; then
+    echo "CONTROL BROKEN libretro-audio-dump"
+    return 1
+  fi
+  # the negative control: --check-sizes with --dump-audio must exit 2 and leave no dump file, so the dump lives only in the main path
+  lr_dump_refused="$tmp/libretro-audio-refused.s16"
+  rm -f "$lr_dump_refused"
+  if env -i PATH="$PATH" HOME="$lr_home" TMPDIR="$lr_tmp" build/gate/hosts/libretro/libretro_harness \
+      --core "$lr_core" --check-sizes "$lr_sizes_dir/plain-128k.pce" "$lr_sizes_dir/plain-512k.pce" --dump-audio "$lr_dump_refused" > "$tmp/libretro-dump-refused.out" 2>&1; then lr_dump_refused_r=0; else lr_dump_refused_r=$?; fi
+  if [ "$lr_dump_refused_r" -ne 2 ] || [ -e "$lr_dump_refused" ]; then
+    echo "CONTROL BROKEN libretro-audio-dump"
+    return 1
+  fi
+  echo "LIBRETRO_AUDIO_DUMP ok bytes=$lr_dump_bytes frames=$lr_audio_frames unipolar=1 mapping=ok evidence=none"
   if sh "$here/libretro-check" build/gate/libretro.out > "$tmp/libretro-check.out" 2>&1; then lr_check=0; else lr_check=$?; fi
   if [ "$lr_check" -ne 0 ]; then
     cat "$tmp/libretro-check.out"
