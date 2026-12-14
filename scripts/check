@@ -3161,6 +3161,9 @@ PT_WRAP
 # expected PCM_FIRST_DIFF frame/mclk/side row. Control 6: a crafted lower-level stream with the same (empty) event stream yields
 # PCM_CLASS weak reason=level. Control 7: a crafted clipped stream yields PCM_CLASS garbled reason=clipping, a crafted sub-full-scale
 # discontinuity yields PCM_CLASS garbled reason=discontinuity, and a crafted DSPE event anomaly yields PCM_CLASS garbled reason=events.
+# Control 8: a wrapper runner perturbs one pcm.dspa byte of the second run, so scripts/pcm-diff runs end to end and its real
+# cmp->frame/side/mclk branch yields the expected PCM_FIRST_DIFF row (the crafted pd_cmp_rows controls bypass that arithmetic).
+# Control 9: a wrapper runner appends one frame to the second run, so a length-only difference reports side=length, never a HARNESS_ERROR.
 # Every real report is checked for evidence=none on each line, no path and no verdict
 # word. A report below the PCM floor or missing PCM_COMPLETE is a harness error (2); a missing binary, fixture, awk or hash tool is also a harness
 # error (2); a missing or wrong expected line is a failure (1). The stage runs only the authored fixture and crafted bytes (no commercial content).
@@ -3519,10 +3522,107 @@ PD_WRAP
   pd_want "$tmp/pd-ev.cmp" -qE '^PCM_EVENT_DIFF first=0 a_reg=8 a_value=0 a_effect=1 b_reg=absent b_value=absent b_effect=absent evidence=none$' 'crafted event-diff row' || true
   pd_cmp_floor "$tmp/pd-ev.cmp" event-anomaly || true
 
+  # control 8: the driver's own cmp -> frame/side/mclk arithmetic, which the crafted pd_cmp_rows controls above bypass. A wrapper runner
+  # flips the low byte of the second run's pcm.dspa frame 0 left and rewrites that run's manifest digest, so scripts/pcm-diff runs end to
+  # end and its real first-diff branch must report byte 34 as frame 0 side L at mclk 0.
+  cat > "$tmp/pd-drv-wrap-runner" <<'PD_DRV_WRAP'
+#!/bin/sh
+real=build/gate/duospool-run
+for a in "$@"; do
+  if [ "$a" = "--summary" ]; then exec "$real" "$@"; fi
+done
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--out" ]; then out=$a; fi
+  prev=$a
+done
+"$real" "$@"
+rc=$?
+if [ "$rc" -eq 0 ] && [ -n "$out" ] && [ -f "$out/pcm.dspa" ]; then
+  cnt_file=$(dirname "$out")/.pd-drv-count
+  cnt=0
+  if [ -f "$cnt_file" ]; then cnt=$(cat "$cnt_file"); fi
+  cnt=$((cnt + 1))
+  printf '%s\n' "$cnt" > "$cnt_file"
+  if [ "$cnt" -eq 2 ]; then
+    b0=$(od -An -v -tu1 -j 33 -N 1 "$out/pcm.dspa" | tr -d ' ')
+    nb0=$(( (b0 + 128) % 256 ))
+    printf "\\$(printf '%03o' "$nb0")" | dd of="$out/pcm.dspa" bs=1 seek=33 count=1 conv=notrunc 2>/dev/null
+    if command -v sha256sum > /dev/null 2>&1; then newsha=$(sha256sum "$out/pcm.dspa" | awk '{ print $1 }'); else newsha=$(shasum -a 256 "$out/pcm.dspa" | awk '{ print $1 }'); fi
+    awk -v new="$newsha" '
+      /^\[/ { tbl = $0 }
+      tbl == "[artifact_pcm]" && /^sha256 = / { print "sha256 = \"" new "\""; next }
+      { print }
+    ' "$out/run.manifest" > "$out/run.manifest.tmp" && mv "$out/run.manifest.tmp" "$out/run.manifest"
+  fi
+fi
+exit "$rc"
+PD_DRV_WRAP
+  chmod +x "$tmp/pd-drv-wrap-runner"
+  # shellcheck disable=SC2086
+  if sh "$here/pcm-diff" --runner "$tmp/pd-drv-wrap-runner" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $pd_binds --until-mclk 2000000 --expect progress,time,psg,pcm "$pd_fixture" "$pd_fixture" > "$tmp/pd-drv.out" 2> "$tmp/pd-drv.err"; then pd_drv_rc=0; else pd_drv_rc=$?; fi
+  if [ "$pd_drv_rc" -ne 0 ]; then
+    echo "CONTROL BROKEN pcm-diff (the end-to-end first-diff control exit $pd_drv_rc, wanted 0)"
+    sed 's/^/  /' "$tmp/pd-drv.err"
+    pd_bad=1
+  fi
+  pd_want "$tmp/pd-drv.out" -qE '^PCM_FIRST_DIFF frame=0 mclk=0 side=L a=[0-9]+ b=[0-9]+ evidence=none$' 'end-to-end driver first-diff row' || true
+  pd_hygiene "$tmp/pd-drv.out" end-to-end-first-diff || true
+
+  # control 9: a length-only difference. A wrapper runner appends one zero frame to the second run's pcm.dspa and bumps bytes, records and
+  # digest in that run's manifest, so scripts/pcm-diff must report the first missing/extra frame as side=length with absent on the shorter
+  # side, not a HARNESS_ERROR. This proves the length branch end to end.
+  cat > "$tmp/pd-len-wrap-runner" <<'PD_LEN_WRAP'
+#!/bin/sh
+real=build/gate/duospool-run
+for a in "$@"; do
+  if [ "$a" = "--summary" ]; then exec "$real" "$@"; fi
+done
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--out" ]; then out=$a; fi
+  prev=$a
+done
+"$real" "$@"
+rc=$?
+if [ "$rc" -eq 0 ] && [ -n "$out" ] && [ -f "$out/pcm.dspa" ]; then
+  cnt_file=$(dirname "$out")/.pd-len-count
+  cnt=0
+  if [ -f "$cnt_file" ]; then cnt=$(cat "$cnt_file"); fi
+  cnt=$((cnt + 1))
+  printf '%s\n' "$cnt" > "$cnt_file"
+  if [ "$cnt" -eq 2 ]; then
+    printf '\000\000\000\000\000\000\000\000' >> "$out/pcm.dspa"
+    if command -v sha256sum > /dev/null 2>&1; then newsha=$(sha256sum "$out/pcm.dspa" | awk '{ print $1 }'); else newsha=$(shasum -a 256 "$out/pcm.dspa" | awk '{ print $1 }'); fi
+    newsize=$(wc -c < "$out/pcm.dspa" | tr -d ' ')
+    awk -v newsha="$newsha" -v newsize="$newsize" '
+      /^\[/ { tbl = $0 }
+      tbl == "[artifact_pcm]" && /^bytes = / { print "bytes = " newsize; next }
+      tbl == "[artifact_pcm]" && /^records = / { print "records = " int((newsize - 33) / 8); next }
+      tbl == "[artifact_pcm]" && /^sha256 = / { print "sha256 = \"" newsha "\""; next }
+      { print }
+    ' "$out/run.manifest" > "$out/run.manifest.tmp" && mv "$out/run.manifest.tmp" "$out/run.manifest"
+  fi
+fi
+exit "$rc"
+PD_LEN_WRAP
+  chmod +x "$tmp/pd-len-wrap-runner"
+  # shellcheck disable=SC2086
+  if sh "$here/pcm-diff" --runner "$tmp/pd-len-wrap-runner" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none $pd_binds --until-mclk 2000000 --expect progress,time,psg,pcm "$pd_fixture" "$pd_fixture" > "$tmp/pd-len.out" 2> "$tmp/pd-len.err"; then pd_len_rc=0; else pd_len_rc=$?; fi
+  if [ "$pd_len_rc" -ne 0 ]; then
+    echo "CONTROL BROKEN pcm-diff (the end-to-end length-difference control exit $pd_len_rc, wanted 0)"
+    sed 's/^/  /' "$tmp/pd-len.err"
+    pd_bad=1
+  fi
+  pd_want "$tmp/pd-len.out" -qE '^PCM_FIRST_DIFF frame=[0-9]+ mclk=[0-9]+ side=length a=absent b=[0-9]+ evidence=none$' 'end-to-end length-difference row' || true
+  pd_hygiene "$tmp/pd-len.out" end-to-end-length-difference || true
+
   if [ "$pd_bad" -ne 0 ]; then return 1; fi
   # the closing line is appended to the saved identical report so the plan's external checks can assert both the no-weak report and the
   # seven-control result from build/gate/pcm-diff.out (build/ is gitignored; the report itself names no path)
-  echo "PCM_DIFF_STAGE ok controls=7" | tee -a build/gate/pcm-diff.out
+  echo "PCM_DIFF_STAGE ok controls=9" | tee -a build/gate/pcm-diff.out
   return 0
 }
 
