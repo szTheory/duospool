@@ -54,7 +54,29 @@ Title E and Title F are the two Phase 26 audio titles. Their result is recorded 
 
 ## Deck retest
 
-Recorded by plan 27-03 after the owner checkpoint; the Deck is an integration observation, not the evidence.
+This section records one owner run of the current preview build on a physical Steam Deck as an integration observation. It is not the evidence, it is not placed in the E0 evidence table above, and it assigns no evidence tier, support status, compatibility or accuracy claim. There is no core fix to confirm: Phase 24 and Phase 26 found no core defect, so this step records what the installed preview build does on the device and nothing more.
+
+### Reported result
+
+| item | reported observation |
+|------|----------------------|
+| build | DuoSpool `v1.6-preview.1`, the latest published preview; the owner verified the published release checksum. No `v1.7` preview tag exists. |
+| title | Title D, a working control from the sweep above |
+| game reached | Yes; the run reached in-stage gameplay |
+| input | Movement and fire both responded |
+| video | A visible playfield and HUD were present; the owner noticed some slowdown and does not know whether it also occurs on original hardware |
+| audio | The music was recognizable but sometimes garbled, including while shooting enemies |
+| diagnostics | No DuoSpool diagnostic line appeared in the inspected log |
+
+The owner also kept a private owner-local audio/video clip for local comparison. It is not committed, not named here and not used as evidence.
+
+### Audio cross-reference
+
+The Deck audio observation belongs to the same family as the Phase 26 finding in [audio-triage.md](audio-triage.md): the headless core streams showed no core-side waveform, clipping, period or DC defect, so a garbled or weak frontend symptom is attributed to that frontend/content finding rather than a core fault. Title D is the healthy audio reference from that phase, which emitted a non-zero, unclipped core stream; Title B was silent at the Phase 26 audio scene and is not a healthy audio reference. The audio result here does not change the sweep, which classifies video only.
+
+### Video observation
+
+The owner saw a visible playfield and HUD on the Deck. This is an owner observation of the installed preview build and makes no accuracy or hardware claim; the owner does not know whether the noticed slowdown also occurs on original hardware. The bounded sweep above remains the repeatable record, and the Deck run is a single integration observation.
 
 ## Branch
 
