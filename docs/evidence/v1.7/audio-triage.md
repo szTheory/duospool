@@ -98,6 +98,12 @@ The core-defect rule is applied exactly: a core defect is named only when the fa
 
 **Branch:** no core defect; frontend/content finding
 
+## No twin
+
+The branch is `no core defect; frontend/content finding`, so this plan authors no twin and no control. `fixtures/src/audio_twin.s`, its `.aexp` literals, its checks, its manifest, `tests/conformance/cases/audio_twin.toml`, the `audio_twin` line in `tests/conformance/REQUIRED` and `tests/controls/audio-twin/` are all absent by design, and the frontend/content finding stands.
+
+The no-core proof is re-asserted: `DS_BEHAVIOUR_EPOCH` remains `6u`, and the diff over `src/core` and `profiles` is empty. The existing authored audio cases stay green (`sh scripts/check --stage audio-check` and `sh scripts/check --stage conformance` pass, as do the inventory and licences stages), so no regression load was added and none was lost. The Deck symptom stays an owner-only frontend observation. This record is E0/E4 only; every result is `evidence: none`, no support status is asserted, and no accuracy, compatibility or hardware claim is made.
+
 ## No core or profile change
 
 No core or profile change is made. `DS_BEHAVIOUR_EPOCH` remains `6u`, no file under `src/core` or `profiles` changed, and the diff over both paths is empty. The only product-side edit in this plan is the optional `--max-bytes` forwarding added to the owner-local differ `scripts/pcm-diff` so a 300,000,000 mclk capture fits the runner's worst-case budget estimate; it changes no core, profile, adapter or public-API file and the `pcm-diff` gate stage stays green.
