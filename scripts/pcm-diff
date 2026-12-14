@@ -29,9 +29,12 @@
 #   PCM_METRIC side=R scale=u32 .. evidence=none
 #   PCM_METRIC side=L scale=s16 rms=.. evidence=none
 #   PCM_METRIC side=R scale=s16 rms=.. evidence=none
+#   PCM_WINDOW side=L|R index=.. rms=.. evidence=none          (one per 1-second window and one for the final partial window, each side)
+#   PCM_EFFECTS side=a|b dda=.. wave_store=.. idx_reset=.. lfo_reset=.. no_target=.. unmodelled=.. evidence=none
 #   PCM_FIRST_DIFF frame=.. mclk=.. side=L|R a=.. b=.. evidence=none   (or PCM_SAME first_diff=none evidence=none)
 #   PCM_EVENTS a=.. b=.. same=yes|no evidence=none
-#   PCM_CLASS none|unclassified evidence=none    (exactly one; plan 02 expands the weak/garbled table)
+#   PCM_EVENT_DIFF first=.. a_reg=.. .. b_reg=.. .. evidence=none   (only when the normalized events differ)
+#   PCM_CLASS <weak|garbled|none> reason=<level|rms|clipping|events|discontinuity|period|dc|none> evidence=none   (exactly one, the classifier)
 #   PCM_COMPLETE evidence=none
 # exit : 0 a complete report | 2 usage, a refusal or a harness error
 set -eu
@@ -302,11 +305,11 @@ if od -An -v -tu1 "$tmp/b/pcm.dspa" | awk -f "$here/lib/pcm-dspa.awk" > "$tmp/ds
   printf 'PCM_REFUSED reason=pcm_dspa_framing side=b evidence=none\n'
   exit 2
 fi
-if od -An -v -tu1 "$tmp/a/psg.dspe" | awk -f "$here/lib/pcm-dspe.awk" > "$tmp/dspe.a" 2> "$tmp/dspe.a.err"; then :; else
+if od -An -v -tu1 "$tmp/a/psg.dspe" | awk -v side=a -f "$here/lib/pcm-dspe.awk" > "$tmp/dspe.a" 2> "$tmp/dspe.a.err"; then :; else
   printf 'PCM_REFUSED reason=psg_dspe_framing side=a evidence=none\n'
   exit 2
 fi
-if od -An -v -tu1 "$tmp/b/psg.dspe" | awk -f "$here/lib/pcm-dspe.awk" > "$tmp/dspe.b" 2> "$tmp/dspe.b.err"; then :; else
+if od -An -v -tu1 "$tmp/b/psg.dspe" | awk -v side=b -f "$here/lib/pcm-dspe.awk" > "$tmp/dspe.b" 2> "$tmp/dspe.b.err"; then :; else
   printf 'PCM_REFUSED reason=psg_dspe_framing side=b evidence=none\n'
   exit 2
 fi
@@ -346,8 +349,9 @@ awk '/^EVENT / { print $3, $4, $5, $6, $7, $8 }' "$tmp/dspe.a" > "$tmp/ev.norm.a
 awk '/^EVENT / { print $3, $4, $5, $6, $7, $8 }' "$tmp/dspe.b" > "$tmp/ev.norm.b"
 if cmp -s "$tmp/ev.norm.a" "$tmp/ev.norm.b"; then events_same=yes; else events_same=no; fi
 
-# assemble the decoder outputs, the first-diff result and the event files into exactly one class row
-if awk -v first_diff="$first_diff" -v events_same="$events_same" -f "$here/lib/pcm-compare.awk" "$tmp/dspa.a" "$tmp/dspe.a" "$tmp/dspe.b" > "$tmp/cmp.out" 2> "$tmp/cmp.err"; then :; else
+# assemble both sides' decoder outputs, the first-diff result and the event files into exactly one class row: the compare needs both DSPA
+# metric sets for the weak/garbled table and forwards both sides' WINDOW rows, so it reads dspa.a, dspa.b, dspe.a, dspe.b in that order
+if awk -v first_diff="$first_diff" -v events_same="$events_same" -f "$here/lib/pcm-compare.awk" "$tmp/dspa.a" "$tmp/dspa.b" "$tmp/dspe.a" "$tmp/dspe.b" > "$tmp/cmp.out" 2> "$tmp/cmp.err"; then :; else
   echo "HARNESS_ERROR the pcm comparison failed" >&2
   exit 2
 fi
