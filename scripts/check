@@ -3150,15 +3150,20 @@ PT_WRAP
   return 0
 }
 
-# pcm-diff (plan 26-01; AUD-01, AUD-02, T-26-01 to T-26-04): the owner-local raw-audio differ of scripts/pcm-diff is exercised by the gate over the
-# authored psg-tone fixture, so the lane cannot rot without a caller. Control 1: the same authored image twice yields PCM_CLASS none, PCM_COMPLETE,
-# the u32 and s16 metric families and the PCM_EVENTS row, with no PCM_FIRST_DIFF. Control 2: a run without --expect psg is refused before any run
-# (exit 2, PCM_REFUSED psg_not_requested), so the differ fails closed instead of comparing nothing. Control 3: a short report exits 2 at the report
-# floor with the HARNESS_ERROR line and empty stdout, a complete report passes unchanged, and a report missing a family still exits 2. Control 4: a
-# delegating wrapper runner truncates the produced pcm.dspa by one byte, so the framing guard refuses the pair (exit 2, pcm_dspa_framing) before
-# the --summary gate. Every real report is checked for evidence=none on each line, no path and no verdict word. A report below the PCM floor or
-# missing PCM_COMPLETE is a harness error (2); a missing binary, fixture, awk or hash tool is also a harness error (2); a missing or wrong expected
-# line is a failure (1). The stage runs only the authored fixture (no commercial content).
+# pcm-diff (plan 26-01, grown by 26-02; AUD-01, AUD-02, T-26-01 to T-26-04, T-26-05, T-26-06): the owner-local raw-audio differ of scripts/pcm-diff
+# is exercised by the gate over the authored psg-tone fixture and by crafted streams under $tmp, so the lane cannot rot without a caller. Control 1:
+# the same authored image twice yields PCM_CLASS none reason=none, PCM_COMPLETE, the u32 and s16 metric families, the WINDOW, PCM_EFFECTS and
+# PCM_EVENTS rows, with no PCM_FIRST_DIFF. Control 2: a run without --expect psg is refused before any run (exit 2, PCM_REFUSED psg_not_requested),
+# so the differ fails closed instead of comparing nothing. Control 3: a short report exits 2 at the report floor with the HARNESS_ERROR line and
+# empty stdout, a complete report passes unchanged, and a report missing any required family (PCM_EVENTS, WINDOW, PCM_EFFECTS) or carrying a
+# doubled classifier still exits 2. Control 4: a delegating wrapper runner truncates the produced pcm.dspa by one byte, so the framing guard
+# refuses the pair (exit 2, pcm_dspa_framing) before the --summary gate. Control 5: two crafted DSPA streams that differ in one frame yield the
+# expected PCM_FIRST_DIFF frame/mclk/side row. Control 6: a crafted lower-level stream with the same (empty) event stream yields
+# PCM_CLASS weak reason=level. Control 7: a crafted clipped stream yields PCM_CLASS garbled reason=clipping, a crafted sub-full-scale
+# discontinuity yields PCM_CLASS garbled reason=discontinuity, and a crafted DSPE event anomaly yields PCM_CLASS garbled reason=events.
+# Every real report is checked for evidence=none on each line, no path and no verdict
+# word. A report below the PCM floor or missing PCM_COMPLETE is a harness error (2); a missing binary, fixture, awk or hash tool is also a harness
+# error (2); a missing or wrong expected line is a failure (1). The stage runs only the authored fixture and crafted bytes (no commercial content).
 # Evidence tier: owner-local, evidence=none.
 # pd_want FILE MODE PATTERN LABEL: PATTERN is in FILE under grep MODE (-qxF for an exact line, -qE for a predicate), else the stage is red
 pd_want() {
@@ -3212,6 +3217,78 @@ pd_hygiene() {
     pd_bad=1
   fi
 }
+# pd_byte FILE VALUE: append one raw byte (0..255) to FILE through printf's octal escape (the plan 26-02 crafted-stream builder)
+pd_byte() {
+  printf "\\$(printf '%03o' "$2")" >> "$1"
+}
+# pd_u32le FILE VALUE: append the four little-endian bytes of VALUE (0..2^32-1) to FILE
+pd_u32le() {
+  pd_v=$2
+  pd_byte "$1" $((pd_v % 256))
+  pd_byte "$1" $(((pd_v / 256) % 256))
+  pd_byte "$1" $(((pd_v / 65536) % 256))
+  pd_byte "$1" $(((pd_v / 16777216) % 256))
+}
+# pd_dspa_hdr FILE FIRST: the 33-byte on-disk DSPA header ("duospool-pcm" NUL, u32 1, u32 192, u16 2, u8 1, u8 0, u64 FIRST)
+pd_dspa_hdr() {
+  printf '\144\165\157\163\160\157\157\154\055\160\143\155\000' > "$1"
+  pd_u32le "$1" 1
+  pd_u32le "$1" 192
+  pd_byte "$1" 2
+  pd_byte "$1" 0
+  pd_byte "$1" 1
+  pd_byte "$1" 0
+  pd_u32le "$1" "$2"
+  pd_u32le "$1" 0
+}
+# pd_dspe_hdr FILE: the 17-byte on-disk DSPE header ("duospool-psg" NUL, u32 1), no records
+pd_dspe_hdr() {
+  printf '\144\165\157\163\160\157\157\154\055\160\163\147\000' > "$1"
+  pd_u32le "$1" 1
+}
+# pd_frame FILE L R: one 8-byte u32 little-endian DSPA frame
+pd_frame() {
+  pd_u32le "$1" "$2"
+  pd_u32le "$1" "$3"
+}
+# pd_dspe_rec FILE REG VALUE EFFECT: one 24-byte DSPE record (stamp u64 0, pc u16 0, the three fields, sel 0, chan 0, widx 0, post 0, version 1, pad)
+pd_dspe_rec() {
+  pd_u32le "$1" 0
+  pd_u32le "$1" 0
+  pd_byte "$1" 0
+  pd_byte "$1" 0
+  pd_byte "$1" "$2"
+  pd_byte "$1" "$3"
+  pd_byte "$1" 0
+  pd_byte "$1" 0
+  pd_byte "$1" "$4"
+  pd_byte "$1" 0
+  pd_byte "$1" 0
+  pd_byte "$1" 0
+  pd_byte "$1" 1
+  pd_byte "$1" 0
+  pd_byte "$1" 0
+  pd_byte "$1" 0
+  pd_byte "$1" 0
+  pd_byte "$1" 0
+}
+# pd_cmp_rows A_DSPA B_DSPA A_DSPE B_DSPE FIRST_DIFF OUT [EVENTS_SAME]: decode both sides with the two decoders and run the compare into OUT
+pd_cmp_rows() {
+  pd_es=${7:-yes}
+  od -An -v -tu1 "$1" | awk -f "$here/lib/pcm-dspa.awk" > "$1.rows" 2> "$1.rows.err" || return 2
+  od -An -v -tu1 "$2" | awk -f "$here/lib/pcm-dspa.awk" > "$2.rows" 2> "$2.rows.err" || return 2
+  od -An -v -tu1 "$3" | awk -v side=a -f "$here/lib/pcm-dspe.awk" > "$3.rows" 2> "$3.rows.err" || return 2
+  od -An -v -tu1 "$4" | awk -v side=b -f "$here/lib/pcm-dspe.awk" > "$4.rows" 2> "$4.rows.err" || return 2
+  awk -v first_diff="$5" -v events_same="$pd_es" -f "$here/lib/pcm-compare.awk" "$1.rows" "$2.rows" "$3.rows" "$4.rows" > "$6" 2> "$6.err"
+}
+# pd_cmp_floor CMP_OUT LABEL: wrap a crafted compare output in the report frame and assert the tightened floor accepts it
+pd_cmp_floor() {
+  { printf 'PCM format=1 evidence=none\n'; cat "$1"; printf 'PCM_COMPLETE evidence=none\n'; } > "$1.report"
+  if awk -f "$here/lib/pcm-report.awk" < "$1.report" > "$1.report.ok" 2> "$1.report.err"; then :; else
+    echo "CONTROL BROKEN pcm-diff (the floor rejects the crafted report $2)"
+    pd_bad=1
+  fi
+}
 # pcm-diff: build the fixtures and the gate runner first (a stale binary is never judged), then run the owner-local differ over the authored fixture.
 # The seven OPEN bindings are the same as the pair-trace and triage-summary stages (a five-item list would leave the two io fields unbound and the run
 # refused as load.open_unbound); --until-mclk bounds the machine time so the stage stays cheap. The stage never re-implements a run: it calls
@@ -3244,15 +3321,17 @@ stage_pcm_diff() {
     sed 's/^/  /' "$tmp/pd-same.err"
     pd_bad=1
   fi
-  pd_want "$tmp/pd-same.out" -qxF 'PCM_CLASS none evidence=none' 'identical PCM_CLASS none' || true
+  pd_want "$tmp/pd-same.out" -qxF 'PCM_CLASS none reason=none evidence=none' 'identical PCM_CLASS none' || true
   pd_want "$tmp/pd-same.out" -qxF 'PCM_COMPLETE evidence=none' 'identical PCM_COMPLETE' || true
   pd_want "$tmp/pd-same.out" -qE '^PCM_METRIC side=L scale=u32 ' 'identical L u32 metric' || true
   pd_want "$tmp/pd-same.out" -qE '^PCM_METRIC side=R scale=u32 ' 'identical R u32 metric' || true
   pd_want "$tmp/pd-same.out" -qE '^PCM_METRIC side=L scale=s16 ' 'identical L s16 metric' || true
   pd_want "$tmp/pd-same.out" -qE '^PCM_METRIC side=R scale=s16 ' 'identical R s16 metric' || true
   pd_want "$tmp/pd-same.out" -qE '^PCM_EVENTS ' 'identical PCM_EVENTS' || true
+  pd_want "$tmp/pd-same.out" -qE '^PCM_WINDOW side=[LR] ' 'identical PCM_WINDOW' || true
+  pd_want "$tmp/pd-same.out" -qE '^PCM_EFFECTS side=a ' 'identical PCM_EFFECTS' || true
   pd_absent "$tmp/pd-same.out" -qE '^PCM_FIRST_DIFF ' 'identical input has no PCM_FIRST_DIFF' || true
-  pd_once "$tmp/pd-same.out" 'PCM_CLASS none evidence=none' 'one identical PCM_CLASS' || true
+  pd_once "$tmp/pd-same.out" 'PCM_CLASS none reason=none evidence=none' 'one identical PCM_CLASS' || true
 
   # the dead-differ guard (T-26-04): a report below the structural floor is a harness error, never a pass
   pd_floor "$tmp/pd-same.out" identical || return 2
@@ -3272,24 +3351,33 @@ stage_pcm_diff() {
   pd_hygiene "$tmp/pd-same.out" identical || true
   pd_hygiene "$tmp/pd-refuse.out" refusal || true
 
-  # control 3: the report floor. A three-line report is exit 2 with the HARNESS_ERROR line and empty stdout; a complete report passes unchanged;
-  # a complete report with one family removed is still exit 2.
-  printf 'PCM format=1 evidence=none\nPCM_CLASS none evidence=none\nPCM_COMPLETE evidence=none\n' > "$tmp/pd-short.out"
+  # control 3: the report floor. A three-line report is exit 2 with the HARNESS_ERROR line and empty stdout; a complete report (now carrying the
+  # WINDOW and PCM_EFFECTS families of plan 26-02) passes unchanged; a report missing any required family, or carrying a doubled classifier, is
+  # still exit 2.
+  printf 'PCM format=1 evidence=none\nPCM_CLASS none reason=none evidence=none\nPCM_COMPLETE evidence=none\n' > "$tmp/pd-short.out"
   if awk -f "$here/lib/pcm-report.awk" < "$tmp/pd-short.out" > "$tmp/pd-short.stdout" 2> "$tmp/pd-short.stderr"; then pd_floor_rc=0; else pd_floor_rc=$?; fi
   if [ "$pd_floor_rc" -ne 2 ] || [ -s "$tmp/pd-short.stdout" ] || ! grep -qxF 'HARNESS_ERROR the differ emitted no observations' "$tmp/pd-short.stderr"; then
     echo "CONTROL BROKEN pcm-diff (the floor is dead: exit $pd_floor_rc)"
     pd_bad=1
   fi
-  printf 'PCM format=1 evidence=none\nPCM_INPUT x evidence=none\nPCM_SAME first_diff=none evidence=none\nPCM_METRIC side=L scale=u32 peak=0 dc=0 clip=0 crossings=0 diffmag=0 evidence=none\nPCM_METRIC side=R scale=u32 peak=0 dc=0 clip=0 crossings=0 diffmag=0 evidence=none\nPCM_METRIC side=L scale=s16 rms=0 evidence=none\nPCM_METRIC side=R scale=s16 rms=0 evidence=none\nPCM_EVENTS a=0 b=0 same=yes evidence=none\nPCM_CLASS none evidence=none\nPCM_COMPLETE evidence=none\n' > "$tmp/pd-full.out"
+  printf 'PCM format=1 evidence=none\nPCM_INPUT x evidence=none\nPCM_SAME first_diff=none evidence=none\nPCM_METRIC side=L scale=u32 peak=0 dc=0 clip=0 crossings=0 diffmag=0 evidence=none\nPCM_METRIC side=R scale=u32 peak=0 dc=0 clip=0 crossings=0 diffmag=0 evidence=none\nPCM_METRIC side=L scale=s16 rms=0 evidence=none\nPCM_METRIC side=R scale=s16 rms=0 evidence=none\nWINDOW side=L index=0 rms=0\nPCM_EFFECTS side=a dda=0 wave_store=0 idx_reset=0 lfo_reset=0 no_target=0 unmodelled=0\nPCM_EVENTS a=0 b=0 same=yes evidence=none\nPCM_CLASS none reason=none evidence=none\nPCM_COMPLETE evidence=none\n' > "$tmp/pd-full.out"
   if awk -f "$here/lib/pcm-report.awk" < "$tmp/pd-full.out" > "$tmp/pd-full.ok" 2> "$tmp/pd-full.ok.err"; then pd_full_rc=0; else pd_full_rc=$?; fi
   if [ "$pd_full_rc" -ne 0 ] || ! cmp -s "$tmp/pd-full.out" "$tmp/pd-full.ok"; then
     echo "CONTROL BROKEN pcm-diff (the floor rejects a valid report: exit $pd_full_rc)"
     pd_bad=1
   fi
-  grep -v '^PCM_EVENTS ' "$tmp/pd-full.out" > "$tmp/pd-missing.out"
-  if awk -f "$here/lib/pcm-report.awk" < "$tmp/pd-missing.out" > /dev/null 2>&1; then pd_missing_rc=0; else pd_missing_rc=$?; fi
-  if [ "$pd_missing_rc" -ne 2 ]; then
-    echo "CONTROL BROKEN pcm-diff (the floor accepts a report with no PCM_EVENTS: exit $pd_missing_rc)"
+  for pd_fam in 'PCM_EVENTS ' 'PCM_EFFECTS ' 'WINDOW side='; do
+    grep -v "^$pd_fam" "$tmp/pd-full.out" > "$tmp/pd-missing.out"
+    if awk -f "$here/lib/pcm-report.awk" < "$tmp/pd-missing.out" > /dev/null 2>&1; then pd_missing_rc=0; else pd_missing_rc=$?; fi
+    if [ "$pd_missing_rc" -ne 2 ]; then
+      echo "CONTROL BROKEN pcm-diff (the floor accepts a report with no $pd_fam family: exit $pd_missing_rc)"
+      pd_bad=1
+    fi
+  done
+  awk '{ print } /^PCM_CLASS / { print }' "$tmp/pd-full.out" > "$tmp/pd-double.out"
+  if awk -f "$here/lib/pcm-report.awk" < "$tmp/pd-double.out" > /dev/null 2>&1; then pd_double_rc=0; else pd_double_rc=$?; fi
+  if [ "$pd_double_rc" -ne 2 ]; then
+    echo "CONTROL BROKEN pcm-diff (the floor accepts a doubled classifier: exit $pd_double_rc)"
     pd_bad=1
   fi
 
@@ -3325,8 +3413,116 @@ PD_WRAP
   pd_want "$tmp/pd-framing.out" -qE '^PCM_REFUSED reason=pcm_dspa_framing side=[ab] evidence=none$' 'truncated pcm.dspa framing refusal' || true
   pd_absent "$tmp/pd-framing.out" -qF 'PCM_COMPLETE' 'framing refusal has no PCM_COMPLETE' || true
 
+  # control 5: two crafted DSPA streams that differ in exactly one left sample prove the first-diff branch. The cmp -l byte number maps to frame
+  # (byte-34)/8 and side L for offset 0-3, exactly the driver's predicate; the compare must print the matching PCM_FIRST_DIFF row. Both DSPE
+  # streams are header-only (no records), so the event streams agree and only the sample differs.
+  pd_dspa_hdr "$tmp/pd-fd-a.dspa" 0
+  pd_dspa_hdr "$tmp/pd-fd-b.dspa" 0
+  for pd_i in 0 1 2 3 4 5 6 7; do
+    pd_bl=1000
+    if [ "$pd_i" -eq 3 ]; then pd_bl=1001; fi
+    pd_frame "$tmp/pd-fd-a.dspa" 1000 0
+    pd_frame "$tmp/pd-fd-b.dspa" "$pd_bl" 0
+  done
+  pd_dspe_hdr "$tmp/pd-fd-a.dspe"
+  pd_dspe_hdr "$tmp/pd-fd-b.dspe"
+  pd_fd_byte=$(cmp -l "$tmp/pd-fd-a.dspa" "$tmp/pd-fd-b.dspa" | head -n 1 | awk '{ print $1 }')
+  pd_fd_frame=$(( (pd_fd_byte - 34) / 8 ))
+  pd_fd_off=$(( (pd_fd_byte - 34) % 8 ))
+  if [ "$pd_fd_frame" -eq 3 ] && [ "$pd_fd_off" -le 3 ]; then pd_fd_side=L; else
+    echo "CONTROL BROKEN pcm-diff (the crafted first-diff byte maps to frame $pd_fd_frame offset $pd_fd_off, wanted frame 3 side L)"
+    pd_bad=1
+    pd_fd_side=?
+  fi
+  pd_fd_mclk=$(( pd_fd_frame * 192 ))
+  pd_fd_offb=$(( 33 + 8 * pd_fd_frame ))
+  pd_fd_a=$(od -An -v -tu1 -j "$pd_fd_offb" -N 4 "$tmp/pd-fd-a.dspa" | awk 'NF { printf "%.0f", $1 + 256 * $2 + 65536 * $3 + 16777216 * $4 }')
+  pd_fd_b=$(od -An -v -tu1 -j "$pd_fd_offb" -N 4 "$tmp/pd-fd-b.dspa" | awk 'NF { printf "%.0f", $1 + 256 * $2 + 65536 * $3 + 16777216 * $4 }')
+  if pd_cmp_rows "$tmp/pd-fd-a.dspa" "$tmp/pd-fd-b.dspa" "$tmp/pd-fd-a.dspe" "$tmp/pd-fd-b.dspe" "frame=$pd_fd_frame mclk=$pd_fd_mclk side=$pd_fd_side a=$pd_fd_a b=$pd_fd_b" "$tmp/pd-fd.cmp"; then :; else
+    echo "HARNESS_ERROR the crafted first-diff comparison failed"
+    return 2
+  fi
+  pd_want "$tmp/pd-fd.cmp" -qxF 'PCM_FIRST_DIFF frame=3 mclk=576 side=L a=1000 b=1001 evidence=none' 'crafted first-diff row' || true
+  pd_cmp_floor "$tmp/pd-fd.cmp" first-diff || true
+
+  # control 6: a crafted lower-level stream with the same event stream is weak: both DSPE are header-only, side a is flat 900 and side b flat 1000,
+  # so the 10% peak relation (900*100 <= 1000*90) holds exactly and no garbled signal fires.
+  pd_dspa_hdr "$tmp/pd-wk-a.dspa" 0
+  pd_dspa_hdr "$tmp/pd-wk-b.dspa" 0
+  for pd_i in 0 1 2 3 4 5 6 7; do
+    pd_frame "$tmp/pd-wk-a.dspa" 900 900
+    pd_frame "$tmp/pd-wk-b.dspa" 1000 1000
+  done
+  pd_dspe_hdr "$tmp/pd-wk-a.dspe"
+  pd_dspe_hdr "$tmp/pd-wk-b.dspe"
+  if pd_cmp_rows "$tmp/pd-wk-a.dspa" "$tmp/pd-wk-b.dspa" "$tmp/pd-wk-a.dspe" "$tmp/pd-wk-b.dspe" 'frame=0 mclk=0 side=L a=900 b=1000' "$tmp/pd-wk.cmp"; then :; else
+    echo "HARNESS_ERROR the crafted weak comparison failed"
+    return 2
+  fi
+  pd_want "$tmp/pd-wk.cmp" -qxF 'PCM_CLASS weak reason=level evidence=none' 'crafted weak level classification' || true
+  pd_absent "$tmp/pd-wk.cmp" -qF 'PCM_CLASS garbled' 'crafted weak is not garbled' || true
+  pd_cmp_floor "$tmp/pd-wk.cmp" weak || true
+
+  # control 7a: a crafted clipped stream (one sample at full scale 6094848 on side a, absent on side b) is garbled reason=clipping.
+  pd_dspa_hdr "$tmp/pd-cl-a.dspa" 0
+  pd_dspa_hdr "$tmp/pd-cl-b.dspa" 0
+  for pd_i in 0 1 2 3 4 5 6 7; do
+    pd_al=1000
+    if [ "$pd_i" -eq 3 ]; then pd_al=6094848; fi
+    pd_frame "$tmp/pd-cl-a.dspa" "$pd_al" 1000
+    pd_frame "$tmp/pd-cl-b.dspa" 1000 1000
+  done
+  pd_dspe_hdr "$tmp/pd-cl-a.dspe"
+  pd_dspe_hdr "$tmp/pd-cl-b.dspe"
+  if pd_cmp_rows "$tmp/pd-cl-a.dspa" "$tmp/pd-cl-b.dspa" "$tmp/pd-cl-a.dspe" "$tmp/pd-cl-b.dspe" 'frame=3 mclk=576 side=L a=6094848 b=1000' "$tmp/pd-cl.cmp"; then :; else
+    echo "HARNESS_ERROR the crafted clipping comparison failed"
+    return 2
+  fi
+  pd_want "$tmp/pd-cl.cmp" -qxF 'PCM_CLASS garbled reason=clipping evidence=none' 'crafted clipping classification' || true
+  pd_cmp_floor "$tmp/pd-cl.cmp" clipping || true
+
+  # control 7b: a crafted sub-full-scale discontinuity (0 -> 6000000 -> 0 on side a, flat 1000 on side b) is garbled reason=discontinuity; the
+  # spike is below full scale, so the clipping signal does not fire first.
+  pd_dspa_hdr "$tmp/pd-ds-a.dspa" 0
+  pd_dspa_hdr "$tmp/pd-ds-b.dspa" 0
+  for pd_i in 0 1 2 3 4 5 6 7; do
+    pd_al=0
+    if [ "$pd_i" -eq 3 ]; then pd_al=6000000; fi
+    pd_frame "$tmp/pd-ds-a.dspa" "$pd_al" "$pd_al"
+    pd_frame "$tmp/pd-ds-b.dspa" 1000 1000
+  done
+  pd_dspe_hdr "$tmp/pd-ds-a.dspe"
+  pd_dspe_hdr "$tmp/pd-ds-b.dspe"
+  if pd_cmp_rows "$tmp/pd-ds-a.dspa" "$tmp/pd-ds-b.dspa" "$tmp/pd-ds-a.dspe" "$tmp/pd-ds-b.dspe" 'frame=3 mclk=576 side=L a=6000000 b=1000' "$tmp/pd-ds.cmp"; then :; else
+    echo "HARNESS_ERROR the crafted discontinuity comparison failed"
+    return 2
+  fi
+  pd_want "$tmp/pd-ds.cmp" -qxF 'PCM_CLASS garbled reason=discontinuity evidence=none' 'crafted discontinuity classification' || true
+  pd_cmp_floor "$tmp/pd-ds.cmp" discontinuity || true
+
+  # control 7c: identical DSPA streams but a side-a DSPE record absent on side b is an event anomaly: garbled reason=events, and the compare
+  # reports the first differing normalized event. This proves the event branch the must-haves name (a wave-RAM/DDA/noise/LFO anomaly).
+  pd_dspa_hdr "$tmp/pd-ev-a.dspa" 0
+  pd_dspa_hdr "$tmp/pd-ev-b.dspa" 0
+  for pd_i in 0 1 2 3 4 5 6 7; do
+    pd_frame "$tmp/pd-ev-a.dspa" 1000 1000
+    pd_frame "$tmp/pd-ev-b.dspa" 1000 1000
+  done
+  pd_dspe_hdr "$tmp/pd-ev-a.dspe"
+  pd_dspe_rec "$tmp/pd-ev-a.dspe" 8 0 1
+  pd_dspe_hdr "$tmp/pd-ev-b.dspe"
+  if pd_cmp_rows "$tmp/pd-ev-a.dspa" "$tmp/pd-ev-b.dspa" "$tmp/pd-ev-a.dspe" "$tmp/pd-ev-b.dspe" 'none' "$tmp/pd-ev.cmp" no; then :; else
+    echo "HARNESS_ERROR the crafted event-anomaly comparison failed"
+    return 2
+  fi
+  pd_want "$tmp/pd-ev.cmp" -qxF 'PCM_CLASS garbled reason=events evidence=none' 'crafted event-anomaly classification' || true
+  pd_want "$tmp/pd-ev.cmp" -qE '^PCM_EVENT_DIFF first=0 a_reg=8 a_value=0 a_effect=1 b_reg=absent b_value=absent b_effect=absent evidence=none$' 'crafted event-diff row' || true
+  pd_cmp_floor "$tmp/pd-ev.cmp" event-anomaly || true
+
   if [ "$pd_bad" -ne 0 ]; then return 1; fi
-  echo "PCM_DIFF_STAGE ok controls=4"
+  # the closing line is appended to the saved identical report so the plan's external checks can assert both the no-weak report and the
+  # seven-control result from build/gate/pcm-diff.out (build/ is gitignored; the report itself names no path)
+  echo "PCM_DIFF_STAGE ok controls=7" | tee -a build/gate/pcm-diff.out
   return 0
 }
 
