@@ -107,7 +107,9 @@ static retro_input_state_t ds_input_state;
 #ifndef DS_BUILD_ID
 #define DS_BUILD_ID "unset"
 #endif
-#ifdef __OPTIMIZE__
+/* DS_STAMP_OPTIMIZED is the CMake-computed value the benchmark check also uses (the last optimisation flag is -O1 or higher, -Og and
+ * no flag are not optimised). __OPTIMIZE__ is not used because -Og and -O1 set it too. A build without the definition stamps 0. */
+#if defined(DS_STAMP_OPTIMIZED) && DS_STAMP_OPTIMIZED == 1
 #define DS_STAMP_OPT "1"
 #else
 #define DS_STAMP_OPT "0"
