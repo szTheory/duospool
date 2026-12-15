@@ -7,9 +7,13 @@
 #   ROOT defaults to the repository root, so a scratch copy of the thirteen guarded files can be judged. The four default hosts (the
 #   libretro core, the LibFuturo adapter, its fit check and the macOS host) bind bit 6 of the input-port read to 0 (TurboGrafx-16) when
 #   nobody chose. The nine explicit hosts (runner, conformance, consumer, api, bench, fuzz and the scripts that bind it) keep 1.
-#   CONSOLE_DEFAULT_NOT_TG16   a default host does not bind 0 (rules default-table, macos-product, macos-select, macos-table)
-#   CONSOLE_EXPLICIT_CHANGED   an explicit host, or the macOS proof lane, does not bind 1 (rules macos-proof, explicit-table, explicit-script)
+#   CONSOLE_DEFAULT_NOT_TG16   a default host does not bind 0, or the macOS product lane does not expect the neutral pad byte BF that
+#                              follows from it (rules default-table, macos-product, macos-select, macos-table, macos-pad-product,
+#                              macos-pad-select)
+#   CONSOLE_EXPLICIT_CHANGED   an explicit host, or the macOS proof lane, does not bind 1 or does not expect the neutral pad byte FF
+#                              (rules macos-proof, macos-pad-proof, explicit-table, explicit-script)
 #   CONSOLE_GUARD_ANCHOR       a file is missing or a pattern occurs a different number of times than its rule says (never a pass)
+#   The pad macros are source constants too: BF is derived from the ledger statement and has not been observed on macOS.
 #   This is a source constant check. It is not a macOS runtime proof and it says nothing about which value hardware reads.
 # stdout: one CODE line per violation, or on success
 #   STATUS console-default-guard ok defaults=4 explicit=9 evidence=source-constant-not-runtime-proof
@@ -95,14 +99,14 @@ macro_rule() {
   [ "$mr_v" = "$2" ] || add "$3"
 }
 
-# macos_select: the two DSHostD6Default defines, each paired with the last conditional directive before it
+# macos_select NAME PROOF PRODUCT: the two NAME defines, each paired with the last conditional directive before it
 macos_select() {
   have "$macos" || return 0
-  ms=$(awk '/^#[ \t]*(if|ifdef|ifndef|else|elif|endif)/ { last = $0; gsub(/[ \t]+/, " ", last) }
-            /^#define DSHostD6Default / { printf "%s|%s\n", last, $3 }' "$root/$macos")
+  ms=$(awk -v n="$1" '/^#[ \t]*(if|ifdef|ifndef|else|elif|endif)/ { last = $0; gsub(/[ \t]+/, " ", last) }
+            $1 == "#define" && $2 == n { printf "%s|%s\n", last, $3 }' "$root/$macos")
   [ "$(printf '%s\n' "$ms" | sed '/^$/d' | wc -l | tr -d ' ')" -eq 2 ] || { add CONSOLE_GUARD_ANCHOR; return 0; }
-  [ "$ms" = "#if defined(DS_HOST_PROOF)|DSHostProofD6
-#else|DSHostProductD6" ] || add CONSOLE_DEFAULT_NOT_TG16
+  [ "$ms" = "#if defined(DS_HOST_PROOF)|$2
+#else|$3" ] || add CONSOLE_DEFAULT_NOT_TG16
 }
 
 # macos_table: the one macOS table entry uses the selected name
@@ -139,7 +143,10 @@ scripts_explicit() {
 table_rule '"0"' CONSOLE_DEFAULT_NOT_TG16 hosts/libretro/libretro.c hosts/libfuturo/libfuturo_adapter.c hosts/libfuturo/fitcheck.c # rule-guard-default-table
 macro_rule DSHostProductD6 '"0"' CONSOLE_DEFAULT_NOT_TG16 # rule-guard-macos-product
 macro_rule DSHostProofD6 '"1"' CONSOLE_EXPLICIT_CHANGED # rule-guard-macos-proof
-macos_select # rule-guard-macos-select
+macos_select DSHostD6Default DSHostProofD6 DSHostProductD6 # rule-guard-macos-select
+macro_rule DSHostProductNeutralPad '0xBFu' CONSOLE_DEFAULT_NOT_TG16 # rule-guard-macos-pad-product
+macro_rule DSHostProofNeutralPad '0xFFu' CONSOLE_EXPLICIT_CHANGED # rule-guard-macos-pad-proof
+macos_select DSHostNeutralPad DSHostProofNeutralPad DSHostProductNeutralPad # rule-guard-macos-pad-select
 macos_table # rule-guard-macos-table
 table_rule '"1"' CONSOLE_EXPLICIT_CHANGED consumer/main.c tests/conformance/runner.c tests/api/api_test.c tests/bench/bench.c tests/fuzz/target_script.c # rule-guard-explicit-table
 scripts_explicit # rule-guard-explicit-script
