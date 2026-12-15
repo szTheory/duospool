@@ -4837,7 +4837,7 @@ stage_console_negatives() {
     return 2
   fi
   cg_runs "$pg_gate" "$cg_scratch/plain-512k.pce" "$cg_scratch/plain.runs" || return $?
-  if ! checker sh "$here/console-check" --expect CONSOLE_CHOICES_EQUAL,CONSOLE_LOG_OUTCOME "$cg_scratch/plain.runs" > "$tmp/case.out"; then
+  if ! checker sh "$here/console-check" --expect CONSOLE_CHOICES_EQUAL,CONSOLE_LOG_OUTCOME,CONSOLE_RESET_NOT_APPLIED "$cg_scratch/plain.runs" > "$tmp/case.out"; then
     cat "$tmp/case.out"; cg_bad=1; echo "CONTROL BROKEN console-plain-512k"
   fi
   cg_n=$((cg_n + 1))
@@ -4866,7 +4866,7 @@ stage_console_negatives() {
     echo "CONTROL BROKEN console-source-compile"
   else
     cg_runs "$cg_scratch/mutated.module" build/gate/fixtures/io-probe.pce "$cg_scratch/mutated.runs" || return $?
-    if ! checker sh "$here/console-check" --expect CONSOLE_CHOICES_EQUAL,CONSOLE_LOG_OUTCOME "$cg_scratch/mutated.runs" > "$tmp/case.out"; then
+    if ! checker sh "$here/console-check" --expect CONSOLE_CHOICES_EQUAL,CONSOLE_LOG_OUTCOME,CONSOLE_RESET_NOT_APPLIED "$cg_scratch/mutated.runs" > "$tmp/case.out"; then
       cat "$tmp/case.out"
       cg_bad=1
       echo "CONTROL BROKEN console-source-ignored"
