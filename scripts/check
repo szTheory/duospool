@@ -4649,8 +4649,38 @@ stage_preview_negatives() {
       "$pg_scratch/same" "$pg_scratch/same" > "$tmp/case.out"; then
     cat "$tmp/case.out"; pg_bad=1; echo "CONTROL BROKEN preview-compare-same-module-live"
   fi
+  # (g) WR-01: the stamp must not call an -Og build optimised (the compiler macro __OPTIMIZE__ is set by -Og and -O1 too). A preview
+  # configure whose flags drift to -Og must give a module the guard refuses; the same source with the stamp taken from __OPTIMIZE__
+  # (the rule removed) must be accepted by the guard, which shows that the first case measures the rule.
+  if cmake --preset preview -B "$pg_scratch/og" -DDS_EXTRA_FLAGS="-Og -fwrapv" > "$pg_scratch/og.out" 2>&1 &&
+      cmake --build "$pg_scratch/og" --target duospool_libretro >> "$pg_scratch/og.out" 2>&1; then r=0; else r=$?; fi
+  if [ "$r" -ne 0 ]; then
+    cat "$pg_scratch/og.out"
+    echo "HARNESS_ERROR the -Og preview configure or build failed"
+    return 2
+  fi
+  pg_og=""
+  for pg_cand in "$pg_scratch/og/hosts/libretro/duospool_libretro.dylib" "$pg_scratch/og/hosts/libretro/duospool_libretro.so"; do
+    [ ! -f "$pg_cand" ] || pg_og=$pg_cand
+  done
+  [ -n "$pg_og" ] || { echo "HARNESS_ERROR the -Og preview module is missing after the build"; return 2; }
+  if ! checker sh "$here/preview-guard" --expect PREVIEW_GUARD_UNOPTIMIZED "$pg_og" > "$tmp/case.out"; then
+    cat "$tmp/case.out"; pg_bad=1; echo "CONTROL BROKEN preview-og-refused"
+  fi
+  pg_ogsrc="$pg_scratch/libretro.og.c"
+  sed 's/^#if defined(DS_STAMP_OPTIMIZED) && DS_STAMP_OPTIMIZED == 1$/#ifdef __OPTIMIZE__/' hosts/libretro/libretro.c > "$pg_ogsrc"
+  if cmp -s hosts/libretro/libretro.c "$pg_ogsrc"; then
+    pg_bad=1; echo "CONTROL BROKEN preview-og-mutation (the stamp rule line was not found)"
+  elif ! "${CC:-cc}" -std=c11 -Og -fwrapv -fPIC -shared -DDS_BUILD_ID='"preview"' -I "$root/include" -I "$root/hosts/libretro" -I "$root/src/core" \
+      "$pg_ogsrc" build/gate/libduospool.a -o "$pg_scratch/og-mutant.module" > "$pg_scratch/og-mutant.out" 2>&1; then
+    cat "$pg_scratch/og-mutant.out"
+    echo "HARNESS_ERROR the -Og stamp mutant did not compile"
+    return 2
+  elif ! checker sh "$here/preview-guard" "$pg_scratch/og-mutant.module" > "$tmp/case.out"; then
+    cat "$tmp/case.out"; pg_bad=1; echo "CONTROL BROKEN preview-og-mutant-accepted"
+  fi
   [ "$pg_bad" -eq 0 ] || return 1
-  echo "PREVIEW_NEG_RESULT ok controls=$((pg_text + 9 + pg_cmp + 2)) evidence=E0-repeatability-only"
+  echo "PREVIEW_NEG_RESULT ok controls=$((pg_text + 9 + pg_cmp + 2 + 2)) evidence=E0-repeatability-only"
   return 0
 }
 
