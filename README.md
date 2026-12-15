@@ -164,7 +164,10 @@ layer: it does no file I/O, never blocks, and spawns no thread.
 - `hosts/libretro/` is a loadable libretro core that presents one complete video
   frame per `retro_run` and declares its geometry, frame rate and audio rate to
   the frontend. Its fixed contract, harness and evidence limit are in
-  [hosts/libretro/README.md](hosts/libretro/README.md).
+  [hosts/libretro/README.md](hosts/libretro/README.md). It has one core option,
+  Console, with TurboGrafx-16 (the default) and PC Engine. The choice
+  applies after a restart, and images must be in PC Engine byte order, because
+  bit-reversed dumps are not detected or converted.
 - `hosts/libfuturo/` is a fit-check adapter for the local/unpushed LibFuturo pin
   `f13f3a8`, presenting one fixed frame per `lf_advance`. It is not adoption and
   it has no stable ABI. Its contract, limits and evidence limit are in
@@ -177,10 +180,13 @@ plain HuCard size classes: 128 KiB, 256 KiB, 384 KiB, 512 KiB and 1 MiB, under
 the plain mapper only. The synthetic images are determinism-only; they are not
 required to draw a meaningful picture. Every adapter result is E0 repeatability
 and integration evidence only. A matching digest, a complete frame or a gate
-PASS does not establish accuracy, compatibility or a support claim. The ledger
-gains no entry and the claim inventory gains no row, because an E0 result cannot
-qualify an entry for `supported` and an adapter result is host integration, not
-a named hardware behaviour. That omission is deliberate.
+PASS does not establish accuracy, compatibility or a support claim. Adapter
+results gain no ledger entry and no claim inventory row of their own, because an
+E0 result cannot qualify an entry for `supported` and an adapter result is host
+integration, not a named hardware behaviour. The one entry added with the
+console option, LED-IO-0007, is about the modelled value of bit 6 of the
+input-port read; it is assumed, it is not an adapter result, and that omission
+for adapter results is deliberate.
 
 ## Where things are
 

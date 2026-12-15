@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 # Seed entry for research conflict C6 ($1000 bit 6). A modelling assumption, not an established hardware fact.
 # Plan 03-29 (D-115, ER-8) added the Mednafen observation as a REPORT source and the pin TEST:pad_2btn_correct (the pad fixture literals assume the default binding d6 = d7 = 1, so a read is $F0 | nibble; the case runs with an empty request). The observation was recorded by the phase 3 discuss advisor as reading material and was not re-read or copied by plan 03-29.
+# The TurboGrafx-16 value 0 has its own entry, LED-IO-0007 (phase 29).
 # Plan 25-02 (FIX-03) ties the entry to the observed boot-time $1000 bit-6 mechanism and the two io-probe cases; it stays assumed with E0 evidence only.
 id = "LED-IO-0001"
 statement = "DuoSpool models bit 6 of a $1000 read as the bound io_1000_d6_value (proposal 1); a guest testing bit 6 takes an alternate boot path when it reads 1, and what bit 6 means on hardware is not established."
@@ -12,7 +13,7 @@ evidence = ["E0|tests/conformance/cases/io_probe_d6_1.toml: binding 1 takes the 
 disagreement = "country bit that reads 1 on a PC Engine (pcetech; Geargrafx) versus boot ROM present (one teardown author) versus left clear (an advisor observation of Mednafen source); the meaning is unresolved"
 pinning_test = "TEST:pad_2btn_correct"
 updated = "2026-12-12"
-assumption = "Bit 6 is named by observed behaviour (io_1000_d6_value, open; proposal 1) and the io-probe twin shows the branch: binding 1 takes the unmapped-bank path and binding 0 writes the VDC/VCE; tests assert behaviour and never semantics. D7 (CD sense, 1 = absent) shares this entry as io_1000_d7_value."
+assumption = "Bit 6 is named by observed behaviour (io_1000_d6_value, open; proposal 1) and the io-probe twin shows the branch: binding 1 takes the unmapped-bank path and binding 0 writes the VDC/VCE; tests assert behaviour and never semantics. D7 (CD sense, 1 = absent) shares this entry as io_1000_d7_value. The TurboGrafx-16 value 0 has its own entry, LED-IO-0007."
 revisit_phase = 25
 withheld = ["any region claim", "any TG-16 profile claim"]
 origin = "SUMMARY C6"
