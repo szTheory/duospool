@@ -69,6 +69,8 @@ start, which is the critical path), and the run conclusion.
 | 2026-11-12 | 43275379025 | 0 | gate=853 | 856 | success |
 | 2026-11-13 | 43352015009 | 0 | gate-gawk=438, gate-mawk=555, gate=3 | 562 | success |
 | 2026-11-14 | 43608553480 | 0 | gate-gawk=474, gate-mawk=478, gate=2 | 483 | success |
+| 2026-12-15 | 49566700942 | 0 | gate-gawk=536, gate-mawk=653, gate=3 | 661 | success; Phase 28 tip |
+| 2026-12-15 | 49594317378 | 0 | gate-gawk=556, gate-mawk=746, gate=5 | 757 | success; Phase 29 tip |
 
 ## Failure classes the job owns
 
@@ -1727,3 +1729,19 @@ Measured on 2026-12-10 on the shared Darwin arm64 development host: macOS 26.6.2
 The notice assertions added in Phase 16 cost 0 s at whole-second resolution: they hash a 384 KB and a 16 KB header and run a few fixed-string greps. No cache, dependency or CI job is justified by these readings. `native-host` is macOS-only and is not a CI cost; it is not quoted here as one. The phase-summary readings of 2/4/3/5 s are from other runs and are not mixed into this run.
 
 **Hosted CI projection (estimate only):** this phase has no hosted CI run. The Phase 6 projection of 540 s is historical and is not a measurement of the Phase 16 adapter stages; no new hosted projection is claimed from these local timings.
+
+## Phase 28 and 29 stages and hosted runs (local and hosted)
+
+Local readings, not CI. Measured on 2026-12-15 on the shared Darwin arm64 development host, warm tree, with `sh scripts/check --stage NAME --timing`. The one-minute load average was 16.59 before the first stage and 13.74 after the last, so the host was loaded and the readings are likely higher than on an idle machine. Seconds are whole seconds from the gate's own clock.
+
+| Stage | Seconds | Note |
+|-------|---------|------|
+| `preview` | 6 | builds the preview module and checks it with the guard and the three-fixture comparison |
+| `preview-negatives` | 12 | 35 controls, including the release-script wiring runs with stub docker and gh |
+| `console` | 9 | the seven console runs on the gate and the preview module |
+| `console-negatives` | 38 | 70 controls; the one stage that crossed the 30 second rule of thumb and printed its timing advisory |
+| the four | 65 | |
+
+Hosted runs, read with `sh scripts/ci-timings` (read-only): run 49566700942 (Phase 28 tip) had a critical path of 661 s (gawk job 536 s, mawk job 653 s), and run 49594317378 (Phase 29 tip) had 757 s (gawk 556 s, mawk 746 s). Both concluded success with no queue time. The two rows are in the Timing table above.
+
+**Efficiency review (measured numbers only).** The critical path grew by 96 s between the two tips. The mawk job grew by 93 s and the gawk job by 20 s, so the growth is not only the new stages, and this review does not attribute it to a single cause: the hosted per-step seconds were not read, and the local stage seconds above are from a different machine. The four stages sum to 65 local seconds; `console-negatives` alone is 38 of them. No step crossed 30 seconds on a hosted runner in a way that was measured here, so no cache is added (the standing rule is to measure first). Nothing was changed for speed and nothing was weakened: no control was removed or loosened, and the controls count of `preview-negatives` rose from 33 to 35. The next review should read the per-step seconds of the mawk job of a run that includes `console-negatives`. Every reading is E0 repeatability and integration evidence only.

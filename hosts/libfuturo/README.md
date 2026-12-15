@@ -36,6 +36,14 @@ One content span up to 1 MiB (1048576 bytes), profile `pce-hucard-2btn` revision
 1. No disc, CD-ROM², SuperGrafx, firmware, or persistent media. Media import and
 snapshots report `LF_UNSUPPORTED`.
 
+## Console default
+
+Since v1.8 the adapter binds bit 6 of the input-port read to 0, the TurboGrafx-16
+choice, as the default (decision 0011); it was 1 before. The adapter offers no
+console option and always uses this default. The value is a modelling assumption
+(ledger entry LED-IO-0007, assumed, E0), and no region, compatibility or accuracy
+claim is made. A guest that reads that bit sees 0.
+
 ## Allocator
 
 When `lf_create_options.allocate` is supplied, every adapter allocation is
