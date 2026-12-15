@@ -165,10 +165,12 @@ static struct {
     int late_reset;
     int late_active;
     int phase; /* 0 other, 1 load_game, 2 run, 3 reset */
+    int update_pending; /* the late change is announced once through GET_VARIABLE_UPDATE */
     int declared;
     unsigned load_queries;
     unsigned run_queries;
     unsigned reset_queries;
+    unsigned other_queries; /* a read in any other phase: init, set_environment, av info, unload */
     struct console_line lines[DS_CONSOLE_LINES_MAX];
     unsigned line_count;
     unsigned line_total;
@@ -270,6 +272,8 @@ static bool opt_answer(struct retro_variable *var)
             opt.run_queries++;
         } else if (opt.phase == 3) {
             opt.reset_queries++;
+        } else {
+            opt.other_queries++;
         }
     }
     if (opt.late_active && opt.have_late && strcmp(var->key, opt.late.key) == 0) {
@@ -369,6 +373,14 @@ static bool env_cb(unsigned cmd, void *data)
         opt_record_variables((const struct retro_variable *)data);
         return true;
     case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
+        /* a frontend tells the core when an option changed; the late change is announced once so a core that re-reads on an update shows
+         * the read in the run or reset count */
+        if (data == NULL) {
+            return false;
+        }
+        *(bool *)data = opt.update_pending != 0;
+        opt.update_pending = 0;
+        return true;
     case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
     case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
     case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO:
@@ -992,6 +1004,7 @@ static int run_digest(struct retro_api *api, const struct retro_game_info *game,
     for (i = 0u; i < frames; i++) {
         if (opt.have_late && i == frames / 2u) {
             opt.late_active = 1;
+            opt.update_pending = 1;
             if (opt.late_reset) {
                 opt.phase = 3;
                 api->reset();
@@ -1011,8 +1024,8 @@ static int run_digest(struct retro_api *api, const struct retro_game_info *game,
         printf("LIBRETRO_CONSOLE ok seq=%u console=%s io_1000_d6_value=%s source=%s\n", i + 1u, opt.lines[i].console, opt.lines[i].value,
                opt.lines[i].source);
     }
-    printf("LIBRETRO_CONSOLE_STATE ok declared=%d load_queries=%u run_queries=%u reset_queries=%u lines=%u\n", opt.declared,
-           opt.load_queries, opt.run_queries, opt.reset_queries, opt.line_total);
+    printf("LIBRETRO_CONSOLE_STATE ok declared=%d load_queries=%u run_queries=%u reset_queries=%u other_queries=%u lines=%u\n",
+           opt.declared, opt.load_queries, opt.run_queries, opt.reset_queries, opt.other_queries, opt.line_total);
     ds_sha256_final(&h.cycle_frame_hasher, digest);
     hex32(digest, frame_hex);
     ds_sha256_final(&h.cycle_audio_hasher, digest);
