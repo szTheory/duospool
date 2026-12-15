@@ -1,0 +1,167 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# console-check - judge the seven runs written by scripts/console-runs (CONS-01, CONS-03, CONS-04).
+# usage: console-check [--expect CODE[,CODE...]] RUNS
+#   RUNS holds seven  CONSOLE_RUN role=NAME  sections in the order default, tg16, pce, unknown, null, late, reset. Each section holds one
+#   complete LIBRETRO_DIGEST ok line, one LIBRETRO_CONSOLE_STATE ok line and the LIBRETRO_CONSOLE ok lines (one, two for reset);
+#   otherwise only CONSOLE_CHECK_MISSING is reported and no other rule is applied. Then:
+#   CONSOLE_CHECK_VACUOUS     a run hashed nothing (video_frames 0 or not equal to frames, audio_frames 0)
+#   CONSOLE_NOT_DECLARED      the option was not declared with the two values (declared is not 1)
+#   CONSOLE_DEFAULT_NOT_TG16  the run with no option does not give the frames of the TurboGrafx-16 choice
+#   CONSOLE_CHOICES_EQUAL     the two choices give equal frames, so the choice did not reach the guest
+#   CONSOLE_AUDIO_DIFFERS     the audio of default, tg16 and pce is not equal
+#   CONSOLE_LOG_REQUEST       the logged console, value and source of a run is not the one its request gives
+#   CONSOLE_LOG_OUTCOME       the logged bit-6 value disagrees with what the guest drew (0 needs non-black pixels, 1 none)
+#   CONSOLE_READ_COUNT        the choice was not read exactly once during load, or was read during a run
+#   CONSOLE_MIDRUN_CHANGED    a value changed while the machine ran changed the frames
+#   CONSOLE_FAILED_OPEN       an unknown or refused value did not give the default frames
+#   CONSOLE_RESET_NOT_APPLIED a reset did not read the choice again and log it
+#   Equal digests of one implementation are E0 repeatability only; the two choices differing shows the binding reaches the guest and says
+#   nothing about which value hardware reads.
+# stdout: one CODE line per violation, or on success  STATUS console-check ok evidence=E0-repeatability-only
+# stdout on a met --expect: the single line EXPECT_OK (scripts/check treats a silent exit 0 as a dead checker)
+# exit  : 0 pass (or --expect met) | 1 violations (or --expect not met) | 2 usage or harness error
+set -eu
+LC_ALL=C; export LC_ALL
+
+usage() {
+  echo "usage: console-check [--expect CODE[,CODE...]] RUNS" >&2
+  exit 2
+}
+
+expect=""
+have_expect=0
+runs=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --expect) [ $# -ge 2 ] || usage; expect=$2; have_expect=1; shift 2 ;;
+    -*) usage ;;
+    *) if [ -z "$runs" ]; then runs=$1; else usage; fi; shift ;;
+  esac
+done
+# an --expect that names no code would make a control assert nothing. Exit 2, never 0.
+if [ "$have_expect" -eq 1 ] && [ -z "$(printf '%s' "$expect" | tr -d ', \t\r\n')" ]; then
+  echo "HARNESS_EMPTY_EXPECT --expect names no code" >&2
+  exit 2
+fi
+[ -n "$runs" ] || usage
+if [ ! -f "$runs" ] || [ ! -r "$runs" ]; then
+  echo "HARNESS_NO_FILE $runs" >&2
+  exit 2
+fi
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/duospool-console.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+roles="default tg16 pce unknown null late reset"
+codes=""
+add() { codes="$codes $1"; }
+
+# split RUNS into one file per known role (an unknown marker or a repeated one is caught by markers_ok)
+for r in $roles; do : > "$work/$r"; done
+awk -v dir="$work" -v roles="$roles" '
+  BEGIN { n = split(roles, a, " "); for (i = 1; i <= n; i++) known[a[i]] = 1; out = "" }
+  /^CONSOLE_RUN role=/ { r = substr($0, 18); out = (r in known) ? dir "/" r : ""; next }
+  out != "" { print >> out }
+' "$runs"
+
+# get ROLE LINE KEY [SEQ]: the value of token KEY= on the line whose first token is LINE (and, for console lines, whose seq is SEQ)
+get() {
+  awk -v p="$2" -v k="$3" -v s="${4:-}" '
+    $1 == p {
+      if (s != "") { ok = 0; for (i = 1; i <= NF; i++) if ($i == "seq=" s) ok = 1; if (!ok) next }
+      for (i = 1; i <= NF; i++) { n = index($i, "="); if (n > 0 && substr($i, 1, n - 1) == k) print substr($i, n + 1) }
+    }' "$work/$1"
+}
+fld() { get "$1" LIBRETRO_DIGEST "$2"; }
+cfld() { get "$1" LIBRETRO_CONSOLE_STATE "$2"; }
+lfld() { get "$1" LIBRETRO_CONSOLE "$3" "$2"; }
+
+all_roles() { f=$1; for r in $roles; do "$f" "$r" || return 1; done; }
+all_in() { l=$1; f=$2; for r in $l; do "$f" "$r" || return 1; done; }
+
+shape='^LIBRETRO_DIGEST ok frames=[0-9]+ video_frames=[0-9]+ nonblack=[0-9]+ audio_frames=[0-9]+ nonzero_samples=[0-9]+ diagnostic=(present|absent) frame_digest=[0-9a-f]+ audio_digest=[0-9a-f]+$'
+state_shape='^LIBRETRO_CONSOLE_STATE ok declared=[0-9]+ load_queries=[0-9]+ run_queries=[0-9]+ reset_queries=[0-9]+ lines=[0-9]+$'
+line_shape='^LIBRETRO_CONSOLE ok seq=[0-9]+ console=(turbografx16|pc_engine) io_1000_d6_value=[01] source=(default|frontend)$'
+
+digest_ok() { [ "$(grep -c '^LIBRETRO_DIGEST ok ' "$work/$1")" -eq 1 ] && [ "$(grep -cE "$shape" "$work/$1")" -eq 1 ]; }
+state_ok() { [ "$(grep -c '^LIBRETRO_CONSOLE_STATE ok ' "$work/$1")" -eq 1 ] && [ "$(grep -cE "$state_shape" "$work/$1")" -eq 1 ]; }
+# the lines: the right count, every one well formed, numbered from 1
+lines_ok() {
+  want=1
+  [ "$1" != reset ] || want=2
+  [ "$(grep -c '^LIBRETRO_CONSOLE ok ' "$work/$1")" -eq "$want" ] && [ "$(grep -cE "$line_shape" "$work/$1")" -eq "$want" ] &&
+    [ -n "$(lfld "$1" 1 console)" ] && { [ "$want" -eq 1 ] || [ -n "$(lfld "$1" 2 console)" ]; }
+}
+# the lines of every role, and the markers: exactly the seven roles, once each, in order
+markers_ok() { [ "$(grep '^CONSOLE_RUN ' "$runs" | tr '\n' ' ')" = "$(for r in $roles; do printf 'CONSOLE_RUN role=%s ' "$r"; done)" ]; }
+lines_all() { markers_ok && all_roles lines_ok; }
+
+v_video() { v=$(fld "$1" video_frames); [ "$v" -ne 0 ] && [ "$v" -eq "$(fld "$1" frames)" ]; }
+v_audio() { [ "$(fld "$1" audio_frames)" -ne 0 ]; }
+declared_ok() { [ "$(cfld "$1" declared)" -eq 1 ]; }
+load_ok() { [ "$(cfld "$1" load_queries)" -eq 1 ]; }
+run_ok() { [ "$(cfld "$1" run_queries)" -eq 0 ]; }
+# the line a run must log, given its request
+log_req() {
+  case $1 in
+    default) want="turbografx16 0 default" ;;
+    tg16) want="turbografx16 0 frontend" ;;
+    pce) want="pc_engine 1 frontend" ;;
+    *) want="turbografx16 0 default" ;; # unknown, null and late fail closed or ignore the late change
+  esac
+  [ "$(lfld "$1" 1 console) $(lfld "$1" 1 io_1000_d6_value) $(lfld "$1" 1 source)" = "$want" ]
+}
+# what the logged bit-6 value must look like on screen
+log_out() {
+  v=$(lfld "$1" 1 io_1000_d6_value)
+  n=$(fld "$1" nonblack)
+  if [ "$v" = 0 ]; then [ "$n" -ne 0 ]; else [ "$n" -eq 0 ]; fi
+}
+reset_req() { [ "$(lfld reset 1 console) $(lfld reset 1 io_1000_d6_value) $(lfld reset 1 source) $(lfld reset 2 console) $(lfld reset 2 io_1000_d6_value) $(lfld reset 2 source)" = "turbografx16 0 default pc_engine 1 frontend" ]; }
+
+missing=0
+lines_all || missing=1
+all_roles digest_ok || missing=1
+all_roles state_ok || missing=1
+if [ "$missing" -eq 1 ]; then
+  # one code per kind of gap, in this single place, so a gap is never also judged by the other rules
+  [ "$(for r in $roles; do digest_ok "$r" || echo x; done)" = "" ] || add CONSOLE_CHECK_MISSING # rule-console-missing-digest
+  [ "$(for r in $roles; do state_ok "$r" || echo x; done)" = "" ] || add CONSOLE_CHECK_MISSING # rule-console-missing-state
+  lines_all || add CONSOLE_CHECK_MISSING # rule-console-missing-line
+else
+  all_roles v_video || add CONSOLE_CHECK_VACUOUS # rule-console-vacuous-video
+  all_roles v_audio || add CONSOLE_CHECK_VACUOUS # rule-console-vacuous-audio
+  all_roles declared_ok || add CONSOLE_NOT_DECLARED # rule-console-not-declared
+  [ "$(fld default frame_digest)" = "$(fld tg16 frame_digest)" ] || add CONSOLE_DEFAULT_NOT_TG16 # rule-console-default-digest
+  [ "$(fld tg16 frame_digest)" != "$(fld pce frame_digest)" ] || add CONSOLE_CHOICES_EQUAL # rule-console-choices-equal
+  { [ "$(fld default audio_digest)" = "$(fld tg16 audio_digest)" ] && [ "$(fld tg16 audio_digest)" = "$(fld pce audio_digest)" ]; } || add CONSOLE_AUDIO_DIFFERS # rule-console-audio-differs
+  all_in "default tg16 pce unknown null late" log_req || add CONSOLE_LOG_REQUEST # rule-console-log-request
+  all_in "default tg16 pce" log_out || add CONSOLE_LOG_OUTCOME # rule-console-log-outcome
+  all_roles load_ok || add CONSOLE_READ_COUNT # rule-console-read-load
+  all_roles run_ok || add CONSOLE_READ_COUNT # rule-console-read-run
+  [ "$(fld late frame_digest)" = "$(fld default frame_digest)" ] || add CONSOLE_MIDRUN_CHANGED # rule-console-midrun
+  [ "$(fld unknown frame_digest)" = "$(fld default frame_digest)" ] || add CONSOLE_FAILED_OPEN # rule-console-open-unknown
+  [ "$(fld null frame_digest)" = "$(fld default frame_digest)" ] || add CONSOLE_FAILED_OPEN # rule-console-open-null
+  reset_req || add CONSOLE_RESET_NOT_APPLIED # rule-console-reset-lines
+  [ "$(cfld reset reset_queries)" -eq 1 ] || add CONSOLE_RESET_NOT_APPLIED # rule-console-reset-queries
+fi
+
+got=$(printf '%s\n' $codes | sed '/^$/d' | sort -u | tr '\n' ',' | sed 's/,$//')
+if [ "$have_expect" -eq 1 ]; then
+  want=$(printf '%s\n' "$expect" | tr ',' '\n' | sort -u | tr '\n' ',' | sed 's/,$//')
+  if [ "$got" = "$want" ]; then
+    echo "EXPECT_OK"
+    exit 0
+  fi
+  echo "EXPECT_MISMATCH wanted '$want' got '${got:-<none>}'"
+  exit 1
+fi
+if [ -n "$got" ]; then
+  printf '%s\n' "$got" | tr ',' '\n'
+  exit 1
+fi
+echo "STATUS console-check ok evidence=E0-repeatability-only"
+exit 0

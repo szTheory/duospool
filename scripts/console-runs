@@ -1,0 +1,50 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# console-runs - run the seven runs of the console check on an owned fixture and write them to one runs file (CONS-01, CONS-03, CONS-04).
+# usage: console-runs HARNESS MODULE FIXTURE OUT
+#   This script is the only place the run list lives. For each role it writes a line  CONSOLE_RUN role=NAME  and then the stdout of
+#   HARNESS --digest --frames 60 for that role. The harness stderr is discarded because it can name paths. scripts/console-check judges OUT.
+#   roles in order: default (no option), tg16, pce, unknown (an unknown value), null (a refused value), late (a changed value while the
+#   machine runs), reset (a changed value, then a reset)
+# stdout: CONSOLE_RUNS ok roles=7 frames=60 , or the typed LIBRETRO_ lines of the failed run then CONSOLE_RUNS FAIL role=NAME exit=N
+# exit  : 0 written | 2 a harness run failed or usage (a harness failure is never a verdict)
+set -eu
+LC_ALL=C; export LC_ALL
+
+[ $# -eq 4 ] || { echo "usage: console-runs HARNESS MODULE FIXTURE OUT" >&2; exit 2; }
+harness=$1
+module=$2
+fixture=$3
+out=$4
+frames=60
+key=duospool_console
+
+: > "$out"
+
+# one ROLE [HARNESS_ARG...]: append the marker and the harness stdout; a failing run stops the script
+one() {
+  role=$1
+  shift
+  printf 'CONSOLE_RUN role=%s\n' "$role" >> "$out"
+  if "$harness" --digest --core "$module" --rom "$fixture" --frames "$frames" "$@" > "$out.part" 2>/dev/null; then r=0; else r=$?; fi
+  cat "$out.part" >> "$out"
+  if [ "$r" -ne 0 ]; then
+    grep '^LIBRETRO_' "$out.part" || :
+    rm -f "$out.part"
+    echo "CONSOLE_RUNS FAIL role=$role exit=$r"
+    exit 2
+  fi
+}
+
+one default
+one tg16 --option "$key=TurboGrafx-16"
+one pce --option "$key=PC Engine"
+one unknown --option "$key=Bogus"
+one null --option-null "$key"
+one late --late-option "$key=PC Engine"
+one reset --late-option "$key=PC Engine" --late-reset
+rm -f "$out.part"
+echo "CONSOLE_RUNS ok roles=7 frames=$frames"
+exit 0
