@@ -4211,7 +4211,7 @@ stage_libretro() {
     echo "HARNESS_ERROR libretro output contains a repository or scratch path"
     return 2
   fi
-  for lr_info_line in 'savestate = "false"' 'libretro_saves = "false"' 'memory_descriptors = "false"' 'core_options = "false"' \
+  for lr_info_line in 'savestate = "false"' 'libretro_saves = "false"' 'memory_descriptors = "false"' 'core_options = "true"' \
       'needs_fullpath = "false"' 'input_descriptors = "true"'; do
     if ! grep -qxF "$lr_info_line" hosts/libretro/duospool_libretro.info; then
       echo "HARNESS_ERROR hosts/libretro/duospool_libretro.info lacks: $lr_info_line"
@@ -4718,6 +4718,11 @@ stage_console() {
   pg_build_preview || return $?
   cg_runs "$pg_core" build/gate/fixtures/io-probe.pce build/gate/console-preview.runs || return $?
   checker sh "$here/console-check" build/gate/console-preview.runs || return $?
+  console_text_ok info hosts/libretro/duospool_libretro.info || return $?
+  console_text_ok option hosts/libretro/libretro.c || return $?
+  console_text_ok readme hosts/libretro/README.md || return $?
+  console_text_ok preview scripts/release-preview || return $?
+  console_text_ok rootreadme README.md || return $?
   echo "CONSOLE_STAGE ok roles=7 modules=2 guard=source-constant evidence=E0-repeatability-only"
   return 0
 }
@@ -4868,6 +4873,71 @@ stage_console_negatives() {
     fi
   fi
   cg_n=$((cg_n + 1))
+  # (d) the text gate (phase 29; EVID-03): every surface passes unmodified, and each fault below turns its surface red
+  cg_ct="$cg_scratch/text"
+  mkdir -p "$cg_ct" || { echo "HARNESS_ERROR cannot create the console text scratch"; return 2; }
+  for cg_pair in info:hosts/libretro/duospool_libretro.info option:hosts/libretro/libretro.c readme:hosts/libretro/README.md \
+      preview:scripts/release-preview rootreadme:README.md; do
+    cg_kind=${cg_pair%%:*}
+    cg_src=${cg_pair#*:}
+    if ! console_text_ok "$cg_kind" "$cg_src" > "$tmp/case.out" 2>&1; then
+      cat "$tmp/case.out"; cg_bad=1; echo "CONTROL BROKEN console-text-accept-$cg_kind"
+    fi
+    cg_n=$((cg_n + 1))
+  done
+  # a claim word appended (info, readme), inserted into the option array, or inserted into the here-document
+  { cat hosts/libretro/duospool_libretro.info; echo 'description = "this core is compatible"'; } > "$cg_ct/info-claim"
+  { cat hosts/libretro/README.md; echo "This core is compatible with the frontend."; } > "$cg_ct/readme-claim"
+  sed 's/^    {NULL, NULL},$/    {"x", "compatible"},\
+    {NULL, NULL},/' hosts/libretro/libretro.c > "$cg_ct/option-claim"
+  sed 's/^Experimental libretro core for RetroArch/This core is compatible. Experimental libretro core for RetroArch/' scripts/release-preview > "$cg_ct/preview-claim"
+  for cg_pair in info:info-claim option:option-claim readme:readme-claim preview:preview-claim; do
+    cg_kind=${cg_pair%%:*}
+    if console_text_ok "$cg_kind" "$cg_ct/${cg_pair#*:}" > "$tmp/case.out" 2>&1; then
+      cg_bad=1; echo "CONTROL BROKEN console-text-claim-$cg_kind"
+    elif ! grep -q 'withheld claim word' "$tmp/case.out"; then
+      cat "$tmp/case.out"; cg_bad=1; echo "CONTROL BROKEN console-text-claim-$cg_kind (wrong reason)"
+    fi
+    cg_n=$((cg_n + 1))
+  done
+  # one control per required limit phrase on each surface: delete the lines that hold the phrase
+  for cg_pair in readme:hosts/libretro/README.md preview:scripts/release-preview rootreadme:README.md; do
+    cg_kind=${cg_pair%%:*}
+    cg_src=${cg_pair#*:}
+    case "$cg_kind" in
+      rootreadme) cg_phrases='applies after a restart|not detected or converted' ;;
+      *) cg_phrases='applies after a restart|not detected or converted|PC Engine byte order|(the default)' ;;
+    esac
+    cg_i=0
+    cg_old=$IFS
+    IFS='|'
+    for cg_phrase in $cg_phrases; do
+      IFS=$cg_old
+      cg_i=$((cg_i + 1))
+      grep -vF -e "$cg_phrase" "$cg_src" > "$cg_ct/$cg_kind-nophrase$cg_i" || true
+      if cmp -s "$cg_src" "$cg_ct/$cg_kind-nophrase$cg_i"; then
+        cg_bad=1; echo "CONTROL BROKEN console-text-limit-$cg_kind-$cg_i (the phrase is not in the surface)"
+      elif console_text_ok "$cg_kind" "$cg_ct/$cg_kind-nophrase$cg_i" > "$tmp/case.out" 2>&1; then
+        cg_bad=1; echo "CONTROL BROKEN console-text-limit-$cg_kind-$cg_i"
+      elif ! grep -q 'limit phrase' "$tmp/case.out"; then
+        cat "$tmp/case.out"; cg_bad=1; echo "CONTROL BROKEN console-text-limit-$cg_kind-$cg_i (wrong reason)"
+      fi
+      cg_n=$((cg_n + 1))
+      IFS='|'
+    done
+    IFS=$cg_old
+  done
+  # an unescaped backtick, and a command substitution, inside the here-document
+  sed 's/^Experimental libretro core for RetroArch/Experimental `date` libretro core for RetroArch/' scripts/release-preview > "$cg_ct/preview-tick"
+  sed 's/^Experimental libretro core for RetroArch/Experimental $(date) libretro core for RetroArch/' scripts/release-preview > "$cg_ct/preview-subst"
+  for cg_f in preview-tick preview-subst; do
+    if console_text_ok preview "$cg_ct/$cg_f" > "$tmp/case.out" 2>&1; then
+      cg_bad=1; echo "CONTROL BROKEN console-text-$cg_f"
+    elif ! grep -q 'unescaped backtick' "$tmp/case.out"; then
+      cat "$tmp/case.out"; cg_bad=1; echo "CONTROL BROKEN console-text-$cg_f (wrong reason)"
+    fi
+    cg_n=$((cg_n + 1))
+  done
   [ "$cg_bad" -eq 0 ] || return 1
   echo "CONSOLE_NEG_RESULT ok controls=$cg_n evidence=E0-repeatability-only"
   return 0
@@ -4959,6 +5029,57 @@ libretro_readme_ok() {
   if [ -n "$lr_cw" ]; then
     echo "HARNESS_ERROR $lr_rm holds a withheld claim word on line $lr_cw"
     return 2
+  fi
+  return 0
+}
+
+# console_text_ok KIND FILE (phase 29; EVID-03; T-29-12, T-29-15): the user text about the console option holds no withheld claim word
+# and states its limits. KIND info and option: claim scan only (option scans the string literals of the declaration array of
+# hosts/libretro/libretro.c). readme and preview: claim scan plus the four limit phrases; preview reads only the PREVIEW.md
+# here-document of scripts/release-preview and also refuses an unescaped backtick or a command substitution in it, because that
+# here-document is unquoted and would run at release time. rootreadme: the two limit phrases only (docs-check scans the root README,
+# which quotes the claim words in its policy line). A missing file or a failed extraction is a harness error (2), never a pass.
+console_text_ok() {
+  ct_kind=$1
+  ct_file=$2
+  if [ ! -f "$ct_file" ]; then
+    echo "HARNESS_ERROR $ct_file is missing"
+    return 2
+  fi
+  ct_body="$tmp/console-text-body.txt"
+  case "$ct_kind" in
+    info | readme | rootreadme) cp "$ct_file" "$ct_body" ;;
+    preview) awk '/^cat > .*PREVIEW\.md.* <<EOF/ { on = 1; next } on && $0 == "EOF" { exit } on { print }' "$ct_file" > "$ct_body" ;;
+    option) awk '/ds_core_options\[/ { on = 1; next } on && /^};/ { exit } on { print }' "$ct_file" > "$ct_body" ;;
+    *) echo "HARNESS_ERROR console_text_ok: unknown kind $ct_kind"; return 2 ;;
+  esac
+  if [ ! -s "$ct_body" ]; then
+    echo "HARNESS_ERROR $ct_file yields no $ct_kind text to check"
+    return 2
+  fi
+  if [ "$ct_kind" != rootreadme ]; then
+    ct_cw=$(awk -v re="$readme_claim_re" 'tolower($0) ~ re { print NR; exit }' "$ct_body")
+    if [ -n "$ct_cw" ]; then
+      echo "HARNESS_ERROR $ct_file holds a withheld claim word in its $ct_kind text on line $ct_cw"
+      return 2
+    fi
+  fi
+  case "$ct_kind" in
+    readme | preview) set -- 'applies after a restart' 'not detected or converted' 'PC Engine byte order' '(the default)' ;;
+    rootreadme) set -- 'applies after a restart' 'not detected or converted' ;;
+    *) set -- ;;
+  esac
+  for ct_phrase in "$@"; do
+    if ! grep -Fq -e "$ct_phrase" "$ct_body"; then
+      echo "HARNESS_ERROR $ct_file lacks the limit phrase: $ct_phrase"
+      return 2
+    fi
+  done
+  if [ "$ct_kind" = preview ]; then
+    if grep -Fq '$(' "$ct_body" || awk '{ line = $0; gsub(/\\`/, "", line); if (index(line, "`") > 0) { found = 1 } } END { exit found ? 0 : 1 }' "$ct_body"; then
+      echo "HARNESS_ERROR $ct_file PREVIEW.md text holds an unescaped backtick or a command substitution"
+      return 2
+    fi
   fi
   return 0
 }

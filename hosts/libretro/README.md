@@ -17,9 +17,25 @@ API only; it does no file I/O, never blocks, and spawns no thread.
 - Input: a 2-button pad. D-pad, I, II, RUN, and SELECT map to the r1 pad; the
   pad is polled once per run and an absolute mask is pushed only when it
   changes, releasing to a zero mask.
-- Reset: re-starts from the saved content copy.
+- Reset: re-starts from the saved content copy and re-reads the console option.
 - Not provided: save states (`retro_serialize_size` returns 0), rewind,
-  run-ahead, and core options. Serialize and unserialize refuse.
+  and run-ahead. Serialize and unserialize refuse.
+- Supported core options: one, `duospool_console`, described below.
+
+## Console option
+
+The core declares one option, Console (key `duospool_console`), with the choices
+TurboGrafx-16 (the default) and PC Engine. The choice sets what a guest reads
+from bit 6 of the input-port read: 0 for TurboGrafx-16 and 1 for PC Engine. It
+is read when content loads or resets, so it applies after a restart and never
+changes a running guest. An unknown value falls back to TurboGrafx-16. The
+module logs one line per boot,
+`duospool: console=... io_1000_d6_value=... source=...`.
+
+The two values are a modelling assumption (ledger entry LED-IO-0007, status
+assumed), not a statement about what hardware does. No region, compatibility or
+accuracy claim is made. Images must be in PC Engine byte order; bit-reversed
+dumps are not detected or converted.
 
 ## Build and gate
 

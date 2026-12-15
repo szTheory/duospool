@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# The TurboGrafx-16 value of bit 6 of a $1000 read (phase 29, v1.8 EVID-01). A modelling assumption, not an established hardware fact. LED-IO-0001 keeps the PC Engine value and bit 7.
+id = "LED-IO-0007"
+statement = "DuoSpool binds bit 6 of a $1000 read to 0 when the TurboGrafx-16 console is chosen (the default), following one technical document that reads the bit as 1 on a PC Engine and 0 on a TurboGrafx-16; no NEC or Hudson document was found, so what hardware does is not established."
+profile = "pce-hucard-2btn"
+status = "assumed"
+sources = ["REPORT|pcetech.txt s4 D6, re-read 2026-12-15|1 = PC Engine, 0 = TurboGrafx-16; hardware-test report with accuracy disclaimer, not a vendor document", "REPORT|sgxtech.txt, re-read 2026-12-15|same author, not independent", "CODE|MAME, Mednafen, Mesen2|agree; corroboration only", "REPORT|three weaker texts|read it the other way or unclear", "UNKNOWN|NEC or Hudson document|none found"]
+evidence = ["E0|tests/conformance/cases/io_probe_d6_0.toml: binding 0 writes the VDC/VCE, entry $100 reads back (behaviour of the value 0)", "E0|scripts/console-check: the owned io_probe fixture draws under the TurboGrafx-16 choice and does not under PC Engine; the binding reaches the guest, which says nothing about hardware"]
+disagreement = "five sources agree on PC Engine 1 and TurboGrafx-16 0 (two texts by one author, three emulator sources that are corroboration only); three weaker sources read it the other way or unclearly; the meaning on hardware is unresolved"
+pinning_test = "PENDING:29"
+updated = "2026-12-15"
+assumption = "The value 0 is the TurboGrafx-16 default by the owner's choice recorded in decision 0011, not a measurement. The only primary source is a re-read on 2026-12-15 of a hardware-test report; no vendor document exists. The PC Engine value and bit 7 stay in LED-IO-0001."
+revisit_phase = 30
+withheld = ["any hardware accuracy claim", "any region claim", "any compatibility claim", "the bit 7 value"]
+origin = "v1.8 EVID-01"
