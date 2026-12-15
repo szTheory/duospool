@@ -34,6 +34,8 @@
 #                              an existing ROOT/docs/evidence/v1.7/bounded-sweep.md or ROOT/docs/evidence/v1.8/preview-speed.md carries a
 #                              withheld claim word, a 64-hex input hash or an owner-local/absolute path. Each note records a measured result, so
 #                              its rights-clean contract is enforced here instead of by manual review. A note that is absent is skipped.
+#     DOCS_RELEASES_STALE      an existing ROOT/docs/releases.md, its lines joined with spaces (so a phrase wrapped over a line break is seen), contains
+#                              the plural phrase of the retired unsupported-feature sentence (the word core, whitespace, the word options), any case
 #     LFM_SHAPE LFM_DUP_ID LFM_STATUS LFM_VERDICT LFM_VERIFIED_NO_REF LFM_SOURCE LFM_PIN_UNRESOLVED LFM_ARITH LFM_CLAIM_WORD LFM_NO_DISCLAIMER
 #                              the mismatch record docs/integration/libfuturo/MISMATCHES.tsv (plan 06-10, D-262, D-263): one TAB row of eleven fields per area, pins resolved
 #                              against api/duospool.api, tests/conformance/REQUIRED and the private constant sources, stated integer arithmetic recomputed. Skipped when ROOT
@@ -157,12 +159,14 @@ for cw_n in $cw_hits; do
   cw_count=$((cw_count + 1))
 done
 
+# the release text: the retired sentence listed core options as unsupported, which the console option made false (Phase 30)
+[ ! -f "$root/docs/releases.md" ] || ! tr '\n' ' ' < "$root/docs/releases.md" | grep -qi 'core[[:space:]][[:space:]]*options' || printf 'docs/releases.md\tDOCS_RELEASES_STALE\t0\t%s\n' "the release text still lists core options as unsupported" >> "$viol0" # rule-releases-stale
 # the public evidence notes that carry a measured result (v1.7 bounded sweep, Phase 27, WR-04; v1.8 preview speed, Phase 28): their
 # rights-clean contract (no withheld claim word, no 64-hex input hash, no owner-local or absolute path) is enforced here rather than by
 # manual review. A note is checked whenever it exists; only the mini-roots that test these rules carry one. A 64-hex audio-stream hash is
 # allowed only in audio-triage.md, which these rules do not scan. Each rule is one tagged shell line, so the mutation selftest can delete
 # it alone.
-for note_rel in docs/evidence/v1.7/bounded-sweep.md docs/evidence/v1.8/preview-speed.md; do
+for note_rel in docs/evidence/v1.7/bounded-sweep.md docs/evidence/v1.8/preview-speed.md docs/evidence/v1.8/preview-release.md; do
   note="$root/$note_rel"
   { [ -f "$note" ] && [ -r "$note" ]; } || continue
   awk -v re="$claim_re" -v rel="$note_rel" 'tolower($0) ~ re { printf "%s\tDOCS_EVIDENCE_CLAIM_WORD\t%d\t%s\n", rel, NR, "a withheld claim word" }' "$note" >> "$viol0" # rule-evidence-claim

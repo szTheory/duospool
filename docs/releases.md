@@ -52,6 +52,12 @@ digests of the shipped module with those of a gate build on three owned fixtures
 and the upload without that result. The gate module is not uploaded. Equal
 digests of one implementation are E0 repeatability only, not correctness.
 
+In the same container, `scripts/console-runs` and `scripts/console-check` run
+the seven console runs on the shipped module with the owned `io_probe` fixture.
+`REVISION` records the result as `console_check:`, and the script stops before
+the tag and the upload without the ok result. Equal results of one
+implementation are E0 repeatability only.
+
 ## Assets
 
 | Asset | Purpose |
@@ -69,12 +75,28 @@ digests of one implementation are E0 repeatability only, not correctness.
 The release is plain HuCard only, with the plain mapper and one content span
 covering the five plain size classes: 128 KiB, 256 KiB, 384 KiB, 512 KiB and
 1 MiB. Video is 256x240 XRGB8888 at 59.826 fps, audio is s16 stereo at
-111,862 Hz, and input is a 2-button pad. Save states, rewind, run-ahead, core
-options, CD-ROM², SuperGrafx, firmware and persistent media are not supported.
+111,862 Hz, and input is a 2-button pad. Save states, rewind, run-ahead,
+CD-ROM², SuperGrafx, firmware and persistent media are not supported. The one
+core option is Console, with TurboGrafx-16 (the default) and PC Engine. It is
+read when content loads or resets and sets what a guest reads from bit 6 of the
+input-port read. The values are a modelling assumption (ledger entry
+LED-IO-0007, assumed, E0), and no region, compatibility or accuracy claim is
+made.
 The 128 KiB and 512 KiB classes are exercised by deterministic synthetic images
 with a two-load digest comparison. Every result is E0 integration/repeatability
 evidence only; the release makes no accuracy, compatibility, or support claim
 and includes no game content.
+
+## Before publishing (manual checks)
+
+- `HEAD` equals `origin/main`.
+- The hosted `gate` workflow concluded success on that exact commit (read it
+  with `gh run list --workflow gate --commit SHA`).
+- The tag does not exist for different source.
+- Run with `--build-only` first and inspect the artifacts.
+
+`scripts/release-preview` does not check the first two; automating them is
+deferred. The person publishing records that these were checked.
 
 ## Versioning
 
