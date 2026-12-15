@@ -1,0 +1,55 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# preview-digest - show on the owned fixtures that a preview module gives the same frames and audio as a gate-build module
+# (BUILD-03). The fixture list lives here and nowhere else; scripts/check and scripts/release-preview both call this script.
+# usage: preview-digest HARNESS REFERENCE_MODULE CANDIDATE_MODULE FIXTURE_DIR
+#   Each fixture is run through  HARNESS --digest  on both modules and judged by scripts/preview-compare, which is told the signals
+#   that fixture must produce.
+# stdout: PREVIEW_DIGEST ok fixtures=3 frames=60 evidence=E0-repeatability-only , or PREVIEW_DIGEST FAIL fixture=NAME code=CODE
+#   lines. No path is printed.
+# exit  : 0 pass | 1 a comparison was refused | 2 usage, a harness or load failure
+set -eu
+LC_ALL=C; export LC_ALL
+
+[ $# -eq 4 ] || { echo "usage: preview-digest HARNESS REFERENCE_MODULE CANDIDATE_MODULE FIXTURE_DIR" >&2; exit 2; }
+harness=$1
+reference=$2
+candidate=$3
+fixtures=$4
+here=$(cd "$(dirname "$0")" && pwd)
+frames=60
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/duospool-digest.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+# one_side SIDE MODULE FIXTURE: harness stderr can name paths, so only its typed stdout lines are ever shown
+one_side() {
+  if "$harness" --digest --core "$2" --rom "$fixtures/$3.pce" --frames "$frames" > "$work/$1" 2>/dev/null; then r=0; else r=$?; fi
+  if [ "$r" -ne 0 ]; then
+    grep '^LIBRETRO_' "$work/$1" || :
+    echo "PREVIEW_DIGEST FAIL fixture=$3 code=HARNESS side=$1 exit=$r"
+    exit 2
+  fi
+}
+
+count=0
+failed=0
+for entry in consumer-io:video,audio spr-basic:video psg-tone:audio; do
+  name=${entry%%:*}
+  need=${entry#*:}
+  one_side reference "$reference" "$name"
+  one_side candidate "$candidate" "$name"
+  if sh "$here/preview-compare" --need "$need" "$work/reference" "$work/candidate" > "$work/verdict"; then r=0; else r=$?; fi
+  [ "$r" -le 1 ] || exit 2
+  if [ "$r" -ne 0 ]; then
+    sed "s/^/PREVIEW_DIGEST FAIL fixture=$name code=/" "$work/verdict"
+    cat "$work/reference" "$work/candidate"
+    failed=1
+  fi
+  count=$((count + 1))
+done
+[ "$failed" -eq 0 ] || exit 1
+echo "PREVIEW_DIGEST ok fixtures=$count frames=$frames evidence=E0-repeatability-only"
+exit 0

@@ -13,9 +13,13 @@
  * and the reset probe are quiet: they emit only their own markers and advance none of the main run/refresh/batch counters.
  *
  * usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | --core PATH --check-sizes ROM_A ROM_B
+ *        | --digest --core PATH --rom PATH [--frames N]
  *   --dump-audio PATH writes the exact adapter-delivered s16 batches to PATH (main path only; refused in the check modes)
  *   --check-contract  runs the save-state/region/load-refusal contract checks instead of the run
  *   --check-sizes     loads each image twice and compares two independent frame and audio digests (size-class check)
+ *   --digest          one load, N runs through the public retro_* entry points only: prints one LIBRETRO_DIGEST line with the frame and
+ *                     audio digests, the counts of what was actually hashed and whether the module carries the test diagnostic, which
+ *                     this mode does not need. scripts/preview-compare judges two such lines
  * exit : 0 pass | 1 a check failed | 2 usage or a missing artifact
  */
 #include "libretro.h"
@@ -97,6 +101,13 @@ struct harness {
 
     /* the size-class check: hashes frames and audio into the cycle hashers and emits no marker or main counter */
     int size_check;
+
+    /* the digest mode: hashes into the cycle hashers and counts what was actually hashed; emits no per-frame line */
+    int digest;
+    unsigned long long digest_frames;
+    unsigned long long digest_nonblack;
+    unsigned long long digest_audio_frames;
+    unsigned long long digest_nonzero;
 
     /* the quiet input and reset probes: their frames and audio never touch the main counters */
     int quiet;
@@ -198,11 +209,37 @@ static bool env_cb(unsigned cmd, void *data)
     }
 }
 
+static unsigned count_nonblack(const uint8_t *bytes, unsigned width, unsigned height, size_t pitch)
+{
+    unsigned nonblack = 0u;
+    unsigned y;
+
+    for (y = 0u; y < height; y++) {
+        const uint32_t *pixels = (const uint32_t *)(const void *)(bytes + (size_t)y * pitch);
+        unsigned x;
+
+        for (x = 0u; x < width; x++) {
+            if ((pixels[x] & 0x00FFFFFFu) != 0u) {
+                nonblack++;
+            }
+        }
+    }
+    return nonblack;
+}
+
 static void video_cb(const void *data, unsigned width, unsigned height, size_t pitch)
 {
     unsigned index = h.video_count;
     unsigned nonblack = 0u;
 
+    if (h.digest) {
+        if (data != NULL && width == DS_HARNESS_WIDTH && height == DS_HARNESS_HEIGHT && pitch == DS_HARNESS_PITCH) {
+            ds_sha256_update(&h.cycle_frame_hasher, data, (size_t)pitch * (size_t)height);
+            h.digest_frames++;
+            h.digest_nonblack += count_nonblack((const uint8_t *)data, width, height, pitch);
+        }
+        return;
+    }
     if (h.size_check) {
         /* the size-class check hashes each load's concatenated frames and emits no marker or main counter */
         if (data != NULL && width == DS_HARNESS_WIDTH && height == DS_HARNESS_HEIGHT && pitch == DS_HARNESS_PITCH) {
@@ -232,18 +269,8 @@ static void video_cb(const void *data, unsigned width, unsigned height, size_t p
     }
     if (data != NULL && width == DS_HARNESS_WIDTH && height == DS_HARNESS_HEIGHT && pitch == DS_HARNESS_PITCH) {
         const uint8_t *bytes = (const uint8_t *)data;
-        unsigned y;
 
-        for (y = 0u; y < height; y++) {
-            const uint32_t *pixels = (const uint32_t *)(const void *)(bytes + (size_t)y * pitch);
-            unsigned x;
-
-            for (x = 0u; x < width; x++) {
-                if ((pixels[x] & 0x00FFFFFFu) != 0u) {
-                    nonblack++;
-                }
-            }
-        }
+        nonblack = count_nonblack(bytes, width, height, pitch);
         /* the cycle digest is the SHA-256 of the concatenated frames of one load/run/unload cycle */
         ds_sha256_update(&h.cycle_frame_hasher, bytes, (size_t)pitch * (size_t)height);
     }
@@ -266,6 +293,20 @@ static void audio_cb(int16_t left, int16_t right)
 
 static size_t audio_batch_cb(const int16_t *data, size_t frames)
 {
+    if (h.digest) {
+        if (data != NULL && frames > 0u) {
+            size_t i;
+
+            ds_sha256_update(&h.cycle_audio_hasher, (const uint8_t *)data, frames * 2u * sizeof(int16_t));
+            h.digest_audio_frames += (unsigned long long)frames;
+            for (i = 0u; i < frames * 2u; i++) {
+                if (data[i] != 0) {
+                    h.digest_nonzero++;
+                }
+            }
+        }
+        return frames;
+    }
     if (h.size_check) {
         if (data != NULL && frames > 0u) {
             ds_sha256_update(&h.cycle_audio_hasher, (const uint8_t *)data, frames * 2u * sizeof(int16_t));
@@ -745,6 +786,43 @@ static int check_sizes_run(struct retro_api *api, const char *a, const char *b)
     return 0;
 }
 
+/* the digest mode: one load, a fixed frame count, one line. A frame or batch that was not hashed shows up in the counts, so an empty
+ * run can never look like an equal one. The line says whether the diagnostic symbol resolved, so a module compared with itself is seen. */
+static int run_digest(struct retro_api *api, const struct retro_game_info *game, unsigned frames)
+{
+    uint8_t digest[32];
+    char frame_hex[65];
+    char audio_hex[65];
+    unsigned i;
+
+    h.digest = 1;
+    ds_sha256_init(&h.cycle_frame_hasher);
+    ds_sha256_init(&h.cycle_audio_hasher);
+    h.build_lines = 0u;
+    if (api->load_game(game) != true) {
+        printf("LIBRETRO_DIGEST FAIL reason=load_game\n");
+        return 1;
+    }
+    if (h.build_lines != 1u) {
+        printf("LIBRETRO_DIGEST FAIL reason=build_stamp_log\n");
+        api->unload_game();
+        return 1;
+    }
+    for (i = 0u; i < frames; i++) {
+        api->run();
+    }
+    api->unload_game();
+    ds_sha256_final(&h.cycle_frame_hasher, digest);
+    hex32(digest, frame_hex);
+    ds_sha256_final(&h.cycle_audio_hasher, digest);
+    hex32(digest, audio_hex);
+    printf("LIBRETRO_DIGEST ok frames=%u video_frames=%llu nonblack=%llu audio_frames=%llu nonzero_samples=%llu diagnostic=%s "
+           "frame_digest=%s audio_digest=%s\n",
+           frames, h.digest_frames, h.digest_nonblack, h.digest_audio_frames, h.digest_nonzero,
+           ds_last_input_mask != NULL ? "present" : "absent", frame_hex, audio_hex);
+    return 0;
+}
+
 static int run_frames(struct retro_api *api, const struct retro_game_info *game, unsigned frames, unsigned cycles)
 {
     unsigned per_cycle;
@@ -902,6 +980,12 @@ static int check_contract(struct retro_api *api)
     return 0;
 }
 
+static void usage(void)
+{
+    fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | "
+                    "--core PATH --check-sizes ROM_A ROM_B | --digest --core PATH --rom PATH [--frames N]\n");
+}
+
 int main(int argc, char **argv)
 {
     struct retro_api api;
@@ -917,6 +1001,7 @@ int main(int argc, char **argv)
     unsigned cycles = 2u;
     int check = 0;
     int check_sizes = 0;
+    int digest_mode = 0;
     uint8_t *rom = NULL;
     size_t rom_size = 0u;
     void *handle;
@@ -948,6 +1033,8 @@ int main(int argc, char **argv)
         } else if (strcmp(arg, "--dump-audio") == 0 && next != NULL) {
             dump_path = next;
             i++;
+        } else if (strcmp(arg, "--digest") == 0) {
+            digest_mode = 1;
         } else if (strcmp(arg, "--check-contract") == 0) {
             check = 1;
         } else if (strcmp(arg, "--check-sizes") == 0 && i + 2 < argc) {
@@ -956,33 +1043,32 @@ int main(int argc, char **argv)
             check_sizes = 1;
             i += 2;
         } else {
-            fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | "
-                            "--core PATH --check-sizes ROM_A ROM_B\n");
+            usage();
             return 2;
         }
     }
     if (check_sizes) {
         if (core_path == NULL || size_a == NULL || size_b == NULL) {
-            fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | "
-                            "--core PATH --check-sizes ROM_A ROM_B\n");
+            usage();
             return 2;
         }
     } else if (core_path == NULL || rom_path == NULL || frames == 0u || cycles == 0u) {
-        fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | "
-                        "--core PATH --check-sizes ROM_A ROM_B\n");
+        usage();
         return 2;
     }
-    if (dump_path != NULL && (check || check_sizes)) {
-        /* the quiet and size-check paths never write a dump: refuse the combination before dlopen */
-        fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | "
-                        "--core PATH --check-sizes ROM_A ROM_B\n");
+    if (digest_mode && (check || check_sizes)) {
+        usage();
+        return 2;
+    }
+    if (dump_path != NULL && (check || check_sizes || digest_mode)) {
+        /* the quiet, digest and size-check paths never write a dump: refuse the combination before dlopen */
+        usage();
         return 2;
     }
     if (dump_path != NULL) {
         h.audio_dump = fopen(dump_path, "wb");
         if (h.audio_dump == NULL) {
-            fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | "
-                            "--core PATH --check-sizes ROM_A ROM_B\n");
+            usage();
             return 2;
         }
     }
@@ -996,7 +1082,8 @@ int main(int argc, char **argv)
         return 2;
     }
     *(void **)(&ds_last_input_mask) = dlsym(handle, "duospool_libretro_last_input_mask");
-    if (ds_last_input_mask == NULL) {
+    /* only the run and contract paths need the diagnostic; the digest mode runs on a product module */
+    if (ds_last_input_mask == NULL && !digest_mode) {
         fprintf(stderr, "missing symbol duospool_libretro_last_input_mask\n");
         dlclose(handle);
         return 2;
@@ -1010,6 +1097,19 @@ int main(int argc, char **argv)
     }
     if (check_sizes) {
         code = check_sizes_run(&api, size_a, size_b);
+        goto done;
+    }
+    if (digest_mode) {
+        if (!read_rom(rom_path, &rom, &rom_size)) {
+            printf("LIBRETRO_DIGEST FAIL reason=rom_read\n");
+            code = 1;
+            goto done;
+        }
+        memset(&game, 0, sizeof game);
+        game.path = rom_path;
+        game.data = rom;
+        game.size = rom_size;
+        code = run_digest(&api, &game, frames);
         goto done;
     }
     if (!check) {

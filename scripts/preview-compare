@@ -1,0 +1,112 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# preview-compare - compare the digest output of a gate-build libretro module with that of a preview module (BUILD-03).
+# usage: preview-compare [--expect CODE[,CODE...]] --need video|audio|video,audio REFERENCE CANDIDATE
+#   REFERENCE and CANDIDATE each hold the stdout of  libretro_harness --digest . Each must hold exactly one complete
+#   "LIBRETRO_DIGEST ok" line (PREVIEW_COMPARE_MISSING; no other rule is then applied). Both runs must have hashed something
+#   (PREVIEW_COMPARE_VACUOUS): video_frames not 0 and equal to frames, audio_frames not 0, and for a needed signal a non-zero
+#   pixel (video) or sample (audio). The reference must carry the harness diagnostic and the candidate must not: equal values mean
+#   one module was compared with itself (PREVIEW_COMPARE_SAME_MODULE), swapped values mean the sides are swapped
+#   (PREVIEW_COMPARE_REVERSED). Then the digests must be equal (PREVIEW_COMPARE_FRAME_DIGEST, PREVIEW_COMPARE_AUDIO_DIGEST).
+#   Equal digests of one implementation are E0 repeatability only, not correctness.
+# stdout: one CODE line per violation, or on success  STATUS preview-compare ok
+# stdout on a met --expect: the single line EXPECT_OK (scripts/check treats a silent exit 0 as a dead checker)
+# exit  : 0 pass (or --expect met) | 1 violations (or --expect not met) | 2 usage or harness error
+set -eu
+LC_ALL=C; export LC_ALL
+
+usage() {
+  echo "usage: preview-compare [--expect CODE[,CODE...]] --need video|audio|video,audio REFERENCE CANDIDATE" >&2
+  exit 2
+}
+
+expect=""
+have_expect=0
+need=""
+ref=""
+cand=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --expect) [ $# -ge 2 ] || usage; expect=$2; have_expect=1; shift 2 ;;
+    --need) [ $# -ge 2 ] || usage; need=$2; shift 2 ;;
+    -*) usage ;;
+    *)
+      if [ -z "$ref" ]; then ref=$1; elif [ -z "$cand" ]; then cand=$1; else usage; fi
+      shift
+      ;;
+  esac
+done
+# an --expect that names no code would make a control assert nothing (WR-05). Exit 2, never 0.
+if [ "$have_expect" -eq 1 ] && [ -z "$(printf '%s' "$expect" | tr -d ', \t\r\n')" ]; then
+  echo "HARNESS_EMPTY_EXPECT --expect names no code" >&2
+  exit 2
+fi
+need_video=0
+need_audio=0
+case $need in
+  video) need_video=1 ;;
+  audio) need_audio=1 ;;
+  video,audio) need_video=1; need_audio=1 ;;
+  *) usage ;;
+esac
+[ -n "$ref" ] && [ -n "$cand" ] || usage
+for f in "$ref" "$cand"; do
+  if [ ! -f "$f" ] || [ ! -r "$f" ]; then
+    echo "HARNESS_NO_FILE $f" >&2
+    exit 2
+  fi
+done
+
+codes=""
+add() { codes="$codes $1"; }
+
+shape='^LIBRETRO_DIGEST ok frames=[0-9]+ video_frames=[0-9]+ nonblack=[0-9]+ audio_frames=[0-9]+ nonzero_samples=[0-9]+ diagnostic=(present|absent) frame_digest=[0-9a-f]+ audio_digest=[0-9a-f]+$'
+# complete FILE: exactly one ok line, and that line has every field
+complete() {
+  [ "$(grep -c '^LIBRETRO_DIGEST ok ' "$1")" -eq 1 ] && [ "$(grep -cE "$shape" "$1")" -eq 1 ]
+}
+# field FILE NAME
+field() { sed -n "s/^LIBRETRO_DIGEST ok .* $2=\([^ ]*\).*\$/\1/p" "$1"; }
+# vacuity FILE: did this run hash non-empty output
+vacuity() {
+  frames=$(sed -n 's/^LIBRETRO_DIGEST ok frames=\([0-9]*\) .*$/\1/p' "$1")
+  video=$(field "$1" video_frames)
+  [ "$video" -ne 0 ] || add PREVIEW_COMPARE_VACUOUS # rule-compare-no-frames
+  { [ "$video" -eq 0 ] || [ "$video" -eq "$frames" ]; } || add PREVIEW_COMPARE_VACUOUS # rule-compare-frame-count
+  [ "$(field "$1" audio_frames)" -ne 0 ] || add PREVIEW_COMPARE_VACUOUS # rule-compare-no-audio
+  { [ "$need_video" -eq 0 ] || [ "$(field "$1" nonblack)" -ne 0 ]; } || add PREVIEW_COMPARE_VACUOUS # rule-compare-black
+  { [ "$need_audio" -eq 0 ] || [ "$(field "$1" nonzero_samples)" -ne 0 ]; } || add PREVIEW_COMPARE_VACUOUS # rule-compare-silent
+}
+
+missing=0
+{ complete "$ref" && complete "$cand"; } || missing=1
+[ "$missing" -eq 0 ] || add PREVIEW_COMPARE_MISSING # rule-compare-missing
+if [ "$missing" -eq 0 ]; then
+  vacuity "$ref"
+  vacuity "$cand"
+  ref_diag=$(field "$ref" diagnostic)
+  cand_diag=$(field "$cand" diagnostic)
+  [ "$ref_diag" != "$cand_diag" ] || add PREVIEW_COMPARE_SAME_MODULE # rule-compare-same-module
+  { [ "$ref_diag" != absent ] || [ "$cand_diag" != present ]; } || add PREVIEW_COMPARE_REVERSED # rule-compare-reversed
+  [ "$(field "$ref" frame_digest)" = "$(field "$cand" frame_digest)" ] || add PREVIEW_COMPARE_FRAME_DIGEST # rule-compare-frame-digest
+  [ "$(field "$ref" audio_digest)" = "$(field "$cand" audio_digest)" ] || add PREVIEW_COMPARE_AUDIO_DIGEST # rule-compare-audio-digest
+fi
+
+got=$(printf '%s\n' $codes | sed '/^$/d' | sort -u | tr '\n' ',' | sed 's/,$//')
+if [ "$have_expect" -eq 1 ]; then
+  want=$(printf '%s\n' "$expect" | tr ',' '\n' | sort -u | tr '\n' ',' | sed 's/,$//')
+  if [ "$got" = "$want" ]; then
+    echo "EXPECT_OK"
+    exit 0
+  fi
+  echo "EXPECT_MISMATCH wanted '$want' got '${got:-<none>}'"
+  exit 1
+fi
+if [ -n "$got" ]; then
+  printf '%s\n' "$got" | tr ',' '\n'
+  exit 1
+fi
+echo "STATUS preview-compare ok"
+exit 0
