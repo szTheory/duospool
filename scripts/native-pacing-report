@@ -1,0 +1,134 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Summarize fresh traces from the same build and device mode. Startup is the
+# first 100 ms of emulated time. Sampled occupancy is recorded after worker
+# pushes. HAL render intervals use the independent device scheduling clock.
+set -eu
+LC_ALL=C; export LC_ALL
+[ "$#" -ge 1 ] && [ "$#" -le 5 ] || { echo "usage: native-pacing-report TRACE... (up to five)" >&2; exit 2; }
+base=$(cd "$(dirname "$0")" && pwd)
+for capture do
+  sh "$base/native-pacing-check" i "$capture" >/dev/null
+done
+
+awk '
+function add(name, value, position) {
+    position = ++count[name]
+    while (position > 1 && sample[name, position - 1] > value) {
+        sample[name, position] = sample[name, position - 1]
+        position--
+    }
+    sample[name, position] = value
+}
+function field(prefix, i) {
+    for (i = 2; i <= NF; i++) if (index($i, prefix "=") == 1) return substr($i, length(prefix) + 2)
+    return ""
+}
+function finish() {
+    if (run == 0) return
+    if (!steady || !receipt || !videoBytes || !audioBytes || !mediaEnd) {
+        bad = 1
+        return
+    }
+    if (device && !audioValid) {
+        print "PACE_LIMIT endpoint=audio_render reason=render_telemetry_unavailable"
+    }
+    printf "PACE_TRIAL num=%d startup_underflow=%d steady_underflow=%d startup_overflow=%d steady_overflow=%d startup_guest_loss=%d steady_guest_loss=%d steady_replacements=%d input_mclk=%s end_mclk=%s video_bytes=%s audio_bytes=%s video=%s audio=%s\n",
+        run, startupUnder, under - startupUnder, startupOver, over - startupOver, startupLost, lost - startupLost,
+        replacements, inputClock, mediaEnd, videoBytes, audioBytes, video, audio
+    add("startup_underflow_frames", startupUnder)
+    if (device) add("steady_underflow_frames", under - startupUnder)
+    add("steady_overflow_frames", over - startupOver)
+    add("steady_guest_loss_frames", lost - startupLost)
+    add("steady_mailbox_replacements", replacements)
+    add("steady_worker_span_ms", (steadyEnd - cutTime) / 1000000)
+    add("enqueue_receipt_ms", (receipt - enqueue) / 1000000)
+    if (draw) add("enqueue_draw_ms", (draw - enqueue) / 1000000)
+    if (push) add("enqueue_push_ms", (push - enqueue) / 1000000)
+    if (frameAt) add("push_first_cue_ms", (frameAt - push) / 1000000)
+}
+FNR == 1 {
+    finish()
+    run++
+    enqueue = push = frameAt = receipt = draw = cutTime = steadyEnd = 0
+    startupUnder = startupOver = startupLost = startupCallbacks = 0
+    replacements = steady = under = over = lost = audioValid = priorAudio = 0
+    device = 0
+    previousChunk = 0
+    audioPriorTime = -1
+    mediaEnd = videoBytes = audioBytes = 0
+    for (key in cue) delete cue[key]
+}
+$1 == "PACE_RUN" {
+    if (run == 1) bindings = $0
+    else if ($0 != bindings) bad = 1
+}
+$1 == "PACE_ENDPOINT" {
+    if (run == 1) endpoints = $0
+    else if ($0 != endpoints) bad = 1
+    device = $3 == "audio=device"
+}
+$1 == "PACE_MEDIA" {
+    inputClock = field("input_mclk")
+    mediaEnd = field("end_mclk")
+    videoBytes = field("video_bytes")
+    audioBytes = field("audio_bytes")
+    video = field("video")
+    audio = field("audio")
+}
+$1 == "PACE_AUDIO_RESULT" {
+    audioValid = field("samples") + 0 > 0 && field("overflow") == "0"
+}
+$1 == "PACE_AUDIO" && audioValid && $2 + 0 > startupCallbacks && $2 + 0 <= callbacks {
+    add("render_request_frames", $4 + 0)
+    if ($3 + 0 >= 0 && audioPriorTime >= 0 && $2 + 0 == priorAudio + 1 && $3 + 0 > audioPriorTime)
+        add("render_interval_ms", ($3 - audioPriorTime) / 1000000)
+    priorAudio = $2 + 0
+    audioPriorTime = $3 + 0
+}
+$2 == "chunk" {
+    under = $12 + 0
+    over = $13 + 0
+    lost += $11
+    callbacks = $14 + 0
+    if ($5 + 0 <= 2147727) {
+        cutTime = $4 + 0
+        startupUnder = under
+        startupOver = over
+        startupLost = lost
+        startupCallbacks = callbacks
+        if (device) add("startup_ring_sample_frames", $10 + 0)
+    } else {
+        steady++
+        steadyEnd = $4 + 0
+        if (device) add("steady_ring_sample_frames", $10 + 0)
+        if (previousChunk > 0) add("steady_worker_interval_ms", ($4 - previousChunk) / 1000000)
+    }
+    previousChunk = $4 + 0
+}
+$2 == "enqueue" { enqueue = $4 + 0 }
+$2 == "push" { push = $4 + 0 }
+$2 == "frame" && $8 == "ff0000ff" && $9 == 1 {
+    cue[$6] = 1
+    if (!frameAt) frameAt = $4 + 0
+}
+$2 == "receipt" && ($6 in cue) && !receipt { receipt = $4 + 0 }
+$2 == "draw" && ($6 in cue) && !draw { draw = $4 + 0 }
+$2 == "replace" && $5 + 0 > 2147727 { replacements++ }
+END {
+    finish()
+    if (bad) {
+        print "PACE_REPORT_FAIL mixed_or_incomplete_session"
+        exit 1
+    }
+    names = "enqueue_push_ms push_first_cue_ms enqueue_receipt_ms enqueue_draw_ms steady_worker_span_ms steady_worker_interval_ms steady_mailbox_replacements startup_ring_sample_frames steady_ring_sample_frames startup_underflow_frames steady_underflow_frames steady_overflow_frames steady_guest_loss_frames render_request_frames render_interval_ms"
+    split(names, order, " ")
+    for (i = 1; i in order; i++) {
+        key = order[i]
+        n = count[key]
+        if (n) printf "PACE_STAT metric=%s n=%d min=%.3f p50=%.3f p95=%.3f max=%.3f\n",
+            key, n, sample[key, 1], sample[key, int((n + 1) / 2)], sample[key, int((n * 95 + 99) / 100)], sample[key, n]
+    }
+}' "$@"

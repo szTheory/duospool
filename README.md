@@ -113,6 +113,22 @@ rot unnoticed. `sh scripts/check --selftest native-host-results`
 proves the marker checker distinguishes a valid log from a missing, silent, duplicated, wrong or broken one. On a non-macOS
 host all three stages record `SKIP`; that is an explicit platform gap and establishes no native runtime coverage.
 
+## Native macOS pacing diagnostics
+
+Run `sh consumer/build-macos.sh --proof-local pacing` for fresh headless
+fixture traces and semantic controls. Run `sh consumer/build-macos.sh
+--proof-local pacing-app` in a GUI session for a bounded background run
+through the ordinary AppKit draw and source-node audio paths. Each trace
+records build and fixture identity, bindings, and the one-shot input
+schedule. Host times are monotonic nanoseconds and emulated times are
+master clocks. Set `DUOSPOOL_PACING_RUNS=5` to compare five fresh app sessions.
+The report attributes the first responsive frame, first
+responsive receipt, and first responsive draw separately.
+
+The headless sink is synthetic. AppKit draw and source-node callback
+observations are E0 host evidence. Physical display and audible output
+are outside these diagnostics. See the [fixture pacing evidence](docs/evidence/v1.10/native-pacing.md).
+
 ## Native macOS local play (installed-only)
 
 The native host is a separate Objective-C/AppKit application built only against the installed package and macOS system
@@ -133,7 +149,7 @@ focus loss releases every held button. The selected file is read-only and is nev
 logged, and no bookmark, recent entry or payload copy is stored.
 
 The native proof runs the same installed build through `sh consumer/build-macos.sh --proof-local MODE`, where `MODE` is
-`tracer`, `fixture`, `media-video`, `media`, `ui-shell`, `ui` or `all`. It installs the package and builds the fixture into a
+`tracer`, `fixture`, `pacing`, `pacing-app`, `media-video`, `media`, `ui-shell`, `ui` or `all`. It installs the package and builds the fixture into a
 private `/private/tmp/duospool-macos-proof.*` scratch, then runs `scripts/consumer-proof native` against that relocated copy.
 The `ui` mode runs the XCTest lifecycle: real keyboard events, a proof-only held key released by window focus loss, a fresh
 reset generation, a deleted-selection refusal and recovery, startup failure, quit during the session, and three

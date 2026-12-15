@@ -11,6 +11,12 @@
 #endif
 #include <stdlib.h>
 
+@interface DSGuestView ()
+#if defined(DS_HOST_PROOF)
+@property(nonatomic, copy) void (^pacingDrawHandler)(void);
+#endif
+@end
+
 @interface DSGuestView () {
     NSData *_frameBytes;
     CGImageRef _guestImage;
@@ -217,6 +223,9 @@
     CGContextSetInterpolationQuality(context, kCGInterpolationNone);
     CGContextDrawImage(context, destination, _guestImage);
     _presentationCount++;
+#if defined(DS_HOST_PROOF)
+    if (_pacingDrawHandler != nil) _pacingDrawHandler();
+#endif
 }
 
 - (void)dealloc
@@ -259,6 +268,9 @@
     NSArray<NSString *> *_proofPickerSequence;
     NSUInteger _proofPickerIndex;
     BOOL _proofPickerEnabled;
+    BOOL _paceMode;
+    BOOL _paceScheduled;
+    BOOL _paceDrew;
     dispatch_source_t _proofTimer;
     uint64_t _proofOldGenerationDeliveries;
     uint64_t _proofLastPresentedFrame;
@@ -291,8 +303,9 @@
         }
         NSUInteger i;
         for (i = 1u; i + 1u < arguments.count; i++) {
-            if ([arguments[i] isEqualToString:@"--trace"]) {
-                _traceMode = YES;
+            if ([arguments[i] isEqualToString:@"--trace"] || [arguments[i] isEqualToString:@"--pacing-app"]) {
+                _traceMode = [arguments[i] isEqualToString:@"--trace"];
+                _paceMode = !_traceMode;
                 _traceURL = [NSURL fileURLWithPath:arguments[i + 1u]];
                 break;
             }
@@ -313,12 +326,19 @@
 {
     (void)notification;
 #if defined(DS_HOST_PROOF)
-    if (_traceMode) {
+    if (_traceMode || _paceMode) {
         (void)[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     }
 #endif
     [self buildWindow];
-    [_window orderFrontRegardless];
+#if defined(DS_HOST_PROOF)
+    if (_paceMode) {
+        [_window orderBack:nil];
+    } else
+#endif
+    {
+        [_window orderFrontRegardless];
+    }
     _window.restorable = NO;
     _deactivationObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification
                                                                                object:NSApp queue:NSOperationQueue.mainQueue
@@ -345,6 +365,16 @@
         }
     }];
 #if defined(DS_HOST_PROOF)
+    if (_paceMode) {
+        if (![_session enablePacing:@"i"] || ![_audioOutput enablePacingAudioLog]) {
+            [self failTrace:@"pace_setup" refusal:NO];
+            return;
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (!self->_traceFinished) [self finishPacing];
+        });
+        [self acceptSelectedURL:_traceURL];
+    }
     if (_proofPickerEnabled) {
         [self startProofTimer];
     }
@@ -659,7 +689,11 @@
     }
     _lastGeneration = observation.generation;
     _latestObservation = observation;
-    if (_panelOpen || _terminating) {
+    if (_panelOpen || _terminating
+#if defined(DS_HOST_PROOF)
+        || (_paceMode && _traceFinished)
+#endif
+    ) {
         return;
     }
     if (observation.refusal.length != 0u) {
@@ -677,13 +711,28 @@
         _resetButton.enabled = NO;
         _progress.hidden = YES;
         [_progress stopAnimation:nil];
+#if defined(DS_HOST_PROOF)
+        if (_paceMode) [self finishPacing];
+#endif
     } else if (observation.running) {
         if (observation.frameRGBA != nil) {
+#if defined(DS_HOST_PROOF)
+            if (_paceMode) {
+                __weak DSAppDelegate *weakSelf = self;
+                _guestView.pacingDrawHandler = ^{
+                    DSAppDelegate *owner = weakSelf;
+                    if (owner != nil && !owner->_traceFinished) {
+                        owner->_paceDrew = YES;
+                        [owner->_session recordPacingDraw:observation];
+                    }
+                };
+            }
+#endif
             [_guestView setFrameRGBA:observation.frameRGBA width:observation.frameWidth height:observation.frameHeight];
 #if defined(DS_HOST_PROOF)
             /* Force one draw per complete frame, not per run observation: a
              * draw on every delivery starves the main queue and the proof timer. */
-            if (observation.frameNumber != _proofLastPresentedFrame) {
+            if (!_paceMode && observation.frameNumber != _proofLastPresentedFrame) {
                 _proofLastPresentedFrame = observation.frameNumber;
                 [_guestView displayIfNeeded];
             }
@@ -701,6 +750,13 @@
         _progress.hidden = YES;
         [_progress stopAnimation:nil];
 #if defined(DS_HOST_PROOF)
+        if (_paceMode) {
+            if (!_paceScheduled && observation.pacingRGBA == UINT32_C(0x92b6dbff)) {
+                _paceScheduled = YES;
+                [_session enqueueInputMask:1u];
+            }
+            if (observation.machineTime >= UINT64_C(10738635)) [self finishPacing];
+        }
         if (_traceMode && !_traceFinished && observation.guestReady && observation.rawVideoRecords != 0u &&
             observation.rawPCMFrames != 0u && observation.frameRGBA != nil && observation.machineTime <= UINT64_C(1000000)) {
             [_guestView displayIfNeeded];
@@ -897,6 +953,22 @@
         (int)observation.proofFDOpen, observation.proofAckLog ?: @""];
 }
 
+- (void)finishPacing
+{
+    if (_traceFinished) return;
+    _traceFinished = YES;
+    [_session stopWithCompletion:^{
+        BOOL observedAudio = [self->_audioOutput callbackCount] != 0u && ![self->_audioOutput proofQuiesceTimedOut] &&
+                             [self->_audioOutput inFlightCallbackCount] == 0u;
+        printf("PACE_ENDPOINT draw=%s audio=%s\n%s%s", self->_paceDrew ? "ordinary" : "unavailable",
+            observedAudio ? "device" : "unavailable",
+            self->_session.pacingTrace.UTF8String, self->_audioOutput.pacingAudioLog.UTF8String);
+        fflush(stdout);
+        self->_sessionStopped = YES;
+        [NSApp terminate:nil];
+    }];
+}
+
 - (void)finishTracePass
 {
     if (_traceFinished) {
@@ -1045,7 +1117,7 @@ int main(int argc, const char *argv[])
     int traceMode = 0;
     int index;
     for (index = 1; index + 1 < argc; index++) {
-        if (strcmp(argv[index], "--trace") == 0) traceMode = 1;
+        if (strcmp(argv[index], "--trace") == 0 || strcmp(argv[index], "--pacing-app") == 0) traceMode = 1;
         if (strcmp(argv[index], "--trace-output") == 0) traceOutput = argv[index + 1];
         if (strcmp(argv[index], "--trace-pidfile") == 0) tracePIDFile = argv[index + 1];
     }

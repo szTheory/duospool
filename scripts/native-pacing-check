@@ -1,0 +1,125 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Validate one bounded native pacing trace. Host time is in monotonic
+# nanoseconds and emulated time in master clocks.
+set -eu
+LC_ALL=C; export LC_ALL
+[ "$#" -eq 2 ] || { echo "usage: native-pacing-check SCENARIO TRACE" >&2; exit 2; }
+case $1 in i|ii|neutral|delayed) ;; *) exit 2 ;; esac
+[ -f "$2" ] || exit 2
+trace_bytes=$(wc -c < "$2" | tr -d '[:space:]')
+if [ "$trace_bytes" -gt 524288 ]; then
+  echo "PACE_FAIL reason=trace_size"
+  exit 1
+fi
+
+awk -v scenario="$1" '
+function fail(reason) {
+    if (!failed) print "PACE_FAIL reason=" reason
+    failed = 1
+    exit 1
+}
+BEGIN {
+    neutral = "92b6dbff"
+    first = firstReceipt = firstDraw = -1
+    expected = scenario == "neutral" ? neutral : scenario == "ii" ? "0000ffff" : "ff0000ff"
+    mask = scenario == "neutral" ? 0 : scenario == "ii" ? 2 : 1
+}
+NR > 2350 || length($0) > 1024 { fail("trace_size") }
+$1 == "PACE_ENDPOINT" {
+    if (++endpoints != 1 || NF != 3 || started || $2 !~ /^draw=(ordinary|unavailable)$/ ||
+        $3 !~ /^audio=(synthetic|device|unavailable)$/) fail("endpoint")
+    ordinary = $2 == "draw=ordinary"
+    device = $3 == "audio=device"
+    synthetic = $3 == "audio=synthetic"
+    next
+}
+$1 == "PACE_RUN" {
+    if (started++ || !endpoints || $2 != "scenario=" scenario ||
+        $0 !~ /(^| )overflow=0( |$)/ || $0 !~ /(^| )clock=monotonic_ns( |$)/) fail("run")
+    next
+}
+$1 == "PACE_END" {
+    if (!started || ended++ || NF != 1) fail("terminator")
+    next
+}
+$1 == "PACE_EVENT" {
+    if (!started || ended || NF != 14 || $8 !~ /^[0-9a-f]+$/ || length($8) != 8) fail("shape")
+    for (i = 3; i <= NF; i++) if (i != 8 && $i !~ /^(0|[1-9][0-9]*)$/) fail("number")
+    if (!generation) generation = $3 + 0
+    if ($3 + 0 != generation || !generation) fail("generation")
+    if ($4 + 0 < time) fail("host_order")
+    time = $4 + 0
+    frame = $6 + 0
+    if ($2 == "chunk") {
+        if ($5 + 0 <= chunkEnd || $7 + 0 != chunkEnd) fail("chunk_order")
+        chunkEnd = $5 + 0
+        if ($14 + 0 > callbacks) callbacks = $14 + 0
+    } else if ($2 == "enqueue") {
+        if (!seenNeutral || enqueued++ || $9 + 0 != mask || !mask) fail("enqueue")
+        enqueueTime = time
+    } else if ($2 == "push") {
+        if (!enqueued || pushed++ || $9 + 0 != mask || $5 + 0 != chunkEnd) fail("push")
+        pushClock = $5 + 0
+        pushTime = time
+    } else if ($2 == "frame") {
+        if (frame in present || $5 + 0 != chunkEnd || $7 + 0 >= chunkEnd ||
+            (frames && (frame <= lastFrame || $7 + 0 <= lastOrigin))) fail("frame_key")
+        present[frame] = 1
+        origin[frame] = lastOrigin = $7 + 0
+        completeAt[frame] = time
+        rgba[frame] = "p" $8
+        lastFrame = frame
+        frames++
+        if ($9 + 0 != (pushed ? mask : 0)) fail("frame_input")
+        if (seenNeutral && $8 != neutral && $8 != expected) fail("cue")
+        if ($8 == expected && (mask == 0 || (pushed && $5 + 0 > pushClock))) {
+            responsive[frame] = 1
+            if (first < 0) first = frame
+        }
+    } else if ($2 == "replace" || $2 == "receipt" || $2 == "draw") {
+        if (!(frame in present) || origin[frame] != $7 + 0 || rgba[frame] != ("p" $8)) fail("frame_mismatch")
+        if ($2 == "replace") {
+            replacements++
+            replaced[frame] = 1
+        } else if ($2 == "receipt") {
+            if (receipts[frame]++) duplicates++
+            if (frame > latestReceipt) latestReceipt = frame
+            if ($8 == neutral) seenNeutral = 1
+            if (frame in responsive && firstReceipt < 0) {
+                firstReceipt = frame
+                receiptTime = time
+            }
+        } else {
+            if (!ordinary || !receipts[frame]) fail("draw_attribution")
+            drawn++
+            if (frame in responsive && firstDraw < 0) {
+                firstDraw = frame
+                drawTime = time
+            }
+        }
+    } else fail("event")
+}
+END {
+    if (failed) exit 1
+    if (!ended || !seenNeutral || first < 0 || firstReceipt < 0 || (mask && pushed != 1) ||
+        (ordinary && !drawn) || (device && !callbacks)) fail("missing_stage")
+    if (scenario == "delayed" && (firstReceipt <= first || receipts[first] || !replaced[first])) fail("delay")
+    for (frame in present) {
+        if (receipts[frame]) continue
+        if (replaced[frame] && frame + 0 < latestReceipt) superseded++
+        else unobserved++
+    }
+    printf "PACE_OK scenario=%s first_frame=%d first_received=%d first_drawn=%d duplicates=%d superseded=%d unobserved=%d replacements=%d\n",
+        scenario, first, firstReceipt, firstDraw, duplicates, superseded, unobserved, replacements
+    if (!synthetic && firstDraw < 0) print "PACE_LIMIT endpoint=receipt reason=responsive_draw_unobserved"
+    if (!synthetic && !device) print "PACE_LIMIT endpoint=audio_render reason=device_callback_unobserved"
+    if (mask) {
+        printf "PACE_INTERVAL enqueue_push_ns=%.0f push_frame_ns=%.0f frame_receipt_ns=%.0f enqueue_receipt_ns=%.0f",
+            pushTime - enqueueTime, completeAt[first] - pushTime, receiptTime - completeAt[firstReceipt], receiptTime - enqueueTime
+        if (firstDraw >= 0) printf " enqueue_draw_ns=%.0f", drawTime - enqueueTime
+        printf "\n"
+    }
+}' "$2"
