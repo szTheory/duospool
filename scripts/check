@@ -380,6 +380,8 @@ stage_empty_expect_controls() {
   empty_expect_control check-results check-results docs/decisions/0001-language-build.protocol.md --record docs/decisions/0001-language-build.md
   empty_expect_control protocol-order-check protocol-order-check
   empty_expect_control preview-guard preview-guard tests/gate/preview-guard/ok-preview/module
+  # --need is passed so that the exit 2 asked for comes from the empty --expect, not from a usage error
+  empty_expect_control preview-compare preview-compare --need video,audio tests/gate/preview-compare/ok-equal/reference tests/gate/preview-compare/ok-equal/candidate
   w="$tmp/expects"
   rm -rf "$w"
   mkdir -p "$w" || { echo "HARNESS_ERROR cannot create $w"; return 2; }
@@ -4420,12 +4422,34 @@ pg_build_preview() {
   return 2
 }
 
+# pg_gate_module: set $pg_gate to the gate-build libretro module
+pg_gate_module() {
+  for pg_cand in build/gate/hosts/libretro/duospool_libretro.dylib build/gate/hosts/libretro/duospool_libretro.so; do
+    if [ -f "$pg_cand" ]; then
+      pg_gate=$pg_cand
+      return 0
+    fi
+  done
+  echo "HARNESS_ERROR the gate libretro module is missing after the build"
+  return 2
+}
+
+# preview (phase 28; BUILD-01, BUILD-03): the preview module passes the guard and gives the same frames and audio as the gate module
+# on the owned fixtures that scripts/preview-digest names. Equality of one implementation with itself is repeatability only.
 stage_preview() {
   fixture_build_run || return $?
   stage_build || return $?
   pg_build_preview || return $?
   checker sh "$here/preview-guard" "$pg_core" || return $?
-  echo "PREVIEW_STAGE ok guard=accepted evidence=E0-repeatability-only"
+  pg_gate_module || return $?
+  if sh "$here/preview-digest" build/gate/hosts/libretro/libretro_harness "$pg_gate" "$pg_core" build/gate/fixtures > "$tmp/preview-digest.out" 2>&1; then r=0; else r=$?; fi
+  cat "$tmp/preview-digest.out"
+  [ "$r" -eq 0 ] || return "$r"
+  if ! grep -q '^PREVIEW_DIGEST ok fixtures=3 ' "$tmp/preview-digest.out"; then
+    echo "HARNESS_ERROR scripts/preview-digest exited 0 without its marker"
+    return 2
+  fi
+  echo "PREVIEW_STAGE ok guard=accepted fixtures=3 evidence=E0-repeatability-only"
   return 0
 }
 
@@ -4548,14 +4572,7 @@ stage_preview_negatives() {
     cat "$tmp/case.out"; pg_bad=1; echo "CONTROL BROKEN preview-arch-magic"
   fi
   # (c) the gate module, live: unstamped id, unoptimised, test enabled, diagnostic present
-  pg_gate=""
-  for pg_cand in build/gate/hosts/libretro/duospool_libretro.dylib build/gate/hosts/libretro/duospool_libretro.so; do
-    if [ -f "$pg_cand" ]; then
-      pg_gate=$pg_cand
-      break
-    fi
-  done
-  [ -n "$pg_gate" ] || { echo "HARNESS_ERROR the gate libretro module is missing after the build"; return 2; }
+  pg_gate_module || return $?
   if ! checker sh "$here/preview-guard" \
       --expect PREVIEW_GUARD_BUILD_ID,PREVIEW_GUARD_DIAGNOSTIC,PREVIEW_GUARD_TEST_ENABLED,PREVIEW_GUARD_UNOPTIMIZED "$pg_gate" > "$tmp/case.out"; then
     cat "$tmp/case.out"; pg_bad=1; echo "CONTROL BROKEN preview-gate-module"
@@ -4585,8 +4602,34 @@ stage_preview_negatives() {
       cat "$pg_scratch/unguarded/out"; pg_bad=1; echo "CONTROL BROKEN preview-wiring-unguarded (exit $pg_rc)"
     fi
   fi
+  # (e) the comparator: one fault per case, so that removing one rule turns its case green
+  run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@candidate tests/gate/preview-compare tests/gate/preview-compare \
+    sh "$here/preview-compare" @EXPECT@ --need video,audio @DIR@reference @DIR@candidate || return $?
+  pg_cmp=$n
+  # (f) live: an image that renders black and stays silent is refused as vacuous, and one module on both sides is refused
+  pg_build_preview || return $?
+  pg_h=build/gate/hosts/libretro/libretro_harness
+  if ! build/gate/ds_runner --emit plain-512k > "$pg_scratch/plain-512k.pce"; then
+    echo "HARNESS_ERROR build/gate/ds_runner --emit plain-512k failed"
+    return 2
+  fi
+  "$pg_h" --digest --core "$pg_gate" --rom "$pg_scratch/plain-512k.pce" > "$pg_scratch/black.ref" 2> "$pg_scratch/digest.err" &&
+    "$pg_h" --digest --core "$pg_core" --rom "$pg_scratch/plain-512k.pce" > "$pg_scratch/black.cand" 2> "$pg_scratch/digest.err" &&
+    "$pg_h" --digest --core "$pg_core" --rom build/gate/fixtures/consumer-io.pce > "$pg_scratch/same" 2> "$pg_scratch/digest.err" || {
+    cat "$pg_scratch/digest.err"
+    echo "HARNESS_ERROR libretro_harness --digest failed"
+    return 2
+  }
+  if ! checker sh "$here/preview-compare" --expect PREVIEW_COMPARE_VACUOUS --need video,audio \
+      "$pg_scratch/black.ref" "$pg_scratch/black.cand" > "$tmp/case.out"; then
+    cat "$tmp/case.out"; pg_bad=1; echo "CONTROL BROKEN preview-compare-vacuous-live"
+  fi
+  if ! checker sh "$here/preview-compare" --expect PREVIEW_COMPARE_SAME_MODULE --need video,audio \
+      "$pg_scratch/same" "$pg_scratch/same" > "$tmp/case.out"; then
+    cat "$tmp/case.out"; pg_bad=1; echo "CONTROL BROKEN preview-compare-same-module-live"
+  fi
   [ "$pg_bad" -eq 0 ] || return 1
-  echo "PREVIEW_NEG_RESULT ok controls=$((pg_text + 7)) evidence=E0-repeatability-only"
+  echo "PREVIEW_NEG_RESULT ok controls=$((pg_text + 7 + pg_cmp + 2)) evidence=E0-repeatability-only"
   return 0
 }
 

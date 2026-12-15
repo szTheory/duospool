@@ -1,0 +1,1 @@
+LIBRETRO_DIGEST ok frames=60 video_frames=60 nonblack=1000 audio_frames=2000 nonzero_samples=3000 diagnostic=absent frame_digest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa audio_digest=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
