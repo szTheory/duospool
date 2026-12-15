@@ -105,6 +105,7 @@ struct harness {
     int first_frame_logged;
     int first_record_logged;
     int first_display_logged;
+    unsigned build_lines; /* load log lines naming the build stamp */
     int capture_hash;
     uint32_t capture_pixel;
     struct ds_sha256 capture_hasher;
@@ -142,6 +143,9 @@ static void RETRO_CALLCONV harness_log(enum retro_log_level level, const char *f
     }
     if (strstr(buffer, "duospool: first display record") != NULL) {
         h.first_display_logged = 1;
+    }
+    if (strstr(buffer, "duospool: duospool-build ") != NULL) {
+        h.build_lines++;
     }
     fprintf(stderr, "%s\n", buffer);
 }
@@ -483,8 +487,16 @@ static int check_input(struct retro_api *api, const struct retro_game_info *game
     h.first_record_logged = 0;
     h.first_display_logged = 0;
     memset(h.key, 0, sizeof h.key);
+    h.build_lines = 0u;
     if (api->load_game(game) != true) {
         printf("LIBRETRO_RESULT FAIL reason=input_load\n");
+        h.quiet = 0;
+        return 1;
+    }
+    /* one load names its build exactly once, so a frontend log says which module ran */
+    if (h.build_lines != 1u) {
+        printf("LIBRETRO_RESULT FAIL reason=build_stamp_log\n");
+        api->unload_game();
         h.quiet = 0;
         return 1;
     }

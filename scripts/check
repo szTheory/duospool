@@ -379,6 +379,7 @@ stage_empty_expect_controls() {
   empty_expect_control licence-check licence-check
   empty_expect_control check-results check-results docs/decisions/0001-language-build.protocol.md --record docs/decisions/0001-language-build.md
   empty_expect_control protocol-order-check protocol-order-check
+  empty_expect_control preview-guard preview-guard tests/gate/preview-guard/ok-preview/module
   w="$tmp/expects"
   rm -rf "$w"
   mkdir -p "$w" || { echo "HARNESS_ERROR cannot create $w"; return 2; }
@@ -4400,6 +4401,195 @@ stage_libretro_negatives() {
   return 0
 }
 
+# preview (phase 28; BUILD-01, BUILD-02): the module the release path ships is built here from the preview preset and must pass
+# scripts/preview-guard. The host module may be Mach-O or arm64, so the x86-64 machine check is left to the release script.
+# pg_build_preview sets $pg_core; a failed build or a missing module is a harness error.
+pg_build_preview() {
+  if cmake --preset preview > "$tmp/preview-build.out" 2>&1 && cmake --build --preset preview >> "$tmp/preview-build.out" 2>&1; then r=0; else r=$?; fi
+  if [ "$r" -ne 0 ]; then
+    cat "$tmp/preview-build.out"
+    return 2
+  fi
+  for pg_cand in build/preview/hosts/libretro/duospool_libretro.dylib build/preview/hosts/libretro/duospool_libretro.so; do
+    if [ -f "$pg_cand" ]; then
+      pg_core=$pg_cand
+      return 0
+    fi
+  done
+  echo "HARNESS_ERROR build/preview/hosts/libretro/duospool_libretro.dylib (or .so) is missing after the build"
+  return 2
+}
+
+stage_preview() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  pg_build_preview || return $?
+  checker sh "$here/preview-guard" "$pg_core" || return $?
+  echo "PREVIEW_STAGE ok guard=accepted evidence=E0-repeatability-only"
+  return 0
+}
+
+pg_stamp_good='duospool-build id=preview opt=1 test=0'
+
+# pg_elf FILE x86-64|aarch64 STAMP : a 20-byte ELF header with that e_machine, followed by the stamp (generated, never committed)
+pg_elf() {
+  case $2 in
+    x86-64) printf '\177ELF\2\1\1\0\0\0\0\0\0\0\0\0\3\0\076\0%s\n' "$3" > "$1" ;;
+    aarch64) printf '\177ELF\2\1\1\0\0\0\0\0\0\0\0\0\3\0\267\0%s\n' "$3" > "$1" ;;
+  esac
+}
+
+# pg_clean_env HOME CMD... : run CMD with no inherited GIT_* or gh state (T-28-02)
+pg_clean_env() {
+  pg_h=$1
+  shift
+  env -i PATH="$PATH" HOME="$pg_h" GIT_CONFIG_NOSYSTEM=1 "$@"
+}
+
+# pg_wiring DIR RELEASE_SCRIPT MODULE_STAMP : run a copy of release-preview in a fresh scratch repository whose origin is a local
+# bare repository, with stub docker and gh first on PATH. The stub docker "builds" an x86-64 module carrying MODULE_STAMP.
+# Leaves DIR/out (output), DIR/gh.log and the two repositories; sets $pg_rc to the script's exit status. Returns 2 if the
+# scratch setup fails or the stubs are not what PATH resolves, so the real gh, docker and remote are never reached.
+pg_wiring() {
+  pg_d=$1
+  rm -rf "$pg_d"
+  mkdir -p "$pg_d/repo/scripts" "$pg_d/repo/hosts/libretro" "$pg_d/stub" "$pg_d/home" "$pg_d/tmp" || return 2
+  cp "$2" "$pg_d/repo/scripts/release-preview" || return 2
+  cp "$here/preview-guard" "$pg_d/repo/scripts/preview-guard" || return 2
+  cp "$root/hosts/libretro/duospool_libretro.info" "$pg_d/repo/hosts/libretro/" || return 2
+  pg_elf "$pg_d/fake-module" x86-64 "$3" || return 2
+  : > "$pg_d/gh.log"
+  cat > "$pg_d/stub/docker" <<'PG_DOCKER'
+#!/bin/sh
+set -eu
+src=""
+out=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    -v)
+      case $2 in
+        *:/src) src=${2%:/src} ;;
+        *:/out) out=${2%:/out} ;;
+      esac
+      shift 2
+      ;;
+    *) shift ;;
+  esac
+done
+[ -n "$src" ] && [ -n "$out" ] || exit 9
+cp "$PG_FAKE" "$out/duospool_libretro.so"
+mkdir -p "$src/build/gate/fixtures" "$src/build/preview"
+echo dummy > "$src/build/gate/fixtures/consumer-io.pce"
+printf 'compiler: stub\nflags: -O2\n' > "$src/build/preview/build-info.txt"
+PG_DOCKER
+  cat > "$pg_d/stub/gh" <<'PG_GH'
+#!/bin/sh
+[ "$1 $2" != "auth status" ] || exit 0
+printf '%s\n' "$*" >> "$PG_GH_LOG"
+if [ "$1 $2" = "release view" ]; then
+  grep -q '^release create ' "$PG_GH_LOG" || exit 1
+  echo https://example.invalid/stub
+fi
+exit 0
+PG_GH
+  chmod +x "$pg_d/stub/docker" "$pg_d/stub/gh" || return 2
+  (
+    pg_clean_env "$pg_d/home" git init -q --bare "$pg_d/origin.git" &&
+    pg_clean_env "$pg_d/home" git init -q "$pg_d/repo" &&
+    cd "$pg_d/repo" &&
+    pg_clean_env "$pg_d/home" git config user.name gate &&
+    pg_clean_env "$pg_d/home" git config user.email gate@example.invalid &&
+    pg_clean_env "$pg_d/home" git add scripts hosts &&
+    pg_clean_env "$pg_d/home" git commit -q -m scratch &&
+    pg_clean_env "$pg_d/home" git remote add origin "$pg_d/origin.git"
+  ) > "$pg_d/setup.out" 2>&1 || { cat "$pg_d/setup.out"; return 2; }
+  for pg_tool in gh docker; do
+    pg_res=$(env -i PATH="$pg_d/stub:$PATH" /bin/sh -c "command -v $pg_tool") || return 2
+    if [ "$pg_res" != "$pg_d/stub/$pg_tool" ]; then
+      echo "HARNESS_ERROR $pg_tool does not resolve to the stub"
+      return 2
+    fi
+  done
+  if env -i PATH="$pg_d/stub:$PATH" HOME="$pg_d/home" TMPDIR="$pg_d/tmp" GIT_CONFIG_NOSYSTEM=1 \
+      PG_FAKE="$pg_d/fake-module" PG_GH_LOG="$pg_d/gh.log" \
+      sh "$pg_d/repo/scripts/release-preview" v0.0-preview.1 > "$pg_d/out" 2>&1; then pg_rc=0; else pg_rc=$?; fi
+  return 0
+}
+
+# pg_tags GITDIR HOME : the tags of a scratch repository
+pg_tags() {
+  pg_clean_env "$2" git --git-dir="$1" tag -l
+}
+
+# preview-negatives (phase 28; BUILD-02, T-28-01): every refusal code of scripts/preview-guard has a single-fault case, the gate
+# module is refused live, and scripts/release-preview is shown to stop before tag and publish because of its guard call: a copy
+# without the tagged line must reach the publish step, or the control is not measuring the guard.
+stage_preview_negatives() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  # (a) single-fault text cases
+  run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@module tests/gate/preview-guard tests/gate/preview-guard \
+    sh "$here/preview-guard" @EXPECT@ @DIR@module || return $?
+  pg_text=$n
+  pg_bad=0
+  pg_scratch="$tmp/preview-neg"
+  rm -rf "$pg_scratch"
+  mkdir -p "$pg_scratch" || { echo "HARNESS_ERROR cannot create the preview negatives scratch"; return 2; }
+  # (b) the architecture rule, on generated headers
+  pg_elf "$pg_scratch/x86-64" x86-64 "$pg_stamp_good"
+  pg_elf "$pg_scratch/aarch64" aarch64 "$pg_stamp_good"
+  if ! checker sh "$here/preview-guard" --elf-x86-64 "$pg_scratch/x86-64" > "$tmp/case.out"; then
+    cat "$tmp/case.out"; pg_bad=1; echo "CONTROL BROKEN preview-arch-accept"
+  fi
+  if ! checker sh "$here/preview-guard" --expect PREVIEW_GUARD_ARCH --elf-x86-64 "$pg_scratch/aarch64" > "$tmp/case.out"; then
+    cat "$tmp/case.out"; pg_bad=1; echo "CONTROL BROKEN preview-arch-machine"
+  fi
+  if ! checker sh "$here/preview-guard" --expect PREVIEW_GUARD_ARCH --elf-x86-64 tests/gate/preview-guard/ok-preview/module > "$tmp/case.out"; then
+    cat "$tmp/case.out"; pg_bad=1; echo "CONTROL BROKEN preview-arch-magic"
+  fi
+  # (c) the gate module, live: unstamped id, unoptimised, test enabled, diagnostic present
+  pg_gate=""
+  for pg_cand in build/gate/hosts/libretro/duospool_libretro.dylib build/gate/hosts/libretro/duospool_libretro.so; do
+    if [ -f "$pg_cand" ]; then
+      pg_gate=$pg_cand
+      break
+    fi
+  done
+  [ -n "$pg_gate" ] || { echo "HARNESS_ERROR the gate libretro module is missing after the build"; return 2; }
+  if ! checker sh "$here/preview-guard" \
+      --expect PREVIEW_GUARD_BUILD_ID,PREVIEW_GUARD_DIAGNOSTIC,PREVIEW_GUARD_TEST_ENABLED,PREVIEW_GUARD_UNOPTIMIZED "$pg_gate" > "$tmp/case.out"; then
+    cat "$tmp/case.out"; pg_bad=1; echo "CONTROL BROKEN preview-gate-module"
+  fi
+  # (d) the wiring of the guard into the release script
+  pg_wiring "$pg_scratch/good" "$here/release-preview" "$pg_stamp_good" || return 2
+  if [ "$pg_rc" -ne 0 ] || ! pg_tags "$pg_scratch/good/repo/.git" "$pg_scratch/good/home" | grep -qx 'v0.0-preview.1' ||
+      ! grep -q '^release create ' "$pg_scratch/good/gh.log"; then
+    cat "$pg_scratch/good/out"; pg_bad=1; echo "CONTROL BROKEN preview-wiring-accept (exit $pg_rc)"
+  fi
+  pg_stamp_bad='duospool-build id=preview opt=0 test=1'
+  pg_wiring "$pg_scratch/bad" "$here/release-preview" "$pg_stamp_bad" || return 2
+  if [ "$pg_rc" -eq 0 ] || ! grep -qx 'PREVIEW_GUARD_UNOPTIMIZED' "$pg_scratch/bad/out" ||
+      [ -n "$(pg_tags "$pg_scratch/bad/repo/.git" "$pg_scratch/bad/home")" ] ||
+      [ -n "$(pg_tags "$pg_scratch/bad/origin.git" "$pg_scratch/bad/home")" ] ||
+      grep -Eq '^release (create|upload|edit) ' "$pg_scratch/bad/gh.log"; then
+    cat "$pg_scratch/bad/out"; pg_bad=1; echo "CONTROL BROKEN preview-wiring-refuse (exit $pg_rc)"
+  fi
+  sed '/# rule-preview-guard$/d' "$here/release-preview" > "$pg_scratch/release-preview.unguarded"
+  pg_before=$(grep -c '# rule-preview-guard$' "$here/release-preview" || true)
+  pg_after=$(grep -c '# rule-preview-guard$' "$pg_scratch/release-preview.unguarded" || true)
+  if [ "$pg_before" -ne 1 ] || [ "$pg_after" -ne 0 ]; then
+    pg_bad=1; echo "CONTROL BROKEN preview-wiring-tag (tagged lines $pg_before then $pg_after, wanted 1 then 0)"
+  else
+    pg_wiring "$pg_scratch/unguarded" "$pg_scratch/release-preview.unguarded" "$pg_stamp_bad" || return 2
+    if [ "$pg_rc" -ne 0 ] || ! grep -q '^release create ' "$pg_scratch/unguarded/gh.log"; then
+      cat "$pg_scratch/unguarded/out"; pg_bad=1; echo "CONTROL BROKEN preview-wiring-unguarded (exit $pg_rc)"
+    fi
+  fi
+  [ "$pg_bad" -eq 0 ] || return 1
+  echo "PREVIEW_NEG_RESULT ok controls=$((pg_text + 7)) evidence=E0-repeatability-only"
+  return 0
+}
+
 # readme_claim_re: the withheld-claim expression both adapter README helpers and scripts/docs-check apply. One definition in this
 # file keeps the libfuturo and libretro README rules from drifting apart (phase 16 review IN-04; the docs-check copy is its own file).
 readme_claim_re='(^|[^a-z0-9_])(accurate|cycle-accurate|interrupt-accurate|pad-accurate|hardware-verified|compatible|supports tg-16|supports pc engine|boots|passes the cpu tests|renders correctly|displays correctly|plays games|band-limited|sounds correct|plays music|authentic sound)([^a-z0-9_]|$)'
@@ -7773,6 +7963,8 @@ run_stage consumer-proof stage_consumer_proof
 run_stage consumer-negatives stage_consumer_negatives
 run_stage libretro stage_libretro
 run_stage libretro-negatives stage_libretro_negatives
+run_stage preview stage_preview
+run_stage preview-negatives stage_preview_negatives
 run_stage libfuturo stage_libfuturo
 run_stage libfuturo-negatives stage_libfuturo_negatives
 run_stage outcome-sync stage_outcome_sync

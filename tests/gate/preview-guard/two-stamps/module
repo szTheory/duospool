@@ -1,0 +1,2 @@
+duospool-build id=preview opt=1 test=0
+duospool-build id=unset opt=0 test=1

@@ -33,9 +33,15 @@ sh scripts/release-preview v1.6-preview.2 --build-only
 
 ## What it builds
 
-The build runs in `ubuntu:24.04` with `build-essential`, CMake, Ninja, cc65 and
-pkgconf. It configures the `gate` preset, builds `duospool_libretro`, and runs
-`scripts/fixture-build` for the owned 0BSD `consumer-io.pce` fixture.
+The build runs with `--platform linux/amd64` in `ubuntu:24.04` with
+`build-essential`, CMake, Ninja, cc65 and pkgconf. It runs
+`scripts/fixture-build` for the owned 0BSD `consumer-io.pce` fixture and builds
+`duospool_libretro` with the `preview` preset (`-O2`, test diagnostic off).
+
+Before anything is packaged, tagged or published, `scripts/preview-guard` judges
+the uploaded module file. It refuses a module that is not x86-64 ELF, not
+optimised, test-enabled, carries the test diagnostic or lacks the `preview`
+build stamp. `REVISION` records the stamp, the compiler and the flags.
 
 ## Assets
 
@@ -45,7 +51,7 @@ pkgconf. It configures the `gate` preset, builds `duospool_libretro`, and runs
 | `duospool_libretro.info` | RetroArch core metadata |
 | `consumer-io.pce` | The owned 0BSD HuCard fixture |
 | `SHA256SUMS` | SHA-256 of every other asset |
-| `REVISION` | Tag, full commit, build environment, scope, evidence tier |
+| `REVISION` | Tag, full commit, build environment, build stamp, compiler, flags, scope, evidence tier |
 | `PREVIEW.md` | Release notes and fixture test card |
 | `duospool-<version>-linux-x86_64.tar.gz` | All of the above in one file |
 
