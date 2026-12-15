@@ -14,7 +14,7 @@
 #   CONSOLE_AUDIO_DIFFERS     the audio of default, tg16 and pce is not equal
 #   CONSOLE_LOG_REQUEST       the logged console, value and source of a run is not the one its request gives
 #   CONSOLE_LOG_OUTCOME       the logged bit-6 value disagrees with what the guest drew (0 needs non-black pixels, 1 none)
-#   CONSOLE_READ_COUNT        the choice was not read exactly once during load, or was read during a run
+#   CONSOLE_READ_COUNT        the choice was not read exactly once during load, or was read during a run or in any other phase
 #   CONSOLE_MIDRUN_CHANGED    a value changed while the machine ran changed the frames
 #   CONSOLE_FAILED_OPEN       an unknown or refused value did not give the default frames
 #   CONSOLE_RESET_NOT_APPLIED a reset did not read the choice again and log it, or the frames after it do not differ from the default run
@@ -83,7 +83,7 @@ all_roles() { f=$1; for r in $roles; do "$f" "$r" || return 1; done; }
 all_in() { l=$1; f=$2; for r in $l; do "$f" "$r" || return 1; done; }
 
 shape='^LIBRETRO_DIGEST ok frames=[0-9]+ video_frames=[0-9]+ nonblack=[0-9]+ audio_frames=[0-9]+ nonzero_samples=[0-9]+ diagnostic=(present|absent) frame_digest=[0-9a-f]+ audio_digest=[0-9a-f]+$'
-state_shape='^LIBRETRO_CONSOLE_STATE ok declared=[0-9]+ load_queries=[0-9]+ run_queries=[0-9]+ reset_queries=[0-9]+ lines=[0-9]+$'
+state_shape='^LIBRETRO_CONSOLE_STATE ok declared=[0-9]+ load_queries=[0-9]+ run_queries=[0-9]+ reset_queries=[0-9]+ other_queries=[0-9]+ lines=[0-9]+$'
 line_shape='^LIBRETRO_CONSOLE ok seq=[0-9]+ console=(turbografx16|pc_engine) io_1000_d6_value=[01] source=(default|frontend)$'
 
 digest_ok() { [ "$(grep -c '^LIBRETRO_DIGEST ok ' "$work/$1")" -eq 1 ] && [ "$(grep -cE "$shape" "$work/$1")" -eq 1 ]; }
@@ -104,6 +104,7 @@ v_audio() { [ "$(fld "$1" audio_frames)" -ne 0 ]; }
 declared_ok() { [ "$(cfld "$1" declared)" -eq 1 ]; }
 load_ok() { [ "$(cfld "$1" load_queries)" -eq 1 ]; }
 run_ok() { [ "$(cfld "$1" run_queries)" -eq 0 ]; }
+other_ok() { [ "$(cfld "$1" other_queries)" -eq 0 ]; }
 # the line a run must log, given its request
 log_req() {
   case $1 in
@@ -142,6 +143,7 @@ else
   all_in "default tg16 pce" log_out || add CONSOLE_LOG_OUTCOME # rule-console-log-outcome
   all_roles load_ok || add CONSOLE_READ_COUNT # rule-console-read-load
   all_roles run_ok || add CONSOLE_READ_COUNT # rule-console-read-run
+  all_roles other_ok || add CONSOLE_READ_COUNT # rule-console-read-other
   [ "$(fld late frame_digest)" = "$(fld default frame_digest)" ] || add CONSOLE_MIDRUN_CHANGED # rule-console-midrun
   [ "$(fld unknown frame_digest)" = "$(fld default frame_digest)" ] || add CONSOLE_FAILED_OPEN # rule-console-open-unknown
   [ "$(fld null frame_digest)" = "$(fld default frame_digest)" ] || add CONSOLE_FAILED_OPEN # rule-console-open-null

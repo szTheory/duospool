@@ -1,29 +1,29 @@
 CONSOLE_RUN role=default
 LIBRETRO_CONSOLE ok seq=1 console=turbografx16 io_1000_d6_value=0 source=default
-LIBRETRO_CONSOLE_STATE ok declared=1 load_queries=1 run_queries=0 reset_queries=0 lines=1
+LIBRETRO_CONSOLE_STATE ok declared=1 load_queries=1 run_queries=0 reset_queries=0 other_queries=0 lines=1
 LIBRETRO_DIGEST ok frames=60 video_frames=60 nonblack=15360 audio_frames=112186 nonzero_samples=0 diagnostic=present frame_digest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa audio_digest=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 CONSOLE_RUN role=tg16
 LIBRETRO_CONSOLE ok seq=1 console=turbografx16 io_1000_d6_value=0 source=frontend
-LIBRETRO_CONSOLE_STATE ok declared=1 load_queries=1 run_queries=0 reset_queries=0 lines=1
+LIBRETRO_CONSOLE_STATE ok declared=1 load_queries=1 run_queries=0 reset_queries=0 other_queries=0 lines=1
 LIBRETRO_DIGEST ok frames=60 video_frames=60 nonblack=15360 audio_frames=112186 nonzero_samples=0 diagnostic=present frame_digest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa audio_digest=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 CONSOLE_RUN role=pce
 LIBRETRO_CONSOLE ok seq=1 console=pc_engine io_1000_d6_value=1 source=frontend
-LIBRETRO_CONSOLE_STATE ok declared=1 load_queries=1 run_queries=0 reset_queries=0 lines=1
+LIBRETRO_CONSOLE_STATE ok declared=1 load_queries=1 run_queries=0 reset_queries=0 other_queries=0 lines=1
 LIBRETRO_DIGEST ok frames=60 video_frames=60 nonblack=0 audio_frames=112186 nonzero_samples=0 diagnostic=present frame_digest=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb audio_digest=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 CONSOLE_RUN role=unknown
 LIBRETRO_CONSOLE ok seq=1 console=turbografx16 io_1000_d6_value=0 source=default
-LIBRETRO_CONSOLE_STATE ok declared=1 load_queries=1 run_queries=0 reset_queries=0 lines=1
+LIBRETRO_CONSOLE_STATE ok declared=1 load_queries=1 run_queries=0 reset_queries=0 other_queries=0 lines=1
 LIBRETRO_DIGEST ok frames=60 video_frames=60 nonblack=15360 audio_frames=112186 nonzero_samples=0 diagnostic=present frame_digest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa audio_digest=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 CONSOLE_RUN role=null
 LIBRETRO_CONSOLE ok seq=1 console=turbografx16 io_1000_d6_value=0 source=default
-LIBRETRO_CONSOLE_STATE ok declared=1 load_queries=1 run_queries=0 reset_queries=0 lines=1
+LIBRETRO_CONSOLE_STATE ok declared=1 load_queries=1 run_queries=0 reset_queries=0 other_queries=0 lines=1
 LIBRETRO_DIGEST ok frames=60 video_frames=60 nonblack=15360 audio_frames=112186 nonzero_samples=0 diagnostic=present frame_digest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa audio_digest=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 CONSOLE_RUN role=late
 LIBRETRO_CONSOLE ok seq=1 console=turbografx16 io_1000_d6_value=0 source=default
-LIBRETRO_CONSOLE_STATE ok declared=1 load_queries=1 run_queries=0 reset_queries=0 lines=1
+LIBRETRO_CONSOLE_STATE ok declared=1 load_queries=1 run_queries=0 reset_queries=0 other_queries=0 lines=1
 LIBRETRO_DIGEST ok frames=60 video_frames=60 nonblack=15360 audio_frames=112186 nonzero_samples=0 diagnostic=present frame_digest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa audio_digest=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 CONSOLE_RUN role=reset
 LIBRETRO_CONSOLE ok seq=1 console=turbografx16 io_1000_d6_value=0 source=default
 LIBRETRO_CONSOLE ok seq=2 console=pc_engine io_1000_d6_value=1 source=frontend
-LIBRETRO_CONSOLE_STATE ok declared=1 load_queries=1 run_queries=0 reset_queries=0 lines=2
+LIBRETRO_CONSOLE_STATE ok declared=1 load_queries=1 run_queries=0 reset_queries=0 other_queries=0 lines=2
 LIBRETRO_DIGEST ok frames=60 video_frames=60 nonblack=7680 audio_frames=112186 nonzero_samples=0 diagnostic=present frame_digest=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc audio_digest=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
