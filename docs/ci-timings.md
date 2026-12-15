@@ -1772,9 +1772,11 @@ the fast path is not taken for a change to the gate itself. The mawk job is 115 
 about 80 stages, so it explains part of the growth at most (this review does not attribute the rest: one run, no repeat). The mawk job remains the critical path by about 320 s
 over the gawk job, which is a pre-existing bottleneck outside this task.
 
-**Hosted estimate for a documentation-only push (replaced by the measured run once it exists).** Per work job a docs-only run is runner start, checkout with full history, the tool
-versions step, the classifier (1 s) and the 6 s fast path: about 30 to 60 s, against 536 to 746 s per work job on the last measured full runs. The expected saving
-on a documentation-only push is therefore about 10 minutes of critical path and about 20 runner minutes.
+**Hosted, second push (run 49643638275, the documentation-only commit that recorded the first run).** Both work jobs logged `change class: docs-only (event: push)`,
+skipped the cc65 and pkgconf install, the full gate and the compiler build (step conclusion `skipped`), ran the fast path under their own awk (gawk 18 s, mawk 20 s) and
+ended on `CHECK RESULT PASS (docs-only fast path)` with 75 stages listed as skipped; the aggregator took 4 s. Critical path 33 s, success, against 871 s for the full run of
+the previous push: a saving of about 838 s (about 14 minutes) of critical path and about 1,365 runner seconds (about 23 runner minutes) for a documentation-only push. The
+`Range audit` step is pull-request-only and was skipped on this push, as it is for the full gate.
 
 **Trade-off, stated plainly.** The fast path does not compile or run anything, and it does not run the negative controls of the checkers, the toolchain preflight,
 the licence header check, the adapters, the sanitizers or the conformance run, and under CI it skips the gcc and clang builds. That is safe only because a
