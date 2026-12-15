@@ -1,0 +1,162 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# console-default-guard - source-level guard over the console default of every host (CONS-02, CONS-04).
+# usage: console-default-guard [--expect CODE[,CODE...]] [--root DIR]
+#   ROOT defaults to the repository root, so a scratch copy of the thirteen guarded files can be judged. The four default hosts (the
+#   libretro core, the LibFuturo adapter, its fit check and the macOS host) bind bit 6 of the input-port read to 0 (TurboGrafx-16) when
+#   nobody chose. The nine explicit hosts (runner, conformance, consumer, api, bench, fuzz and the scripts that bind it) keep 1.
+#   CONSOLE_DEFAULT_NOT_TG16   a default host does not bind 0 (rules default-table, macos-product, macos-select, macos-table)
+#   CONSOLE_EXPLICIT_CHANGED   an explicit host, or the macOS proof lane, does not bind 1 (rules macos-proof, explicit-table, explicit-script)
+#   CONSOLE_GUARD_ANCHOR       a file is missing or a pattern occurs a different number of times than its rule says (never a pass)
+#   This is a source constant check. It is not a macOS runtime proof and it says nothing about which value hardware reads.
+# stdout: one CODE line per violation, or on success
+#   STATUS console-default-guard ok defaults=4 explicit=9 evidence=source-constant-not-runtime-proof
+# stdout on a met --expect: the single line EXPECT_OK (scripts/check treats a silent exit 0 as a dead checker)
+# exit  : 0 pass (or --expect met) | 1 violations (or --expect not met) | 2 usage or harness error
+set -eu
+LC_ALL=C; export LC_ALL
+
+usage() {
+  echo "usage: console-default-guard [--expect CODE[,CODE...]] [--root DIR]" >&2
+  exit 2
+}
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+expect=""
+have_expect=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --expect) [ $# -ge 2 ] || usage; expect=$2; have_expect=1; shift 2 ;;
+    --root) [ $# -ge 2 ] || usage; root=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+# an --expect that names no code would make a control assert nothing (WR-05). Exit 2, never 0.
+if [ "$have_expect" -eq 1 ] && [ -z "$(printf '%s' "$expect" | tr -d ', \t\r\n')" ]; then
+  echo "HARNESS_EMPTY_EXPECT --expect names no code" >&2
+  exit 2
+fi
+[ -d "$root" ] || { echo "HARNESS_NO_FILE $root" >&2; exit 2; }
+
+codes=""
+add() { codes="$codes $1"; }
+
+macos=consumer/macos/MachineSession.m
+entry='{"io_1000_d6_value", '
+
+# have FILE: true when the file exists; a missing file is an anchor violation
+have() {
+  [ -f "$root/$1" ] && return 0
+  add CONSOLE_GUARD_ANCHOR
+  return 1
+}
+
+# count_fixed FILE TEXT: how many lines hold TEXT
+count_fixed() { grep -c -F -e "$2" "$root/$1" || true; }
+
+# table_value FILE: set tv_out to the one table entry value, with a macro resolved to its one define; empty with an anchor violation when
+# it is not found. It sets a variable and never prints, so the violation is recorded in this shell.
+table_value() {
+  tv_out=""
+  have "$1" || return 0
+  [ "$(count_fixed "$1" "$entry")" -eq 1 ] || { add CONSOLE_GUARD_ANCHOR; return 0; }
+  tv=$(sed -n 's/.*{"io_1000_d6_value", \([^}]*\)}.*/\1/p' "$root/$1")
+  case $tv in
+    '"'*) tv_out=$tv ;;
+    *)
+      if [ "$(count_fixed "$1" "#define $tv ")" -eq 1 ]; then
+        tv_out=$(sed -n "s/^#define $tv \\(.*\\)\$/\\1/p" "$root/$1")
+      else
+        add CONSOLE_GUARD_ANCHOR
+      fi
+      ;;
+  esac
+}
+
+# table_rule WANT CODE FILE...: every FILE holds one table entry of value WANT
+table_rule() {
+  tr_want=$1
+  tr_code=$2
+  shift 2
+  for tr_f in "$@"; do
+    table_value "$tr_f"
+    [ -z "$tv_out" ] || [ "$tv_out" = "$tr_want" ] || add "$tr_code"
+  done
+}
+
+# macro_rule NAME WANT CODE: the macOS file defines NAME once, and its value is WANT
+macro_rule() {
+  have "$macos" || return 0
+  [ "$(count_fixed "$macos" "#define $1 ")" -eq 1 ] || { add CONSOLE_GUARD_ANCHOR; return 0; }
+  mr_v=$(sed -n "s/^#define $1 \\(.*\\)\$/\\1/p" "$root/$macos")
+  [ "$mr_v" = "$2" ] || add "$3"
+}
+
+# macos_select: the two DSHostD6Default defines, each paired with the last conditional directive before it
+macos_select() {
+  have "$macos" || return 0
+  ms=$(awk '/^#[ \t]*(if|ifdef|ifndef|else|elif|endif)/ { last = $0; gsub(/[ \t]+/, " ", last) }
+            /^#define DSHostD6Default / { printf "%s|%s\n", last, $3 }' "$root/$macos")
+  [ "$(printf '%s\n' "$ms" | sed '/^$/d' | wc -l | tr -d ' ')" -eq 2 ] || { add CONSOLE_GUARD_ANCHOR; return 0; }
+  [ "$ms" = "#if defined(DS_HOST_PROOF)|DSHostProofD6
+#else|DSHostProductD6" ] || add CONSOLE_DEFAULT_NOT_TG16
+}
+
+# macos_table: the one macOS table entry uses the selected name
+macos_table() {
+  mt=""
+  have "$macos" || return 0
+  [ "$(count_fixed "$macos" "$entry")" -eq 1 ] || { add CONSOLE_GUARD_ANCHOR; return 0; }
+  mt=$(sed -n 's/.*{"io_1000_d6_value", \([^}]*\)}.*/\1/p' "$root/$macos")
+  [ "$mt" = "DSHostD6Default" ] || add CONSOLE_DEFAULT_NOT_TG16
+}
+
+# script_rule FILE PREFIX MODE: PREFIX is the text before the value; MODE one means exactly one occurrence, many means at least one;
+# every value found must be 1
+script_rule() {
+  have "$1" || return 0
+  sr_v=$(grep -o -e "$2[^ \"';]*" "$root/$1" || true)
+  sr_n=$(printf '%s\n' "$sr_v" | sed '/^$/d' | wc -l | tr -d ' ')
+  case $3 in
+    one) [ "$sr_n" -eq 1 ] || { add CONSOLE_GUARD_ANCHOR; return 0; } ;;
+    *) [ "$sr_n" -ge 1 ] || { add CONSOLE_GUARD_ANCHOR; return 0; } ;;
+  esac
+  printf '%s\n' "$sr_v" | sed '/^$/d' | while IFS= read -r sr_line; do
+    [ "$sr_line" = "${2}1" ] || echo bad
+  done | grep -q bad && add CONSOLE_EXPLICIT_CHANGED
+  return 0
+}
+scripts_explicit() {
+  script_rule scripts/run-check 'io_1000_d6_value=' one
+  script_rule consumer/run-cli.sh '--bind io_1000_d6_value=' one
+  script_rule scripts/consumer-proof '--bind io_1000_d6_value=' one
+  script_rule scripts/check '--bind io_1000_d6_value=' many
+}
+
+table_rule '"0"' CONSOLE_DEFAULT_NOT_TG16 hosts/libretro/libretro.c hosts/libfuturo/libfuturo_adapter.c hosts/libfuturo/fitcheck.c # rule-guard-default-table
+macro_rule DSHostProductD6 '"0"' CONSOLE_DEFAULT_NOT_TG16 # rule-guard-macos-product
+macro_rule DSHostProofD6 '"1"' CONSOLE_EXPLICIT_CHANGED # rule-guard-macos-proof
+macos_select # rule-guard-macos-select
+macos_table # rule-guard-macos-table
+table_rule '"1"' CONSOLE_EXPLICIT_CHANGED consumer/main.c tests/conformance/runner.c tests/api/api_test.c tests/bench/bench.c tests/fuzz/target_script.c # rule-guard-explicit-table
+scripts_explicit # rule-guard-explicit-script
+
+got=$(printf '%s\n' $codes | sed '/^$/d' | sort -u | tr '\n' ',' | sed 's/,$//')
+if [ "$have_expect" -eq 1 ]; then
+  want=$(printf '%s\n' "$expect" | tr ',' '\n' | sort -u | tr '\n' ',' | sed 's/,$//')
+  if [ "$got" = "$want" ]; then
+    echo "EXPECT_OK"
+    exit 0
+  fi
+  echo "EXPECT_MISMATCH wanted '$want' got '${got:-<none>}'"
+  exit 1
+fi
+if [ -n "$got" ]; then
+  printf '%s\n' "$got" | tr ',' '\n'
+  exit 1
+fi
+echo "STATUS console-default-guard ok defaults=4 explicit=9 evidence=source-constant-not-runtime-proof"
+exit 0

@@ -59,8 +59,9 @@ static const uint32_t lf_schedule[LF_SCHEDULE_FRAMES] = {
     0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
 };
 
+/* The default console is TurboGrafx-16, so io_1000_d6_value binds 0; this fit check has no console option in this phase. */
 static const duospool_binding lf_bindings[7] = {
-    {"io_1000_d6_value", "1"}, {"io_1000_d7_value", "1"}, {"lines_per_frame", "263"}, {"psg_tick_divisor", "6"},
+    {"io_1000_d6_value", "0"}, {"io_1000_d7_value", "1"}, {"lines_per_frame", "263"}, {"psg_tick_divisor", "6"},
     {"content_byte_order", "pce"}, {"content_copier_header", "refuse"}, {"powerup_policy", "zero"},
 };
 
