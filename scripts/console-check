@@ -17,7 +17,7 @@
 #   CONSOLE_READ_COUNT        the choice was not read exactly once during load, or was read during a run
 #   CONSOLE_MIDRUN_CHANGED    a value changed while the machine ran changed the frames
 #   CONSOLE_FAILED_OPEN       an unknown or refused value did not give the default frames
-#   CONSOLE_RESET_NOT_APPLIED a reset did not read the choice again and log it
+#   CONSOLE_RESET_NOT_APPLIED a reset did not read the choice again and log it, or the frames after it do not differ from the default run
 #   Equal digests of one implementation are E0 repeatability only; the two choices differing shows the binding reaches the guest and says
 #   nothing about which value hardware reads.
 # stdout: one CODE line per violation, or on success  STATUS console-check ok evidence=E0-repeatability-only
@@ -147,6 +147,8 @@ else
   [ "$(fld null frame_digest)" = "$(fld default frame_digest)" ] || add CONSOLE_FAILED_OPEN # rule-console-open-null
   reset_req || add CONSOLE_RESET_NOT_APPLIED # rule-console-reset-lines
   [ "$(cfld reset reset_queries)" -eq 1 ] || add CONSOLE_RESET_NOT_APPLIED # rule-console-reset-queries
+  # the reset to PC Engine at the middle frame must reach the guest: its frames differ from the default run, not only its log line
+  [ "$(fld reset frame_digest)" != "$(fld default frame_digest)" ] || add CONSOLE_RESET_NOT_APPLIED # rule-console-reset-frames
 fi
 
 got=$(printf '%s\n' $codes | sed '/^$/d' | sort -u | tr '\n' ',' | sed 's/,$//')
