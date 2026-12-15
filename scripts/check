@@ -382,6 +382,8 @@ stage_empty_expect_controls() {
   empty_expect_control preview-guard preview-guard tests/gate/preview-guard/ok-preview/module
   # --need is passed so that the exit 2 asked for comes from the empty --expect, not from a usage error
   empty_expect_control preview-compare preview-compare --need video,audio tests/gate/preview-compare/ok-equal/reference tests/gate/preview-compare/ok-equal/candidate
+  empty_expect_control console-check console-check tests/gate/console-check/ok-baseline/runs
+  empty_expect_control console-default-guard console-default-guard
   w="$tmp/expects"
   rm -rf "$w"
   mkdir -p "$w" || { echo "HARNESS_ERROR cannot create $w"; return 2; }
@@ -4684,6 +4686,193 @@ stage_preview_negatives() {
   return 0
 }
 
+# console (phase 29; CONS-02, CONS-04): the seven runs of scripts/console-runs on the gate module and on the preview module, judged by
+# scripts/console-check, and the source guard over the console default of every host. Equal outputs of one implementation are E0
+# repeatability only; the guard is a source constant check, not a macOS runtime proof.
+# cg_runs MODULE FIXTURE OUT: write the seven runs; a failed run or a leaked path is a harness error
+cg_runs() {
+  if sh "$here/console-runs" build/gate/hosts/libretro/libretro_harness "$1" "$2" "$3" > "$tmp/console-runs.out" 2>&1; then r=0; else r=$?; fi
+  if [ "$r" -ne 0 ]; then
+    cat "$tmp/console-runs.out"
+    echo "HARNESS_ERROR scripts/console-runs failed (exit $r)"
+    return 2
+  fi
+  if grep -q -F -e "$root" -e "$tmp" "$3"; then
+    echo "HARNESS_ERROR a console runs file names the repository root or the scratch directory"
+    return 2
+  fi
+  return 0
+}
+
+stage_console() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  pg_gate_module || return $?
+  if [ ! -x build/gate/hosts/libretro/libretro_harness ] || [ ! -f build/gate/fixtures/io-probe.pce ]; then
+    echo "HARNESS_ERROR the libretro harness or build/gate/fixtures/io-probe.pce is missing"
+    return 2
+  fi
+  checker sh "$here/console-default-guard" || return $?
+  cg_runs "$pg_gate" build/gate/fixtures/io-probe.pce build/gate/console-gate.runs || return $?
+  checker sh "$here/console-check" build/gate/console-gate.runs || return $?
+  pg_build_preview || return $?
+  cg_runs "$pg_core" build/gate/fixtures/io-probe.pce build/gate/console-preview.runs || return $?
+  checker sh "$here/console-check" build/gate/console-preview.runs || return $?
+  echo "CONSOLE_STAGE ok roles=7 modules=2 guard=source-constant evidence=E0-repeatability-only"
+  return 0
+}
+
+# cg_files: the thirteen files the guard reads, derived from its own rules
+cg_files="hosts/libretro/libretro.c hosts/libfuturo/libfuturo_adapter.c hosts/libfuturo/fitcheck.c consumer/macos/MachineSession.m consumer/main.c tests/conformance/runner.c tests/api/api_test.c tests/bench/bench.c tests/fuzz/target_script.c scripts/run-check consumer/run-cli.sh scripts/consumer-proof scripts/check"
+
+# cg_copy DIR: copy the thirteen guarded files to DIR at their repository paths; a file that is missing from the tree or from the copy
+# is a broken control (T-29-06), so the guard cannot be passing over a smaller set than the one it names
+cg_copy() {
+  rm -rf "$1"
+  for cg_f in $cg_files; do
+    if [ ! -f "$cg_f" ]; then
+      echo "CONTROL BROKEN console-guard-files ($cg_f is not in the tree)"
+      return 1
+    fi
+    mkdir -p "$1/$(dirname "$cg_f")" && cp "$cg_f" "$1/$cg_f" || { echo "HARNESS_ERROR cannot copy $cg_f"; return 2; }
+    if [ ! -f "$1/$cg_f" ]; then
+      echo "CONTROL BROKEN console-guard-files ($cg_f is not in the scratch root)"
+      return 1
+    fi
+  done
+  return 0
+}
+
+# cg_fault NAME EXPECT FILE CMD...: apply CMD (sed or awk, FILE appended) to a fresh scratch copy, and the guard must give exactly EXPECT
+cg_fault() {
+  cgf_name=$1
+  cgf_exp=$2
+  cgf_file=$3
+  shift 3
+  cgf_root="$cg_scratch/fault-$cgf_name"
+  cg_copy "$cgf_root" || return 1
+  if ! "$@" "$cgf_root/$cgf_file" > "$cgf_root/mutated.tmp"; then
+    echo "CONTROL BROKEN console-guard-$cgf_name (the mutation command failed)"
+    return 1
+  fi
+  if cmp -s "$cgf_root/mutated.tmp" "$cgf_root/$cgf_file"; then
+    echo "CONTROL BROKEN console-guard-$cgf_name (the mutation changed nothing)"
+    return 1
+  fi
+  mv "$cgf_root/mutated.tmp" "$cgf_root/$cgf_file"
+  if ! checker sh "$here/console-default-guard" --root "$cgf_root" --expect "$cgf_exp" > "$tmp/case.out"; then
+    cat "$tmp/case.out"
+    echo "CONTROL BROKEN console-guard-$cgf_name"
+    return 1
+  fi
+  return 0
+}
+
+# cg_compile SRC OUT: the compile line of the libretro source mutation, so the baseline and the mutant differ only in the source
+cg_compile() {
+  "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv -fPIC -shared -DDS_LIBRETRO_TEST \
+    -I "$root/include" -I "$root/hosts/libretro" -I "$root/src/core" "$1" build/gate/libduospool.a -o "$2"
+}
+
+# console-negatives (phase 29; CONS-04; T-29-06, T-29-07, T-29-09): the console check and the default guard are shown able to fail
+stage_console_negatives() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  pg_gate_module || return $?
+  # (a) single-fault text cases
+  run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@runs tests/gate/console-check tests/gate/console-check \
+    sh "$here/console-check" @EXPECT@ @DIR@runs || return $?
+  cg_n=$n
+  cg_bad=0
+  cg_scratch="$tmp/console-neg"
+  rm -rf "$cg_scratch"
+  mkdir -p "$cg_scratch/home" "$cg_scratch/tmp" || { echo "HARNESS_ERROR cannot create the console negatives scratch"; return 2; }
+  # (b) the guard, on scratch roots: the unmutated copy passes, then one fault per file and per rule
+  cg_copy "$cg_scratch/base" || { cg_rc=$?; [ "$cg_rc" -eq 2 ] && return 2; cg_bad=1; }
+  if ! checker sh "$here/console-default-guard" --root "$cg_scratch/base" > "$tmp/case.out"; then
+    cat "$tmp/case.out"; cg_bad=1; echo "CONTROL BROKEN console-guard-baseline"
+  fi
+  cg_n=$((cg_n + 1))
+  cg_dflt=CONSOLE_DEFAULT_NOT_TG16
+  cg_expl=CONSOLE_EXPLICIT_CHANGED
+  cg_anch=CONSOLE_GUARD_ANCHOR
+  cg_flip_bind='s/\(--bind io_1000_d6_\)value=1/\1value=0/'
+  cg_flip_entry='s/{"io_1000_d6_value", "1"}/{"io_1000_d6_value", "0"}/'
+  cg_run_fault() {
+    cg_n=$((cg_n + 1))
+    cg_fault "$@" || { cg_frc=$?; [ "$cg_frc" -ne 2 ] || return 2; cg_bad=1; }
+    return 0
+  }
+  cg_run_fault libretro-table "$cg_dflt" hosts/libretro/libretro.c sed -e 's/{"io_1000_d6_value", DS_CONSOLE_D6_TG16}/{"io_1000_d6_value", "1"}/' || return 2
+  cg_run_fault libretro-define "$cg_dflt" hosts/libretro/libretro.c sed -e 's/^#define DS_CONSOLE_D6_TG16 "0"/#define DS_CONSOLE_D6_TG16 "1"/' || return 2
+  cg_run_fault libfuturo-table "$cg_dflt" hosts/libfuturo/libfuturo_adapter.c sed -e 's/{"io_1000_d6_value", "0"}/{"io_1000_d6_value", "1"}/' || return 2
+  cg_run_fault fitcheck-table "$cg_dflt" hosts/libfuturo/fitcheck.c sed -e 's/{"io_1000_d6_value", "0"}/{"io_1000_d6_value", "1"}/' || return 2
+  cg_run_fault macos-product "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/^#define DSHostProductD6 "0"/#define DSHostProductD6 "1"/' || return 2
+  cg_run_fault macos-select "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/DSHostD6Default DSHostProofD6/DSHostD6Default SWAPTMP/' \
+    -e 's/DSHostD6Default DSHostProductD6/DSHostD6Default DSHostProofD6/' -e 's/DSHostD6Default SWAPTMP/DSHostD6Default DSHostProductD6/' || return 2
+  cg_run_fault macos-proof "$cg_expl" consumer/macos/MachineSession.m sed -e 's/^#define DSHostProofD6 "1"/#define DSHostProofD6 "0"/' || return 2
+  cg_run_fault macos-table "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/{"io_1000_d6_value", DSHostD6Default}/{"io_1000_d6_value", "1"}/' || return 2
+  cg_run_fault explicit-main "$cg_expl" consumer/main.c sed -e "$cg_flip_entry" || return 2
+  cg_run_fault explicit-runner "$cg_expl" tests/conformance/runner.c sed -e "$cg_flip_entry" || return 2
+  cg_run_fault explicit-api "$cg_expl" tests/api/api_test.c sed -e "$cg_flip_entry" || return 2
+  cg_run_fault explicit-bench "$cg_expl" tests/bench/bench.c sed -e "$cg_flip_entry" || return 2
+  cg_run_fault explicit-fuzz "$cg_expl" tests/fuzz/target_script.c sed -e "$cg_flip_entry" || return 2
+  cg_run_fault explicit-run-check "$cg_expl" scripts/run-check sed -e 's/io_1000_d6_value=1/io_1000_d6_value=0/' || return 2
+  cg_run_fault explicit-run-cli "$cg_expl" consumer/run-cli.sh sed -e "$cg_flip_bind" || return 2
+  cg_run_fault explicit-consumer-proof "$cg_expl" scripts/consumer-proof sed -e "$cg_flip_bind" || return 2
+  # the first bind of the scratch scripts/check; the awk text builds the guarded word from two pieces so this file does not hold it
+  cg_run_fault explicit-check "$cg_expl" scripts/check awk 'BEGIN { p = "--bind io_1000_d6_" "value=1"; q = "--bind io_1000_d6_" "value=0" }
+    !d && (i = index($0, p)) { $0 = substr($0, 1, i - 1) q substr($0, i + length(p)); d = 1 } { print }' || return 2
+  cg_run_fault anchor-libretro "$cg_anch" hosts/libretro/libretro.c sed -e '/{"io_1000_d6_value", /d' || return 2
+  cg_run_fault anchor-libfuturo "$cg_anch" hosts/libfuturo/libfuturo_adapter.c sed -e '/{"io_1000_d6_value", /d' || return 2
+  cg_run_fault anchor-macos "$cg_anch" consumer/macos/MachineSession.m sed -e '/^#define DSHostProductD6 /d' || return 2
+  # (c) live: an image that never reads bit 6 cannot pass the check
+  if ! build/gate/ds_runner --emit plain-512k > "$cg_scratch/plain-512k.pce"; then
+    echo "HARNESS_ERROR build/gate/ds_runner --emit plain-512k failed"
+    return 2
+  fi
+  cg_runs "$pg_gate" "$cg_scratch/plain-512k.pce" "$cg_scratch/plain.runs" || return $?
+  if ! checker sh "$here/console-check" --expect CONSOLE_CHOICES_EQUAL,CONSOLE_LOG_OUTCOME "$cg_scratch/plain.runs" > "$tmp/case.out"; then
+    cat "$tmp/case.out"; cg_bad=1; echo "CONTROL BROKEN console-plain-512k"
+  fi
+  cg_n=$((cg_n + 1))
+  # (d) the source mutation: the unmutated scratch module passes first, then a copy that ignores the choice must fail on the frames
+  cg_base_src="$cg_scratch/libretro.base.c"
+  cp hosts/libretro/libretro.c "$cg_base_src"
+  if ! cg_compile "$cg_base_src" "$cg_scratch/base.module" > "$cg_scratch/base-build.out" 2>&1; then
+    cat "$cg_scratch/base-build.out"
+    echo "HARNESS_ERROR the unmutated console baseline module did not compile"
+    return 2
+  fi
+  cg_runs "$cg_scratch/base.module" build/gate/fixtures/io-probe.pce "$cg_scratch/base.runs" || return $?
+  if ! checker sh "$here/console-check" "$cg_scratch/base.runs" > "$tmp/case.out"; then
+    cat "$tmp/case.out"; cg_bad=1; echo "CONTROL BROKEN console-source-baseline"
+  fi
+  cg_n=$((cg_n + 1))
+  cg_mut_src="$cg_scratch/libretro.mutated.c"
+  if sh "$here/control-mutate" tests/gate/console/source-mutation.rule "$cg_mut_src" > "$cg_scratch/mutate.out" 2>&1; then cg_m=0; else cg_m=$?; fi
+  if [ "$cg_m" -ne 0 ]; then
+    cat "$cg_scratch/mutate.out"
+    cg_bad=1
+    echo "CONTROL BROKEN console-source-mutate"
+  elif ! cg_compile "$cg_mut_src" "$cg_scratch/mutated.module" > "$cg_scratch/mutate-build.out" 2>&1; then
+    cat "$cg_scratch/mutate-build.out"
+    cg_bad=1
+    echo "CONTROL BROKEN console-source-compile"
+  else
+    cg_runs "$cg_scratch/mutated.module" build/gate/fixtures/io-probe.pce "$cg_scratch/mutated.runs" || return $?
+    if ! checker sh "$here/console-check" --expect CONSOLE_CHOICES_EQUAL,CONSOLE_LOG_OUTCOME "$cg_scratch/mutated.runs" > "$tmp/case.out"; then
+      cat "$tmp/case.out"
+      cg_bad=1
+      echo "CONTROL BROKEN console-source-ignored"
+    fi
+  fi
+  cg_n=$((cg_n + 1))
+  [ "$cg_bad" -eq 0 ] || return 1
+  echo "CONSOLE_NEG_RESULT ok controls=$cg_n evidence=E0-repeatability-only"
+  return 0
+}
+
 # readme_claim_re: the withheld-claim expression both adapter README helpers and scripts/docs-check apply. One definition in this
 # file keeps the libfuturo and libretro README rules from drifting apart (phase 16 review IN-04; the docs-check copy is its own file).
 readme_claim_re='(^|[^a-z0-9_])(accurate|cycle-accurate|interrupt-accurate|pad-accurate|hardware-verified|compatible|supports tg-16|supports pc engine|boots|passes the cpu tests|renders correctly|displays correctly|plays games|band-limited|sounds correct|plays music|authentic sound)([^a-z0-9_]|$)'
@@ -8059,6 +8248,8 @@ run_stage libretro stage_libretro
 run_stage libretro-negatives stage_libretro_negatives
 run_stage preview stage_preview
 run_stage preview-negatives stage_preview_negatives
+run_stage console stage_console
+run_stage console-negatives stage_console_negatives
 run_stage libfuturo stage_libfuturo
 run_stage libfuturo-negatives stage_libfuturo_negatives
 run_stage outcome-sync stage_outcome_sync
