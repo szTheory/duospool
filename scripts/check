@@ -4816,6 +4816,10 @@ stage_console_negatives() {
   cg_run_fault macos-select "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/DSHostD6Default DSHostProofD6/DSHostD6Default SWAPTMP/' \
     -e 's/DSHostD6Default DSHostProductD6/DSHostD6Default DSHostProofD6/' -e 's/DSHostD6Default SWAPTMP/DSHostD6Default DSHostProductD6/' || return 2
   cg_run_fault macos-proof "$cg_expl" consumer/macos/MachineSession.m sed -e 's/^#define DSHostProofD6 "1"/#define DSHostProofD6 "0"/' || return 2
+  cg_run_fault macos-pad-product "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/^#define DSHostProductNeutralPad 0xBFu/#define DSHostProductNeutralPad 0xFFu/' || return 2
+  cg_run_fault macos-pad-proof "$cg_expl" consumer/macos/MachineSession.m sed -e 's/^#define DSHostProofNeutralPad 0xFFu/#define DSHostProofNeutralPad 0xBFu/' || return 2
+  cg_run_fault macos-pad-select "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/DSHostNeutralPad DSHostProofNeutralPad/DSHostNeutralPad SWAPTMP/' \
+    -e 's/DSHostNeutralPad DSHostProductNeutralPad/DSHostNeutralPad DSHostProofNeutralPad/' -e 's/DSHostNeutralPad SWAPTMP/DSHostNeutralPad DSHostProductNeutralPad/' || return 2
   cg_run_fault macos-table "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/{"io_1000_d6_value", DSHostD6Default}/{"io_1000_d6_value", "1"}/' || return 2
   cg_run_fault explicit-main "$cg_expl" consumer/main.c sed -e "$cg_flip_entry" || return 2
   cg_run_fault explicit-runner "$cg_expl" tests/conformance/runner.c sed -e "$cg_flip_entry" || return 2
@@ -4831,6 +4835,7 @@ stage_console_negatives() {
   cg_run_fault anchor-libretro "$cg_anch" hosts/libretro/libretro.c sed -e '/{"io_1000_d6_value", /d' || return 2
   cg_run_fault anchor-libfuturo "$cg_anch" hosts/libfuturo/libfuturo_adapter.c sed -e '/{"io_1000_d6_value", /d' || return 2
   cg_run_fault anchor-macos "$cg_anch" consumer/macos/MachineSession.m sed -e '/^#define DSHostProductD6 /d' || return 2
+  cg_run_fault anchor-macos-pad "$cg_anch" consumer/macos/MachineSession.m sed -e '/^#define DSHostProductNeutralPad /d' || return 2
   # (c) live: an image that never reads bit 6 cannot pass the check
   if ! build/gate/ds_runner --emit plain-512k > "$cg_scratch/plain-512k.pce"; then
     echo "HARNESS_ERROR build/gate/ds_runner --emit plain-512k failed"
