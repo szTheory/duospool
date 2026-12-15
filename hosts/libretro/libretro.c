@@ -102,6 +102,23 @@ static retro_audio_sample_batch_t ds_audio_batch;
 static retro_input_poll_t ds_input_poll;
 static retro_input_state_t ds_input_state;
 
+/* the build stamp scripts/preview-guard reads out of the module file: the build id, whether the compiler optimised, and whether the
+ * harness diagnostic is compiled in. retro_load_game logs it, and that reference keeps the string in an optimised module. */
+#ifndef DS_BUILD_ID
+#define DS_BUILD_ID "unset"
+#endif
+#ifdef __OPTIMIZE__
+#define DS_STAMP_OPT "1"
+#else
+#define DS_STAMP_OPT "0"
+#endif
+#ifdef DS_LIBRETRO_TEST
+#define DS_STAMP_TEST "1"
+#else
+#define DS_STAMP_TEST "0"
+#endif
+static const char ds_build_stamp[] = "duospool-build id=" DS_BUILD_ID " opt=" DS_STAMP_OPT " test=" DS_STAMP_TEST;
+
 /* format one diagnostic into a fixed buffer and forward it to the frontend log callback when one was provided; the text never
  * carries a file path, the repository root, HOME or TMPDIR (T-261210-01), and a NULL callback is a no-op at every call site */
 static void ds_logf(enum retro_log_level level, const char *fmt, ...)
@@ -779,6 +796,8 @@ void retro_cheat_set(unsigned index, bool enabled, const char *code)
 bool retro_load_game(const struct retro_game_info *game)
 {
     enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
+
+    ds_logf(RETRO_LOG_INFO, "duospool: %s", ds_build_stamp);
 
     /* every refusal that can be decided before the first allocation is: a NULL game or data pointer, a zero length and content above
      * the loader cap all return false here and leave no allocated state behind; each carries its own reason token */

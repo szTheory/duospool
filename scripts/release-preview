@@ -6,7 +6,8 @@
 # usage: release-preview <version> [--build-only]
 #   <version> must look like vX.Y-preview.N (a GitHub pre-release tag).
 #   --build-only builds and packages under a temp dir; it does not tag or publish.
-# The build runs in ubuntu:24.04 so the module is a Linux ELF, not the owner's macOS dylib.
+# The build runs in ubuntu:24.04 (linux/amd64) so the module is a Linux x86-64 ELF, not the owner's macOS dylib.
+# The module comes from the preview preset (-O2, test diagnostic off) and scripts/preview-guard must accept it.
 # The release attaches the module, .info, fixture, SHA256SUMS, REVISION and PREVIEW.md.
 # The release is a GitHub pre-release and states E0 evidence only; no game is included.
 # Requires: git, docker, gh (authenticated) when publishing, tar, a SHA-256 tool.
@@ -57,19 +58,29 @@ mkdir -p "$tmp/src" "$tmp/out"
 git archive "$rev" | tar -x -C "$tmp/src"
 
 echo "building $version at $short in ubuntu:24.04 ..."
-docker run --rm -v "$tmp/src:/src" -w /src ubuntu:24.04 sh -eu -c '
+docker run --rm --platform linux/amd64 -v "$tmp/src:/src" -v "$tmp/out:/out" -w /src ubuntu:24.04 sh -eu -c '
   apt-get update -qq
   apt-get install -y -qq build-essential cmake ninja-build cc65 pkgconf >/dev/null
   cmake --preset gate >/dev/null
-  cmake --build --preset gate --target duospool_libretro >/dev/null
   sh scripts/fixture-build >/dev/null
+  cmake --preset preview >/dev/null
+  cmake --build --preset preview >/dev/null
+  cp build/preview/hosts/libretro/duospool_libretro.so /out/
+  {
+    printf "compiler: %s\n" "$(gcc --version | head -n 1)"
+    printf "flags: %s %s\n" "$(sed -n "s/^DS_WARNING_FLAGS:[A-Z]*=//p" build/preview/CMakeCache.txt)" "$(sed -n "s/^DS_EXTRA_FLAGS:[A-Z]*=//p" build/preview/CMakeCache.txt)"
+  } > build/preview/build-info.txt
 '
 
-so="$tmp/src/build/gate/hosts/libretro/duospool_libretro.so"
+module="$tmp/out/duospool_libretro.so"
+build_info="$tmp/src/build/preview/build-info.txt"
 fixture="$tmp/src/build/gate/fixtures/consumer-io.pce"
-[ -f "$so" ] || { echo "missing $so" >&2; exit 2; }
+[ -f "$module" ] || { echo "missing $module" >&2; exit 2; }
+[ -f "$build_info" ] || { echo "missing $build_info" >&2; exit 2; }
 [ -f "$fixture" ] || { echo "missing $fixture" >&2; exit 2; }
-cp "$so" "$tmp/out/duospool_libretro.so"
+# the file that is uploaded, judged before anything is packaged, tagged or published (BUILD-02)
+sh "$root/scripts/preview-guard" --elf-x86-64 "$module" # rule-preview-guard
+stamp=$(grep -a -o 'duospool-build id=[a-z0-9._-]* opt=[01] test=[01]' "$module" | sort -u)
 cp "$root/hosts/libretro/duospool_libretro.info" "$tmp/out/duospool_libretro.info"
 cp "$fixture" "$tmp/out/consumer-io.pce"
 
@@ -78,7 +89,9 @@ tag: $version
 revision: $rev
 short: $short
 built: $(date -u +%Y-%m-%dT%H:%M:%SZ)
-build: ubuntu-24.04, gcc, CMake/Ninja, gate preset
+build: ubuntu-24.04 linux/amd64, CMake/Ninja, preview preset
+build_stamp: $stamp
+$(cat "$build_info")
 scope: plain HuCard only (128 KiB, 256 KiB, 384 KiB, 512 KiB, 1 MiB); 256x240 XRGB8888; 59.826 fps; 111862 Hz s16 stereo; 2-button pad; no save states
 evidence: E0 integration/repeatability only; no accuracy, compatibility or support claim
 EOF
@@ -91,6 +104,8 @@ Every result is E0 integration/repeatability evidence only. This is not an
 accuracy, compatibility, or support claim, and no game is included.
 
 **Source revision:** \`$rev\` (\`$short\`)
+
+At load, the RetroArch log shows a \`duospool-build id=preview opt=1 test=0\` line.
 
 ## Scope
 
