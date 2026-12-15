@@ -27,8 +27,9 @@ API only; it does no file I/O, never blocks, and spawns no thread.
 The core declares one option, Console (key `duospool_console`), with the choices
 TurboGrafx-16 (the default) and PC Engine. The choice sets what a guest reads
 from bit 6 of the input-port read: 0 for TurboGrafx-16 and 1 for PC Engine. It
-is read when content loads or resets, so it applies after a restart and never
-changes a running guest. An unknown value falls back to TurboGrafx-16. The
+is read only when content loads or resets, so the choice
+applies when content loads or resets and never changes a running guest. An
+unknown value falls back to TurboGrafx-16. The
 module logs one line per boot,
 `duospool: console=... io_1000_d6_value=... source=...`.
 

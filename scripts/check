@@ -4911,7 +4911,7 @@ stage_console_negatives() {
     cg_src=${cg_pair#*:}
     case "$cg_kind" in
       rootreadme) cg_phrases='applies after a restart|not detected or converted' ;;
-      *) cg_phrases='applies after a restart|not detected or converted|PC Engine byte order|(the default)' ;;
+      *) cg_phrases='applies when content loads or resets|not detected or converted|PC Engine byte order|(the default)' ;;
     esac
     cg_i=0
     cg_old=$IFS
@@ -5070,7 +5070,7 @@ console_text_ok() {
     fi
   fi
   case "$ct_kind" in
-    readme | preview) set -- 'applies after a restart' 'not detected or converted' 'PC Engine byte order' '(the default)' ;;
+    readme | preview) set -- 'applies when content loads or resets' 'not detected or converted' 'PC Engine byte order' '(the default)' ;;
     rootreadme) set -- 'applies after a restart' 'not detected or converted' ;;
     *) set -- ;;
   esac
