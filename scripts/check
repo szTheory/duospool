@@ -4471,7 +4471,8 @@ pg_clean_env() {
 }
 
 # pg_wiring DIR RELEASE_SCRIPT MODULE_STAMP : run a copy of release-preview in a fresh scratch repository whose origin is a local
-# bare repository, with stub docker and gh first on PATH. The stub docker "builds" an x86-64 module carrying MODULE_STAMP.
+# bare repository, with stub docker and gh first on PATH. The stub docker "builds" an x86-64 module carrying MODULE_STAMP and
+# reports a passed digest comparison, unless a fourth argument  no-digest  is given.
 # Leaves DIR/out (output), DIR/gh.log and the two repositories; sets $pg_rc to the script's exit status. Returns 2 if the
 # scratch setup fails or the stubs are not what PATH resolves, so the real gh, docker and remote are never reached.
 pg_wiring() {
@@ -4505,6 +4506,7 @@ cp "$PG_FAKE" "$out/duospool_libretro.so"
 mkdir -p "$src/build/gate/fixtures" "$src/build/preview"
 echo dummy > "$src/build/gate/fixtures/consumer-io.pce"
 printf 'compiler: stub\nflags: -O2\n' > "$src/build/preview/build-info.txt"
+[ -n "${PG_NO_DIGEST:-}" ] || echo 'PREVIEW_DIGEST ok fixtures=3 frames=60 evidence=E0-repeatability-only' > "$src/build/preview/digest.out"
 PG_DOCKER
   cat > "$pg_d/stub/gh" <<'PG_GH'
 #!/bin/sh
@@ -4535,7 +4537,7 @@ PG_GH
     fi
   done
   if env -i PATH="$pg_d/stub:$PATH" HOME="$pg_d/home" TMPDIR="$pg_d/tmp" GIT_CONFIG_NOSYSTEM=1 \
-      PG_FAKE="$pg_d/fake-module" PG_GH_LOG="$pg_d/gh.log" \
+      PG_FAKE="$pg_d/fake-module" PG_GH_LOG="$pg_d/gh.log" PG_NO_DIGEST="${4:-}" \
       sh "$pg_d/repo/scripts/release-preview" v0.0-preview.1 > "$pg_d/out" 2>&1; then pg_rc=0; else pg_rc=$?; fi
   return 0
 }
@@ -4602,6 +4604,25 @@ stage_preview_negatives() {
       cat "$pg_scratch/unguarded/out"; pg_bad=1; echo "CONTROL BROKEN preview-wiring-unguarded (exit $pg_rc)"
     fi
   fi
+  # (d2) the release stops without a passed digest comparison, and it is the tagged line that stops it
+  pg_wiring "$pg_scratch/nodigest" "$here/release-preview" "$pg_stamp_good" no-digest || return 2
+  if [ "$pg_rc" -eq 0 ] || ! grep -q '^PREVIEW_RELEASE_NO_DIGEST ' "$pg_scratch/nodigest/out" ||
+      [ -n "$(pg_tags "$pg_scratch/nodigest/repo/.git" "$pg_scratch/nodigest/home")" ] ||
+      [ -n "$(pg_tags "$pg_scratch/nodigest/origin.git" "$pg_scratch/nodigest/home")" ] ||
+      grep -Eq '^release (create|upload|edit) ' "$pg_scratch/nodigest/gh.log"; then
+    cat "$pg_scratch/nodigest/out"; pg_bad=1; echo "CONTROL BROKEN preview-wiring-no-digest (exit $pg_rc)"
+  fi
+  sed '/# rule-preview-digest$/d' "$here/release-preview" > "$pg_scratch/release-preview.undigested"
+  pg_before=$(grep -c '# rule-preview-digest$' "$here/release-preview" || true)
+  pg_after=$(grep -c '# rule-preview-digest$' "$pg_scratch/release-preview.undigested" || true)
+  if [ "$pg_before" -ne 1 ] || [ "$pg_after" -ne 0 ]; then
+    pg_bad=1; echo "CONTROL BROKEN preview-digest-tag (tagged lines $pg_before then $pg_after, wanted 1 then 0)"
+  else
+    pg_wiring "$pg_scratch/undigested" "$pg_scratch/release-preview.undigested" "$pg_stamp_good" no-digest || return 2
+    if [ "$pg_rc" -ne 0 ] || ! grep -q '^release create ' "$pg_scratch/undigested/gh.log"; then
+      cat "$pg_scratch/undigested/out"; pg_bad=1; echo "CONTROL BROKEN preview-wiring-undigested (exit $pg_rc)"
+    fi
+  fi
   # (e) the comparator: one fault per case, so that removing one rule turns its case green
   run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@candidate tests/gate/preview-compare tests/gate/preview-compare \
     sh "$here/preview-compare" @EXPECT@ --need video,audio @DIR@reference @DIR@candidate || return $?
@@ -4629,7 +4650,7 @@ stage_preview_negatives() {
     cat "$tmp/case.out"; pg_bad=1; echo "CONTROL BROKEN preview-compare-same-module-live"
   fi
   [ "$pg_bad" -eq 0 ] || return 1
-  echo "PREVIEW_NEG_RESULT ok controls=$((pg_text + 7 + pg_cmp + 2)) evidence=E0-repeatability-only"
+  echo "PREVIEW_NEG_RESULT ok controls=$((pg_text + 9 + pg_cmp + 2)) evidence=E0-repeatability-only"
   return 0
 }
 
