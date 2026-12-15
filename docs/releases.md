@@ -43,6 +43,12 @@ the uploaded module file. It refuses a module that is not x86-64 ELF, not
 optimised, test-enabled, carries the test diagnostic or lacks the `preview`
 build stamp. `REVISION` records the stamp, the compiler and the flags.
 
+In the same container, `scripts/preview-digest` compares the frame and audio
+digests of the shipped module with those of a gate build on three owned fixtures
+(`consumer-io`, `spr-basic` and `psg-tone`), and the script stops before the tag
+and the upload without that result. The gate module is not uploaded. Equal
+digests of one implementation are E0 repeatability only, not correctness.
+
 ## Assets
 
 | Asset | Purpose |

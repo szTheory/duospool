@@ -8,6 +8,7 @@
 #   --build-only builds and packages under a temp dir; it does not tag or publish.
 # The build runs in ubuntu:24.04 (linux/amd64) so the module is a Linux x86-64 ELF, not the owner's macOS dylib.
 # The module comes from the preview preset (-O2, test diagnostic off) and scripts/preview-guard must accept it.
+# In the container scripts/preview-digest also compares the module's frames and audio with a gate build on owned fixtures.
 # The release attaches the module, .info, fixture, SHA256SUMS, REVISION and PREVIEW.md.
 # The release is a GitHub pre-release and states E0 evidence only; no game is included.
 # Requires: git, docker, gh (authenticated) when publishing, tar, a SHA-256 tool.
@@ -66,6 +67,10 @@ docker run --rm --platform linux/amd64 -v "$tmp/src:/src" -v "$tmp/out:/out" -w 
   cmake --preset preview >/dev/null
   cmake --build --preset preview >/dev/null
   cp build/preview/hosts/libretro/duospool_libretro.so /out/
+  # the gate module is the reference of the comparison only and is never copied to /out
+  cmake --build --preset gate --target duospool_libretro libretro_harness >/dev/null
+  sh scripts/preview-digest build/gate/hosts/libretro/libretro_harness build/gate/hosts/libretro/duospool_libretro.so /out/duospool_libretro.so build/gate/fixtures > build/preview/digest.out 2>&1 || { cat build/preview/digest.out; exit 1; }
+  cat build/preview/digest.out
   {
     printf "compiler: %s\n" "$(gcc --version | head -n 1)"
     printf "flags: %s %s\n" "$(sed -n "s/^DS_WARNING_FLAGS:[A-Z]*=//p" build/preview/CMakeCache.txt)" "$(sed -n "s/^DS_EXTRA_FLAGS:[A-Z]*=//p" build/preview/CMakeCache.txt)"
@@ -80,6 +85,7 @@ fixture="$tmp/src/build/gate/fixtures/consumer-io.pce"
 [ -f "$fixture" ] || { echo "missing $fixture" >&2; exit 2; }
 # the file that is uploaded, judged before anything is packaged, tagged or published (BUILD-02)
 sh "$root/scripts/preview-guard" --elf-x86-64 "$module" # rule-preview-guard
+grep -q '^PREVIEW_DIGEST ok ' "$tmp/src/build/preview/digest.out" 2>/dev/null || { echo "PREVIEW_RELEASE_NO_DIGEST the shipped module was not compared with a gate build" >&2; exit 1; } # rule-preview-digest
 stamp=$(grep -a -o 'duospool-build id=[a-z0-9._-]* opt=[01] test=[01]' "$module" | sort -u)
 cp "$root/hosts/libretro/duospool_libretro.info" "$tmp/out/duospool_libretro.info"
 cp "$fixture" "$tmp/out/consumer-io.pce"
