@@ -13,13 +13,15 @@
  * and the reset probe are quiet: they emit only their own markers and advance none of the main run/refresh/batch counters.
  *
  * usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | --core PATH --check-sizes ROM_A ROM_B
- *        | --digest --core PATH --rom PATH [--frames N]
+ *        | --digest --core PATH --rom PATH [--frames N] | --time --core PATH --rom PATH --frames N --repeats R
  *   --dump-audio PATH writes the exact adapter-delivered s16 batches to PATH (main path only; refused in the check modes)
  *   --check-contract  runs the save-state/region/load-refusal contract checks instead of the run
  *   --check-sizes     loads each image twice and compares two independent frame and audio digests (size-class check)
  *   --digest          one load, N runs through the public retro_* entry points only: prints one LIBRETRO_DIGEST line with the frame and
  *                     audio digests, the counts of what was actually hashed and whether the module carries the test diagnostic, which
  *                     this mode does not need. scripts/preview-compare judges two such lines
+ *   --time            R loads, timing only the N retro_run calls of each with timespec_get, and prints the median and its ratio to the
+ *                     real time of N frames at the module's own fps (above 1 is faster than real time). No speed passes or fails
  * exit : 0 pass | 1 a check failed | 2 usage or a missing artifact
  */
 #include "libretro.h"
@@ -33,6 +35,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* IN-04: the adapter's cap (shared header) and the harness's cap must equal the core's structural limit, so a core change cannot
  * silently make the adapter accept content the core refuses or refuse content it accepts. */
@@ -45,6 +48,7 @@ _Static_assert(DS_LIBRETRO_MAX_CONTENT == DS_ROM_CAP, "the libretro content cap 
 #define DS_HARNESS_DESCRIPTORS 8u
 #define DS_HARNESS_KEYS 16u
 #define DS_SIZE_FRAMES 8u
+#define DS_TIME_REPEATS_MAX 99u
 
 struct retro_api {
     void (*set_environment)(retro_environment_t);
@@ -108,6 +112,10 @@ struct harness {
     unsigned long long digest_nonblack;
     unsigned long long digest_audio_frames;
     unsigned long long digest_nonzero;
+
+    /* the timing mode: the callbacks only count delivered frames, so the measured time is the module's */
+    int timing;
+    unsigned timed_frames;
 
     /* the quiet input and reset probes: their frames and audio never touch the main counters */
     int quiet;
@@ -232,6 +240,12 @@ static void video_cb(const void *data, unsigned width, unsigned height, size_t p
     unsigned index = h.video_count;
     unsigned nonblack = 0u;
 
+    if (h.timing) {
+        if (data != NULL && width == DS_HARNESS_WIDTH && height == DS_HARNESS_HEIGHT && pitch == DS_HARNESS_PITCH) {
+            h.timed_frames++;
+        }
+        return;
+    }
     if (h.digest) {
         if (data != NULL && width == DS_HARNESS_WIDTH && height == DS_HARNESS_HEIGHT && pitch == DS_HARNESS_PITCH) {
             ds_sha256_update(&h.cycle_frame_hasher, data, (size_t)pitch * (size_t)height);
@@ -293,6 +307,9 @@ static void audio_cb(int16_t left, int16_t right)
 
 static size_t audio_batch_cb(const int16_t *data, size_t frames)
 {
+    if (h.timing) {
+        return frames;
+    }
     if (h.digest) {
         if (data != NULL && frames > 0u) {
             size_t i;
@@ -823,6 +840,67 @@ static int run_digest(struct retro_api *api, const struct retro_game_info *game,
     return 0;
 }
 
+static int compare_ms(const void *a, const void *b)
+{
+    double x = *(const double *)a;
+    double y = *(const double *)b;
+
+    return (x > y) - (x < y);
+}
+
+/* the timing mode: each repeat is a load, N timed runs and an unload. A repeat that did not deliver N frames fails, so a module that
+ * did no work cannot look fast. The figure is an observation; nothing here judges it. */
+static int run_time(struct retro_api *api, const struct retro_game_info *game, unsigned frames, unsigned repeats)
+{
+    double ms[DS_TIME_REPEATS_MAX];
+    struct retro_system_av_info av;
+    double median;
+    unsigned n;
+    unsigned i;
+
+    h.timing = 1;
+    memset(&av, 0, sizeof av);
+    for (n = 0u; n < repeats; n++) {
+        struct timespec start;
+        struct timespec stop;
+
+        if (api->load_game(game) != true) {
+            printf("LIBRETRO_TIME FAIL reason=load_game\n");
+            return 1;
+        }
+        api->get_system_av_info(&av);
+        h.timed_frames = 0u;
+        if (timespec_get(&start, TIME_UTC) != TIME_UTC) {
+            printf("LIBRETRO_TIME FAIL reason=clock\n");
+            api->unload_game();
+            return 1;
+        }
+        for (i = 0u; i < frames; i++) {
+            api->run();
+        }
+        if (timespec_get(&stop, TIME_UTC) != TIME_UTC) {
+            printf("LIBRETRO_TIME FAIL reason=clock\n");
+            api->unload_game();
+            return 1;
+        }
+        api->unload_game();
+        if (h.timed_frames != frames) {
+            printf("LIBRETRO_TIME FAIL reason=frame_count\n");
+            return 1;
+        }
+        ms[n] = (double)(stop.tv_sec - start.tv_sec) * 1000.0 + (double)(stop.tv_nsec - start.tv_nsec) / 1000000.0;
+    }
+    qsort(ms, repeats, sizeof ms[0], compare_ms);
+    median = (ms[(repeats - 1u) / 2u] + ms[repeats / 2u]) / 2.0;
+    if (median <= 0.0 || av.timing.fps <= 0.0) {
+        printf("LIBRETRO_TIME FAIL reason=measurement\n");
+        return 1;
+    }
+    printf("LIBRETRO_TIME ok frames=%u repeats=%u median_ms=%.1f realtime_ratio=%.2f\n", frames, repeats, median,
+           (double)frames / av.timing.fps * 1000.0 / median);
+    return 0;
+}
+
 static int run_frames(struct retro_api *api, const struct retro_game_info *game, unsigned frames, unsigned cycles)
 {
     unsigned per_cycle;
@@ -983,7 +1061,8 @@ static int check_contract(struct retro_api *api)
 static void usage(void)
 {
     fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | "
-                    "--core PATH --check-sizes ROM_A ROM_B | --digest --core PATH --rom PATH [--frames N]\n");
+                    "--core PATH --check-sizes ROM_A ROM_B | --digest --core PATH --rom PATH [--frames N] | "
+                    "--time --core PATH --rom PATH --frames N --repeats R\n");
 }
 
 int main(int argc, char **argv)
@@ -1002,6 +1081,8 @@ int main(int argc, char **argv)
     int check = 0;
     int check_sizes = 0;
     int digest_mode = 0;
+    int time_mode = 0;
+    unsigned repeats = 0u;
     uint8_t *rom = NULL;
     size_t rom_size = 0u;
     void *handle;
@@ -1035,6 +1116,13 @@ int main(int argc, char **argv)
             i++;
         } else if (strcmp(arg, "--digest") == 0) {
             digest_mode = 1;
+        } else if (strcmp(arg, "--time") == 0) {
+            time_mode = 1;
+        } else if (strcmp(arg, "--repeats") == 0 && next != NULL) {
+            unsigned long value = strtoul(next, NULL, 10);
+
+            repeats = value > DS_TIME_REPEATS_MAX ? 0u : (unsigned)value;
+            i++;
         } else if (strcmp(arg, "--check-contract") == 0) {
             check = 1;
         } else if (strcmp(arg, "--check-sizes") == 0 && i + 2 < argc) {
@@ -1056,12 +1144,12 @@ int main(int argc, char **argv)
         usage();
         return 2;
     }
-    if (digest_mode && (check || check_sizes)) {
+    if ((digest_mode && (check || check_sizes)) || (time_mode && (check || check_sizes || digest_mode || repeats == 0u))) {
         usage();
         return 2;
     }
-    if (dump_path != NULL && (check || check_sizes || digest_mode)) {
-        /* the quiet, digest and size-check paths never write a dump: refuse the combination before dlopen */
+    if (dump_path != NULL && (check || check_sizes || digest_mode || time_mode)) {
+        /* the quiet, digest, timing and size-check paths never write a dump: refuse the combination before dlopen */
         usage();
         return 2;
     }
@@ -1082,8 +1170,8 @@ int main(int argc, char **argv)
         return 2;
     }
     *(void **)(&ds_last_input_mask) = dlsym(handle, "duospool_libretro_last_input_mask");
-    /* only the run and contract paths need the diagnostic; the digest mode runs on a product module */
-    if (ds_last_input_mask == NULL && !digest_mode) {
+    /* only the run and contract paths need the diagnostic; the digest and timing modes run on a product module */
+    if (ds_last_input_mask == NULL && !digest_mode && !time_mode) {
         fprintf(stderr, "missing symbol duospool_libretro_last_input_mask\n");
         dlclose(handle);
         return 2;
@@ -1099,9 +1187,9 @@ int main(int argc, char **argv)
         code = check_sizes_run(&api, size_a, size_b);
         goto done;
     }
-    if (digest_mode) {
+    if (digest_mode || time_mode) {
         if (!read_rom(rom_path, &rom, &rom_size)) {
-            printf("LIBRETRO_DIGEST FAIL reason=rom_read\n");
+            printf("%s FAIL reason=rom_read\n", time_mode ? "LIBRETRO_TIME" : "LIBRETRO_DIGEST");
             code = 1;
             goto done;
         }
@@ -1109,7 +1197,7 @@ int main(int argc, char **argv)
         game.path = rom_path;
         game.data = rom;
         game.size = rom_size;
-        code = run_digest(&api, &game, frames);
+        code = time_mode ? run_time(&api, &game, frames, repeats) : run_digest(&api, &game, frames);
         goto done;
     }
     if (!check) {

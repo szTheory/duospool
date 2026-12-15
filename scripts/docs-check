@@ -31,9 +31,9 @@
 #     DOCS_REPORT_MISSING      --require-report is set and ROOT has no regular, non-symlink docs/integration/v1.5-integration-report.md
 #                              (the real tree sets the flag; the docs mini-roots do not)
 #     DOCS_EVIDENCE_CLAIM_WORD DOCS_EVIDENCE_HASH DOCS_EVIDENCE_PATH
-#                              an existing ROOT/docs/evidence/v1.7/bounded-sweep.md carries a withheld claim word, a 64-hex input hash or an
-#                              owner-local/absolute path. The note is the phase's primary E0 artifact, so its rights-clean contract is enforced
-#                              here instead of by manual review. Skipped when the note is absent (the docs mini-roots do not carry it).
+#                              an existing ROOT/docs/evidence/v1.7/bounded-sweep.md or ROOT/docs/evidence/v1.8/preview-speed.md carries a
+#                              withheld claim word, a 64-hex input hash or an owner-local/absolute path. Each note records a measured result, so
+#                              its rights-clean contract is enforced here instead of by manual review. A note that is absent is skipped.
 #     LFM_SHAPE LFM_DUP_ID LFM_STATUS LFM_VERDICT LFM_VERIFIED_NO_REF LFM_SOURCE LFM_PIN_UNRESOLVED LFM_ARITH LFM_CLAIM_WORD LFM_NO_DISCLAIMER
 #                              the mismatch record docs/integration/libfuturo/MISMATCHES.tsv (plan 06-10, D-262, D-263): one TAB row of eleven fields per area, pins resolved
 #                              against api/duospool.api, tests/conformance/REQUIRED and the private constant sources, stated integer arithmetic recomputed. Skipped when ROOT
@@ -157,17 +157,18 @@ for cw_n in $cw_hits; do
   cw_count=$((cw_count + 1))
 done
 
-# the v1.7 bounded-sweep evidence note (Phase 27; WR-04): the note is the phase's primary E0 artifact and its rights-clean contract (no
-# withheld claim word, no 64-hex input hash, no owner-local or absolute path) is enforced here rather than by manual review. It is checked
-# whenever it exists; the docs mini-roots do not carry it, so their coverage is unchanged. A 64-hex audio-stream hash is allowed only in
-# audio-triage.md, which this rule does not scan. Each rule is one tagged shell line, so the mutation selftest can delete it alone.
-note_rel=docs/evidence/v1.7/bounded-sweep.md
-note="$root/$note_rel"
-if [ -f "$note" ] && [ -r "$note" ]; then
+# the public evidence notes that carry a measured result (v1.7 bounded sweep, Phase 27, WR-04; v1.8 preview speed, Phase 28): their
+# rights-clean contract (no withheld claim word, no 64-hex input hash, no owner-local or absolute path) is enforced here rather than by
+# manual review. A note is checked whenever it exists; only the mini-roots that test these rules carry one. A 64-hex audio-stream hash is
+# allowed only in audio-triage.md, which these rules do not scan. Each rule is one tagged shell line, so the mutation selftest can delete
+# it alone.
+for note_rel in docs/evidence/v1.7/bounded-sweep.md docs/evidence/v1.8/preview-speed.md; do
+  note="$root/$note_rel"
+  { [ -f "$note" ] && [ -r "$note" ]; } || continue
   awk -v re="$claim_re" -v rel="$note_rel" 'tolower($0) ~ re { printf "%s\tDOCS_EVIDENCE_CLAIM_WORD\t%d\t%s\n", rel, NR, "a withheld claim word" }' "$note" >> "$viol0" # rule-evidence-claim
   grep -nE '(^|[^0-9A-Fa-f])[0-9A-Fa-f]{64}([^0-9A-Fa-f]|$)' "$note" | cut -d: -f1 | awk -v rel="$note_rel" '{ printf "%s\tDOCS_EVIDENCE_HASH\t%d\t%s\n", rel, $1, "a 64-hex input hash" }' >> "$viol0" # rule-evidence-hash
   grep -nE '(/Users/|/private/|/home/|/Volumes/|(^|[^A-Za-z0-9_.-])\.local([^A-Za-z0-9_-]|$)|\.pce([^A-Za-z0-9_-]|$))' "$note" | cut -d: -f1 | awk -v rel="$note_rel" '{ printf "%s\tDOCS_EVIDENCE_PATH\t%d\t%s\n", rel, $1, "an owner-local or absolute path" }' >> "$viol0" # rule-evidence-path
-fi
+done
 
 # supported entries (ER-2, ER-6): the README names exactly the ledger entries whose status is supported, and says in fixed plain words what that means
 led="$root/ledger/entries"
