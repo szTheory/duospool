@@ -1766,7 +1766,13 @@ exactly as before. The default of every step is the full gate (an unset variable
 tree took 1120 s wall on that loaded host, 25 s of it the new `change-class` stage (its own controls and an end-to-end run of the fast path in a scratch copy).
 The new stage is a full-gate cost of about 20 to 30 s on a loaded host; it is skipped on the fast path.
 
-**Hosted estimate (replaced by the measured runs below once they exist).** Per work job a docs-only run is runner start, checkout with full history, the tool
+**Hosted, first push (run 49640591989, the commit that adds the fast path).** It touches `scripts/` and `.github/`, so both work jobs logged `change class: full (event: push)`
+within a second of the checkout and ran the full gate unchanged: critical path 871 s (gate-mawk 861 s, gate-gawk 543 s, aggregator 3 s), success. This is the proof of the fall-back:
+the fast path is not taken for a change to the gate itself. The mawk job is 115 s above the 746 s of the previous measured tip; the hosted `change-class` stage is one of
+about 80 stages, so it explains part of the growth at most (this review does not attribute the rest: one run, no repeat). The mawk job remains the critical path by about 320 s
+over the gawk job, which is a pre-existing bottleneck outside this task.
+
+**Hosted estimate for a documentation-only push (replaced by the measured run once it exists).** Per work job a docs-only run is runner start, checkout with full history, the tool
 versions step, the classifier (1 s) and the 6 s fast path: about 30 to 60 s, against 536 to 746 s per work job on the last measured full runs. The expected saving
 on a documentation-only push is therefore about 10 minutes of critical path and about 20 runner minutes.
 
