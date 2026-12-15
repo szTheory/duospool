@@ -1,0 +1,106 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# usage: sh scripts/latency-check HARNESS MODULE CONSUMER_IO_FIXTURE
+# Exit 0 on repeatable fixture results and working negative controls.
+# Exit 1 on a verdict failure, or 2 on usage or a failed harness run.
+set -eu
+LC_ALL=C; export LC_ALL
+
+if [ "$#" -ne 3 ]; then
+  echo "usage: sh scripts/latency-check HARNESS MODULE CONSUMER_IO_FIXTURE" >&2
+  exit 2
+fi
+
+harness=$1
+module=$2
+fixture=$3
+work=$(mktemp -d "${TMPDIR:-/tmp}/duospool-latency.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 2' HUP INT TERM
+
+capture() {
+  role=$1 call=$2 button=$3
+  for trial in 1 2; do
+    if ! "$harness" --core "$module" --rom "$fixture" --frames 33 \
+        --option "duospool_console=$mode" --latency "$call" "$button" > "$work/$role.$trial" 2>"$work/harness.err"; then
+      echo "LATENCY_HARNESS_ERROR console=$console role=$role trial=$trial" >&2
+      exit 2
+    fi
+  done
+  if [ ! -s "$work/$role.1" ] || ! cmp -s "$work/$role.1" "$work/$role.2"; then
+    echo "LATENCY_REPEAT_FAIL console=$console role=$role" >&2
+    exit 1
+  fi
+}
+
+# Compare typed outcomes from real runs. A malformed or empty receipt exits
+# separately from a well-formed measurement that fails its expected outcome.
+judge() {
+  awk -v console="$console" -v d6="$d6" -v call="$2" -v i="$3" -v other="$4" -v push="$5" '
+    NR == 1 {
+      for (n = 3; n <= NF; n++) {
+        if (split($n, kv, "=") != 2 || kv[1] in f) exit 2
+        f[kv[1]] = kv[2]
+      }
+      if ($1 != "LIBRETRO_LATENCY" || $2 != "ok" || NF != 15 ||
+          f["console"] != console || f["d6"] != d6 || f["source"] != "frontend" || f["frames"] != "33") exit 2
+      count = split("push first_call first_lower_call first_i first_other", calls, " ")
+      for (n = 1; n <= count; n++) {
+        key = calls[n]
+        if (f[key] !~ /^[0-9]+$/ || f[key] > 33) exit 2
+      }
+      if (f["first_row"] !~ /^[0-9]+$/ || f["first_row"] > 239 ||
+          f["first_lower_row"] !~ /^[0-9]+$/ || f["first_lower_row"] > 239 ||
+          length(f["neutral_digest"]) != 64 || f["neutral_digest"] !~ /^[a-f0-9]+$/ ||
+          length(f["stimulus_digest"]) != 64 || f["stimulus_digest"] !~ /^[a-f0-9]+$/) exit 2
+      equal = (f["neutral_digest"] == f["stimulus_digest"])
+      row_ok = (call == 0 ? f["first_row"] == 0 && f["first_lower_row"] == 0 : f["first_lower_row"] >= 1)
+      pass = (f["push"] == push && f["first_lower_call"] == call && f["first_call"] == call &&
+              f["first_i"] == i && f["first_other"] == other && equal == (call == 0) && row_ok)
+      print pass ? "pass" : "fail"
+    }
+    END { if (NR != 1) exit 2 }
+  ' "$work/$1.1"
+}
+
+expect() {
+  expected=$1 control=$2
+  shift 2
+  if ! verdict=$(judge "$@"); then
+    echo "LATENCY_RECEIPT_ERROR console=$console control=$control" >&2
+    exit 2
+  fi
+  if [ "$verdict" != "$expected" ]; then
+    echo "LATENCY_VERDICT_FAIL console=$console control=$control expected=$expected got=$verdict" >&2
+    exit 1
+  fi
+}
+
+for console in turbografx16 pc_engine; do
+  case $console in
+    turbografx16) mode=TurboGrafx-16 d6=0 ;;
+    pc_engine) mode='PC Engine' d6=1 ;;
+  esac
+  capture immediate 30 I
+  capture delayed 31 I
+  capture neutral 30 none
+  capture wrong_button 30 II
+
+  expect pass immediate immediate 30 30 0 30
+  expect pass delayed delayed 31 31 0 31
+  expect pass neutral neutral 0 0 0 30
+  expect pass wrong_button wrong_button 30 0 30 30
+
+  # Supply the real immediate-I measurement in place of each control.
+  expect fail injected_early immediate 31 31 0 30
+  expect fail injected_press immediate 0 0 0 30
+  expect fail injected_i immediate 30 0 30 30
+
+  for role in immediate delayed neutral wrong_button; do
+    printf 'LATENCY_TRIAL role=%s ' "$role"
+    cat "$work/$role.1"
+  done
+done
+echo 'STATUS latency-check ok evidence=E0-repeatability-only'

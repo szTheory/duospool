@@ -15,6 +15,7 @@
  * usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | --core PATH --check-sizes ROM_A ROM_B
  *        | --digest --core PATH --rom PATH [--frames N] [--option K=V] [--option-null K] [--late-option K=V [--late-reset]]
  *        | --time --core PATH --rom PATH --frames N --repeats R
+ *        | --latency CALL none|I|II --core PATH --rom PATH [--frames N] [--option duospool_console=MODE]
  *   --dump-audio PATH writes the exact adapter-delivered s16 batches to PATH (main path only; refused in the check modes)
  *   --check-contract  runs the save-state/region/load-refusal contract checks instead of the run
  *   --check-sizes     loads each image twice and compares two independent frame and audio digests (size-class check)
@@ -38,6 +39,7 @@
 #include "ds_sha256.h"
 
 #include <dlfcn.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -57,6 +59,9 @@ _Static_assert(DS_LIBRETRO_MAX_CONTENT == DS_ROM_CAP, "the libretro content cap 
 #define DS_HARNESS_KEYS 16u
 #define DS_SIZE_FRAMES 8u
 #define DS_TIME_REPEATS_MAX 99u
+#define DS_LATENCY_FRAMES_MAX 600u
+#define DS_FIXTURE_I_PIXEL 0x00FF0000u
+#define DS_FIXTURE_OTHER_PIXEL 0x000000FFu
 
 struct retro_api {
     void (*set_environment)(retro_environment_t);
@@ -140,6 +145,23 @@ struct harness {
 };
 
 static struct harness h;
+
+/* Active only during --latency. Store the neutral row digests, then compare the
+ * stimulus against them at the same call. The module owns callback buffers. */
+static struct {
+    uint8_t (*baseline)[32];
+    struct ds_sha256 timeline;
+    unsigned call;
+    unsigned callbacks;
+    unsigned valid;
+    unsigned first_call;
+    unsigned first_row;
+    unsigned first_lower_call;
+    unsigned first_lower_row;
+    unsigned first_i;
+    unsigned first_other;
+    int comparing;
+} latency;
 
 /* the option answers and the option probes of the digest mode (kept apart from h, which main clears before the arguments are read) */
 #define DS_OPT_MAX 4u
@@ -408,11 +430,70 @@ static unsigned count_nonblack(const uint8_t *bytes, unsigned width, unsigned he
     return nonblack;
 }
 
+static void latency_video(const void *data, unsigned width, unsigned height, size_t pitch)
+{
+    const uint8_t *bytes = data;
+    unsigned row;
+
+    if (latency.call == 0u) {
+        return;
+    }
+    latency.callbacks++;
+    if (latency.callbacks != 1u || data == NULL || width != DS_HARNESS_WIDTH ||
+        height != DS_HARNESS_HEIGHT || pitch != DS_HARNESS_PITCH) {
+        return;
+    }
+    latency.valid++;
+    for (row = 0u; row < height; row++) {
+        size_t index = (size_t)(latency.call - 1u) * DS_HARNESS_HEIGHT + row;
+        const uint8_t *line = bytes + (size_t)row * pitch;
+        struct ds_sha256 hasher;
+        uint8_t digest[32];
+        uint32_t first_pixel;
+
+        ds_sha256_init(&hasher);
+        ds_sha256_update(&hasher, line, pitch);
+        ds_sha256_final(&hasher, digest);
+        ds_sha256_update(&latency.timeline, digest, sizeof digest);
+        if (!latency.comparing) {
+            memcpy(latency.baseline[index], digest, sizeof digest);
+            continue;
+        }
+        if (memcmp(latency.baseline[index], digest, sizeof digest) == 0) {
+            continue;
+        }
+        if (latency.first_call == 0u) {
+            latency.first_call = latency.call;
+            latency.first_row = row;
+        }
+        if (row == 0u) {
+            continue;
+        }
+        if (latency.first_lower_call == 0u) {
+            latency.first_lower_call = latency.call;
+            latency.first_lower_row = row;
+        }
+        /* The fixture fills every active row with palette entry 15. The port
+         * also reports raw divergence for content without this color signal. */
+        memcpy(&first_pixel, line, sizeof first_pixel);
+        if (first_pixel == DS_FIXTURE_I_PIXEL && latency.first_i == 0u) {
+            latency.first_i = latency.call;
+        }
+        if (first_pixel == DS_FIXTURE_OTHER_PIXEL && latency.first_other == 0u) {
+            latency.first_other = latency.call;
+        }
+    }
+}
+
 static void video_cb(const void *data, unsigned width, unsigned height, size_t pitch)
 {
     unsigned index = h.video_count;
     unsigned nonblack = 0u;
 
+    if (latency.baseline != NULL) {
+        latency_video(data, width, height, pitch);
+        return;
+    }
     if (h.timing) {
         if (data != NULL && width == DS_HARNESS_WIDTH && height == DS_HARNESS_HEIGHT && pitch == DS_HARNESS_PITCH) {
             h.timed_frames++;
@@ -480,6 +561,9 @@ static void audio_cb(int16_t left, int16_t right)
 
 static size_t audio_batch_cb(const int16_t *data, size_t frames)
 {
+    if (latency.baseline != NULL) {
+        return frames;
+    }
     if (h.timing) {
         return frames;
     }
@@ -1037,6 +1121,76 @@ static int run_digest(struct retro_api *api, const struct retro_game_info *game,
     return 0;
 }
 
+static int latency_timeline(struct retro_api *api, const struct retro_game_info *game, unsigned frames, unsigned push,
+                            unsigned button, char digest_hex[65])
+{
+    uint8_t digest[32];
+    unsigned call;
+    int valid = 1;
+
+    memset(h.key, 0, sizeof h.key);
+    opt.phase = 1;
+    valid = api->load_game(game);
+    opt.phase = 0;
+    if (!valid) {
+        return 0;
+    }
+    ds_sha256_init(&latency.timeline);
+    latency.valid = 0u;
+    for (call = 1u; call <= frames; call++) {
+        unsigned polls = h.poll_count;
+
+        if (call == push && button < DS_HARNESS_KEYS) {
+            h.key[button] = 1;
+        }
+        latency.call = call;
+        latency.callbacks = 0u;
+        opt.phase = 2;
+        api->run();
+        opt.phase = 0;
+        latency.call = 0u;
+        if (latency.callbacks != 1u || latency.valid != call || h.poll_count - polls != 1u) {
+            valid = 0;
+            break;
+        }
+    }
+    api->unload_game();
+    ds_sha256_final(&latency.timeline, digest);
+    hex32(digest, digest_hex);
+    return valid;
+}
+
+static int run_latency(struct retro_api *api, const struct retro_game_info *game, unsigned frames, unsigned push, unsigned button)
+{
+    char neutral[65];
+    char stimulus[65];
+    int valid;
+
+    latency.baseline = calloc((size_t)frames * DS_HARNESS_HEIGHT, sizeof *latency.baseline);
+    if (latency.baseline == NULL) {
+        printf("LIBRETRO_LATENCY FAIL reason=allocation\n");
+        return 1;
+    }
+    valid = latency_timeline(api, game, frames, 0u, DS_HARNESS_KEYS, neutral);
+    latency.comparing = 1;
+    if (valid) {
+        valid = latency_timeline(api, game, frames, push, button, stimulus);
+    }
+    free(latency.baseline);
+    latency.baseline = NULL;
+    if (!valid || opt.line_malformed || opt.line_count != 2u || opt.line_total != 2u ||
+        strcmp(opt.lines[0].console, opt.lines[1].console) != 0 ||
+        strcmp(opt.lines[0].source, opt.lines[1].source) != 0) {
+        printf("LIBRETRO_LATENCY FAIL reason=timeline_or_console\n");
+        return 1;
+    }
+    printf("LIBRETRO_LATENCY ok console=%s d6=%s source=%s frames=%u push=%u first_call=%u first_row=%u "
+           "first_lower_call=%u first_lower_row=%u first_i=%u first_other=%u neutral_digest=%s stimulus_digest=%s\n",
+           opt.lines[0].console, opt.lines[0].value, opt.lines[0].source, frames, push, latency.first_call, latency.first_row,
+           latency.first_lower_call, latency.first_lower_row, latency.first_i, latency.first_other, neutral, stimulus);
+    return 0;
+}
+
 static int compare_ms(const void *a, const void *b)
 {
     double x = *(const double *)a;
@@ -1260,7 +1414,20 @@ static void usage(void)
     fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | "
                     "--core PATH --check-sizes ROM_A ROM_B | --digest --core PATH --rom PATH [--frames N] [--option K=V] [--option-null K] "
                     "[--late-option K=V [--late-reset]] | "
-                    "--time --core PATH --rom PATH --frames N --repeats R\n");
+                    "--time --core PATH --rom PATH --frames N --repeats R | "
+                    "--latency CALL none|I|II --core PATH --rom PATH [--frames N] [--option K=V]\n");
+}
+
+static unsigned parse_positive_count(const char *text, unsigned max)
+{
+    char *end;
+    unsigned long value;
+
+    if (*text < '0' || *text > '9') {
+        return 0u;
+    }
+    value = strtoul(text, &end, 10);
+    return *end == '\0' && value != 0u && value <= max ? (unsigned)value : 0u;
 }
 
 int main(int argc, char **argv)
@@ -1280,6 +1447,8 @@ int main(int argc, char **argv)
     int check_sizes = 0;
     int digest_mode = 0;
     int time_mode = 0;
+    unsigned latency_call = 0u;
+    unsigned latency_button = DS_HARNESS_KEYS;
     unsigned repeats = 0u;
     uint8_t *rom = NULL;
     size_t rom_size = 0u;
@@ -1301,9 +1470,11 @@ int main(int argc, char **argv)
             rom_path = next;
             i++;
         } else if (strcmp(arg, "--frames") == 0 && next != NULL) {
-            unsigned long value = strtoul(next, NULL, 10);
-
-            frames = (unsigned)value;
+            frames = parse_positive_count(next, UINT_MAX);
+            if (frames == 0u) {
+                usage();
+                return 2;
+            }
             i++;
         } else if (strcmp(arg, "--cycles") == 0 && next != NULL) {
             unsigned long value = strtoul(next, NULL, 10);
@@ -1340,6 +1511,24 @@ int main(int argc, char **argv)
             digest_mode = 1;
         } else if (strcmp(arg, "--time") == 0) {
             time_mode = 1;
+        } else if (strcmp(arg, "--latency") == 0 && i + 2 < argc) {
+            unsigned call = parse_positive_count(next, DS_LATENCY_FRAMES_MAX);
+            const char *button = argv[i + 2];
+
+            if (latency_call != 0u || call == 0u) {
+                usage();
+                return 2;
+            }
+            latency_call = call;
+            if (strcmp(button, "I") == 0) {
+                latency_button = RETRO_DEVICE_ID_JOYPAD_B;
+            } else if (strcmp(button, "II") == 0) {
+                latency_button = RETRO_DEVICE_ID_JOYPAD_A;
+            } else if (strcmp(button, "none") != 0) {
+                usage();
+                return 2;
+            }
+            i += 2;
         } else if (strcmp(arg, "--repeats") == 0 && next != NULL) {
             unsigned long value = strtoul(next, NULL, 10);
 
@@ -1370,13 +1559,18 @@ int main(int argc, char **argv)
         usage();
         return 2;
     }
-    if ((opt.count > 0u || opt.have_late || opt.late_reset) && (!digest_mode || (opt.late_reset && !opt.have_late) ||
-                                                                 (opt.have_late && frames < 2u))) {
-        /* the option probes exist only in the digest mode; a late reset needs a late option and the late frame needs two frames */
+    if (latency_call != 0u && (check || check_sizes || digest_mode || time_mode || frames < latency_call ||
+                               frames > DS_LATENCY_FRAMES_MAX || opt.have_late || opt.late_reset)) {
         usage();
         return 2;
     }
-    if (dump_path != NULL && (check || check_sizes || digest_mode || time_mode)) {
+    if ((opt.count > 0u && !digest_mode && latency_call == 0u) ||
+        ((opt.have_late || opt.late_reset) && (!digest_mode || !opt.have_late || frames < 2u))) {
+        /* Late options belong to the digest mode and require two frames. */
+        usage();
+        return 2;
+    }
+    if (dump_path != NULL && (check || check_sizes || digest_mode || time_mode || latency_call != 0u)) {
         /* the quiet, digest, timing and size-check paths never write a dump: refuse the combination before dlopen */
         usage();
         return 2;
@@ -1398,8 +1592,8 @@ int main(int argc, char **argv)
         return 2;
     }
     *(void **)(&ds_last_input_mask) = dlsym(handle, "duospool_libretro_last_input_mask");
-    /* only the run and contract paths need the diagnostic; the digest and timing modes run on a product module */
-    if (ds_last_input_mask == NULL && !digest_mode && !time_mode) {
+    /* The input check needs the diagnostic. The measurement modes run on a product module. */
+    if (ds_last_input_mask == NULL && !digest_mode && !time_mode && latency_call == 0u) {
         fprintf(stderr, "missing symbol duospool_libretro_last_input_mask\n");
         dlclose(handle);
         return 2;
@@ -1415,9 +1609,11 @@ int main(int argc, char **argv)
         code = check_sizes_run(&api, size_a, size_b);
         goto done;
     }
-    if (digest_mode || time_mode) {
+    if (digest_mode || time_mode || latency_call != 0u) {
         if (!read_rom(rom_path, &rom, &rom_size)) {
-            printf("%s FAIL reason=rom_read\n", time_mode ? "LIBRETRO_TIME" : "LIBRETRO_DIGEST");
+            const char *mode = latency_call != 0u ? "LIBRETRO_LATENCY" : time_mode ? "LIBRETRO_TIME" : "LIBRETRO_DIGEST";
+
+            printf("%s FAIL reason=rom_read\n", mode);
             code = 1;
             goto done;
         }
@@ -1425,7 +1621,11 @@ int main(int argc, char **argv)
         game.path = rom_path;
         game.data = rom;
         game.size = rom_size;
-        code = time_mode ? run_time(&api, &game, frames, repeats) : run_digest(&api, &game, frames);
+        if (latency_call != 0u) {
+            code = run_latency(&api, &game, frames, latency_call, latency_button);
+        } else {
+            code = time_mode ? run_time(&api, &game, frames, repeats) : run_digest(&api, &game, frames);
+        }
         goto done;
     }
     if (!check) {

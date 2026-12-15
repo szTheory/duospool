@@ -66,6 +66,36 @@ Add `--check-contract` to run the load-refusal, save-state refusal, and region
 checks instead of the frame run. Exit 0 is a pass, 1 a failed check, 2 a usage
 or missing-artifact error.
 
+### Fixture input delay
+
+After building the gate artifacts, run the fixture check from the repo root.
+Use the module's `.so` suffix on Linux.
+
+```sh
+sh scripts/latency-check \
+  build/gate/hosts/libretro/libretro_harness \
+  build/gate/hosts/libretro/duospool_libretro.dylib \
+  build/gate/fixtures/consumer-io.pce
+```
+
+The check compares neutral input with Button I at call 30, Button I delayed
+to call 31, and Button II at call 30 in both console modes. Each scenario runs
+twice in fresh processes. Button II changes the fixture's color without
+triggering its Button I signal.
+
+For one measurement, use `--latency CALL none|I|II` with `--core`, `--rom`,
+and optionally `--frames N` (at most 600) and `--option duospool_console=MODE`.
+The button stays held from the specified one-based call onward.
+`first_call` and `first_row` report the earliest video difference from
+the neutral run. `first_lower_call` and `first_lower_row` restrict the
+comparison to visible rows 1–239. A call of zero means unchanged. The
+adapter carries raster line zero across calls, and the fixture's first
+visible row starts at raster line 17.
+
+These are headless frame measurements for the authored fixture. They cover
+neither sub-frame polling delay nor retail gameplay or physical
+button-to-screen latency.
+
 ## Optional RetroArch smoke
 
 Loading the module in RetroArch is an optional manual smoke. It is not a gate
