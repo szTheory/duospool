@@ -6,7 +6,10 @@
 # usage: release-preview <version> [--build-only]
 #   <version> must look like vX.Y-preview.N (a GitHub pre-release tag).
 #   --build-only builds and packages under a temp dir; it does not tag or publish.
-# The build runs in ubuntu:24.04 (linux/amd64) so the module is a Linux x86-64 ELF, not the owner's macOS dylib.
+# The build runs in ubuntu:24.04 (linux/amd64) so the module is a Linux x86-64 ELF, not the owner's macOS dylib. The image is named
+# by the digest of its linux/amd64 manifest, not by the floating tag, so one revision builds in one userland (as scripts/preview-speed
+# does for arm64). The digest is refreshed deliberately: docker buildx imagetools inspect ubuntu:24.04 --format
+# '{{range .Manifest.Manifests}}{{if and (eq .Platform.OS "linux") (eq .Platform.Architecture "amd64")}}{{.Digest}}{{end}}{{end}}'
 # The module comes from the preview preset (-O2, test diagnostic off) and scripts/preview-guard must accept it.
 # In the container scripts/preview-digest also compares the module's frames and audio with a gate build on owned fixtures.
 # The release attaches the module, .info, fixture, SHA256SUMS, REVISION and PREVIEW.md.
@@ -53,13 +56,16 @@ if git rev-parse -q --verify "refs/tags/$version" >/dev/null 2>&1; then
   [ "$tag_rev" = "$rev" ] || { echo "tag $version points at $tag_rev, not HEAD $rev" >&2; exit 2; }
 fi
 
+# ubuntu:24.04, linux/amd64 manifest digest; change it only on purpose, and record the change in the commit that does it
+image="ubuntu@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486"
+
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/duospool-release.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/src" "$tmp/out"
 git archive "$rev" | tar -x -C "$tmp/src"
 
-echo "building $version at $short in ubuntu:24.04 ..."
-docker run --rm --platform linux/amd64 -v "$tmp/src:/src" -v "$tmp/out:/out" -w /src ubuntu:24.04 sh -eu -c '
+echo "building $version at $short in $image (ubuntu:24.04, linux/amd64) ..."
+docker run --rm --platform linux/amd64 -v "$tmp/src:/src" -v "$tmp/out:/out" -w /src "$image" sh -eu -c '
   apt-get update -qq
   apt-get install -y -qq build-essential cmake ninja-build cc65 pkgconf >/dev/null
   cmake --preset gate >/dev/null
@@ -96,6 +102,7 @@ revision: $rev
 short: $short
 built: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 build: ubuntu-24.04 linux/amd64, CMake/Ninja, preview preset
+image: $image
 build_stamp: $stamp
 $(cat "$build_info")
 scope: plain HuCard only (128 KiB, 256 KiB, 384 KiB, 512 KiB, 1 MiB); 256x240 XRGB8888; 59.826 fps; 111862 Hz s16 stereo; 2-button pad; no save states

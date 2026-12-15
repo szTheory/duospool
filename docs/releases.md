@@ -33,7 +33,10 @@ sh scripts/release-preview v1.6-preview.2 --build-only
 
 ## What it builds
 
-The build runs with `--platform linux/amd64` in `ubuntu:24.04` with
+The build runs with `--platform linux/amd64` in `ubuntu:24.04`, named by the
+digest of its linux/amd64 manifest (recorded as `image:` in `REVISION`; the
+digest in `scripts/release-preview` is refreshed deliberately, never by the
+floating tag), with
 `build-essential`, CMake, Ninja, cc65 and pkgconf. It runs
 `scripts/fixture-build` for the owned 0BSD `consumer-io.pce` fixture and builds
 `duospool_libretro` with the `preview` preset (`-O2`, test diagnostic off).
