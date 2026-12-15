@@ -56,9 +56,10 @@ static const char LF_CORE_ID[] = "duospool";
 static const char LF_BUILD_ID[] = "duospool-libfuturo-fit-v1";
 static const char LF_CONFIG_ID[] = "duospool-hucard-default";
 
-/* the pce-hucard-2btn r1 bindings; lines_per_frame is 263 for the 59.826 fps contract */
+/* the pce-hucard-2btn r1 bindings; lines_per_frame is 263 for the 59.826 fps contract. The default console is
+ * TurboGrafx-16, so io_1000_d6_value binds 0; this adapter has no console option in this phase. */
 static const duospool_binding ds_lf_bindings[7] = {
-    {"io_1000_d6_value", "1"}, {"io_1000_d7_value", "1"}, {"lines_per_frame", "263"}, {"psg_tick_divisor", "6"},
+    {"io_1000_d6_value", "0"}, {"io_1000_d7_value", "1"}, {"lines_per_frame", "263"}, {"psg_tick_divisor", "6"},
     {"content_byte_order", "pce"}, {"content_copier_header", "refuse"}, {"powerup_policy", "zero"},
 };
 

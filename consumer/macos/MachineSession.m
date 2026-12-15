@@ -31,8 +31,29 @@ static _Atomic int32_t ds_proof_temp_buffers = 0;
 static _Atomic int32_t ds_proof_scoped_access = 0;
 #endif
 
+/* The product default console is TurboGrafx-16, so bit 6 of the input-port read binds 0. The proof lane binds 1
+ * explicitly because the fixture oracle's neutral-pad check assumes it. This is a source constant selected here, not a
+ * macOS runtime proof. */
+#define DSHostProductD6 "0"
+#define DSHostProofD6 "1"
+#if defined(DS_HOST_PROOF)
+#define DSHostD6Default DSHostProofD6
+#else
+#define DSHostD6Default DSHostProductD6
+#endif
+
+/* Expected raw pad byte of the neutral fixture state. The proof lane keeps FF. The product value BF is FF with bit 6
+ * cleared, derived from the ledger statement of the F0-or-button-nibble read; it is not observed on macOS. */
+#define DSHostProofNeutralPad 0xFFu
+#define DSHostProductNeutralPad 0xBFu
+#if defined(DS_HOST_PROOF)
+#define DSHostNeutralPad DSHostProofNeutralPad
+#else
+#define DSHostNeutralPad DSHostProductNeutralPad
+#endif
+
 static const duospool_binding DSHostProfileBindings[7] = {
-    {"io_1000_d6_value", "1"},
+    {"io_1000_d6_value", DSHostD6Default},
     {"io_1000_d7_value", "1"},
     {"lines_per_frame", "262"},
     {"psg_tick_divisor", "6"},
@@ -1187,7 +1208,7 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
                 failure = "fixture_readiness_too_late";
                 break;
             }
-            if (duospool_peek_ram(machine, DSHostPadOffset, &rawPad, 1u) != DUOSPOOL_OK || rawPad != 0xFFu) {
+            if (duospool_peek_ram(machine, DSHostPadOffset, &rawPad, 1u) != DUOSPOOL_OK || rawPad != DSHostNeutralPad) {
                 failure = "fixture_neutral_pad_wrong";
                 break;
             }
