@@ -83,6 +83,16 @@
         "DS_SANITIZE": "OFF",
         "DS_BUILD_ID": "release"
       }
+    },
+    {
+      "name": "preview",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build/preview",
+      "cacheVariables": {
+        "DUOSPOOL_BUILD_LIBRETRO": "ON",
+        "DUOSPOOL_LIBRETRO_TEST": "OFF",
+        "DS_BUILD_ID": "preview"
+      }
     }
   ],
   "buildPresets": [
@@ -105,6 +115,11 @@
     {
       "name": "release",
       "configurePreset": "release"
+    },
+    {
+      "name": "preview",
+      "configurePreset": "preview",
+      "targets": ["duospool_libretro"]
     },
     {
       "name": "fuzz",

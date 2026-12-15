@@ -14,6 +14,7 @@ target_include_directories(duospool_libretro PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 set_target_properties(duospool_libretro PROPERTIES
   PREFIX ""
   C_VISIBILITY_PRESET hidden)
+target_compile_definitions(duospool_libretro PRIVATE "DS_BUILD_ID=\"${DS_BUILD_ID}\"")
 if(APPLE)
   set_target_properties(duospool_libretro PROPERTIES SUFFIX ".dylib")
 endif()
