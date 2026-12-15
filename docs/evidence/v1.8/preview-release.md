@@ -38,14 +38,14 @@ The milestone audit was done before the release. The release was published from 
 ## What this does not show
 
 - It is E0 repeatability and integration only. It makes no accuracy, compatibility, support or region claim.
-- The module was not run on a Steam Deck or on x86_64 by this process, and no frontend loaded it.
+- At publication this process did not run the module on a Steam Deck or on x86_64 and no frontend loaded it. The owner's later Deck session is recorded in the Deck retest section below and is the only run of the published core in a frontend.
 - The speed note was not re-measured after the Console option was added, as that note's status section says.
 - The TurboGrafx-16 bit 6 value is an assumed ledger entry, not a statement about hardware.
 - No commercial content is among the assets. The only image is the owned fixture asset.
 
 ## Deck retest
 
-REL-03: recorded by the owner (Deck session, 2026-12-16). E0 integration observation only.
+REL-03: recorded by the owner (Deck session, 2026-12-15). E0 integration observation only.
 
 Build under test: the published `v1.8-preview.1` core, installed behind the existing frontend entries on the Deck. Labels follow the v1.7 neutral scheme.
 
