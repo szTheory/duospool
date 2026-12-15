@@ -3,10 +3,17 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # check - the Phase 1 gate entry point (D-30). Phase 2 extends this script; it does not add a second one.
-# usage: sh scripts/check [--selftest [NAME] | --stage NAME] [--timing]
+# usage: sh scripts/check [--selftest [NAME] | --stage NAME | --docs-only [--base REV]] [--timing]
 #   --selftest mutates a temp copy of scripts/ and proves that a removed rule or a dead stage 1 turns the gate red;
 #              with NAME it runs only the mutation printed as SELFTEST NAME (an unknown NAME exits 2)
 #   --stage NAME runs only the stage NAME (an unknown NAME exits 2) and exits with that stage's verdict
+#   --docs-only  the documentation fast path (quick task 261215-dfp). It first runs scripts/change-class (the working tree
+#                against HEAD, or REV..HEAD with --base REV): a change that is not documentation-only is REFUSED (exit 1, nothing runs) and the
+#                full gate is the answer. Otherwise it runs only the stages named in docs_only_stage below, the static stages whose inputs a
+#                documentation edit can change, prints the list of SKIPPED stages, and ends with  CHECK RESULT PASS (docs-only fast path)  or
+#                CHECK RESULT FAIL (docs-only fast path)  , never the bare line of the full gate. Its verdicts go to build/gate/results-docs-only.tsv
+#                and never replace build/gate/results.tsv, so a partial run cannot be read as a full one. It is NOT a substitute for the full gate
+#                on anything outside the allowlist of scripts/change-class.
 #   --timing     prints TIMING <stage> <seconds> after each CHECK line, and TIMING_WARN <stage> for a stage over 20 s (D-60, D-63);
 #                combinable with --stage, off by default. Time is a record and a warning, never a failure.
 #   every run (not --selftest) truncates and writes build/gate/results.tsv: stage, verdict, seconds, one TAB-separated line each
@@ -2117,6 +2124,28 @@ stage_workflow_negatives() {
     [ "$wn_rc" -eq 2 ] || wn_rc=1
   fi
   return "$wn_rc"
+}
+
+# change-class (quick task 261215-dfp): scripts/change-class decides whether a change may take the documentation fast path. tests/change-class/synthetic.sh
+# builds throwaway work trees and prints one CHANGECLASS line per case (tests/change-class/e2e.sh then runs the real fast path on a scratch copy of this tree and prints one DOCSONLY
+# line per case: a documentation edit passes on the docs-only marker and never on the full-gate marker, a rejected claim word turns it red, a code edit and an empty diff are refused): documentation-only accepts, every other directory, a mixed change, a deletion, a rename, a mode or
+# type change, an unusual path, an empty diff, an unreadable or rewritten base, a non-repository and a usage error each forced to full, the no-argument mode, and four
+# mutants of the live script (the allowlist loosened, the empty-diff, ancestor and mode rules removed) that the matching force control must turn red. The marker line keeps
+# a dead script from passing as an empty success. Static: registered before the build.
+stage_change_class() {
+  cc_rc=0
+  for cc_t in synthetic e2e; do
+    if sh "tests/change-class/$cc_t.sh" > "$tmp/case-$cc_t.out" 2>&1; then r=0; else r=$?; fi
+    cat "$tmp/case-$cc_t.out"
+    case $cc_t in synthetic) cc_mark='^CHANGECLASS .* PASS$'; cc_bad='^CHANGECLASS .* FAIL$' ;; *) cc_mark='^DOCSONLY .* PASS$'; cc_bad='^DOCSONLY .* FAIL$' ;; esac
+    if [ "$r" -eq 0 ] && ! grep -q "$cc_mark" "$tmp/case-$cc_t.out"; then
+      echo "NO_CONTROLS tests/change-class/$cc_t.sh"
+      r=1
+    fi
+    if [ "$r" -eq 0 ] && grep -q "$cc_bad" "$tmp/case-$cc_t.out"; then r=1; fi
+    if [ "$r" -ne 0 ] && { [ "$cc_rc" -eq 0 ] || [ "$r" -gt "$cc_rc" ]; }; then cc_rc=$r; fi
+  done
+  return "$cc_rc"
 }
 
 # docs-claims (TOOL-02, D-60): the documented gate command is true. scripts/docs-check reads README.md, AGENTS.md and the usage line of this script:
@@ -6798,6 +6827,9 @@ selftest() {
     "mutation-workflow-agg-oneline|rule-agg-oneline|agg-run-oneline" \
     "mutation-workflow-agg-step-if|rule-agg-step-if|agg-step-if" \
     "mutation-workflow-agg-skipped|rule-agg-result rule-agg-line|agg-skipped-ok" \
+    "mutation-workflow-fastpath-classify|rule-fastpath-order rule-fastpath-job-classify|fastpath-no-classify fastpath-no-fallback" \
+    "mutation-workflow-fastpath-default|rule-fastpath-default|fastpath-default-flipped fastpath-full-in-docs-guard" \
+    "mutation-workflow-fastpath-guard|rule-fastpath-guard|fastpath-docs-unguarded" \
     "mutation-workflow-staged|rule-staged-trigger rule-staged-inputs rule-staged-matrix|staged-pull-request staged-push staged-inputs staged-matrix"; do
     wm_name=${wm_row%%|*}
     wm_rest=${wm_row#*|}
@@ -8267,6 +8299,35 @@ inventory_missing() {
   ' "$1"
 }
 
+# docs_only_stage NAME: 0 when the stage belongs to the documentation fast path (--docs-only). The set is the stages whose INPUT FILES a change that
+# scripts/change-class calls docs-only can touch (README.md, AGENTS.md, PLANNING.md, PROVENANCE.md and docs/**/*.md), each one named with the files it reads;
+# every other stage reads code, scripts, fixtures, tests or build products that such a change cannot alter, or is a control of a checker that such a change
+# cannot alter. docs-only mode fails if a name here is not a real run_stage name (docs_only_names_ran), so a typo cannot silently skip a stage.
+#   decision-records     docs/decisions/*.md (decision-check)
+#   profile-records      profiles/*/rN.toml decision references into docs/decisions (profile-check)
+#   provenance           PROVENANCE.md, and the provenance markers in every tracked text file under docs/
+#   protocol-order       docs/decisions/0001-language-build.protocol.md and its record, read through git history
+#   results              docs/decisions/0001-language-build.protocol.md and the record (check-results)
+#   rights-tree          content scan of every tracked or untracked file, documentation included
+#   profile-inventory    docs/claim-inventory/*.md against the profile records, the evidence tier policy and docs/evidence/research
+#   workflow             .github/workflows (static check; kept so the fast path wiring is judged on every run)
+#   docs-claims          README.md, AGENTS.md, docs/integration, docs/evidence, docs/releases.md (docs-check)
+#   console-readme-text  README.md limit phrases (console_text_ok rootreadme), the one README check that the full gate runs inside the console stage
+# Skipped on purpose, with the reason: the negative-control stages and *-controls stages (they judge a checker that a documentation edit cannot change;
+# the checker's own change is a full run), every build, run, sanitizer, fuzz, benchmark, adapter, host and package stage (their inputs are code, which a
+# documentation edit cannot change), preflight (tools, not content; the fast path needs no assembler), and the licences stage (SPDX headers of code).
+docs_only_stage() {
+  case $1 in
+    decision-records | profile-records | provenance | protocol-order | results | rights-tree | profile-inventory | workflow | docs-claims | console-readme-text) return 0 ;;
+  esac
+  return 1
+}
+
+# docs_console_readme_text: the root README limit phrases, the same check the console stage makes on this file (only the fast path runs it alone)
+docs_console_readme_text() {
+  console_text_ok rootreadme README.md
+}
+
 # run_stage NAME FUNCTION : prints the verdict line, then any detail output indented. With --stage NAME every other stage is
 # skipped and the one match is remembered, so an unknown NAME can be refused after the list instead of passing vacuously.
 run_stage() {
@@ -8274,6 +8335,9 @@ run_stage() {
   fn=$2
   if [ -n "$only_stage" ] && [ "$only_stage" != "$name" ]; then
     return 0
+  fi
+  if [ "$docs_only" -eq 1 ]; then
+    if docs_only_stage "$name"; then ran_docs_names="$ran_docs_names $name"; else skipped_names="$skipped_names $name"; return 0; fi
   fi
   stage_ran=1
   ran_fns="$ran_fns $fn"
@@ -8304,7 +8368,7 @@ run_stage() {
 }
 
 usage() {
-  echo "usage: sh scripts/check [--selftest [NAME] | --stage NAME] [--timing]" >&2
+  echo "usage: sh scripts/check [--selftest [NAME] | --stage NAME | --docs-only [--base REV]] [--timing]" >&2
   exit 2
 }
 
@@ -8314,13 +8378,29 @@ ran_fns=""
 st_sel=""
 # --timing may stand anywhere: take it out of the argument list, keeping the order of the rest
 timing=0
+docs_only=0
+have_base=0
+base_arg=""
+ran_docs_names=""
+skipped_names=""
 n_args=$#
 while [ "$n_args" -gt 0 ]; do
   a=$1
   shift
   n_args=$((n_args - 1))
-  if [ "$a" = "--timing" ]; then timing=1; else set -- "$@" "$a"; fi
+  if [ "$a" = "--timing" ]; then timing=1
+  elif [ "$a" = "--docs-only" ]; then docs_only=1
+  elif [ "$a" = "--base" ]; then
+    [ "$n_args" -gt 0 ] || usage
+    base_arg=$1
+    shift
+    n_args=$((n_args - 1))
+    have_base=1
+  else set -- "$@" "$a"; fi
 done
+# --base belongs to --docs-only alone, and --docs-only takes no stage, selftest or other argument
+if [ "$have_base" -eq 1 ] && [ "$docs_only" -eq 0 ]; then usage; fi
+if [ "$docs_only" -eq 1 ] && [ $# -gt 0 ]; then usage; fi
 if [ $# -gt 0 ]; then
   case $1 in
     --selftest)
@@ -8338,10 +8418,22 @@ if [ $# -gt 0 ]; then
   esac
 fi
 
-# every run records its stages (build/ is gitignored): truncated here, one line per stage that runs
+# every run records its stages (build/ is gitignored): truncated here, one line per stage that runs. The fast path writes its own file.
 results_tsv="$root/build/gate/results.tsv"
+[ "$docs_only" -eq 0 ] || results_tsv="$root/build/gate/results-docs-only.tsv"
 mkdir -p "$root/build/gate" || { echo "HARNESS_ERROR cannot create build/gate" >&2; exit 2; }
 : > "$results_tsv"
+
+# the fast path judges its own eligibility first, with the same classifier that CI uses; anything but the exact line docs-only is refused
+if [ "$docs_only" -eq 1 ]; then
+  if [ "$have_base" -eq 1 ]; then cc_class=$(sh "$here/change-class" --base "$base_arg") || cc_class=full; else cc_class=$(sh "$here/change-class") || cc_class=full; fi
+  echo "CHANGE_CLASS $cc_class"
+  if [ "$cc_class" != docs-only ]; then
+    echo "DOCS_ONLY_REFUSED this change is not documentation-only (or cannot be classified): run the full gate, sh scripts/check"
+    echo "CHECK RESULT FAIL (docs-only fast path refused)"
+    exit 1
+  fi
+fi
 
 run_stage preflight stage_preflight
 run_stage ledger-entries stage_ledger_entries
@@ -8385,7 +8477,9 @@ run_stage opcode-oracle-negatives stage_opcode_oracle_negatives
 run_stage xasm-negatives stage_xasm_negatives
 run_stage workflow stage_workflow
 run_stage workflow-negatives stage_workflow_negatives
+run_stage change-class stage_change_class
 run_stage docs-claims stage_docs_claims
+[ "$docs_only" -eq 0 ] || run_stage console-readme-text docs_console_readme_text
 run_stage docs-claims-negatives stage_docs_claims_negatives
 run_stage ci-timings-controls stage_ci_timings_controls
 run_stage fixture-build stage_fixture_build
@@ -8432,6 +8526,24 @@ if [ -n "$only_stage" ]; then
   [ "$stage_ran" -eq 1 ] || usage
   if [ "$errs" -gt 0 ]; then exit 2; fi
   if [ "$fails" -gt 0 ]; then exit 1; fi
+  exit 0
+fi
+if [ "$docs_only" -eq 1 ]; then
+  # the fast path: every named stage must really have run (a typo in docs_only_stage must not skip one), then say what was skipped and end on a line
+  # that the full gate never prints
+  for dn in decision-records profile-records provenance protocol-order results rights-tree profile-inventory workflow docs-claims console-readme-text; do
+    case " $ran_docs_names " in
+      *" $dn "*) : ;;
+      *) echo "DOCS_ONLY_STAGE_NOT_RUN $dn"; fails=$((fails + 1)) ;;
+    esac
+  done
+  ds_n=0
+  for dn in $skipped_names; do ds_n=$((ds_n + 1)); done
+  echo "DOCS_ONLY_SKIPPED $ds_n stages (not run, not a pass): $skipped_names"
+  echo "DOCS_ONLY_NOTE a documentation-only change; the full gate (sh scripts/check) was NOT run and its stages above were NOT judged"
+  if [ "$errs" -gt 0 ]; then echo "CHECK RESULT FAIL (docs-only fast path)"; exit 2; fi
+  if [ "$fails" -gt 0 ]; then echo "CHECK RESULT FAIL (docs-only fast path)"; exit 1; fi
+  echo "CHECK RESULT PASS (docs-only fast path)"
   exit 0
 fi
 inv_miss=$(inventory_missing "$here/check" "$ran_fns") || { echo "HARNESS_ERROR cannot read the stage inventory" >&2; exit 2; }

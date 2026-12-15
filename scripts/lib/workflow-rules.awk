@@ -13,11 +13,12 @@
 # Output records, one per line:  V TAB CODE TAB LINE TAB DETAIL   and a single last  E TAB LINES  (a run that prints no E line is dead).
 # Codes owned here: WF_NO_PERMISSIONS WF_EXCESS_PERMISSION WF_UNPINNED_ACTION WF_UNEXPECTED_ACTION WF_FORBIDDEN_TRIGGER
 #   WF_MISSING_FETCH_DEPTH WF_PERSIST_CREDENTIALS WF_SHELL WF_RUNNER WF_NO_GATE_STEP WF_EXPR_IN_RUN WF_UNTRUSTED_EXPR
-#   WF_FORBIDDEN_KEY WF_CONCURRENCY WF_NO_CC65_STEP WF_NO_TIMEOUT WF_AGGREGATOR WF_STAGED WF_UNPARSABLE.
+#   WF_FORBIDDEN_KEY WF_CONCURRENCY WF_NO_CC65_STEP WF_NO_TIMEOUT WF_AGGREGATOR WF_FAST_PATH WF_STAGED WF_UNPARSABLE.
 # The expression rules read every ${{ }} on every line that is not a YAML comment (the content of a run block included, a shell comment
 # in it too: the runner expands it before the shell sees the text). An expression inside a run value or run block is WF_EXPR_IN_RUN;
 # an expression anywhere that is not on the allowlist is WF_UNTRUSTED_EXPR (D-62, T-02-38). Allowed: github.event.pull_request.base.sha,
-# github.event_name, github.workflow, github.ref, github.sha, and one of those compared with == to a quoted lowercase word.
+# github.event.before (a commit name that scripts/change-class validates as lower-case hex before it believes it), github.event_name,
+# github.workflow, github.ref, github.sha, and one of those compared with == to a quoted lowercase word.
 # WF_FORBIDDEN_KEY: a secrets reference (the key secrets, or the text secrets. or secrets[ on any non-comment line), a self-hosted runner, a
 # continue-on-error key, or a failure swallowed in a run block with || true or || : (the gate must be able to fail, D-62).
 # WF_CONCURRENCY: the top-level concurrency block must carry group gate-${{ github.workflow }}-${{ github.ref }} and cancel-in-progress
@@ -34,6 +35,13 @@
 # test "$VAR" = success for that entry (only the result success passes). Nothing else may run in that job: its run block may hold only those test
 # lines and plain echo lines, it may not carry a one-line run value, and no step in it may carry an if key (each of those could end the job early).
 # The expression needs.JOB.result is allowed in the job gate only.
+# WF_FAST_PATH (fastpath=1 only; gate.yml, quick task 261215-dfp): the documentation fast path is wired and the full gate stays the default.
+# Every job but gate needs a step named Classify change, with no if key, whose run block holds a line with both sh scripts/change-class and || class=full
+# (a failed classifier is a full run), and that step comes before the step that runs the gate command. A step that runs exactly the gate command (a run that is, or
+# a run block holding a line, exactly sh scripts/check) may carry no if key or exactly  env.GATE_DOCS_ONLY != 'true'  (so the full gate is the default, also
+# when the variable is unset). A step that runs a --docs-only gate must carry exactly  env.GATE_DOCS_ONLY == 'true'  or sit directly under the shell line
+# if [ "$GATE_DOCS_ONLY" = true ]; then . Every job but gate needs such a docs-only step. The rules apply when workflow-check reads the repository itself or a
+# workflow that names change-class (the older mini-roots of tests/workflow predate the fast path and exercise other rules).
 # WF_STAGED (staged=1 only): the staged workflow runs from a schedule and a manual dispatch and nothing else, with no dispatch input and no matrix. A key directly under on
 # that is neither schedule nor workflow_dispatch (the pull request and push triggers among them) or the scalar form of on, a key under workflow_dispatch (inputs), and a
 # strategy or matrix key anywhere in the file are each one violation. A list item directly under on is outside the shape of the file and is WF_UNPARSABLE.
@@ -178,6 +186,8 @@ function job_end() {
   if (needgate && jobid != "gate" && !jcheck) viol("WF_NO_GATE_STEP", jobline, "job " jobid " runs no step with the gate command sh scripts/check")  # rule-job-gate
   if (needgate && jcheck && jcc65bad) viol("WF_NO_CC65_STEP", jobline, "job " jobid " runs the gate command with no apt-get install of cc65 before it")  # rule-cc65-step
   if (needgate && ((jobid == "gate" && jname != "gate") || (jobid != "gate" && jname == "gate"))) viol("WF_AGGREGATOR", jobline, "only the job gate may be named gate, and it must be")  # rule-agg-name
+  if (fastpath && needgate && jobid != "gate" && !jclass) viol("WF_FAST_PATH", jobline, "job " jobid " has no Classify change step (no if key, sh scripts/change-class with || class=full)")  # rule-fastpath-job-classify
+  if (fastpath && needgate && jobid != "gate" && !jdocs) viol("WF_FAST_PATH", jobline, "job " jobid " has no docs-only gate step")  # rule-fastpath-job-docs
   if (needgate && jobid == "gate" && jif != "always()") viol("WF_AGGREGATOR", jobline, "the job gate needs if: always() (a skipped job reads as passing)")  # rule-agg-if
 }
 
@@ -194,6 +204,13 @@ function step_end(   ischeckout) {
     if (!jcc65seen) jcc65bad = 1
   }
   if (scc65) jcc65seen = 1
+  if (fastpath && needgate && jobid != "gate") {
+    if (sname == "Classify change" && sif == "" && sclassrun) jclass = 1  # rule-fastpath-classify
+    if ((scheck || srun == "sh scripts/check") && !jclass) viol("WF_FAST_PATH", stepline, "the gate command runs before a Classify change step that runs sh scripts/change-class with || class=full")  # rule-fastpath-order
+    if ((scheck || srun == "sh scripts/check") && sif != "" && sif != "env.GATE_DOCS_ONLY != 'true'") viol("WF_FAST_PATH", stepline, "the full gate step may carry no if key or exactly env.GATE_DOCS_ONLY != 'true'")  # rule-fastpath-default
+    if (sdocs && sif != "env.GATE_DOCS_ONLY == 'true'" && !sdocsguard) viol("WF_FAST_PATH", stepline, "a docs-only gate step needs if env.GATE_DOCS_ONLY == 'true' or the shell line if [ \"$GATE_DOCS_ONLY\" = true ]; then above it")  # rule-fastpath-guard
+    if (sdocs) jdocs = 1
+  }
 }
 
 BEGIN {
@@ -206,6 +223,7 @@ BEGIN {
   nsc = 0
   cid[0] = 0
   allow["github.event.pull_request.base.sha"] = 1
+  allow["github.event.before"] = 1
   allow["github.event_name"] = 1
   allow["github.workflow"] = 1
   allow["github.ref"] = 1
@@ -226,6 +244,12 @@ BEGIN {
     if (ind > bsk) {
       if (instep && bskey == "run" && cc65_line(text)) scc65 = 1
       if (instep && bskey == "run" && text == "sh scripts/check") scheck = 1
+      if (instep && bskey == "run" && index(text, "sh scripts/change-class") > 0 && index(text, "|| class=full") > 0) sclassrun = 1
+      if (instep && bskey == "run" && index(text, "scripts/check --docs-only") > 0) {
+        sdocs = 1
+        if (prevtext == "if [ \"$GATE_DOCS_ONLY\" = true ]; then") sdocsguard = 1
+      }
+      if (instep && bskey == "run" && substr(text, 1, 1) != "#") prevtext = text
       if (jobid == "gate" && bskey == "run") agg_mark(text)
       if (needgate && jobid == "gate" && bskey == "run" && !agg_line_ok(text)) viol("WF_AGGREGATOR", ln, "the job gate may run only test lines of the form test \"$VAR\" = success and plain echo lines")  # rule-agg-line
       scan_text(text, ln, bskey == "run")
@@ -288,6 +312,7 @@ BEGIN {
     bs = 1
     bsk = ki
     bskey = key
+    prevtext = ""
   } else check_scalar(val, ln)
 
   # expressions on this line (a run value on one line is a run block for the expression rules)
@@ -312,6 +337,10 @@ BEGIN {
     spc = ""
     scc65 = 0
     scheck = 0
+    sif = ""
+    sclassrun = 0
+    sdocs = 0
+    sdocsguard = 0
     stepline = ln
   }
 
@@ -348,6 +377,8 @@ BEGIN {
     jcheck = 0
     jcc65seen = 0
     jcc65bad = 0
+    jclass = 0
+    jdocs = 0
     stepsk = -1
     stepind = -1
   }
@@ -402,6 +433,8 @@ BEGIN {
   }
   if (instep && ki == stepind + 2 && key == "name") sname = val
   if (instep && ki == stepind + 2 && key == "run") srun = val
+  if (instep && ki == stepind + 2 && key == "if") sif = val
+  if (instep && ki == stepind + 2 && key == "run" && index(val, "scripts/check --docs-only") > 0) sdocs = 1
   if (instep && ki == stepind + 2 && key == "run" && cc65_line(val)) scc65 = 1
   if (instep && ki == stepind + 2 && key == "uses") suses = val
   if (instep && key == "fetch-depth") sfd = val

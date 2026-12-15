@@ -20,6 +20,9 @@
 #     WF_NO_GATE_STEP          gate.yml is missing, has no step named Gate whose run is exactly: sh scripts/check, or has a job other than gate that
 #                              runs no step with the gate command (a run that is, or a run block holding a line, exactly sh scripts/check)
 #     WF_NO_CC65_STEP          in a job that runs the gate command, no step before it runs an apt-get install command that names cc65 (D-60)
+#     WF_FAST_PATH             gate.yml (the repository itself, or a mini-root whose gate.yml names change-class): a job without a Classify change step before
+#                              the gate that runs scripts/change-class with a full fallback, a full gate step that is not the default (no if key, or exactly
+#                              env.GATE_DOCS_ONLY != 'true'), a docs-only gate step that is not guarded, or a job with no docs-only gate step
 #     WF_NO_TIMEOUT            a job without timeout-minutes, or one that is not a whole number from 1 to 30 (any workflow file)
 #     WF_AGGREGATOR            the job gate (the required check, quick task 261112-ci-parallel-awk) is missing, is not named gate, does not need
 #                              exactly the other jobs, lacks if: always(), does not test every needed result with test "$VAR" = success, or can end early
@@ -49,6 +52,7 @@ usage() {
 expect=""
 have_expect=0
 root=$(cd "$here/.." && pwd)
+repo_root=$root
 while [ $# -gt 0 ]; do
   case $1 in
     --expect) [ $# -ge 2 ] || usage; expect=$2; have_expect=1; shift 2 ;;
@@ -99,10 +103,13 @@ for f in "$wfdir"/*.yml "$wfdir"/*.yaml; do
   fi
   needgate=0
   [ "$base" = "gate.yml" ] && needgate=1
+  # the fast-path rules read the repository's own workflow always (a deleted classifier step must not silence them), and a mini-root only when it names change-class
+  fastpath=0
+  if [ "$root" = "$repo_root" ] || grep -q 'change-class' "$f"; then fastpath=1; fi
   staged=0
   [ "$base" = "staged.yml" ] && staged=1
   # no pipeline: a failing awk must not read as no violations
-  if awk -v needgate="$needgate" -v staged="$staged" -f "$here/lib/workflow-rules.awk" "$f" > "$tmp/s2" 2> /dev/null; then :; else
+  if awk -v needgate="$needgate" -v staged="$staged" -v fastpath="$fastpath" -f "$here/lib/workflow-rules.awk" "$f" > "$tmp/s2" 2> /dev/null; then :; else
     echo "HARNESS_AWK_FAILED $rel" >&2
     exit 2
   fi

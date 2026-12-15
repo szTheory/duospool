@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Mutant: the base need not be an ancestor of the head, so a rewritten history is classified. The not-ancestor force control must turn red on it.
+tag=rule-ancestor-dropped
+file=scripts/change-class
+anchor=g merge-base --is-ancestor "$base" "$head" 2> /dev/null ||
+replace=true ||

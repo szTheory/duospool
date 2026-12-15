@@ -1,0 +1,145 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# change-class - classify a change as docs-only or full, so a documentation edit does not pay for the whole gate (quick task
+# 261215-dfp). It reads git only; it never runs a gate stage and never changes the tree.
+# usage: change-class [--repo DIR] [--base REV [--head REV]]
+#   no --base      the working tree against HEAD: tracked changes (staged or not) plus untracked files that are not ignored
+#   --base REV     the tree at REV against the tree at --head (default HEAD); REV must be a full hex object name that exists and is an
+#                  ancestor of the head (an unresolvable, all-zero, rewritten or shallow-missing base is a full run)
+#   --repo DIR     the repository to read (default: the repository that holds this script); the controls point it at a scratch one
+# stdout: exactly one line, docs-only or full. Anything other than the exact line docs-only means run the full gate. The reason for
+#   full goes to stderr as  change-class: full: REASON . The exit status is 0 whenever a class was printed; a usage error prints full and
+#   exits 2. FAIL CLOSED: an empty diff, a path outside the allowlist, a deletion, a rename, a mode other than a regular non-executable
+#   file, an unusual path, a git failure and any unexpected state all print full.
+# The allowlist below is the ONLY place that says what is documentation. It is deliberately narrow, and every entry names the gate
+# stage that reads those files, which scripts/check --docs-only keeps in its stage set (record in docs/ci-timings.md):
+#   README.md       docs-claims (docs-check), console-readme-text (the root README limit phrases that the console stage checks)
+#   AGENTS.md       docs-claims (the documented gate command)
+#   PLANNING.md     rights-tree (the content scan); nothing parses it
+#   PROVENANCE.md   provenance (the register and its markers), rights-tree
+#   docs/**/*.md    docs-claims (reports, evidence notes, releases), decision-records, protocol-order, results (docs/decisions),
+#                   profile-records (decision references), profile-inventory (docs/claim-inventory, the evidence tier policy), provenance
+#                   (markers under docs), rights-tree
+# Not documentation, whatever the extension: .tsv and other data under docs/, every md file below hosts/, fixtures/, ledger/, tests/,
+# .github/ and .claude/ (inputs of build and text stages), and every unknown path.
+# Awk-free on purpose (one git call and the shell); a path must be plain: letters, digits, dot, underscore, hyphen and slash only,
+# so a quoted, spaced or non-ASCII path never matches and the run is full.
+LC_ALL=C; export LC_ALL
+set -f   # a path with a glob character must not expand in the loops below
+
+# is_doc_path PATH: the allowlist (rule-allowlist)
+is_doc_path() {
+  case $1 in
+    *[!A-Za-z0-9._/-]*) return 1 ;;
+    /* | */ | *//* | ../* | */../* | */.. | .. | ./* | */./*) return 1 ;;
+    README.md | AGENTS.md | PLANNING.md | PROVENANCE.md) return 0 ;;  # rule-allowlist-root
+    docs/*.md) return 0 ;;  # rule-allowlist-docs
+  esac
+  return 1
+}
+
+full() {
+  echo "change-class: full: $1" >&2
+  return 1
+}
+
+# classify: prints docs-only and returns 0, or prints a reason on stderr and returns 1
+classify() {
+  repo=$1
+  base=$2
+  head=$3
+  tab=$(printf '\t')
+  g() { git -C "$repo" "$@"; }
+  g rev-parse --git-dir > /dev/null 2>&1 || { full "not a git repository"; return 1; }
+  if [ -n "$base" ]; then
+    case $base in
+      *[!0-9a-f]*) full "the base is not a lower-case hex object name"; return 1 ;;
+    esac
+    [ "${#base}" -ge 40 ] || { full "the base is not a full object name"; return 1; }
+    case $base in
+      *[1-9a-f]*) : ;;
+      *) full "the base is the all-zero object name"; return 1 ;;
+    esac
+    g cat-file -e "$base^{commit}" 2> /dev/null || { full "the base commit is not present"; return 1; }
+    g rev-parse --verify --quiet "$head^{commit}" > /dev/null 2>&1 || { full "the head does not resolve"; return 1; }
+    g merge-base --is-ancestor "$base" "$head" 2> /dev/null || { full "the base is not an ancestor of the head (rewritten history)"; return 1; }
+    raw=$(g -c core.quotePath=true diff --raw --no-renames --no-abbrev "$base" "$head" 2> /dev/null) || { full "git diff failed"; return 1; }
+    untracked=""
+  else
+    g rev-parse --verify --quiet 'HEAD^{commit}' > /dev/null 2>&1 || { full "HEAD does not resolve"; return 1; }
+    raw=$(g -c core.quotePath=true diff --raw --no-renames --no-abbrev HEAD 2> /dev/null) || { full "git diff failed"; return 1; }
+    untracked=$(g -c core.quotePath=true ls-files -o --exclude-standard 2> /dev/null) || { full "git ls-files failed"; return 1; }
+  fi
+  n=0
+  # tracked changes: ":oldmode newmode oldsha newsha STATUS<TAB>path"
+  if [ -n "$raw" ]; then
+    oldifs=$IFS
+    nl='
+'
+    IFS=$nl
+    for line in $raw; do
+      IFS=$oldifs
+      meta=${line%%"$tab"*}
+      path=${line#*"$tab"}
+      [ "$meta" != "$line" ] || { full "an unreadable diff line"; return 1; }
+      set -- $meta
+      [ $# -eq 5 ] || { full "an unreadable diff header"; return 1; }
+      oldmode=${1#:}
+      newmode=$2
+      status=$5
+      is_doc_path "$path" || { full "outside the docs allowlist: $path"; return 1; }
+      case $status in
+        A) [ "$oldmode" = 000000 ] || { full "an added path with an old mode"; return 1; } ;;
+        M) [ "$oldmode" = 100644 ] || { full "a modified path that was not a regular file: $path"; return 1; } ;;
+        *) full "status $status (a deletion, rename, copy, type change or unmerged path): $path"; return 1 ;;
+      esac
+      [ "$newmode" = 100644 ] || { full "a path that is not a regular non-executable file: $path"; return 1; }
+      n=$((n + 1))
+      IFS=$nl
+    done
+    IFS=$oldifs
+  fi
+  if [ -n "$untracked" ]; then
+    oldifs=$IFS
+    IFS=$nl
+    for path in $untracked; do
+      IFS=$oldifs
+      is_doc_path "$path" || { full "untracked path outside the docs allowlist: $path"; return 1; }
+      [ -f "$repo/$path" ] && [ ! -L "$repo/$path" ] || { full "untracked path that is not a regular file: $path"; return 1; }
+      n=$((n + 1))
+      IFS=$nl
+    done
+    IFS=$oldifs
+  fi
+  [ "$n" -gt 0 ] || { full "an empty diff (nothing to classify)"; return 1; }
+  echo docs-only
+  return 0
+}
+
+usage() {
+  echo "usage: change-class [--repo DIR] [--base REV [--head REV]]" >&2
+  echo full
+  exit 2
+}
+
+repo=$(cd "$(dirname "$0")/.." 2> /dev/null && pwd) || repo=.
+base=""
+head=HEAD
+while [ $# -gt 0 ]; do
+  case $1 in
+    --repo) [ $# -ge 2 ] || usage; repo=$2; shift 2 ;;
+    --base) [ $# -ge 2 ] || usage; base=$2; shift 2 ;;
+    --head) [ $# -ge 2 ] || usage; head=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[ -z "$base" ] && [ "$head" != HEAD ] && usage
+
+# a failing or syntactically odd run must never read as docs-only: only the exact line docs-only from a classify that returned 0 counts
+if out=$(classify "$repo" "$base" "$head"); then
+  if [ "$out" = docs-only ]; then echo docs-only; exit 0; fi
+fi
+echo full
+exit 0

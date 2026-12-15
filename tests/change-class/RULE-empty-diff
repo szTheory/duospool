@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Mutant: an empty diff is accepted as docs-only. The empty-diff force control must turn red on it.
+tag=rule-empty-diff-accepted
+file=scripts/change-class
+anchor=[ "$n" -gt 0 ] ||
+replace=[ "$n" -ge 0 ] ||
