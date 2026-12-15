@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The one source mutation of the console-negatives stage (plan 29-02): a scratch copy of the live libretro core reads and logs the
+# console choice but binds 0 to the machine whatever was chosen. The two choices then give equal frames, and the log value 1 meets
+# a non-black frame, so scripts/console-check must fail with CONSOLE_CHOICES_EQUAL and CONSOLE_LOG_OUTCOME. The anchor occurs
+# exactly once in hosts/libretro/libretro.c.
+tag=rule-console-ignore-choice
+file=hosts/libretro/libretro.c
+anchor=bindings[0].value = d6;
+replace=bindings[0].value = "0";
