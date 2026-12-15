@@ -45,21 +45,22 @@ The milestone audit was done before the release. The release was published from 
 
 ## Deck retest
 
-REL-03: pending owner
+REL-03: recorded by the owner (Deck session, 2026-12-16). E0 integration observation only.
 
-The retest needs the published build and an owner's hands, so it is not done here. Phase 30 stays incomplete and the milestone is not archived until the owner reports.
+Build under test: the published `v1.8-preview.1` core, installed behind the existing frontend entries on the Deck. Labels follow the v1.7 neutral scheme.
 
-Steps:
+Live Deck observation (title D, TurboGrafx-16 value, the one live session):
 
-1. Download the assets from the release page, or the tarball, and verify them with `SHA256SUMS`.
-2. Copy `duospool_libretro.so` into RetroArch's cores directory and `duospool_libretro.info` into its info directory, with the paths in `PREVIEW.md`.
-3. Load the owned fixture asset first as a sanity check: the colour changes with input and a steady low tone plays.
-4. With content from your own library, in this order:
-   1. Speed and audio first, on one title in the default Console setting. Note whether it runs at full speed, whether audio is present, and its character in plain words.
-   2. The black-screen titles.
-   3. One Japanese title.
-5. For each title run both Console values, TurboGrafx-16 (the default) and PC Engine. Restart or reload the content after changing the option, because the choice applies when content loads or resets.
-6. For every run read the RetroArch log and note the `duospool-build` line (`id=preview opt=1 test=0`) and the `duospool: console=` line with its console, `io_1000_d6_value` and `source` fields.
-7. Report per run: title label, Console value, the log line text, whether a picture appears or the screen stays black, whether audio is present, and speed. Report to the agent in the session.
+- Audio sounded fine. The garbling the owner reported on `v1.6-preview.1` was not heard.
+- Input may feel slightly delayed. The owner could not tell confidently, so this is a lead to measure and not a finding.
+- Full-speed pacing was not independently confirmed.
+- The log confirmed a clean unload and carried `duospool-build id=preview opt=1 test=0` and `duospool: console=turbografx16 io_1000_d6_value=0 source=frontend`.
 
-This note will carry neutral labels only (title A, title B, J1). The names of the titles actually run go only in the private planning checkout. The report is an integration observation and gives no compatibility, accuracy or region claim.
+Automated runs of the published core on the Deck (frontend-supplied option, fresh loads):
+
+- TurboGrafx-16 selected bit 6 = 0 and PC Engine selected bit 6 = 1, both from the frontend option.
+- The owned fixture asset and title D produced a picture and nonzero audio samples in both modes.
+- Titles A and B produced a changing picture and nonzero audio within 360 calls in the TurboGrafx-16 mode. Title B first reported black at call 61 and then produced output.
+- In the PC Engine mode titles A and B stayed black and silent through the same bound.
+
+Not measured or not observed: speed on the Deck (no pacing figure), live play in the PC Engine mode, live play of titles A and B, and input latency. Nothing here is a compatibility, accuracy, support or region claim, and the observation says nothing about which value real hardware reads.
