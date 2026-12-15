@@ -24,7 +24,8 @@ native-fixture native-callback-safety native-media native-app-picker native-ui-l
 unique_markers='NATIVE_GUEST_READY NATIVE_RAW_VIDEO NATIVE_FRAME_PRESENTED NATIVE_RAW_PCM
 NATIVE_AUDIO_CALLBACK NATIVE_TEARDOWN NATIVE_TRACER'
 
-required_lines='NATIVE_FIXTURE_CONTROL wrong-expected ok
+required_lines='PACE_CONTROLS ok
+NATIVE_FIXTURE_CONTROL wrong-expected ok
 NATIVE_MEDIA_CONTROL wrong-pixel ok
 NATIVE_MEDIA_CONTROL malformed-refused ok
 NATIVE_MEDIA_CONTROL audio-counter-refused ok

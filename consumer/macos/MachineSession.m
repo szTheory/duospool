@@ -62,6 +62,30 @@ static const duospool_binding DSHostProfileBindings[7] = {
     {"powerup_policy", "zero"},
 };
 
+#if defined(DS_HOST_PROOF)
+typedef enum {
+    DSPaceChunk, DSPaceEnqueue, DSPacePush, DSPaceFrame, DSPaceReplace, DSPaceReceipt, DSPaceDraw
+} DSPaceKind;
+
+typedef struct {
+    DSPaceKind kind;
+    uint64_t ns, generation, mclk, frame, origin;
+    uint32_t rgba, mask, queued;
+    uint64_t lost, underflow, overflow, callbacks;
+} DSPaceEvent;
+
+enum { DSPaceCapacity = 2048 };
+
+/* FNV-1a records repeatability of the complete raw sink prefix. */
+static uint64_t ds_pacing_digest(uint64_t hash, const uint8_t *bytes, size_t count)
+{
+    for (size_t i = 0u; i < count; i++) {
+        hash = (hash ^ bytes[i]) * UINT64_C(1099511628211);
+    }
+    return hash;
+}
+#endif
+
 @interface DSHostObservation ()
 @property(nonatomic, readwrite) uint64_t generation;
 @property(nonatomic, readwrite) uint64_t machineTime;
@@ -102,6 +126,8 @@ static const duospool_binding DSHostProfileBindings[7] = {
 @property(nonatomic, readwrite) uint64_t proofStalePublications;
 @property(nonatomic, readwrite) uint64_t proofOldGenerationCallbacks;
 @property(nonatomic, readwrite) uint64_t proofReadyMclk;
+@property(nonatomic, readwrite) uint32_t pacingRGBA;
+@property(nonatomic, readwrite) uint64_t pacingOrigin;
 @property(nonatomic, readwrite) NSString *proofAckLog;
 #endif
 @end
@@ -179,6 +205,19 @@ static const duospool_binding DSHostProfileBindings[7] = {
     _Atomic uint64_t _proofStalePublications;
     uint64_t _proofReadyMclk;
     NSMutableString *_proofAckLog;
+    NSString *_paceScenario;
+    NSLock *_paceLock;
+    DSPaceEvent *_paceEvents;
+    NSUInteger _paceCount;
+    BOOL _paceOverflow;
+    uint64_t _paceStart;
+    uint64_t _paceOrigin;
+    uint32_t _paceRGBA;
+    uint32_t _paceMask;
+    uint64_t _paceVideoDigest, _paceAudioDigest, _paceMediaClock;
+    uint64_t _paceInputClock, _paceVideoBytes, _paceAudioBytes;
+    BOOL _paceWaitingForSuccessor;
+    unsigned int _paceResponsive;
 #endif
 }
 @end
@@ -190,6 +229,15 @@ static uint64_t ds_monotonic_ns(void)
         return 0u;
     }
     return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
+}
+
+/* Keep the previous schedule after a small scheduling overrun. Rebase when
+ * already a whole additional period late to bound the catch-up burst. */
+uint64_t DSHostAdvanceDeadline(uint64_t previous, uint64_t period, uint64_t now)
+{
+    if (previous == 0u || now == 0u || previous > UINT64_MAX - period) return 0u;
+    uint64_t next = previous + period;
+    return now > next && now - next >= period ? now : next;
 }
 
 static void ds_wait_until_ns(uint64_t deadline)
@@ -772,6 +820,80 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
 
 @implementation DSMachineSession
 
+#if defined(DS_HOST_PROOF)
+- (BOOL)enablePacing:(NSString *)scenario
+{
+    if (_paceEvents != NULL || ![@[@"i", @"neutral", @"ii", @"delayed"] containsObject:scenario]) {
+        return NO;
+    }
+    _paceEvents = calloc(DSPaceCapacity, sizeof(*_paceEvents));
+    if (_paceEvents == NULL) return NO;
+    _paceScenario = [scenario copy];
+    _paceLock = [[NSLock alloc] init];
+    _paceStart = ds_monotonic_ns();
+    _paceVideoDigest = UINT64_C(14695981039346656037);
+    _paceAudioDigest = UINT64_C(14695981039346656037);
+    return _paceStart != 0u;
+}
+
+- (void)recordPacingEvent:(DSPaceEvent)event
+{
+    [_paceLock lock];
+    uint64_t now = ds_monotonic_ns();
+    if (_paceCount == DSPaceCapacity || now < _paceStart) {
+        _paceOverflow = YES;
+    } else {
+        event.ns = now - _paceStart;
+        _paceEvents[_paceCount++] = event;
+    }
+    [_paceLock unlock];
+}
+
+- (void)recordPacingObservation:(DSHostObservation *)observation kind:(DSPaceKind)kind
+{
+    if (_paceEvents != NULL && observation.running && observation.frameRGBA != nil) {
+        [self recordPacingEvent:(DSPaceEvent){.kind = kind, .generation = observation.generation,
+            .mclk = observation.machineTime, .frame = observation.frameNumber,
+            .origin = observation.pacingOrigin, .rgba = observation.pacingRGBA}];
+    }
+}
+
+- (void)recordPacingDraw:(DSHostObservation *)observation
+{
+    [self recordPacingObservation:observation kind:DSPaceDraw];
+}
+
+- (NSString *)pacingTrace
+{
+    static const char *const kinds[] = {"chunk", "enqueue", "push", "frame", "replace", "receipt", "draw"};
+    NSMutableString *out = [NSMutableString stringWithFormat:@"PACE_RUN scenario=%@ profile=pce-hucard-2btn@1 mapper=plain chunk_mclk=%u schedule=first_neutral_receipt clock=monotonic_ns mclk_hz=21477270 overflow=%u",
+        _paceScenario, DSHostRunChunkMclk, _paceOverflow ? 1u : 0u];
+    for (size_t i = 0u; i < sizeof(DSHostProfileBindings) / sizeof(DSHostProfileBindings[0]); i++) {
+        [out appendFormat:@" %s=%s", DSHostProfileBindings[i].name, DSHostProfileBindings[i].value];
+    }
+    [out appendString:@"\n"];
+    for (NSUInteger i = 0u; i < _paceCount; i++) {
+        DSPaceEvent row = _paceEvents[i];
+        [out appendFormat:@"PACE_EVENT %s %llu %llu %llu %llu %llu %08x %u %u %llu %llu %llu %llu\n",
+            kinds[row.kind], (unsigned long long)row.generation, (unsigned long long)row.ns,
+            (unsigned long long)row.mclk, (unsigned long long)row.frame, (unsigned long long)row.origin,
+            row.rgba, row.mask, row.queued, (unsigned long long)row.lost, (unsigned long long)row.underflow,
+            (unsigned long long)row.overflow, (unsigned long long)row.callbacks];
+    }
+    [out appendString:@"PACE_END\n"];
+    [out appendFormat:@"PACE_MEDIA input_mclk=%llu end_mclk=%llu video_bytes=%llu audio_bytes=%llu video=%016llx audio=%016llx\n",
+        (unsigned long long)_paceInputClock, (unsigned long long)_paceMediaClock,
+        (unsigned long long)_paceVideoBytes, (unsigned long long)_paceAudioBytes,
+        (unsigned long long)_paceVideoDigest, (unsigned long long)_paceAudioDigest];
+    return out;
+}
+
+- (void)dealloc
+{
+    free(_paceEvents);
+}
+#endif
+
 - (instancetype)initWithAudioOutput:(DSAudioOutput *)audioOutput updateHandler:(DSHostUpdateHandler)updateHandler
 {
     self = [super init];
@@ -821,6 +943,8 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
                                                                           frameRGBA:frame frameWidth:frameWidth frameHeight:frameHeight
                                                                             status:status refusal:refusal];
 #if defined(DS_HOST_PROOF)
+    observation.pacingRGBA = _paceRGBA;
+    observation.pacingOrigin = _paceOrigin;
     observation.proofRefusalCode = proofRefusalCode == NULL ? nil : [NSString stringWithUTF8String:proofRefusalCode];
     observation.proofMachineActive = machineActive;
     observation.proofFramePublished = frame != nil;
@@ -856,8 +980,15 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     }
 #endif
     [_deliveryLock lock];
+#if defined(DS_HOST_PROOF)
+    [self recordPacingObservation:_pendingObservation kind:DSPaceReplace];
+#endif
     _pendingObservation = observation;
-    if (!_deliveryScheduled) {
+    if (!_deliveryScheduled
+#if defined(DS_HOST_PROOF)
+        && !_paceWaitingForSuccessor
+#endif
+    ) {
         _deliveryScheduled = YES;
         dispatch_async(dispatch_get_main_queue(), ^{
             [self drainObservationMailbox];
@@ -871,11 +1002,21 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     DSHostObservation *observation;
 
     [_deliveryLock lock];
+#if defined(DS_HOST_PROOF)
+    if (_paceWaitingForSuccessor) {
+        _deliveryScheduled = NO;
+        [_deliveryLock unlock];
+        return;
+    }
+#endif
     observation = _pendingObservation;
     _pendingObservation = nil;
     [_deliveryLock unlock];
 
     if (observation != nil && atomic_load_explicit(&_generation, memory_order_acquire) == observation.generation) {
+#if defined(DS_HOST_PROOF)
+        [self recordPacingObservation:observation kind:DSPaceReceipt];
+#endif
         _updateHandler(observation);
     } else if (observation != nil) {
 #if defined(DS_HOST_PROOF)
@@ -884,7 +1025,11 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
     }
 
     [_deliveryLock lock];
-    if (_pendingObservation != nil) {
+    if (_pendingObservation != nil
+#if defined(DS_HOST_PROOF)
+        && !_paceWaitingForSuccessor
+#endif
+    ) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self drainObservationMailbox];
         });
@@ -986,6 +1131,14 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
         _inputFIFO[tail] = mask;
         _inputFIFOCount++;
         _inputQueuedTransitions++;
+#if defined(DS_HOST_PROOF)
+        if (_paceEvents != NULL) {
+            [_deliveryLock lock];
+            _paceWaitingForSuccessor = [_paceScenario isEqualToString:@"delayed"];
+            [_deliveryLock unlock];
+            [self recordPacingEvent:(DSPaceEvent){.kind = DSPaceEnqueue, .generation = generation, .mask = mask}];
+        }
+#endif
     } else {
         /* Ordinary saturation: keep the newest authoritative level and
          * reconcile it after the queue drains, counting the dropped level. */
@@ -1223,6 +1376,21 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
             failure = "pcm_counters_invalid";
             break;
         }
+#if defined(DS_HOST_PROOF)
+        if (self->_paceEvents != NULL) {
+            [self recordPacingEvent:(DSPaceEvent){.kind = DSPaceChunk, .generation = generation,
+                .mclk = self->_machineTime, .origin = runStart, .queued = [self->_audioOutput queuedFrameCount],
+                .lost = sinks[1].lost, .underflow = [self->_audioOutput underflowFrameCount],
+                .overflow = [self->_audioOutput overflowFrameCount], .callbacks = [self->_audioOutput callbackCount]}];
+            if (runStart < UINT64_C(10738635)) {
+                self->_paceMediaClock = self->_machineTime;
+                self->_paceVideoBytes += sinks[0].bytes;
+                self->_paceAudioBytes += sinks[1].bytes;
+                self->_paceVideoDigest = ds_pacing_digest(self->_paceVideoDigest, videoBytes, (size_t)sinks[0].bytes);
+                self->_paceAudioDigest = ds_pacing_digest(self->_paceAudioDigest, pcmBytes, (size_t)sinks[1].bytes);
+            }
+        }
+#endif
         memset(&snapshot, 0, sizeof(snapshot));
         frameResult = DSFrameAssemblerAppend(&assembler, &sinks[0], &snapshot);
         if (frameResult < 0) {
@@ -1230,6 +1398,26 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
             break;
         }
         if (frameResult > 0) {
+#if defined(DS_HOST_PROOF)
+            if (self->_paceEvents != NULL) {
+                uint32_t rgba = 0u;
+                if (snapshot.width > 24u && snapshot.height > 17u) {
+                    const uint8_t *pixel = (const uint8_t *)snapshot.pixels + (17u * snapshot.width + 24u) * 4u;
+                    rgba = ((uint32_t)pixel[0] << 24u) | ((uint32_t)pixel[1] << 16u) |
+                           ((uint32_t)pixel[2] << 8u) | pixel[3];
+                }
+                self->_paceRGBA = rgba;
+                self->_paceOrigin = snapshot.originMclk;
+                [self recordPacingEvent:(DSPaceEvent){.kind = DSPaceFrame, .generation = generation,
+                    .mclk = self->_machineTime, .frame = snapshot.frameNumber, .origin = snapshot.originMclk,
+                    .rgba = rgba, .mask = self->_paceMask}];
+                if (self->_paceMask == 1u && rgba == UINT32_C(0xff0000ff) && ++self->_paceResponsive == 2u) {
+                    [self->_deliveryLock lock];
+                    self->_paceWaitingForSuccessor = NO;
+                    [self->_deliveryLock unlock];
+                }
+            }
+#endif
             newFrame = ds_take_snapshot(&snapshot);
             newWidth = snapshot.width;
             newHeight = snapshot.height;
@@ -1259,6 +1447,14 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
                     break;
                 }
                 [self recordInputAckForGeneration:generation time:self->_machineTime mask:inputMask];
+#if defined(DS_HOST_PROOF)
+                if (self->_paceEvents != NULL && inputMask != 0u) {
+                    self->_paceMask = inputMask;
+                    self->_paceInputClock = self->_machineTime;
+                    [self recordPacingEvent:(DSPaceEvent){.kind = DSPacePush, .generation = generation,
+                        .mclk = self->_machineTime, .mask = inputMask}];
+                }
+#endif
             }
         }
 #if defined(DS_HOST_PROOF)
@@ -1299,13 +1495,12 @@ static NSData *ds_take_snapshot(DSFrameSnapshot *snapshot)
 #endif
         [self publishGeneration:generation machineTime:self->_machineTime running:YES refusalCode:NULL frame:self->_latestFrame
                      frameWidth:self->_frameWidth frameHeight:self->_frameHeight proofRefusalCode:NULL machineActive:YES];
-        if (runDeadline != 0u && runDeadline <= UINT64_MAX - runPeriodNs) {
-            runDeadline += runPeriodNs;
-            ds_wait_until_ns(runDeadline);
+        runDeadline = DSHostAdvanceDeadline(runDeadline, runPeriodNs, ds_monotonic_ns());
+        if (runDeadline == 0u) {
+            failure = "host_clock_unavailable";
+            break;
         }
-        if (ds_monotonic_ns() > runDeadline && runDeadline != 0u) {
-            runDeadline = ds_monotonic_ns();
-        }
+        ds_wait_until_ns(runDeadline);
     }
     if (failure == NULL) {
         failure = "session_stopped";

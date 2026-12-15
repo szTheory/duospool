@@ -70,6 +70,8 @@ void DSFrameSnapshotDestroy(DSFrameSnapshot *snapshot);
 - (uint64_t)inFlightCallbackCount;
 - (OSStatus)proofRenderBlock:(BOOL *)isSilence frameCount:(AVAudioFrameCount)frameCount outputData:(AudioBufferList *)outputData;
 - (BOOL)proofStarted;
+- (BOOL)enablePacingAudioLog;
+- (NSString *)pacingAudioLog;
 - (uint32_t)proofGeneration;
 - (BOOL)proofQuiesceTimedOut;
 #endif
@@ -125,6 +127,8 @@ extern int DSHostProofFailAudioStart;
 @property(nonatomic, readonly) uint64_t proofOldGenerationCallbacks;
 @property(nonatomic, readonly) uint64_t proofReadyMclk;
 @property(nonatomic, readonly) NSString *proofAckLog;
+@property(nonatomic, readonly) uint32_t pacingRGBA;
+@property(nonatomic, readonly) uint64_t pacingOrigin;
 #endif
 - (instancetype)initWithGeneration:(uint64_t)generation machineTime:(uint64_t)machineTime
                   rawVideoRecords:(uint64_t)rawVideoRecords rawPCMFrames:(uint64_t)rawPCMFrames
@@ -142,6 +146,8 @@ extern int DSHostProofFailAudioStart;
 - (void)setFrameRGBA:(nullable NSData *)pixels width:(uint16_t)width height:(uint16_t)height;
 @end
 
+uint64_t DSHostAdvanceDeadline(uint64_t previous, uint64_t period, uint64_t now);
+
 typedef void (^DSHostUpdateHandler)(DSHostObservation *observation);
 
 @interface DSMachineSession : NSObject
@@ -151,6 +157,12 @@ typedef void (^DSHostUpdateHandler)(DSHostObservation *observation);
 - (void)enqueueInputMask:(uint32_t)mask;
 - (void)enqueueFocusLoss;
 - (void)stopWithCompletion:(dispatch_block_t)completion;
+#if defined(DS_HOST_PROOF)
+/* Enable on a fresh session before opening the authored fixture. Read only after stop. */
+- (BOOL)enablePacing:(NSString *)scenario;
+- (void)recordPacingDraw:(DSHostObservation *)observation;
+- (NSString *)pacingTrace;
+#endif
 @end
 
 #if defined(DS_HOST_PROOF)

@@ -203,6 +203,7 @@ check_callback_safety() {
   cs_scratch=$3
   callback_body_ok "$cs_audio" '/* DS_AUDIO_RENDER_LEAF_BEGIN */' '/* DS_AUDIO_RENDER_LEAF_END */' || return 1
   callback_body_ok "$cs_host" '/* DS_AUDIO_RENDER_BLOCK_BEGIN */' '/* DS_AUDIO_RENDER_BLOCK_END */' || return 1
+  callback_body_ok "$cs_host" '/* DS_AUDIO_PACING_BLOCK_BEGIN */' '/* DS_AUDIO_PACING_BLOCK_END */' || return 1
   mkdir -p "$cs_scratch" || return 1
   awk -v begin='/* DS_AUDIO_RENDER_LEAF_BEGIN */' '{ print } index($0, begin) { print "    malloc(1);" }' "$cs_audio" > "$cs_scratch/AudioRender.mutated.c" || return 1
   if callback_body_ok "$cs_scratch/AudioRender.mutated.c" '/* DS_AUDIO_RENDER_LEAF_BEGIN */' '/* DS_AUDIO_RENDER_LEAF_END */'; then return 1; fi
@@ -275,7 +276,7 @@ proof_run() {
   mode=$1
   [ "$(uname -s)" = Darwin ] || fail platform_not_darwin
   command -v xcrun >/dev/null 2>&1 || fail xcode_toolchain_missing
-  case $mode in tracer | fixture | media-video | media | ui-shell | ui | all) ;; *) fail 'unknown proof mode' ;; esac
+  case $mode in tracer | fixture | pacing | pacing-app | media-video | media | ui-shell | ui | all) ;; *) fail 'unknown proof mode' ;; esac
   tmpbase=/private/tmp
   [ -d "$tmpbase" ] && [ -w "$tmpbase" ] || fail task_tmpdir_unavailable
   scratch=$(mktemp -d "$tmpbase/duospool-macos-proof.XXXXXX") || fail scratch_create_failed

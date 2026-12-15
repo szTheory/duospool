@@ -459,6 +459,51 @@ static int ds_run_cases(DSMachineSession *session, NSURL *url)
     return g_failures == 0 ? 0 : 1;
 }
 
+static void ds_pacing_fixture(NSURL *url, NSString *scenario)
+{
+    DSFixtureAudioOutput *audio = [[DSFixtureAudioOutput alloc] init];
+    __block BOOL scheduled = NO;
+    __block BOOL finishing = NO;
+    __block __weak DSMachineSession *weakSession;
+    DSMachineSession *session = [[DSMachineSession alloc] initWithAudioOutput:audio
+        updateHandler:^(DSHostObservation *observation) {
+            DSMachineSession *active = weakSession;
+            if (finishing) return;
+            if (!scheduled && observation.pacingRGBA == UINT32_C(0x92b6dbff)) {
+                scheduled = YES;
+                if (![scenario isEqualToString:@"neutral"]) {
+                    [active enqueueInputMask:[scenario isEqualToString:@"ii"] ? 2u : 1u];
+                }
+            }
+            if (observation.machineTime >= UINT64_C(10738635) || observation.refusal.length != 0u) {
+                finishing = YES;
+                [active stopWithCompletion:^{
+                    printf("PACE_ENDPOINT draw=unavailable audio=synthetic\n%s", active.pacingTrace.UTF8String);
+                    fflush(stdout);
+                    exit(observation.refusal.length == 0u ? 0 : 2);
+                }];
+            }
+        }];
+    /* A small late wake must leave the cadence anchored. Older pacing
+     * rebased on every overrun. A whole extra period exhausts catch-up. */
+    if (DSHostAdvanceDeadline(1000u, 100u, 1040u) != 1100u ||
+        DSHostAdvanceDeadline(1000u, 100u, 1110u) != 1100u ||
+        DSHostAdvanceDeadline(1000u, 100u, 1210u) != 1210u ||
+        DSHostAdvanceDeadline(UINT64_MAX - 10u, 100u, UINT64_MAX - 4u) != 0u) {
+        fprintf(stderr, "PACE_ERROR deadline_policy\n");
+        exit(1);
+    }
+    if (![session enablePacing:scenario]) exit(2);
+    weakSession = session;
+    [session openURL:url];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        (void)session;
+        fprintf(stderr, "PACE_ERROR timeout\n");
+        exit(2);
+    });
+    dispatch_main();
+}
+
 int main(int argc, char **argv)
 {
     const char *fixturePath = NULL;
@@ -467,8 +512,11 @@ int main(int argc, char **argv)
     unsigned fixtureChecks = 0u;
     int i;
 
+    const char *pace = NULL;
     for (i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--rom") == 0 && i + 1 < argc) {
+        if (strcmp(argv[i], "--pace") == 0 && i + 1 < argc) {
+            pace = argv[++i];
+        } else if (strcmp(argv[i], "--rom") == 0 && i + 1 < argc) {
             fixturePath = argv[++i];
         } else if (strcmp(argv[i], "--fixture") == 0 && i + 1 < argc) {
             fixtureName = argv[++i];
@@ -488,6 +536,10 @@ int main(int argc, char **argv)
     }
 
     @autoreleasepool {
+        if (pace != NULL) {
+            ds_pacing_fixture([NSURL fileURLWithPath:[NSString stringWithUTF8String:fixturePath]],
+                              [NSString stringWithUTF8String:pace]);
+        }
         g_condition = [[NSCondition alloc] init];
         g_ackMasks = [NSMutableArray array];
         g_ackTimes = [NSMutableArray array];

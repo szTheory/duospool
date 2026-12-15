@@ -237,13 +237,76 @@ native_ui_proof_local_enabled() {
   return 1
 }
 
+native_pacing_metadata() {
+  native_binary_digest=$(shasum -a 256 "$1" | awk '{print $1}')
+  printf 'PACE_BUILD mode=%s executable_sha256=%s os=%s arch=%s fixture=consumer-io size=%s sha256=%s evidence=E0\n' \
+    "$native_mode" "$native_binary_digest" "$(sw_vers -productVersion)" "$(uname -m)" \
+    "$native_expected_size" "$native_expected_hash"
+}
+
+native_pacing_controls() {
+  # A delayed main receipt leaves only a later responsive frame eligible for drawing.
+  awk '$1 == "PACE_ENDPOINT" {$2 = "draw=ordinary"} {print}
+       $2 == "receipt" && $8 == "ff0000ff" && !drawn++ {$2 = "draw"; print}' "$2/delayed.trace" > "$2/draw.trace"
+  sh "$here/native-pacing-check" delayed "$2/draw.trace" > "$2/control.out" ||
+    step_fail native-fixture "delayed responsive draw control did not validate"
+  awk '$1 == "PACE_OK" { split($3, first, "="); split($4, received, "="); split($5, drawn, "=");
+         if (drawn[2] == received[2] && drawn[2] > first[2]) ok = 1 } END {exit !ok}' "$2/control.out" ||
+    step_fail native-fixture "delayed draw credited the superseded frame"
+  awk '$2 == "draw" {$6--} {print}' "$2/draw.trace" > "$2/control.trace"
+  if sh "$here/native-pacing-check" delayed "$2/control.trace" > "$2/control.out"; then
+    step_fail native-fixture "mismatched draw control passed"
+  fi
+  grep -qx 'PACE_FAIL reason=frame_mismatch' "$2/control.out" ||
+    step_fail native-fixture "mismatched draw control failed for another reason"
+
+  for control in missing order stale frame cue; do
+    awk -v control="$control" '
+      $2 == "push" && control == "missing" {next}
+      $2 == "push" && control == "order" {$4 = 0}
+      $2 == "receipt" && !changed && control == "stale" {$3++; changed = 1}
+      $2 == "receipt" && !changed && control == "frame" {$6 += 10000; changed = 1}
+      $2 == "frame" && $8 == "ff0000ff" && !changed && control == "cue" {$8 = "0000ffff"; changed = 1}
+      {print}
+    ' "$1" > "$2/control.trace"
+    if sh "$here/native-pacing-check" i "$2/control.trace" > "$2/control.out"; then
+      step_fail native-fixture "native pacing negative control passed: $control"
+    fi
+    case $control in
+      missing) reason=frame_input ;;
+      order) reason=host_order ;;
+      stale) reason=generation ;;
+      frame) reason=frame_mismatch ;;
+      cue) reason=cue ;;
+    esac
+    grep -qx "PACE_FAIL reason=$reason" "$2/control.out" ||
+      step_fail native-fixture "native pacing negative control did not yield a verdict: $control"
+  done
+  printf 'PACE_CONTROLS ok\n'
+}
+
+native_launch_app() {
+  native_command_prefix="$native_app $native_launch_mode $native_fixture --trace-pidfile $native_pidfile --trace-output $native_trace"
+  /usr/bin/open -W -g -n -a "$native_bundle" --args "$native_launch_mode" "$native_fixture" \
+    --trace-pidfile "$native_pidfile" --trace-output "$native_trace" > "$native_launch" 2>&1 &
+  native_open_pid=$!
+  native_ticks=0
+  while kill -0 "$native_open_pid" 2>/dev/null && [ "$native_ticks" -lt 350 ]; do
+    sleep 0.1
+    native_ticks=$((native_ticks + 1))
+  done
+  if kill -0 "$native_open_pid" 2>/dev/null; then harness "native AppKit tracer exceeded its 35-second bound"; fi
+  if wait "$native_open_pid"; then native_open_rc=0; else native_open_rc=$?; fi
+  native_open_pid=""
+}
+
 native_proof() {
   native_mode=$1
   native_media_mode=""
   native_media_selector=""
   case $native_mode in
-    tracer) ;;
-    fixture)
+    tracer | pacing-app) ;;
+    fixture | pacing)
       if [ ! -f "$root/consumer/macos/FixtureTests.m" ]; then
         harness "native mode fixture is unavailable until FixtureTests.m exists"
       fi
@@ -375,7 +438,7 @@ native_proof() {
   fi
   step_ok native-payload-free
 
-  if [ "$native_mode" = fixture ]; then
+  if [ "$native_mode" = fixture ] || [ "$native_mode" = pacing ]; then
     native_fixture_out=$native_root/fixture-test
     if ! (cd "$native_project" && env -i PATH="$native_path" HOME="$native_home" TMPDIR="$native_tmp" \
         PKG_CONFIG_LIBDIR="$native_prefix/$native_libdir/pkgconfig" DEVELOPER_DIR="$dev_dir" SDKROOT="$sdk_root" DS_HOST_PROOF=1 \
@@ -384,6 +447,22 @@ native_proof() {
       harness "relocated fixture test build failed"
     fi
     [ -x "$native_fixture_out/FixtureTests" ] || harness "fixture test binary is missing"
+    if [ "$native_mode" = pacing ]; then
+      native_pacing_metadata "$native_fixture_out/FixtureTests"
+    fi
+    for native_scenario in i neutral ii delayed; do
+      native_capture=$native_root/$native_scenario.trace
+      if ! env -i PATH="$native_path" HOME="$native_home" TMPDIR="$native_tmp" \
+          "$native_fixture_out/FixtureTests" --rom "$native_fixture" --fixture consumer_io --id 30 --checks 1 \
+          --pace "$native_scenario" > "$native_capture" 2>&1; then
+        harness "native pacing fixture failed: $native_scenario"
+      fi
+      if [ "$native_mode" = pacing ]; then cat "$native_capture"; fi
+      sh "$here/native-pacing-check" "$native_scenario" "$native_capture" ||
+        step_fail native-fixture "native pacing trace failed: $native_scenario"
+    done
+    native_pacing_controls "$native_root/i.trace" "$native_root"
+    if [ "$native_mode" = pacing ]; then return 0; fi
     if env -i PATH="$native_path" HOME="$native_home" TMPDIR="$native_tmp" \
         "$native_fixture_out/FixtureTests" --rom "$native_fixture" --fixture consumer_io --id 30 --checks 1 \
         > "$native_root/fixture.log" 2>&1; then
@@ -574,18 +653,32 @@ native_proof() {
     return 0
   fi
 
-  native_command_prefix="$native_app --trace $native_fixture --trace-pidfile $native_pidfile --trace-output $native_trace"
-  /usr/bin/open -W -g -n -a "$native_bundle" --args --trace "$native_fixture" \
-    --trace-pidfile "$native_pidfile" --trace-output "$native_trace" > "$native_launch" 2>&1 &
-  native_open_pid=$!
-  native_ticks=0
-  while kill -0 "$native_open_pid" 2>/dev/null && [ "$native_ticks" -lt 350 ]; do
-    sleep 0.1
-    native_ticks=$((native_ticks + 1))
-  done
-  if kill -0 "$native_open_pid" 2>/dev/null; then harness "native AppKit tracer exceeded its 35-second bound"; fi
-  if wait "$native_open_pid"; then native_open_rc=0; else native_open_rc=$?; fi
-  native_open_pid=""
+  native_launch_mode=--trace
+  if [ "$native_mode" = pacing-app ]; then
+    native_launch_mode=--pacing-app
+    native_pacing_metadata "$native_app"
+    native_trials=${DUOSPOOL_PACING_RUNS:-1}
+    case $native_trials in 1 | 3 | 5) ;; *) harness "expected 1, 3, or 5 pacing trials" ;; esac
+    set --
+    native_trial=1
+    while [ "$native_trial" -le "$native_trials" ]; do
+      native_trace=$native_root/trace.$native_trial
+      native_pidfile=$native_root/pid.$native_trial
+      native_launch_app
+      if [ "$native_open_rc" -ne 0 ] || [ ! -s "$native_trace" ]; then
+        printf 'PACE_LIMIT endpoint=launch reason=window_session_unavailable trial=%s\n' "$native_trial"
+        return 0
+      fi
+      cat "$native_trace"
+      sh "$here/native-pacing-check" i "$native_trace" ||
+        step_fail native-tracer "native app pacing trace failed"
+      set -- "$@" "$native_trace"
+      native_trial=$((native_trial + 1))
+    done
+    sh "$here/native-pacing-report" "$@" || step_fail native-tracer "native pacing report failed"
+    return 0
+  fi
+  native_launch_app
   if [ "$native_open_rc" -ne 0 ]; then
     if [ -f "$native_trace" ] && grep -q '^HARNESS_ERROR ' "$native_trace"; then harness "native AppKit tracer reported a harness error"; fi
     harness "native AppKit LaunchServices session failed"

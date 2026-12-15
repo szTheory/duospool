@@ -3,6 +3,7 @@
 #import "PlayerHost.h"
 
 #include <limits.h>
+#include <mach/mach_time.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -407,6 +408,15 @@ refuse_staged:
     return -1;
 }
 
+#if defined(DS_HOST_PROOF)
+enum { DSPaceAudioCapacity = 256 };
+typedef struct {
+    _Atomic unsigned int count;
+    uint64_t hostTime[DSPaceAudioCapacity];
+    _Atomic uint32_t requested[DSPaceAudioCapacity];
+} DSPaceAudioLog;
+#endif
+
 @implementation DSAudioOutput {
     DSAudioRing *_ring;
     DSAudioRenderContext *_context;
@@ -415,6 +425,9 @@ refuse_staged:
     OSStatus (^_renderBlock)(BOOL *, const AudioTimeStamp *, AVAudioFrameCount, AudioBufferList *);
     BOOL _started;
     uint32_t _generation;
+#if defined(DS_HOST_PROOF)
+    DSPaceAudioLog *_pacingAudioLog;
+#endif
 }
 
 - (instancetype)init
@@ -491,7 +504,29 @@ refuse_staged:
     }
     context->generation = _generation;
     DSAudioRingReset(ring, _generation);
-    source = [[AVAudioSourceNode alloc] initWithFormat:format renderBlock:_renderBlock];
+    AVAudioSourceNodeRenderBlock block = _renderBlock;
+#if defined(DS_HOST_PROOF)
+    DSPaceAudioLog *log = _pacingAudioLog;
+    if (log != NULL) {
+        /* DS_AUDIO_PACING_BLOCK_BEGIN */
+        block = ^OSStatus(BOOL *isSilence, const AudioTimeStamp *timestamp, AVAudioFrameCount frameCount,
+                          AudioBufferList *outputData) {
+            atomic_fetch_add_explicit(&ring->inFlight, 1u, memory_order_acq_rel);
+            unsigned int slot = atomic_fetch_add_explicit(&log->count, 1u, memory_order_relaxed);
+            if (slot < DSPaceAudioCapacity) {
+                if (timestamp != NULL && (timestamp->mFlags & kAudioTimeStampHostTimeValid) != 0u) {
+                    log->hostTime[slot] = timestamp->mHostTime;
+                }
+                atomic_store_explicit(&log->requested[slot], frameCount, memory_order_release);
+            }
+            OSStatus status = DSAudioRender(context, isSilence, frameCount, outputData);
+            atomic_fetch_sub_explicit(&ring->inFlight, 1u, memory_order_release);
+            return status;
+        };
+        /* DS_AUDIO_PACING_BLOCK_END */
+    }
+#endif
+    source = [[AVAudioSourceNode alloc] initWithFormat:format renderBlock:block];
     engine = [[AVAudioEngine alloc] init];
     [engine attachNode:source];
     [engine connect:source to:engine.mainMixerNode format:format];
@@ -598,6 +633,49 @@ refuse_staged:
 }
 
 #if defined(DS_HOST_PROOF)
+- (BOOL)enablePacingAudioLog
+{
+    if (_started || _pacingAudioLog != NULL) return NO;
+    _pacingAudioLog = calloc(1u, sizeof(*_pacingAudioLog));
+    if (_pacingAudioLog == NULL) return NO;
+    atomic_init(&_pacingAudioLog->count, 0u);
+    if (!atomic_is_lock_free(&_pacingAudioLog->count) || !atomic_is_lock_free(&_pacingAudioLog->requested[0])) {
+        free(_pacingAudioLog);
+        _pacingAudioLog = NULL;
+        return NO;
+    }
+    for (unsigned int i = 0u; i < DSPaceAudioCapacity; i++) {
+        atomic_init(&_pacingAudioLog->requested[i], 0u);
+    }
+    return YES;
+}
+
+- (NSString *)pacingAudioLog
+{
+    DSPaceAudioLog *log = _pacingAudioLog;
+    NSMutableString *text = [NSMutableString string];
+    if (log == NULL || _started) return text;
+    if ([self proofQuiesceTimedOut] || [self inFlightCallbackCount] != 0u) {
+        return @"PACE_LIMIT endpoint=audio_render reason=callback_quiesce_failed\n";
+    }
+    unsigned int count = atomic_load_explicit(&log->count, memory_order_relaxed);
+    [text appendFormat:@"PACE_AUDIO_RESULT samples=%u overflow=%u\n", count,
+        count > DSPaceAudioCapacity ? 1u : 0u];
+    mach_timebase_info_data_t scale;
+    if (mach_timebase_info(&scale) != KERN_SUCCESS || scale.denom == 0u) return text;
+    uint64_t origin = 0u;
+    for (unsigned int i = 0u; i < count && i < DSPaceAudioCapacity; i++) {
+        uint32_t frames = atomic_load_explicit(&log->requested[i], memory_order_acquire);
+        if (frames == 0u) continue;
+        uint64_t ticks = log->hostTime[i];
+        if (origin == 0u) origin = ticks;
+        double ns = ticks >= origin && origin != 0u
+            ? (double)(ticks - origin) * scale.numer / scale.denom : -1.0;
+        [text appendFormat:@"PACE_AUDIO %u %.0f %u\n", i + 1u, ns, frames];
+    }
+    return text;
+}
+
 - (OSStatus)proofRenderBlock:(BOOL *)isSilence frameCount:(AVAudioFrameCount)frameCount outputData:(AudioBufferList *)outputData
 {
     if (_renderBlock == nil) {
@@ -629,8 +707,16 @@ refuse_staged:
     } else if (_ring != NULL) {
         DSAudioRingStop(_ring);
     }
+#if defined(DS_HOST_PROOF)
+    /* A timed-out diagnostic process is about to terminate. Keep its C
+     * callback storage alive in case the last render has not returned. */
+    if (_pacingAudioLog != NULL && [self inFlightCallbackCount] != 0u) return;
+#endif
     free(_ring);
     free(_context);
+#if defined(DS_HOST_PROOF)
+    free(_pacingAudioLog);
+#endif
 }
 
 @end
