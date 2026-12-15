@@ -76,8 +76,11 @@ stop. Do not rely on another private workspace for project context.
 ## Local gate
 
 The single local verification command is `sh scripts/check`. CI runs the same command (record 0006), so a green local
-gate predicts a green CI gate. A green gate precedes any commit. `--stage NAME`, `--selftest [NAME]` and `--timing`
-narrow or time a run; they do not replace the full run before a commit. README.md documents the flags, exit codes and
+gate predicts a green CI gate. A green full gate is required before any commit that changes anything outside the
+docs-only allowlist (`README.md`, `AGENTS.md`, `PLANNING.md`, `PROVENANCE.md` and `docs/**/*.md`; the classifier is
+`scripts/change-class` and it fails closed to full). A documentation-only commit runs `sh scripts/check --docs-only`, which
+the same classifier gates, instead; CI makes the same choice from the same classifier. `--stage NAME`, `--selftest [NAME]`
+and `--timing` narrow or time a run; they do not replace the full run before a commit. README.md documents the flags, exit codes and
 tool prerequisites, and `scripts/docs-check` keeps those claims true.
 
 ## Standing process protocols (owner preferences; apply by default)
@@ -175,3 +178,8 @@ standing instructions so a later phase does not re-ask or re-derive them.
   pointless bottlenecks that waste time or money. Apply the same review to release
   and publication steps. Record the measured result and any change in the phase
   notes. This extends the CI bullets above and is not an approval gate.
+
+### Current OpenGSD runtime
+
+- Use the OpenGSD runtime selected in `.planning/config.json`. Preserve both
+  runtime model mappings when the owner switches between Claude and Codex.

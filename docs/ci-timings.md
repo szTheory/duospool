@@ -1745,3 +1745,39 @@ Local readings, not CI. Measured on 2026-12-15 on the shared Darwin arm64 develo
 Hosted runs, read with `sh scripts/ci-timings` (read-only): run 49566700942 (Phase 28 tip) had a critical path of 661 s (gawk job 536 s, mawk job 653 s), and run 49594317378 (Phase 29 tip) had 757 s (gawk 556 s, mawk 746 s). Both concluded success with no queue time. The two rows are in the Timing table above.
 
 **Efficiency review (measured numbers only).** The critical path grew by 96 s between the two tips. The mawk job grew by 93 s and the gawk job by 20 s, so the growth is not only the new stages, and this review does not attribute it to a single cause: the hosted per-step seconds were not read, and the local stage seconds above are from a different machine. The four stages sum to 65 local seconds; `console-negatives` alone is 38 of them. No step crossed 30 seconds on a hosted runner in a way that was measured here, so no cache is added (the standing rule is to measure first). Nothing was changed for speed and nothing was weakened: no control was removed or loosened, and the controls count of `preview-negatives` rose from 33 to 35. The next review should read the per-step seconds of the mawk job of a run that includes `console-negatives`. Every reading is E0 repeatability and integration evidence only.
+
+## Documentation-only fast path (quick task 261215-dfp)
+
+**Why.** A change to `AGENTS.md` paid for the whole gate: two hosted jobs of about 9 to 12 minutes each (critical path 661 s and 757 s at the last two measured tips),
+and a local run of about 600 s on a quiet host. The static stages that can read a documentation file take about 6 seconds.
+
+**What changed.** `scripts/change-class` prints `docs-only` only when every changed path is `README.md`, `AGENTS.md`, `PLANNING.md`, `PROVENANCE.md` or a
+`docs/**/*.md` file, added or modified as a regular file; everything else (any other path, a deletion, a rename, a mode or type change, an empty diff, a
+missing, all-zero or rewritten base, a git failure) prints `full`. `sh scripts/check --docs-only [--base REV]` runs the classifier first, refuses anything but
+`docs-only`, then runs ten stages: `decision-records`, `profile-records`, `provenance`, `protocol-order`, `results`, `rights-tree`, `profile-inventory`,
+`workflow`, `docs-claims` and `console-readme-text` (the root README limit phrases, the one README check that the full gate runs inside `console`). It prints
+the list of skipped stages and ends on `CHECK RESULT PASS (docs-only fast path)`, never the bare `CHECK RESULT PASS` of the full gate. `gate.yml` runs the same
+classifier as a step of each work job (no new job, the required check names and the aggregator unchanged): a `docs-only` result skips the cc65 and pkgconf
+install, the full gate and the compiler build; a push or pull request that changes anything else, a manual dispatch, and any classifier failure run the full gate
+exactly as before. The default of every step is the full gate (an unset variable runs it).
+
+**Measured (local, 2026-12-15, shared Darwin arm64 host, load average 8 to 26).** `sh scripts/check --docs-only --timing` on a scratch documentation diff: 6 s wall
+(`rights-tree` 2, `profile-inventory` 2, `protocol-order` 1, the other seven stages 0 at whole-second resolution). The full `sh scripts/check --timing` of the same
+tree took 1120 s wall on that loaded host, 25 s of it the new `change-class` stage (its own controls and an end-to-end run of the fast path in a scratch copy).
+The new stage is a full-gate cost of about 20 to 30 s on a loaded host; it is skipped on the fast path.
+
+**Hosted estimate (replaced by the measured runs below once they exist).** Per work job a docs-only run is runner start, checkout with full history, the tool
+versions step, the classifier (1 s) and the 6 s fast path: about 30 to 60 s, against 536 to 746 s per work job on the last measured full runs. The expected saving
+on a documentation-only push is therefore about 10 minutes of critical path and about 20 runner minutes.
+
+**Trade-off, stated plainly.** The fast path does not compile or run anything, and it does not run the negative controls of the checkers, the toolchain preflight,
+the licence header check, the adapters, the sanitizers or the conformance run, and under CI it skips the gcc and clang builds. That is safe only because a
+documentation file cannot change the input of any skipped stage: the allowlist is the set of files that the ten included stages read, so each documentation file
+is judged by the stage that owns it (claim words and the documented gate command by `docs-claims`, decision records and their index by `decision-records`,
+the register by `provenance`, content shape and ROM-like bytes by `rights-tree`, and so on), and a change to a checker, a stage, a script, a fixture, a profile or
+a workflow is never documentation and always runs the full gate. The two-awk evidence is kept: both work jobs still run the fast path, each under its own awk. A
+docs-only pass is not a full-gate pass and is labelled so in its final line, in the job log and here. The classifier and the fast path have their own controls in
+the full gate (`change-class`: 74 classification cases, four mutants that must turn a control red, and an end-to-end run), so a loosened allowlist, a dropped
+fallback or a fast path that prints the full-gate marker turns the gate red. What is not covered: a documentation edit that would only be caught by a skipped stage
+is not caught until the next full run (none is known; if one appears, add its owner stage to `docs_only_stage` in `scripts/check` or remove its file from the
+allowlist in `scripts/change-class`).

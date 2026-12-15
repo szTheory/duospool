@@ -10,9 +10,14 @@
 #   2. fresh-clone history dependence (a full clone with no local branches or leftover build files; protocol-order and the range audit read history)
 #   3. gcc versus clang diagnostics and undefined behaviour (the gate runs one compiler; a build step in each job runs a compiler on its own build directory)
 #   4. awk dialect drift (the gate runs again under the other awk implementation)
-# Three jobs, no paths filter and no cache: measure first, and revisit when docs/ci-timings.md shows a step over 30 seconds.
-#   gate-gawk  checkout, tool versions, cc65 and pkgconf, the gate under the image's default awk (gawk on the 2026-11 image), the range audit, gcc build
-#   gate-mawk  checkout, tool versions, cc65 and pkgconf, the gate under the other awk (mawk on that image), clang build
+# Three jobs, no cache: measure first, and revisit when docs/ci-timings.md shows a step over 30 seconds. There is no paths filter on purpose: a filter would
+# skip a required check and read as passing. The documentation fast path (quick task 261215-dfp) is a classification inside the same
+# jobs instead: a first step runs scripts/change-class, and when every changed path is on its narrow documentation allowlist the jobs run
+# scripts/check --docs-only (the static stages a documentation edit can change) and skip the cc65 install, the full gate and the compiler build; anything
+# else, and every failure of the classifier, runs the full gate exactly as before. The job names, the aggregator and the required check name are unchanged,
+# and a docs-only pass prints CHECK RESULT PASS (docs-only fast path), never the line of the full gate (docs/ci-timings.md records the saving and what is skipped).
+#   gate-gawk  checkout, change class, tool versions, cc65 and pkgconf, the gate under the image's default awk (gawk on the 2026-11 image), the range audit, gcc build
+#   gate-mawk  checkout, change class, tool versions, cc65 and pkgconf, the gate under the other awk (mawk on that image), clang build
 #   gate       the required check name (the ruleset asks for gate): a tiny job that needs both and fails unless both concluded success
 # The two work jobs run in parallel on separate runners, so the critical path is the slower of them (docs/ci-timings.md, quick task 261112-ci-parallel-awk:
 # the measured single-job path was 856 s and 1048 s; the expected parallel path is about 520 s, unverified on CI until the owner authorises a push).
@@ -51,6 +56,35 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The documentation fast path (quick task 261215-dfp). scripts/change-class compares the base commit with HEAD: pull_request uses the base SHA of the
+      # pull request, push uses the commit before the push, workflow_dispatch (and an unknown event) has no base and is always full. It prints docs-only only when every
+      # changed path is on its narrow documentation allowlist; an empty diff, a missing, all-zero or rewritten base, a deletion and any classifier failure are full.
+      # The default of every step below is the full gate: only the exact value true of GATE_DOCS_ONLY selects the fast path. The event values reach the shell through
+      # the environment, never through the script text (D-62). No new action, no secret, no write permission.
+      - name: Classify change
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          base=""
+          case "$EVENT_NAME" in
+            pull_request) base="$PR_BASE_SHA" ;;
+            push) base="$PUSH_BEFORE_SHA" ;;
+          esac
+          class=full
+          if [ -n "$base" ]; then
+            class=$(sh scripts/change-class --base "$base") || class=full
+          fi
+          [ "$class" = docs-only ] || class=full
+          echo "change class: $class (event: $EVENT_NAME)"
+          echo "change class: $class (event: $EVENT_NAME)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$class" = docs-only ]; then
+            echo "GATE_DOCS_ONLY=true" >> "$GITHUB_ENV"
+            echo "GATE_BASE=$base" >> "$GITHUB_ENV"
+          else
+            echo "GATE_DOCS_ONLY=false" >> "$GITHUB_ENV"
+          fi
       - name: Tool versions
         run: |
           {
@@ -77,12 +111,20 @@ jobs:
       # pkgconf (plan 06-05, D-236) comes from the same archive on the same line: the tool that reads the installed package's duospool.pc. cc65 stays named on the line (WF_NO_CC65_STEP).
       # The install is the guard, so there is no apt fallback; the line is unverified until the first CI run.
       - name: Install cc65 and pkgconf
+        if: env.GATE_DOCS_ONLY != 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq cc65 pkgconf
       - name: Gate
+        if: env.GATE_DOCS_ONLY != 'true'
         run: sh scripts/check
+      # The fast path: only the static stages a documentation edit can change (scripts/check docs_only_stage). It prints CHECK RESULT PASS (docs-only fast path),
+      # never the bare full-gate line, and it re-classifies the same base itself and refuses anything but docs-only.
+      - name: Docs-only gate
+        if: env.GATE_DOCS_ONLY == 'true'
+        run: sh scripts/check --docs-only --base "$GATE_BASE"
       - name: gcc build and conformance
+        if: env.GATE_DOCS_ONLY != 'true'
         run: sh scripts/conformance-run run --preset gate-gcc
   gate-mawk:
     name: gate-mawk
@@ -96,6 +138,35 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The documentation fast path (quick task 261215-dfp). scripts/change-class compares the base commit with HEAD: pull_request uses the base SHA of the
+      # pull request, push uses the commit before the push, workflow_dispatch (and an unknown event) has no base and is always full. It prints docs-only only when every
+      # changed path is on its narrow documentation allowlist; an empty diff, a missing, all-zero or rewritten base, a deletion and any classifier failure are full.
+      # The default of every step below is the full gate: only the exact value true of GATE_DOCS_ONLY selects the fast path. The event values reach the shell through
+      # the environment, never through the script text (D-62). No new action, no secret, no write permission.
+      - name: Classify change
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          base=""
+          case "$EVENT_NAME" in
+            pull_request) base="$PR_BASE_SHA" ;;
+            push) base="$PUSH_BEFORE_SHA" ;;
+          esac
+          class=full
+          if [ -n "$base" ]; then
+            class=$(sh scripts/change-class --base "$base") || class=full
+          fi
+          [ "$class" = docs-only ] || class=full
+          echo "change class: $class (event: $EVENT_NAME)"
+          echo "change class: $class (event: $EVENT_NAME)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$class" = docs-only ]; then
+            echo "GATE_DOCS_ONLY=true" >> "$GITHUB_ENV"
+            echo "GATE_BASE=$base" >> "$GITHUB_ENV"
+          else
+            echo "GATE_DOCS_ONLY=false" >> "$GITHUB_ENV"
+          fi
       - name: Tool versions
         run: |
           {
@@ -110,6 +181,7 @@ jobs:
             sed -n '/^model name/{p;q;}' /proc/cpuinfo
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Install cc65 and pkgconf
+        if: env.GATE_DOCS_ONLY != 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq cc65 pkgconf
@@ -134,8 +206,13 @@ jobs:
           export PATH
           echo "image default awk: $default_awk"
           echo "awk for this gate run: $(readlink -f "$(command -v awk)")"
-          sh scripts/check
+          if [ "$GATE_DOCS_ONLY" = true ]; then
+            sh scripts/check --docs-only --base "$GATE_BASE"
+          else
+            sh scripts/check
+          fi
       - name: clang build and conformance
+        if: env.GATE_DOCS_ONLY != 'true'
         run: sh scripts/conformance-run run --preset gate-clang
   gate:
     name: gate

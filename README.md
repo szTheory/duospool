@@ -86,18 +86,24 @@ sh scripts/check
 ```
 
 This is the one documented local command. It runs every gate stage and ends with `CHECK RESULT PASS` or
-`CHECK RESULT FAIL`; run it before every commit.
+`CHECK RESULT FAIL`; run it before every commit that changes anything outside the documentation allowlist (below).
 
 CI runs the same command: sh scripts/check.
 
 The gate prints one line per stage (`CHECK <stage> PASS|FAIL|ERROR`) and writes the same verdicts to `build/gate/results.tsv`.
 
-Flags (usage: `sh scripts/check [--selftest [NAME] | --stage NAME] [--timing]`):
+Flags (usage: `sh scripts/check [--selftest [NAME] | --stage NAME | --docs-only [--base REV]] [--timing]`):
 
 - `--selftest [NAME]` mutates a temporary copy of `scripts/` and proves that a removed rule turns the gate red; with `NAME`
   it runs only the mutation printed as `SELFTEST NAME`.
 - `--stage NAME` runs only the stage `NAME` and exits with that stage's verdict.
 - `--timing` prints the seconds each stage took, and a warning for a stage over 20 s. Time is a record, never a failure.
+- `--docs-only [--base REV]` is the documentation fast path. It first runs `scripts/change-class` (the working tree against `HEAD`, or `REV..HEAD`
+  with `--base`) and refuses with `CHECK RESULT FAIL (docs-only fast path refused)` unless every changed path is on the documentation allowlist
+  (`README.md`, `AGENTS.md`, `PLANNING.md`, `PROVENANCE.md` and `docs/**/*.md`; a deletion, a rename, any other path, an empty diff or a classifier
+  failure is a full run). It then runs only the static stages a documentation edit can change, lists the stages it skipped, and ends with
+  `CHECK RESULT PASS (docs-only fast path)`, never the bare line of the full gate. Its verdicts go to `build/gate/results-docs-only.tsv`.
+  CI runs the same classifier first and takes this path only for such a change. A documentation-only commit runs this; every other commit runs the full gate.
 
 The native macOS stages are `native-host`, `native-host-negatives` and `native-production-build`. `native-host` runs the tracer, the fixture input
 oracle, the isolated media oracle and the integrated UI lifecycle from one relocated installed package; `native-host-negatives`
