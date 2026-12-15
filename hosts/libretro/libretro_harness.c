@@ -13,13 +13,21 @@
  * and the reset probe are quiet: they emit only their own markers and advance none of the main run/refresh/batch counters.
  *
  * usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | --core PATH --check-sizes ROM_A ROM_B
- *        | --digest --core PATH --rom PATH [--frames N] | --time --core PATH --rom PATH --frames N --repeats R
+ *        | --digest --core PATH --rom PATH [--frames N] [--option K=V] [--option-null K] [--late-option K=V [--late-reset]]
+ *        | --time --core PATH --rom PATH --frames N --repeats R
  *   --dump-audio PATH writes the exact adapter-delivered s16 batches to PATH (main path only; refused in the check modes)
  *   --check-contract  runs the save-state/region/load-refusal contract checks instead of the run
  *   --check-sizes     loads each image twice and compares two independent frame and audio digests (size-class check)
  *   --digest          one load, N runs through the public retro_* entry points only: prints one LIBRETRO_DIGEST line with the frame and
  *                     audio digests, the counts of what was actually hashed and whether the module carries the test diagnostic, which
  *                     this mode does not need. scripts/preview-compare judges two such lines
+ *                     It also prints one LIBRETRO_CONSOLE line per console log line of the module and one LIBRETRO_CONSOLE_STATE line
+ *                     (whether the option was declared and how often it was queried during load, runs and reset); scripts/console-check
+ *                     judges seven such runs
+ *   --option K=V      (digest mode, at most 4 with --option-null) answers the frontend option query for key K with value V
+ *   --option-null K   (digest mode) answers the query for key K as handled with a NULL value, like a frontend that refuses text
+ *   --late-option K=V (digest mode, frames of at least 2) from frame N/2 on answers K with V instead; --late-reset also resets the
+ *                     machine once at that frame. A module that reads the choice only at boot shows no change from --late-option alone
  *   --time            R loads, timing only the N retro_run calls of each with timespec_get, and prints the median and its ratio to the
  *                     real time of N frames at the module's own fps (above 1 is faster than real time). No speed passes or fails
  * exit : 0 pass | 1 a check failed | 2 usage or a missing artifact
@@ -133,6 +141,152 @@ struct harness {
 
 static struct harness h;
 
+/* the option answers and the option probes of the digest mode (kept apart from h, which main clears before the arguments are read) */
+#define DS_OPT_MAX 4u
+#define DS_OPT_TEXT_MAX 48u
+#define DS_CONSOLE_KEY "duospool_console"
+#define DS_CONSOLE_DECL "TurboGrafx-16|PC Engine"
+#define DS_CONSOLE_LINES_MAX 4u
+struct opt_pair {
+    char key[DS_OPT_TEXT_MAX + 1u];
+    char value[DS_OPT_TEXT_MAX + 1u];
+    int is_null;
+};
+struct console_line {
+    char console[16];
+    char value[2];
+    char source[16];
+};
+static struct {
+    struct opt_pair pairs[DS_OPT_MAX];
+    unsigned count;
+    struct opt_pair late;
+    int have_late;
+    int late_reset;
+    int late_active;
+    int phase; /* 0 other, 1 load_game, 2 run, 3 reset */
+    int declared;
+    unsigned load_queries;
+    unsigned run_queries;
+    unsigned reset_queries;
+    struct console_line lines[DS_CONSOLE_LINES_MAX];
+    unsigned line_count;
+    unsigned line_total;
+    int line_malformed;
+} opt;
+
+/* a key is 1 to 48 characters of a-z0-9_ and a value is 1 to 48 printable ASCII characters; anything else is a usage error */
+static int opt_parse(const char *text, int need_value, struct opt_pair *out)
+{
+    const char *eq = need_value ? strchr(text, '=') : NULL;
+    size_t key_len = need_value ? (eq != NULL ? (size_t)(eq - text) : 0u) : strlen(text);
+    size_t value_len = need_value && eq != NULL ? strlen(eq + 1) : 0u;
+    size_t k;
+
+    if (key_len == 0u || key_len > DS_OPT_TEXT_MAX || (need_value && (eq == NULL || value_len == 0u || value_len > DS_OPT_TEXT_MAX))) {
+        return 0;
+    }
+    for (k = 0u; k < key_len; k++) {
+        char c = text[k];
+
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) {
+            return 0;
+        }
+    }
+    for (k = 0u; k < value_len; k++) {
+        unsigned char c = (unsigned char)eq[1u + k];
+
+        if (c < 0x20u || c > 0x7eu) {
+            return 0;
+        }
+    }
+    memset(out, 0, sizeof *out);
+    memcpy(out->key, text, key_len);
+    if (need_value) {
+        memcpy(out->value, eq + 1, value_len);
+    } else {
+        out->is_null = 1;
+    }
+    return 1;
+}
+
+/* record one module console log line: a closed-set parse, so a line that starts this way but has another shape is remembered as malformed */
+static void opt_console_line(const char *text)
+{
+    struct console_line line;
+    int used = 0;
+
+    memset(&line, 0, sizeof line);
+    opt.line_total++;
+    if (sscanf(text, "duospool: console=%15[a-z0-9_] io_1000_d6_value=%1[01] source=%15[a-z]%n", line.console, line.value, line.source,
+               &used) != 3 ||
+        text[used] != '\0' || (strcmp(line.console, "turbografx16") != 0 && strcmp(line.console, "pc_engine") != 0) ||
+        (strcmp(line.source, "default") != 0 && strcmp(line.source, "frontend") != 0) ||
+        (strcmp(line.console, "turbografx16") == 0) != (line.value[0] == '0')) {
+        opt.line_malformed = 1;
+        return;
+    }
+    if (opt.line_count < DS_CONSOLE_LINES_MAX) {
+        opt.lines[opt.line_count++] = line;
+    }
+}
+
+/* the module's SET_VARIABLES array is untrusted too: bound the entry count and every string read */
+static void opt_record_variables(const struct retro_variable *vars)
+{
+    unsigned n;
+
+    if (vars == NULL) {
+        return;
+    }
+    for (n = 0u; n < 64u && vars[n].key != NULL; n++) {
+        if (strncmp(vars[n].key, DS_CONSOLE_KEY, sizeof DS_CONSOLE_KEY) == 0) {
+            const char *value = vars[n].value;
+            const char *sep;
+
+            opt.declared = 2;
+            if (value != NULL && memchr(value, '\0', 256u) != NULL && (sep = strstr(value, "; ")) != NULL &&
+                strcmp(sep + 2, DS_CONSOLE_DECL) == 0) {
+                opt.declared = 1;
+            }
+            return;
+        }
+    }
+}
+
+/* answer the option query: the late answer wins from the late frame on; a key with no answer is refused */
+static bool opt_answer(struct retro_variable *var)
+{
+    const struct opt_pair *hit = NULL;
+    unsigned n;
+
+    if (var == NULL || var->key == NULL) {
+        return false;
+    }
+    if (strncmp(var->key, DS_CONSOLE_KEY, sizeof DS_CONSOLE_KEY) == 0) {
+        if (opt.phase == 1) {
+            opt.load_queries++;
+        } else if (opt.phase == 2) {
+            opt.run_queries++;
+        } else if (opt.phase == 3) {
+            opt.reset_queries++;
+        }
+    }
+    if (opt.late_active && opt.have_late && strcmp(var->key, opt.late.key) == 0) {
+        hit = &opt.late;
+    }
+    for (n = 0u; hit == NULL && n < opt.count; n++) {
+        if (strcmp(var->key, opt.pairs[n].key) == 0) {
+            hit = &opt.pairs[n];
+        }
+    }
+    if (hit == NULL) {
+        return false;
+    }
+    var->value = hit->is_null ? NULL : hit->value;
+    return true;
+}
+
 /* the harness-only adapter diagnostic resolved by dlsym; it is not a retro_* entry point */
 static uint32_t (*ds_last_input_mask)(void);
 
@@ -165,6 +319,9 @@ static void RETRO_CALLCONV harness_log(enum retro_log_level level, const char *f
     }
     if (strstr(buffer, "duospool: duospool-build ") != NULL) {
         h.build_lines++;
+    }
+    if (strncmp(buffer, "duospool: console=", 18u) == 0) {
+        opt_console_line(buffer);
     }
     fprintf(stderr, "%s\n", buffer);
 }
@@ -207,6 +364,10 @@ static bool env_cb(unsigned cmd, void *data)
         return true;
     }
     case RETRO_ENVIRONMENT_GET_VARIABLE:
+        return opt_answer((struct retro_variable *)data);
+    case RETRO_ENVIRONMENT_SET_VARIABLES:
+        opt_record_variables((const struct retro_variable *)data);
+        return true;
     case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
     case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
     case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
@@ -816,19 +977,42 @@ static int run_digest(struct retro_api *api, const struct retro_game_info *game,
     ds_sha256_init(&h.cycle_frame_hasher);
     ds_sha256_init(&h.cycle_audio_hasher);
     h.build_lines = 0u;
+    opt.phase = 1;
     if (api->load_game(game) != true) {
+        opt.phase = 0;
         printf("LIBRETRO_DIGEST FAIL reason=load_game\n");
         return 1;
     }
+    opt.phase = 0;
     if (h.build_lines != 1u) {
         printf("LIBRETRO_DIGEST FAIL reason=build_stamp_log\n");
         api->unload_game();
         return 1;
     }
     for (i = 0u; i < frames; i++) {
+        if (opt.have_late && i == frames / 2u) {
+            opt.late_active = 1;
+            if (opt.late_reset) {
+                opt.phase = 3;
+                api->reset();
+                opt.phase = 0;
+            }
+        }
+        opt.phase = 2;
         api->run();
+        opt.phase = 0;
     }
     api->unload_game();
+    if (opt.line_malformed) {
+        printf("LIBRETRO_DIGEST FAIL reason=console_log_shape\n");
+        return 1;
+    }
+    for (i = 0u; i < opt.line_count; i++) {
+        printf("LIBRETRO_CONSOLE ok seq=%u console=%s io_1000_d6_value=%s source=%s\n", i + 1u, opt.lines[i].console, opt.lines[i].value,
+               opt.lines[i].source);
+    }
+    printf("LIBRETRO_CONSOLE_STATE ok declared=%d load_queries=%u run_queries=%u reset_queries=%u lines=%u\n", opt.declared,
+           opt.load_queries, opt.run_queries, opt.reset_queries, opt.line_total);
     ds_sha256_final(&h.cycle_frame_hasher, digest);
     hex32(digest, frame_hex);
     ds_sha256_final(&h.cycle_audio_hasher, digest);
@@ -1061,7 +1245,8 @@ static int check_contract(struct retro_api *api)
 static void usage(void)
 {
     fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | "
-                    "--core PATH --check-sizes ROM_A ROM_B | --digest --core PATH --rom PATH [--frames N] | "
+                    "--core PATH --check-sizes ROM_A ROM_B | --digest --core PATH --rom PATH [--frames N] [--option K=V] [--option-null K] "
+                    "[--late-option K=V [--late-reset]] | "
                     "--time --core PATH --rom PATH --frames N --repeats R\n");
 }
 
@@ -1091,6 +1276,7 @@ int main(int argc, char **argv)
 
     memset(&api, 0, sizeof api);
     memset(&h, 0, sizeof h);
+    memset(&opt, 0, sizeof opt);
     for (i = 1; i < argc; i++) {
         const char *arg = argv[i];
         const char *next = i + 1 < argc ? argv[i + 1] : NULL;
@@ -1114,6 +1300,29 @@ int main(int argc, char **argv)
         } else if (strcmp(arg, "--dump-audio") == 0 && next != NULL) {
             dump_path = next;
             i++;
+        } else if (strcmp(arg, "--option") == 0 && next != NULL) {
+            if (opt.count >= DS_OPT_MAX || !opt_parse(next, 1, &opt.pairs[opt.count])) {
+                usage();
+                return 2;
+            }
+            opt.count++;
+            i++;
+        } else if (strcmp(arg, "--option-null") == 0 && next != NULL) {
+            if (opt.count >= DS_OPT_MAX || !opt_parse(next, 0, &opt.pairs[opt.count])) {
+                usage();
+                return 2;
+            }
+            opt.count++;
+            i++;
+        } else if (strcmp(arg, "--late-option") == 0 && next != NULL) {
+            if (opt.have_late || !opt_parse(next, 1, &opt.late)) {
+                usage();
+                return 2;
+            }
+            opt.have_late = 1;
+            i++;
+        } else if (strcmp(arg, "--late-reset") == 0) {
+            opt.late_reset = 1;
         } else if (strcmp(arg, "--digest") == 0) {
             digest_mode = 1;
         } else if (strcmp(arg, "--time") == 0) {
@@ -1145,6 +1354,12 @@ int main(int argc, char **argv)
         return 2;
     }
     if ((digest_mode && (check || check_sizes)) || (time_mode && (check || check_sizes || digest_mode || repeats == 0u))) {
+        usage();
+        return 2;
+    }
+    if ((opt.count > 0u || opt.have_late || opt.late_reset) && (!digest_mode || (opt.late_reset && !opt.have_late) ||
+                                                                 (opt.have_late && frames < 2u))) {
+        /* the option probes exist only in the digest mode; a late reset needs a late option and the late frame needs two frames */
         usage();
         return 2;
     }

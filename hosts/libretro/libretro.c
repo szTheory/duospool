@@ -46,9 +46,22 @@
 /* the plain unsigned sum of the six PSG channels (src/core/ds_psg.h): the top of the s16 map */
 #define DS_LIBRETRO_PCM_MAX_AMPLITUDE UINT64_C(6094848)
 
-/* the pce-hucard-2btn r1 bindings; lines_per_frame is 263 for the libretro 59.826 fps contract */
+/* the console option: one v0 core option, the first value is the default. The two labels bind bit 6 of an input-port read ($1000) to
+ * 0 (TurboGrafx-16) or 1 (PC Engine). The labels name behaviour only and carry no region or support claim. */
+#define DS_CONSOLE_KEY "duospool_console"
+#define DS_CONSOLE_LABEL_TG16 "TurboGrafx-16"
+#define DS_CONSOLE_LABEL_PCE "PC Engine"
+#define DS_CONSOLE_D6_TG16 "0"
+#define DS_CONSOLE_D6_PCE "1"
+static const struct retro_variable ds_core_options[2] = {
+    {DS_CONSOLE_KEY, "Console (applies after a restart); " DS_CONSOLE_LABEL_TG16 "|" DS_CONSOLE_LABEL_PCE},
+    {NULL, NULL},
+};
+
+/* the pce-hucard-2btn r1 bindings; lines_per_frame is 263 for the libretro 59.826 fps contract. The first entry is the
+ * TurboGrafx-16 value; ds_boot_machine overrides it from the console choice on every boot. */
 static const duospool_binding ds_bindings[7] = {
-    {"io_1000_d6_value", "1"}, {"io_1000_d7_value", "1"}, {"lines_per_frame", "263"}, {"psg_tick_divisor", "6"},
+    {"io_1000_d6_value", DS_CONSOLE_D6_TG16}, {"io_1000_d7_value", "1"}, {"lines_per_frame", "263"}, {"psg_tick_divisor", "6"},
     {"content_byte_order", "pce"}, {"content_copier_header", "refuse"}, {"powerup_policy", "zero"},
 };
 
@@ -197,19 +210,53 @@ static void ds_release(void)
     memset(&g, 0, sizeof g);
 }
 
+/* resolve the console choice once per boot. The frontend text is compared against the two labels with a bounded exact match and is
+ * never copied, printed or used as a format argument (T-29-01, T-29-02). A missing callback, a refused query, a NULL value, an
+ * empty string or any other text fails closed to TurboGrafx-16 with source "default". */
+static const char *ds_console_resolve(const char **source)
+{
+    struct retro_variable var;
+
+    *source = "default";
+    if (ds_environ == NULL) {
+        return DS_CONSOLE_D6_TG16;
+    }
+    var.key = DS_CONSOLE_KEY;
+    var.value = NULL;
+    if (!ds_environ(RETRO_ENVIRONMENT_GET_VARIABLE, &var) || var.value == NULL) {
+        return DS_CONSOLE_D6_TG16;
+    }
+    if (strncmp(var.value, DS_CONSOLE_LABEL_PCE, sizeof DS_CONSOLE_LABEL_PCE) == 0) {
+        *source = "frontend";
+        return DS_CONSOLE_D6_PCE;
+    }
+    if (strncmp(var.value, DS_CONSOLE_LABEL_TG16, sizeof DS_CONSOLE_LABEL_TG16) == 0) {
+        *source = "frontend";
+        return DS_CONSOLE_D6_TG16;
+    }
+    return DS_CONSOLE_D6_TG16;
+}
+
 /* boot the saved content into the allocated machine block; the content copy is the adapter's, never the frontend pointer */
 static int ds_boot_machine(void)
 {
     duospool_boot_request request;
     duospool_boot_result boot;
+    duospool_binding bindings[7];
+    const char *source;
+    const char *d6;
     uint32_t status;
+
+    d6 = ds_console_resolve(&source);
+    memcpy(bindings, ds_bindings, sizeof bindings);
+    bindings[0].value = d6;
 
     memset(&request, 0, sizeof request);
     request.struct_size = (uint32_t)sizeof request;
     request.profile_id = "pce-hucard-2btn";
     request.profile_rev = 1u;
     request.binding_count = (uint32_t)(sizeof ds_bindings / sizeof ds_bindings[0]);
-    request.bindings = ds_bindings;
+    request.bindings = bindings;
     request.mapper = "plain";
     request.byte_order = DUOSPOOL_BYTE_ORDER_PCE;
     request.header = DUOSPOOL_HEADER_NONE;
@@ -225,6 +272,8 @@ static int ds_boot_machine(void)
         return 0;
     }
     g.machine = boot.machine;
+    ds_logf(RETRO_LOG_INFO, "duospool: console=%s io_1000_d6_value=%s source=%s",
+            d6[0] == '1' ? "pc_engine" : "turbografx16", d6, source);
     return 1;
 }
 
@@ -444,6 +493,7 @@ void retro_set_environment(retro_environment_t cb)
         if (cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log_callback) && log_callback.log != NULL) {
             ds_log = log_callback.log;
         }
+        (void)cb(RETRO_ENVIRONMENT_SET_VARIABLES, (void *)ds_core_options);
     }
 }
 
