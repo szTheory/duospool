@@ -3,6 +3,8 @@
 
 #include "libretro.h"
 #include "ds_libretro_limits.h"
+#include "ds_sha256.h"
+#include "ds_state.h"
 
 #include <dlfcn.h>
 #include <stdarg.h>
@@ -54,6 +56,7 @@ static struct retro_api api;
 static struct api_diagnostics diagnostics;
 static struct sample current;
 static char last_log[512];
+static char build_id[64];
 static const char *console_option = "TurboGrafx-16";
 static bool input_b;
 
@@ -65,6 +68,20 @@ static void log_callback(enum retro_log_level level, const char *format, ...)
     va_start(args, format);
     (void)vsnprintf(last_log, sizeof last_log, format, args);
     va_end(args);
+    /* echoed so the gate can look for a path in any module line */
+    printf("MODULE_LOG %s\n", last_log);
+    {
+        const char *stamp = strstr(last_log, "duospool-build id=");
+
+        if (stamp != NULL) {
+            size_t n = strcspn(stamp + 18, " ");
+
+            if (n < sizeof build_id) {
+                memcpy(build_id, stamp + 18, n);
+                build_id[n] = '\0';
+            }
+        }
+    }
 }
 
 static bool environment_callback(unsigned command, void *data)
@@ -272,7 +289,13 @@ static size_t copy_carry(uint8_t out[CARRY_CAP])
     return len <= CARRY_CAP ? len : 0u;
 }
 
-static int check_refusal_preserves_run(const uint8_t *saved, size_t size,
+static int case_fail(const char *name, const char *message)
+{
+    fprintf(stderr, "STATE_PROOF_FAIL case %s: %s\n", name, message);
+    return 0;
+}
+
+static int check_refusal_preserves_run(const char *name, const uint8_t *saved, size_t size,
                                        const uint8_t *candidate, size_t candidate_len,
                                        const char *expected_reason, const struct sample *control)
 {
@@ -283,33 +306,127 @@ static int check_refusal_preserves_run(const uint8_t *saved, size_t size,
     size_t carry_len;
 
     if (!api.unserialize(saved, size)) {
-        return fail("control state could not be restored before refusal check");
+        return case_fail(name, "control state could not be restored before refusal check");
     }
     saved_time = diagnostics.time();
     saved_guest = diagnostics.guest();
     carry_len = copy_carry(saved_carry);
     memset(last_log, 0, sizeof last_log);
     if (api.unserialize(candidate, candidate_len)) {
-        return fail("invalid state was accepted");
+        return case_fail(name, "invalid state was accepted");
     }
     if (strstr(last_log, expected_reason) == NULL) {
         fprintf(stderr, "expected refusal %s, got %s\n", expected_reason, last_log);
-        return fail("state refusal reason did not match");
+        return case_fail(name, "state refusal reason did not match");
     }
     if (diagnostics.time() != saved_time || diagnostics.guest() != saved_guest) {
-        return fail("refusal changed observable machine state");
+        return case_fail(name, "refusal changed observable machine state");
     }
     {
         uint8_t after_carry[CARRY_CAP];
         size_t after_len = copy_carry(after_carry);
 
         if (after_len != carry_len || memcmp(after_carry, saved_carry, carry_len) != 0) {
-            return fail("refusal changed pending video state");
+            return case_fail(name, "refusal changed pending video state");
         }
     }
     if (!run_frame(false, &after) || !sample_equal(&after, control)) {
-        return fail("refusal continuation did not match its no-load control");
+        return case_fail(name, "refusal continuation did not match its no-load control");
     }
+    return 1;
+}
+
+static void put_u32(uint8_t *p, uint32_t value)
+{
+    p[0] = (uint8_t)value;
+    p[1] = (uint8_t)(value >> 8u);
+    p[2] = (uint8_t)(value >> 16u);
+    p[3] = (uint8_t)(value >> 24u);
+}
+
+/* recompute the trailing hash, so an edited file is judged by admission and not merely by the hash */
+static void reseal(uint8_t *state, size_t len)
+{
+    ds_sha256(state, len - DS_STATE_HASH_BYTES, state + len - DS_STATE_HASH_BYTES);
+}
+
+enum edit_kind { EDIT_NONE, EDIT_ADD, EDIT_SET, EDIT_FLIP };
+
+struct refusal_case {
+    const char *name;
+    enum edit_kind kind;
+    size_t offset;    /* the edited field */
+    uint32_t value;   /* added to or stored in the u32 there, or XORed into the byte there */
+    int delta;        /* bytes appended to or removed from the file */
+    size_t length;    /* an absolute candidate length, 0 = size + delta */
+    int set_total;    /* store the candidate length in the header */
+    int sealed;       /* recompute the hash */
+    const char *expected;
+};
+
+static const struct refusal_case refusal_cases[] = {
+    {"envelope", EDIT_ADD, DS_STATE_OFF_ENVELOPE, 1u, 0, 0u, 0, 1, "reason=format detail=-"},
+    {"serial", EDIT_ADD, DS_STATE_OFF_SERIAL, 1u, 0, 0u, 0, 1, "reason=emulator detail=serial"},
+    {"epoch", EDIT_ADD, DS_STATE_OFF_EPOCH, 1u, 0, 0u, 0, 1, "reason=emulator detail=epoch"},
+    {"serial-other-size", EDIT_ADD, DS_STATE_OFF_SERIAL, 1u, 1, 0u, 1, 1, "reason=emulator detail=serial"},
+    {"same-version-other-size", EDIT_NONE, 0u, 0u, 1, 0u, 1, 1, "reason=length detail=-"},
+    {"profile", EDIT_FLIP, DS_STATE_OFF_PROFILE, 0x01u, 0, 0u, 0, 1, "reason=profile detail=-"},
+    {"content", EDIT_FLIP, DS_STATE_OFF_CONTENT, 0x01u, 0, 0u, 0, 1, "reason=content detail=-"},
+    {"reserved", EDIT_SET, DS_STATE_OFF_RESERVED, 1u, 0, 0u, 0, 1, "reason=invalid detail=reserved"},
+    {"damaged", EDIT_FLIP, DS_STATE_OFF_CARRY, 0x01u, 0, 0u, 0, 0, "reason=damaged detail=-"},
+    {"magic", EDIT_FLIP, DS_STATE_OFF_MAGIC, 0xFFu, 0, 0u, 0, 1, "reason=not_state detail=-"},
+    {"length-7", EDIT_NONE, 0u, 0u, 0, 7u, 0, 0, "reason=not_state detail=-"},
+    {"length-12", EDIT_NONE, 0u, 0u, 0, 12u, 0, 0, "reason=length detail=-"},
+    {"truncated", EDIT_NONE, 0u, 0u, -1, 0u, 0, 0, "reason=length detail=-"},
+    {"trailing", EDIT_NONE, 0u, 0u, 1, 0u, 0, 0, "reason=length detail=-"},
+};
+
+#define REFUSAL_CASES (sizeof refusal_cases / sizeof refusal_cases[0])
+
+static int check_refusal_cases(const uint8_t *saved, size_t size, const struct sample *control)
+{
+    uint8_t *candidate = malloc(size + 1u);
+    struct sample after;
+    size_t i;
+
+    if (candidate == NULL) {
+        return fail("could not allocate refusal candidates");
+    }
+    /* the unmodified state, resealed, is accepted: no case below passes merely because of the hash */
+    memcpy(candidate, saved, size);
+    reseal(candidate, size);
+    if (memcmp(candidate, saved, size) != 0 || !api.unserialize(candidate, size) || !run_frame(false, &after) ||
+        !sample_equal(&after, control)) {
+        free(candidate);
+        return fail("the resealed unmodified state was not accepted");
+    }
+    for (i = 0u; i < REFUSAL_CASES; i++) {
+        const struct refusal_case *c = &refusal_cases[i];
+        size_t len = c->length != 0u ? c->length : (size_t)((long)size + c->delta);
+
+        memcpy(candidate, saved, size);
+        candidate[size] = 0xA5u;
+        if (c->kind == EDIT_ADD) {
+            uint8_t *p = candidate + c->offset;
+
+            put_u32(p, ((uint32_t)p[0] | ((uint32_t)p[1] << 8u) | ((uint32_t)p[2] << 16u) | ((uint32_t)p[3] << 24u)) + c->value);
+        } else if (c->kind == EDIT_SET) {
+            put_u32(candidate + c->offset, c->value);
+        } else if (c->kind == EDIT_FLIP) {
+            candidate[c->offset] = (uint8_t)(candidate[c->offset] ^ c->value);
+        }
+        if (c->set_total) {
+            put_u32(candidate + DS_STATE_OFF_TOTAL, (uint32_t)len);
+        }
+        if (c->sealed) {
+            reseal(candidate, len);
+        }
+        if (!check_refusal_preserves_run(c->name, saved, size, candidate, len, c->expected, control)) {
+            free(candidate);
+            return 0;
+        }
+    }
+    free(candidate);
     return 1;
 }
 
@@ -387,7 +504,7 @@ static int check_identity_refusal(const uint8_t *issued_state, size_t size,
     return 1;
 }
 
-int main(int argc, char **argv)
+static int full_proof(int argc, char **argv)
 {
     void *handle = NULL;
     uint8_t *consumer = NULL;
@@ -407,11 +524,15 @@ int main(int argc, char **argv)
     int result = 1;
 
     if (argc != 4) {
-        fprintf(stderr, "usage: %s MODULE consumer-io.pce io-probe.pce\n", argv[0]);
+        fprintf(stderr,
+                "usage: %s MODULE consumer-io.pce io-probe.pce | --save MODULE ROM CONSOLE STATE REF | "
+                "--resume MODULE ROM CONSOLE STATE REF [--no-load]\n",
+                argv[0]);
         return 2;
     }
     if (!read_file(argv[2], &consumer, &consumer_size) || !read_file(argv[3], &probe, &probe_size)) {
-        return fail("could not read authored fixture arguments");
+        (void)fail("could not read authored fixture arguments");
+        return 2;
     }
     handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (handle == NULL || !load_symbols(handle)) {
@@ -515,72 +636,30 @@ int main(int argc, char **argv)
         goto done;
     }
 
-    if (!check_refusal_preserves_run(saved, state_size, saved, state_size - 1u,
-                                     "reason=length", &baseline[0])) {
+    if (!check_refusal_cases(saved, state_size, &baseline[0])) {
         goto done;
     }
-    {
-        uint8_t *long_state = malloc(state_size + 1u);
-
-        if (long_state == NULL) {
-            (void)fail("could not allocate long-state negative control");
-            goto done;
-        }
-        memcpy(long_state, saved, state_size);
-        long_state[state_size] = 0xA5u;
-        if (!check_refusal_preserves_run(saved, state_size, long_state, state_size + 1u,
-                                         "reason=length", &baseline[0])) {
-            free(long_state);
-            goto done;
-        }
-        free(long_state);
-    }
-    {
-        uint8_t *candidate = malloc(state_size);
-
-        if (candidate == NULL) {
-            (void)fail("could not allocate structure negative control");
-            goto done;
-        }
-        memcpy(candidate, saved, state_size);
-        candidate[0] ^= 0xFFu;
-        if (!check_refusal_preserves_run(saved, state_size, candidate, state_size,
-                                         "reason=structure", &baseline[0])) {
-            free(candidate);
-            goto done;
-        }
-        memcpy(candidate, saved, state_size);
-        candidate[8] = 2u;
-        if (!check_refusal_preserves_run(saved, state_size, candidate, state_size,
-                                         "reason=version", &baseline[0])) {
-            free(candidate);
-            goto done;
-        }
-        /* Alter only the wrapper's last-input field with a normal button
-         * value. The issued-state check must refuse the resulting envelope. */
-        memcpy(candidate, saved, state_size);
-        candidate[12] ^= 0x02u;
-        if (!check_refusal_preserves_run(saved, state_size, candidate, state_size,
-                                         "reason=unissued", &baseline[0])) {
-            free(candidate);
-            goto done;
-        }
-        free(candidate);
-    }
-
-    if (!check_identity_refusal(saved, state_size, "reason=snapshot.content",
+    /* profile and content are also refused by a real other instance, not only by an edited header */
+    if (!check_identity_refusal(saved, state_size, "reason=content",
                                 probe, probe_size, "TurboGrafx-16", &before_save)) {
         goto done;
     }
-    if (!check_identity_refusal(saved, state_size, "reason=snapshot.profile",
+    if (!check_identity_refusal(saved, state_size, "reason=profile",
                                 consumer, consumer_size, "PC Engine", &before_save)) {
         goto done;
     }
+    api.unload_game();
+    memset(last_log, 0, sizeof last_log);
+    if (api.unserialize(saved, state_size) || strstr(last_log, "reason=not_ready detail=-") == NULL) {
+        (void)case_fail("unloaded", "state was not refused as not_ready");
+        goto done;
+    }
 
-    printf("STATE_PROOF_PASS bytes=%zu carry=%zu frames=%u guest=held-release "
-           "refusals=length,length,structure,version,unissued,snapshot.content,snapshot.profile "
+    printf("STATE_PROOF_PASS bytes=%zu carry=%zu frames=%u guest=held-release refusals=%zu "
+           "cases=resealed-accept,envelope,serial,epoch,serial-other-size,same-version-other-size,profile,content,reserved,"
+           "damaged,magic,length-7,length-12,truncated,trailing,other-content,other-console,unloaded "
            "continuation=video-pcm-time-input mismatch_control=detected oversized_buffer=bounded\n",
-           state_size, carry_len, TRAJECTORY_FRAMES);
+           state_size, carry_len, TRAJECTORY_FRAMES, REFUSAL_CASES + 3u);
     result = 0;
 
 done:
@@ -595,4 +674,153 @@ done:
     free(consumer);
     free(probe);
     return result;
+}
+
+/* open a module, register the callbacks and load one ROM file; the save and resume halves each run in their own process */
+static int open_session(const char *module, const char *rom_path, const char *console, void **handle, uint8_t **rom)
+{
+    size_t rom_size = 0u;
+
+    if (!read_file(rom_path, rom, &rom_size)) {
+        return fail("could not read the content argument");
+    }
+    *handle = dlopen(module, RTLD_NOW | RTLD_LOCAL);
+    if (*handle == NULL || !load_symbols(*handle)) {
+        return fail("could not open the module");
+    }
+    console_option = console;
+    api.set_environment(environment_callback);
+    api.set_video_refresh(video_callback);
+    api.set_audio_sample(NULL);
+    api.set_audio_sample_batch(audio_batch_callback);
+    api.set_input_poll(input_poll_callback);
+    api.set_input_state(input_state_callback);
+    api.init();
+    if (!load_content(*rom, rom_size)) {
+        return 0;
+    }
+    if (build_id[0] == '\0') {
+        return fail("the module never logged its build id");
+    }
+    printf("STATE_BUILD id=%s\n", build_id);
+    return 1;
+}
+
+static int write_file(const char *path, const void *data, size_t size)
+{
+    FILE *file = fopen(path, "wb");
+
+    if (file == NULL) {
+        return 0;
+    }
+    if (fwrite(data, 1u, size, file) != size) {
+        (void)fclose(file);
+        return 0;
+    }
+    return fclose(file) == 0;
+}
+
+/* --save MODULE ROM CONSOLE STATE REF: play, save, then record the saver's own uninterrupted continuation */
+static int save_proof(char **argv)
+{
+    static struct sample reference[TRAJECTORY_FRAMES];
+    static struct sample warm;
+    void *handle = NULL;
+    uint8_t *rom = NULL;
+    uint8_t *state = NULL;
+    size_t size;
+    size_t i;
+
+    if (!open_session(argv[2], argv[3], argv[4], &handle, &rom)) {
+        return 1;
+    }
+    for (i = 0u; i < 5u; i++) {
+        if (!run_frame(i >= 2u, &warm)) {
+            return 1;
+        }
+    }
+    size = api.serialize_size();
+    state = size != 0u ? malloc(size) : NULL;
+    if (state == NULL || !api.serialize(state, size) || !write_file(argv[5], state, size)) {
+        (void)fail("could not save the state file");
+        return 1;
+    }
+    for (i = 0u; i < TRAJECTORY_FRAMES; i++) {
+        if (!run_frame(false, &reference[i])) {
+            return 1;
+        }
+    }
+    if (!write_file(argv[6], reference, sizeof reference)) {
+        (void)fail("could not write the reference continuation");
+        return 1;
+    }
+    printf("STATE_SAVE bytes=%zu\n", size);
+    api.deinit();
+    free(state);
+    free(rom);
+    (void)dlclose(handle);
+    return 0;
+}
+
+/* --resume MODULE ROM CONSOLE STATE REF [--no-load]: diverge first, so a load that does nothing cannot pass */
+static int resume_proof(char **argv, bool load)
+{
+    static struct sample reference[TRAJECTORY_FRAMES];
+    static struct sample resumed;
+    void *handle = NULL;
+    uint8_t *rom = NULL;
+    uint8_t *state = NULL;
+    FILE *file;
+    size_t size;
+    size_t len;
+    size_t i;
+
+    if (!open_session(argv[2], argv[3], argv[4], &handle, &rom)) {
+        return 1;
+    }
+    if (!run_frame(true, &resumed)) {
+        return 1;
+    }
+    size = api.serialize_size();
+    state = size != 0u ? malloc(size + 1u) : NULL;
+    file = fopen(argv[5], "rb");
+    if (state == NULL || file == NULL) {
+        (void)fail("could not open the state file");
+        return 1;
+    }
+    len = fread(state, 1u, size + 1u, file);
+    (void)fclose(file);
+    file = fopen(argv[6], "rb");
+    if (file == NULL || fread(reference, 1u, sizeof reference, file) != sizeof reference) {
+        (void)fail("could not read the reference continuation");
+        return 1;
+    }
+    (void)fclose(file);
+    if (load && !api.unserialize(state, len)) {
+        (void)fail("the state file was refused");
+        return 1;
+    }
+    for (i = 0u; i < TRAJECTORY_FRAMES; i++) {
+        if (!run_frame(false, &resumed) || !sample_equal(&resumed, &reference[i])) {
+            (void)fail("resumed continuation differs from the saver's uninterrupted run");
+            return 1;
+        }
+    }
+    printf("STATE_RESUME ok frames=%u\n", TRAJECTORY_FRAMES);
+    api.deinit();
+    free(state);
+    free(rom);
+    (void)dlclose(handle);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 7 && strcmp(argv[1], "--save") == 0) {
+        return save_proof(argv);
+    }
+    if ((argc == 7 || (argc == 8 && strcmp(argv[7], "--no-load") == 0)) && strcmp(argv[1], "--resume") == 0) {
+        return resume_proof(argv, argc == 7);
+    }
+    return full_proof(argc, argv);
 }

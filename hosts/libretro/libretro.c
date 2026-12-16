@@ -534,18 +534,12 @@ void retro_init(void)
     /* idempotent reset: free any singleton left by a frontend that called init twice (or loaded without unloading) instead of
      * memsetting over live allocations, then clear the state. The libretro contract calls init once, so this is a robustness path. */
     ds_release();
-#ifdef DS_LIBRETRO_STATE_PROOF
-    ds_proof_clear();
-#endif
 }
 
 /* release every buffer and clear the stored callbacks; idempotent, safe after retro_unload_game and safe to call twice */
 void retro_deinit(void)
 {
     ds_release();
-#ifdef DS_LIBRETRO_STATE_PROOF
-    ds_proof_clear();
-#endif
     ds_environ = NULL;
     ds_log = NULL;
     ds_video = NULL;

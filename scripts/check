@@ -744,6 +744,151 @@ stage_rights_negatives() {
   return "$r"
 }
 
+# state (phase 47; SLOT-01, SLOT-04): the save-state file of the opt-in proof module. state_prepare builds it in the gate tree and
+# sets $st_mod and $st_h; state_run runs the harness with an empty environment and scratch HOME and TMPDIR.
+state_prepare() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  st_mod=""
+  for st_cand in build/gate/hosts/libretro/duospool_libretro_state_proof.dylib build/gate/hosts/libretro/duospool_libretro_state_proof.so; do
+    if [ -f "$st_cand" ]; then st_mod=$st_cand; break; fi
+  done
+  st_h=build/gate/hosts/libretro/libretro_state_proof_harness
+  st_rom=build/gate/fixtures/consumer-io.pce
+  st_probe=build/gate/fixtures/io-probe.pce
+  if [ -z "$st_mod" ] || [ ! -x "$st_h" ] || [ ! -f "$st_rom" ] || [ ! -f "$st_probe" ]; then
+    echo "HARNESS_ERROR the state proof module, harness or fixtures are missing after the build"
+    return 2
+  fi
+  mkdir -p "$tmp/state-home" "$tmp/state-tmp" || { echo "HARNESS_ERROR cannot create the state scratch"; return 2; }
+}
+
+state_run() {
+  env -i PATH="$PATH" HOME="$tmp/state-home" TMPDIR="$tmp/state-tmp" "$st_h" "$@"
+}
+
+# state_cross MODULE_A MODULE_B: each module saves and the other resumes, in both console modes (four loads). The two builds must
+# report different ids, otherwise the run says nothing about a second build. Sets $st_id_a, $st_id_b, $st_bytes and $st_loads.
+state_cross() {
+  st_loads=0
+  st_id_a=""
+  st_id_b=""
+  for st_console in 'TurboGrafx-16' 'PC Engine'; do
+    for st_dir in ab ba; do
+      if [ "$st_dir" = ab ]; then st_from=$1; st_to=$2; else st_from=$2; st_to=$1; fi
+      rm -f "$tmp/state-file" "$tmp/state-ref"
+      if state_run --save "$st_from" "$st_rom" "$st_console" "$tmp/state-file" "$tmp/state-ref" > "$tmp/state-save.out" 2>&1; then st_r=0; else st_r=$?; fi
+      if [ "$st_r" -ne 0 ]; then cat "$tmp/state-save.out"; return 1; fi
+      if state_run --resume "$st_to" "$st_rom" "$st_console" "$tmp/state-file" "$tmp/state-ref" > "$tmp/state-resume.out" 2>&1; then st_r=0; else st_r=$?; fi
+      if [ "$st_r" -ne 0 ]; then cat "$tmp/state-resume.out"; return 1; fi
+      st_saver=$(sed -n 's/^STATE_BUILD id=//p' "$tmp/state-save.out")
+      st_loader=$(sed -n 's/^STATE_BUILD id=//p' "$tmp/state-resume.out")
+      if [ -z "$st_saver" ] || [ -z "$st_loader" ] || [ "$st_saver" = "$st_loader" ]; then
+        echo "STATE_CROSS_SAME_BUILD saver=$st_saver loader=$st_loader"
+        return 1
+      fi
+      if [ "$st_dir" = ab ]; then st_id_a=$st_saver; st_id_b=$st_loader; fi
+      st_bytes=$(sed -n 's/^STATE_SAVE bytes=//p' "$tmp/state-save.out")
+      st_loads=$((st_loads + 1))
+    done
+  done
+}
+
+stage_state() {
+  state_prepare || return $?
+  if state_run "$st_mod" "$st_rom" "$st_probe" > "$tmp/state.out" 2>&1; then st_r=0; else st_r=$?; fi
+  if [ "$st_r" -ne 0 ]; then
+    cat "$tmp/state.out"
+    [ "$st_r" -eq 1 ] && return 1
+    return 2
+  fi
+  if grep -qF -e "$root" -e "$HOME" -e "$tmp/state-home" "$tmp/state.out"; then
+    echo "STATE_LOG_PATH_LEAK a module log line carries a local path"
+    return 1
+  fi
+  st_bytes=$(sed -n 's/^STATE_PROOF_PASS bytes=\([0-9][0-9]*\) .*/\1/p' "$tmp/state.out")
+  st_refusals=$(sed -n 's/^STATE_PROOF_PASS .* refusals=\([0-9][0-9]*\) .*/\1/p' "$tmp/state.out")
+  if [ -z "$st_bytes" ] || [ -z "$st_refusals" ]; then
+    echo "HARNESS_ERROR the state proof printed no pass line"
+    return 2
+  fi
+  echo "STATE_STAGE ok bytes=$st_bytes refusals=$st_refusals"
+}
+
+# state_control NAME TEXT CMD...: the command must exit 1 and print TEXT. A crash or a harness error is not a passing control.
+state_control() {
+  st_name=$1
+  st_text=$2
+  shift 2
+  if "$@" > "$tmp/state-control.out" 2>&1; then st_r=0; else st_r=$?; fi
+  if [ "$st_r" -ne 1 ] || ! grep -qF -e "$st_text" "$tmp/state-control.out"; then
+    echo "CONTROL BROKEN state-$st_name (exit $st_r, wanted 1 with: $st_text)"
+    grep -v '^MODULE_LOG ' "$tmp/state-control.out" | sed 's/^/  /'
+    st_bad=1
+  fi
+}
+
+stage_state_negatives() {
+  state_prepare || return $?
+  if ! state_run "$st_mod" "$st_rom" "$st_probe" > "$tmp/state-base.out" 2>&1; then
+    cat "$tmp/state-base.out"
+    echo "HARNESS_ERROR the unmutated state proof does not pass"
+    return 2
+  fi
+  st_bad=0
+  state_control same-content 'state with mismatched identity was accepted' state_run "$st_mod" "$st_rom" "$st_rom"
+
+  st_mut="$tmp/state-mutant"
+  mkdir -p "$st_mut" || return 2
+  if ! sh "$here/control-mutate" tests/state/no-epoch-check.rule "$st_mut/ds_state.c" > "$st_mut/mutate.out" 2>&1; then
+    cat "$st_mut/mutate.out"
+    echo "CONTROL BROKEN state-no-epoch-mutate"
+    return 1
+  fi
+  if ! "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv -fPIC -shared -DDS_LIBRETRO_STATE_PROOF \
+      -I "$root/include" -I "$root/hosts/libretro" -I "$root/src/core" \
+      hosts/libretro/libretro.c "$st_mut/ds_state.c" build/gate/libduospool.a -o "$st_mut/module.so" > "$st_mut/build.out" 2>&1; then
+    cat "$st_mut/build.out"
+    echo "CONTROL BROKEN state-no-epoch-compile"
+    return 1
+  fi
+  state_control no-epoch 'case epoch: invalid state was accepted' state_run "$st_mut/module.so" "$st_rom" "$st_probe"
+
+  state_control same-build 'STATE_CROSS_SAME_BUILD' state_cross "$st_mod" "$st_mod"
+
+  rm -f "$tmp/state-file" "$tmp/state-ref"
+  if ! state_run --save "$st_mod" "$st_rom" 'TurboGrafx-16' "$tmp/state-file" "$tmp/state-ref" > "$tmp/state-save.out" 2>&1; then
+    cat "$tmp/state-save.out"
+    echo "HARNESS_ERROR could not save for the no-load control"
+    return 2
+  fi
+  state_control no-load 'resumed continuation differs' state_run --resume "$st_mod" "$st_rom" 'TurboGrafx-16' "$tmp/state-file" "$tmp/state-ref" --no-load
+
+  [ "$st_bad" -eq 0 ] || return 1
+  echo "STATE_NEG_RESULT ok controls=4"
+}
+
+# state-crossbuild: the second tree is the optimised preview preset with another build id, so the two modules differ in more than
+# the stamp. The claim is same-platform repeatability only.
+stage_state_crossbuild() {
+  state_prepare || return $?
+  if ! { cmake --preset preview -B build/state-crossbuild -DDUOSPOOL_LIBRETRO_STATE_PROOF=ON -DDS_BUILD_ID=state-b &&
+         cmake --build build/state-crossbuild --target duospool_libretro_state_proof; } > "$tmp/state-build.out" 2>&1; then
+    cat "$tmp/state-build.out"
+    return 1
+  fi
+  st_other=""
+  for st_cand in build/state-crossbuild/hosts/libretro/duospool_libretro_state_proof.dylib build/state-crossbuild/hosts/libretro/duospool_libretro_state_proof.so; do
+    if [ -f "$st_cand" ]; then st_other=$st_cand; break; fi
+  done
+  if [ -z "$st_other" ]; then
+    echo "HARNESS_ERROR the second state proof module is missing after the build"
+    return 2
+  fi
+  state_cross "$st_mod" "$st_other" || return $?
+  echo "STATE_CROSSBUILD_STAGE ok build_a=$st_id_a build_b=$st_id_b bytes=$st_bytes loads=$st_loads"
+}
+
 # fixture-build (D-123, D-85, Pitfall 15): the authored fixtures are assembled by ca65 and ld65 in this run and never committed. fixture_build_run is the
 # build alone: the conformance and sanitizers stages call it first, so they never read a stale or absent ROM (stage inputs are produced in the same run).
 # stage_fixture_build adds the fail-closed control: with PATH set to an empty scratch directory the script must exit 2 and print PREFLIGHT_MISSING for
@@ -8537,6 +8682,9 @@ run_stage consumer-proof stage_consumer_proof
 run_stage consumer-negatives stage_consumer_negatives
 run_stage libretro stage_libretro
 run_stage libretro-negatives stage_libretro_negatives
+run_stage state stage_state
+run_stage state-negatives stage_state_negatives
+run_stage state-crossbuild stage_state_crossbuild
 run_stage preview stage_preview
 run_stage preview-negatives stage_preview_negatives
 run_stage console stage_console
