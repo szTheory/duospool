@@ -2,28 +2,16 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
-# console-default-guard - source-level guard over the console default of every host (CONS-02, CONS-04).
-# usage: console-default-guard [--expect CODE[,CODE...]] [--root DIR]
-#   ROOT defaults to the repository root, so a scratch copy of the thirteen guarded files can be judged. The four default hosts (the
-#   libretro core, the LibFuturo adapter, its fit check and the macOS host) bind bit 6 of the input-port read to 0 (TurboGrafx-16) when
-#   nobody chose. The nine explicit hosts (runner, conformance, consumer, api, bench, fuzz and the scripts that bind it) keep 1.
-#   CONSOLE_DEFAULT_NOT_TG16   a default host does not bind 0, or the macOS product lane does not expect the neutral pad byte BF that
-#                              follows from it (rules default-table, macos-product, macos-select, macos-table, macos-pad-product,
-#                              macos-pad-select)
-#   CONSOLE_EXPLICIT_CHANGED   an explicit host, or the macOS proof lane, does not bind 1 or does not expect the neutral pad byte FF
-#                              (rules macos-proof, macos-pad-proof, explicit-table, explicit-script)
-#   CONSOLE_GUARD_ANCHOR       a file is missing or a pattern occurs a different number of times than its rule says (never a pass)
-#   The pad macros are source constants too: BF is derived from the ledger statement and has not been observed on macOS.
-#   This is a source constant check. It is not a macOS runtime proof and it says nothing about which value hardware reads.
-# stdout: one CODE line per violation, or on success
-#   STATUS console-default-guard ok defaults=4 explicit=9 evidence=source-constant-not-runtime-proof
-# stdout on a met --expect: the single line EXPECT_OK (scripts/check treats a silent exit 0 as a dead checker)
-# exit  : 0 pass (or --expect met) | 1 violations (or --expect not met) | 2 usage or harness error
+# console-default-guard - source-level console binding checks (CONS-02, CONS-04).
+# The default mode verifies the three retained TurboGrafx-16 defaults and nine explicit PC Engine bindings.
+# --appkit verifies the legacy product/proof bindings, neutral-pad values, selectors and binding table.
+# Every input for the selected mode is required. These are source constants, with no runtime or hardware observation.
+# exit: 0 pass (or --expect met) | 1 violation (or --expect not met) | 2 usage or harness error
 set -eu
 LC_ALL=C; export LC_ALL
 
 usage() {
-  echo "usage: console-default-guard [--expect CODE[,CODE...]] [--root DIR]" >&2
+  echo "usage: console-default-guard [--appkit] [--expect CODE[,CODE...]] [--root DIR]" >&2
   exit 2
 }
 
@@ -31,8 +19,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 expect=""
 have_expect=0
+appkit=0
 while [ $# -gt 0 ]; do
   case $1 in
+    --appkit) appkit=1; shift ;;
     --expect) [ $# -ge 2 ] || usage; expect=$2; have_expect=1; shift 2 ;;
     --root) [ $# -ge 2 ] || usage; root=$2; shift 2 ;;
     *) usage ;;
@@ -140,16 +130,23 @@ scripts_explicit() {
   script_rule scripts/check '--bind io_1000_d6_value=' many
 }
 
-table_rule '"0"' CONSOLE_DEFAULT_NOT_TG16 hosts/libretro/libretro.c hosts/libfuturo/libfuturo_adapter.c hosts/libfuturo/fitcheck.c # rule-guard-default-table
-macro_rule DSHostProductD6 '"0"' CONSOLE_DEFAULT_NOT_TG16 # rule-guard-macos-product
-macro_rule DSHostProofD6 '"1"' CONSOLE_EXPLICIT_CHANGED # rule-guard-macos-proof
-macos_select DSHostD6Default DSHostProofD6 DSHostProductD6 # rule-guard-macos-select
-macro_rule DSHostProductNeutralPad '0xBFu' CONSOLE_DEFAULT_NOT_TG16 # rule-guard-macos-pad-product
-macro_rule DSHostProofNeutralPad '0xFFu' CONSOLE_EXPLICIT_CHANGED # rule-guard-macos-pad-proof
-macos_select DSHostNeutralPad DSHostProofNeutralPad DSHostProductNeutralPad # rule-guard-macos-pad-select
-macos_table # rule-guard-macos-table
-table_rule '"1"' CONSOLE_EXPLICIT_CHANGED consumer/main.c tests/conformance/runner.c tests/api/api_test.c tests/bench/bench.c tests/fuzz/target_script.c # rule-guard-explicit-table
-scripts_explicit # rule-guard-explicit-script
+if [ "$appkit" -eq 1 ]; then
+  macro_rule DSHostProductD6 '"0"' CONSOLE_DEFAULT_NOT_TG16 # rule-guard-macos-product
+  macro_rule DSHostProofD6 '"1"' CONSOLE_EXPLICIT_CHANGED # rule-guard-macos-proof
+  macos_select DSHostD6Default DSHostProofD6 DSHostProductD6 # rule-guard-macos-select
+  macro_rule DSHostProductNeutralPad '0xBFu' CONSOLE_DEFAULT_NOT_TG16 # rule-guard-macos-pad-product
+  macro_rule DSHostProofNeutralPad '0xFFu' CONSOLE_EXPLICIT_CHANGED # rule-guard-macos-pad-proof
+  macos_select DSHostNeutralPad DSHostProofNeutralPad DSHostProductNeutralPad # rule-guard-macos-pad-select
+  macos_table # rule-guard-macos-table
+  mode=appkit
+  counts="defaults=1 explicit=1"
+else
+  table_rule '"0"' CONSOLE_DEFAULT_NOT_TG16 hosts/libretro/libretro.c hosts/libfuturo/libfuturo_adapter.c hosts/libfuturo/fitcheck.c # rule-guard-default-table
+  table_rule '"1"' CONSOLE_EXPLICIT_CHANGED consumer/main.c tests/conformance/runner.c tests/api/api_test.c tests/bench/bench.c tests/fuzz/target_script.c # rule-guard-explicit-table
+  scripts_explicit # rule-guard-explicit-script
+  mode=portable
+  counts="defaults=3 explicit=9"
+fi
 
 got=$(printf '%s\n' $codes | sed '/^$/d' | sort -u | tr '\n' ',' | sed 's/,$//')
 if [ "$have_expect" -eq 1 ]; then
@@ -165,5 +162,5 @@ if [ -n "$got" ]; then
   printf '%s\n' "$got" | tr ',' '\n'
   exit 1
 fi
-echo "STATUS console-default-guard ok defaults=4 explicit=9 evidence=source-constant-not-runtime-proof"
+echo "STATUS console-default-guard ok mode=$mode $counts evidence=source-constant-not-runtime-proof"
 exit 0
