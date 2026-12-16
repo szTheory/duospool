@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The codec no longer refuses a pending input queue. state_fields must fail on its case named input_ev.
+tag=rule-state-no-input-count
+file=hosts/libretro/ds_state.c
+anchor=if (scratch->input_count != 0u) {
+replace=if (scratch->input_count != 0u && len == 0u) {

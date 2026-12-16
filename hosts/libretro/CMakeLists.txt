@@ -43,4 +43,13 @@ if(DUOSPOOL_LIBRETRO_STATE_PROOF)
   add_executable(libretro_state_proof_harness state_proof_harness.c ${PROJECT_SOURCE_DIR}/src/core/sha256.c)
   target_include_directories(libretro_state_proof_harness PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
   target_link_libraries(libretro_state_proof_harness PRIVATE ${CMAKE_DL_LIBS})
+
+  # the field table includes libretro.c itself (tests/state/state_host.h), so it drives the real load path in one process
+  add_executable(state_fields ${PROJECT_SOURCE_DIR}/tests/state/state_fields.c ds_state.c)
+  target_include_directories(state_fields PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core ${PROJECT_SOURCE_DIR}/tests/state)
+  target_link_libraries(state_fields PRIVATE duospool)
+
+  add_executable(state_fuzz ${PROJECT_SOURCE_DIR}/tests/state/state_fuzz.c ${PROJECT_SOURCE_DIR}/tests/fuzz/target_state.c ds_state.c)
+  target_include_directories(state_fuzz PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core ${PROJECT_SOURCE_DIR}/tests/state ${PROJECT_SOURCE_DIR}/tests/fuzz)
+  target_link_libraries(state_fuzz PRIVATE duospool)
 endif()

@@ -756,8 +756,9 @@ state_prepare() {
   st_h=build/gate/hosts/libretro/libretro_state_proof_harness
   st_rom=build/gate/fixtures/consumer-io.pce
   st_probe=build/gate/fixtures/io-probe.pce
-  if [ -z "$st_mod" ] || [ ! -x "$st_h" ] || [ ! -f "$st_rom" ] || [ ! -f "$st_probe" ]; then
-    echo "HARNESS_ERROR the state proof module, harness or fixtures are missing after the build"
+  st_fields=build/gate/hosts/libretro/state_fields
+  if [ -z "$st_mod" ] || [ ! -x "$st_h" ] || [ ! -f "$st_rom" ] || [ ! -f "$st_probe" ] || [ ! -x "$st_fields" ]; then
+    echo "HARNESS_ERROR the state proof module, harness, field table or fixtures are missing after the build"
     return 2
   fi
   mkdir -p "$tmp/state-home" "$tmp/state-tmp" || { echo "HARNESS_ERROR cannot create the state scratch"; return 2; }
@@ -769,6 +770,10 @@ state_run() {
 
 # state_cross MODULE_A MODULE_B: each module saves and the other resumes, in both console modes (four loads). The two builds must
 # report different ids, otherwise the run says nothing about a second build. Sets $st_id_a, $st_id_b, $st_bytes and $st_loads.
+# state_alarm SECONDS CMD...: a hard wall-clock bound, as scripts/fuzz uses (a hang must fail the stage, never stall it)
+state_alarm() {
+  perl -e 'alarm shift; exec @ARGV' "$@"
+}
 state_cross() {
   st_loads=0
   st_id_a=""
@@ -812,7 +817,18 @@ stage_state() {
     echo "HARNESS_ERROR the state proof printed no pass line"
     return 2
   fi
-  echo "STATE_STAGE ok bytes=$st_bytes refusals=$st_refusals"
+  if state_alarm 60 "$st_fields" "$st_rom" > "$tmp/state-fields.out" 2>&1; then st_r=0; else st_r=$?; fi
+  if [ "$st_r" -ne 0 ]; then
+    cat "$tmp/state-fields.out"
+    [ "$st_r" -eq 1 ] && return 1
+    return 2
+  fi
+  st_counts=$(sed -n 's/^STATE_FIELDS_PASS bytes=[0-9]* \(cases=.*\)$/\1/p' "$tmp/state-fields.out")
+  if [ -z "$st_counts" ]; then
+    echo "HARNESS_ERROR the field table printed no pass line"
+    return 2
+  fi
+  echo "STATE_STAGE ok bytes=$st_bytes refusals=$st_refusals $st_counts"
 }
 
 # state_control NAME TEXT CMD...: the command must exit 1 and print TEXT. A crash or a harness error is not a passing control.
@@ -864,8 +880,28 @@ stage_state_negatives() {
   fi
   state_control no-load 'resumed continuation differs' state_run --resume "$st_mod" "$st_rom" 'TurboGrafx-16' "$tmp/state-file" "$tmp/state-ref" --no-load
 
+  # each mutant disables one check of the codec; the field table must fail on the case named after it
+  for st_rule in no-input-count:input_ev no-irq-equality:irq_stim_line no-time-check:time-limit; do
+    st_case=${st_rule#*:}
+    st_rule=${st_rule%:*}
+    if ! sh "$here/control-mutate" "tests/state/$st_rule.rule" "$st_mut/$st_rule/ds_state.c" > "$st_mut/mutate.out" 2>&1; then
+      cat "$st_mut/mutate.out"
+      echo "CONTROL BROKEN state-$st_rule-mutate"
+      return 1
+    fi
+    if ! "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv \
+        -I "$root/include" -I "$root/hosts/libretro" -I "$root/src/core" -I "$root/tests/state" \
+        tests/state/state_fields.c "$st_mut/$st_rule/ds_state.c" build/gate/libduospool.a -o "$st_mut/$st_rule/fields" > "$st_mut/build.out" 2>&1; then
+      cat "$st_mut/build.out"
+      echo "CONTROL BROKEN state-$st_rule-compile"
+      return 1
+    fi
+    state_control "$st_rule" "STATE_FIELDS_CASE_FAIL case=$st_case got=accepted" state_alarm 60 "$st_mut/$st_rule/fields" "$st_rom"
+  done
+  state_control omit 'STATE_FIELD_UNCOVERED member=vdc_reg' state_alarm 60 "$st_fields" "$st_rom" --omit vdc_reg
+
   [ "$st_bad" -eq 0 ] || return 1
-  echo "STATE_NEG_RESULT ok controls=4"
+  echo "STATE_NEG_RESULT ok controls=8"
 }
 
 # state-crossbuild: the second tree is the optimised preview preset with another build id, so the two modules differ in more than
@@ -887,6 +923,38 @@ stage_state_crossbuild() {
   fi
   state_cross "$st_mod" "$st_other" || return $?
   echo "STATE_CROSSBUILD_STAGE ok build_a=$st_id_a build_b=$st_id_b bytes=$st_bytes loads=$st_loads"
+}
+
+# state-fuzz (SLOT-04): the field table and the seeded mutation run under ASan and UBSan. The run without resealing shows that the
+# hash would otherwise mask the validator: every input stops at it.
+stage_state_fuzz() {
+  fixture_build_run || return $?
+  pa_sanitize_build state_fields || return $?
+  pa_sanitize_build state_fuzz || return $?
+  sf_fields=build/sanitize/hosts/libretro/state_fields
+  sf_fuzz=build/sanitize/hosts/libretro/state_fuzz
+  sf_rom=build/gate/fixtures/consumer-io.pce
+  if [ ! -x "$sf_fields" ] || [ ! -x "$sf_fuzz" ] || [ ! -f "$sf_rom" ]; then
+    echo "HARNESS_ERROR the sanitized state tools or the fixture are missing after the build"
+    return 2
+  fi
+  if state_alarm 60 "$sf_fields" "$sf_rom" > "$tmp/state-san-fields.out" 2>&1; then sf_r=0; else sf_r=$?; fi
+  if [ "$sf_r" -ne 0 ]; then cat "$tmp/state-san-fields.out"; return 1; fi
+  if state_alarm 60 "$sf_fuzz" --rom "$sf_rom" > "$tmp/state-fuzz.out" 2>&1; then sf_r=0; else sf_r=$?; fi
+  if [ "$sf_r" -ne 0 ]; then cat "$tmp/state-fuzz.out"; return 1; fi
+  if state_alarm 60 "$sf_fuzz" --rom "$sf_rom" --iterations 64 --no-reseal > "$tmp/state-noreseal.out" 2>&1; then sf_r=0; else sf_r=$?; fi
+  if [ "$sf_r" -ne 1 ] || ! grep -qx 'STATE_FUZZ_VACUOUS accepted=0' "$tmp/state-noreseal.out"; then
+    echo "CONTROL BROKEN state-fuzz-no-reseal (exit $sf_r, wanted 1 with STATE_FUZZ_VACUOUS accepted=0)"
+    sed 's/^/  /' "$tmp/state-noreseal.out"
+    return 1
+  fi
+  sf_counts=$(sed -n 's/^STATE_FUZZ \(iterations=.*\)$/\1/p' "$tmp/state-fuzz.out")
+  sf_cases=$(sed -n 's/^STATE_FIELDS_PASS .* cases=\([0-9][0-9]*\) .*/\1/p' "$tmp/state-san-fields.out")
+  if [ -z "$sf_counts" ] || [ -z "$sf_cases" ]; then
+    echo "HARNESS_ERROR a sanitized state tool printed no result line"
+    return 2
+  fi
+  echo "STATE_FUZZ_STAGE ok $sf_counts sanitized_cases=$sf_cases"
 }
 
 # fixture-build (D-123, D-85, Pitfall 15): the authored fixtures are assembled by ca65 and ld65 in this run and never committed. fixture_build_run is the
@@ -8685,6 +8753,7 @@ run_stage libretro-negatives stage_libretro_negatives
 run_stage state stage_state
 run_stage state-negatives stage_state_negatives
 run_stage state-crossbuild stage_state_crossbuild
+run_stage state-fuzz stage_state_fuzz
 run_stage preview stage_preview
 run_stage preview-negatives stage_preview_negatives
 run_stage console stage_console

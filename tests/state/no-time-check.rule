@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The codec no longer judges the machine time (the frame index is still derived). state_fields must fail on its case named time-limit.
+tag=rule-state-no-time-check
+file=hosts/libretro/ds_state.c
+anchor=if (t >= (UINT64_C(1) << 62) || t < frame_mclk + 1u || (t - 1u) % frame_mclk >= ds_max_step_mclk()) {
+replace=if (t == 0u && frame_mclk == 0u) {
