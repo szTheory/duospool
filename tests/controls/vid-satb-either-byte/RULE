@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Toy control: incorrectly let a low-byte DVSSR write fall through to the
+# ordinary side-effect dispatch. The low case detects the transfer; ST2 stays
+# on the existing high-byte path.
+tag=rule-vid-satb-either-byte
+file=src/core/vdc.c
+anchor=if (msb == 0u) {
+replace=if (msb == 0u && ar != (uint32_t)VDC_DVSSR) {

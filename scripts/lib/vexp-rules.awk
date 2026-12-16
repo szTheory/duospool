@@ -6,7 +6,7 @@
 #        A<TAB>0|1               the toy cross-rules are active (the root carries tests/conformance/VIDEO_TOY_EXEMPT or tests/controls: a mini-root without either has no toy registry and only the .vexp rules run)
 #        C<TAB>label             a manual page label of fixtures/lib/cites.txt that carries the flag img (a MAN: class names one of these)
 #        L<TAB>id                a ledger entry id (an ASSUMED: class names one of these)
-#        Y<TAB>case              a case of kind guest (a toy that mutates a video source may list one instead of a literal video case)
+#        Y<TAB>case              a guest-driven fixture case of kind guest or vdc_satb_data
 #        K<TAB>toy<TAB>case      a case named in column 1 of tests/controls/TOY/EXPECT with no second column: the toy must turn it guest_failure (a kill)
 #        P<TAB>toy<TAB>case      a case named with a second column (pass, the F-4 column of plan 04-17): it stays pass under the toy, so it is not a kill and counts neither as toy coverage nor as a literal case of INV_TOY_NO_LITERAL
 #        Z<TAB>toy<TAB>file      the file= line of tests/controls/TOY/RULE
@@ -27,7 +27,7 @@
 #   golden  SCENE sha256=HEX                                         one pinned stream digest of a golden scene
 # Codes: VEXP_FORMAT (a shape error), VEXP_UNKNOWN_KEY (an unknown row kind, key, check, relation or selector), VEXP_CLASS (a class that is not MAN with an img cite, GUEST with an allowlisted model or ASSUMED with a ledger id, or a grid-dependent check under a class other than ASSUMED), VEXP_ASYM_CLASS (ER-12: a sym=asym group
 #   with a class other than ASSUMED), INV_VIDEO_GROUP_UNKILLED (an empty kills list), VIDEO_GROUP_VACUOUS (a kills list none of whose faults can apply to the form of the group, by the closed form-by-fault table below), VIDEO_ROWS_VACUOUS (a ROWS literal with fewer than 3 distinct values or no transition, D-171), INV_VIDEO_HASH_ONLY (a golden scene
-#   with no literal scene of the same NAME, ER-11), VIDEO_SCENE_UNTOYED (a scene case that no toy EXPECT lists and no VIDEO_TOY_EXEMPT line names), INV_TOY_NO_LITERAL (a toy that mutates src/core/vce.c, vdc.c, beam.c or vid.c and lists no literal-role video case and no guest-kind case), VIDEO_EXEMPT_FORMAT, and the codes of stage 1 (VEXP_NO_SPDX, VEXP_LINE_TOO_LONG,
+#   with no literal scene of the same NAME, ER-11), VIDEO_SCENE_UNTOYED (a scene case that no toy EXPECT lists and no VIDEO_TOY_EXEMPT line names), INV_TOY_NO_LITERAL (a toy that mutates src/core/vce.c, vdc.c, beam.c or vid.c and lists no literal-role video case and no guest-driven fixture case), VIDEO_EXEMPT_FORMAT, and the codes of stage 1 (VEXP_NO_SPDX, VEXP_LINE_TOO_LONG,
 #   VEXP_NON_ASCII, VEXP_TOO_MANY_ROWS, VEXP_FILE_TOO_LARGE). The INV_ codes are printed here verbatim (F-6); scripts/inventory-check is not edited.
 #   The review fixes of the gate review add: VEXP_CLASS also for a ROWS row with ;frame=F under a class other than ASSUMED (the frame number rests on the grid and the frame length; ;held=F is the author's mark that the literal does not rest on it), and for a GUEST model on a check or literal kind outside its binding (pal_bijection: border_after_pal and value= ROWS rows on
 #   line=active+K only); VEXP_ASYM_CLASS also for a REL scroll_y_shift, or a scroll_x_shift whose dx is not a multiple of the 8-dot tile, under a class other than ASSUMED; and, where the root carries tests/conformance/cases (I 1), VIDEO_SCENE_NO_CASE (a scene case that is not a REQUIRED case of kind video with the same scene),
@@ -151,7 +151,7 @@ BEGIN {
   rk["palette_subst"] = "from,to"
   rk["blank_is_border"] = "index"
   rk["dot_width_scale"] = "lines"
-  # the files whose toys must list a literal-role video case or a guest-kind case (INV_TOY_NO_LITERAL, amendment A5)
+  # the files whose toys must list a literal-role video case or a guest-driven fixture case (INV_TOY_NO_LITERAL, amendment A5)
   watched["src/core/vce.c"] = 1
   watched["src/core/vdc.c"] = 1
   watched["src/core/beam.c"] = 1
@@ -171,7 +171,7 @@ $1 == "VC" { vc_kind[$2] = $3; vc_scene[$2] = $4; vc_req[$2] = $5; vc_list[++nvc
 $1 == "PR" { pol_rom[$2] = 1; next }
 $1 == "C" { cite_img[$2] = 1; next }
 $1 == "L" { ledger_id[$2] = 1; next }
-$1 == "Y" { guest_case[$2] = 1; next }
+$1 == "Y" { fixture_case[$2] = 1; next }
 $1 == "K" { kill_case[$3] = 1; toy_kill[$2 SUBSEP $3] = 1; if (!($2 in toy_seen)) { toy_seen[$2] = 1; toy_list[++ntoy] = $2 }; next }
 $1 == "P" { if (!($2 in toy_seen)) { toy_seen[$2] = 1; toy_list[++ntoy] = $2 }; next }
 $1 == "Z" { toy_file[$2] = $3; if (!($2 in toy_seen)) { toy_seen[$2] = 1; toy_list[++ntoy] = $2 }; next }
@@ -477,11 +477,11 @@ END {
       for (i = 1; i <= ns; i++) {
         if (((tn SUBSEP sc_case[i]) in toy_kill) && sc_role[i] == "literal") has = 1
       }
-      for (c in guest_case) {
+      for (c in fixture_case) {
         if ((tn SUBSEP c) in toy_kill) has = 1
       }
       if (!has) {
-        violf("tests/controls/" tn "/EXPECT", "INV_TOY_NO_LITERAL", 0, "the toy " tn " mutates " toy_file[tn] " and lists no literal-role video case and no guest-kind case")  # rule-toy-no-literal
+        violf("tests/controls/" tn "/EXPECT", "INV_TOY_NO_LITERAL", 0, "the toy " tn " mutates " toy_file[tn] " and lists no literal-role video case and no guest-driven fixture case")  # rule-toy-no-literal
       }
     }
   }

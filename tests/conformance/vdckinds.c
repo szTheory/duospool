@@ -2210,7 +2210,16 @@ void kind_vdc_advance_pure(const struct kase *k, struct ctx *c, char *got, size_
  * Plan 04.1-01 adds the second form expect = rom=NAME;satb=vram:ADDR:256 for a guest whose 256 SATB source words are sprite entries, not an arithmetic progression (the spr_basic fixture): the expected word j is the VRAM word ADDR + j of the instance at the end of the verdict, assembled here byte by byte from the instance's VRAM bytes (no accessor, no port path),
  * so the SATB must equal the source block the guest copied from, in every power-on policy of the list. The guest's own checks 3 and 4 compare that source block, read back through VRR, with the ROM table it was uploaded from (GUEST), so the chain ROM table, VRAM source block, SATB has two links read by two different paths. The block must hold at least 16 distinct words, so a
  * copy of an all-equal region cannot pass.
+ * The matched DVSSR cases append ;source=ADDR:copy or ;source=ADDR:preserve
+ * to the arithmetic form. Both verify the guest's VRAM upload independently.
+ * The copy case compares SATB with the authored pattern, and preserve compares
+ * it with the same boot's initial bytes. H7-12(b) supplies the 256-word count.
  */
+static uint32_t satb_test_word(const uint8_t *bytes, size_t index)
+{
+    return (uint32_t)bytes[2u * index] | ((uint32_t)bytes[2u * index + 1u] << 8u);
+}
+
 void kind_vdc_satb_data(const struct kase *k, struct ctx *c, char *got, size_t gotcap)
 {
     char rom[48];
@@ -2219,6 +2228,8 @@ void kind_vdc_satb_data(const struct kase *k, struct ctx *c, char *got, size_t g
     unsigned long long count = 0u;
     unsigned long long vaddr = 0u;
     int from_vram = 0;
+    int check_source = 0;
+    int preserve = 0;
     uint64_t until = 0u;
     unsigned p;
     unsigned words = 0u;
@@ -2227,13 +2238,30 @@ void kind_vdc_satb_data(const struct kase *k, struct ctx *c, char *got, size_t g
     int parsed = k->has[K_EXPECT];
 
     if (parsed && strstr(e, ";satb=vram:") != NULL) { /* the second form: the source block in the instance's VRAM (plan 04.1-01) */
-        parsed = sscanf(e, "rom=%47[a-z0-9-];satb=vram:%llu:%llu", rom, &vaddr, &count) == 3 && count == 256u && vaddr + count <= 0x8000u;
+        parsed = sscanf(e, "rom=%47[a-z0-9-];satb=vram:%llu:%llu", rom, &vaddr, &count) == 3 && count == 256u && vaddr <= 0x8000u - count;
         from_vram = parsed;
     } else if (parsed) {
-        parsed = sscanf(e, "rom=%47[a-z0-9-];satb=%llu:%llu:%llu", rom, &w0, &step, &count) == 4 && w0 <= 0xFFFFu && step <= 0xFFFFu && count == 256u;
+        int end = 0;
+
+        parsed = sscanf(e, "rom=%47[a-z0-9-];satb=%llu:%llu:%llu%n", rom, &w0, &step, &count, &end) == 4 && w0 <= 0xFFFFu && step <= 0xFFFFu && count == 256u;
+        if (parsed && e[end] != '\0') {
+            char address[21];
+            char result[9];
+            int source_end = 0;
+            uint64_t source_address = 0u;
+            const char *source = e + end;
+
+            parsed = sscanf(source, ";source=%20[0-9]:%8[a-z]%n", address, result, &source_end) == 2 &&
+                     source[source_end] == '\0' && parse_u64(address, &source_address) == 0 &&
+                     source_address <= 0x8000u - count &&
+                     (strcmp(result, "copy") == 0 || strcmp(result, "preserve") == 0);
+            vaddr = source_address;
+            check_source = parsed;
+            preserve = parsed && strcmp(result, "preserve") == 0;
+        }
     }
     if (!parsed || !k->has[K_UNTIL_MCLK] || parse_u64(k->val[K_UNTIL_MCLK], &until) != 0 || until < 1000u) {
-        harness_error(c, "a vdc_satb_data case needs until_mclk and expect = rom=NAME;satb=W0:STEP:256 (decimal numbers: the first word, the step and the word count) or rom=NAME;satb=vram:ADDR:256 (the source block at the VRAM word ADDR, below $8000)");
+        harness_error(c, "vdc_satb_data needs until_mclk and rom=NAME;satb=W0:STEP:256[;source=ADDR:copy|preserve] or rom=NAME;satb=vram:ADDR:256");
         return;
     }
     for (p = 0u; p < (unsigned)VD_POLICIES && !c->harness; p++) {
@@ -2242,6 +2270,7 @@ void kind_vdc_satb_data(const struct kase *k, struct ctx *c, char *got, size_t g
         const struct ds_instance *ci = NULL;
         struct ds_run_request rq;
         struct ds_run_result res;
+        uint8_t initial[2u * 256u];
         const char *err;
         unsigned j;
 
@@ -2253,6 +2282,9 @@ void kind_vdc_satb_data(const struct kase *k, struct ctx *c, char *got, size_t g
         if (err != NULL) {
             harness_error(c, err);
             return;
+        }
+        if (check_source) {
+            memcpy(initial, ci->vdc_satb, sizeof initial);
         }
         memset(&rq, 0, sizeof rq);
         memset(&res, 0, sizeof res);
@@ -2270,27 +2302,52 @@ void kind_vdc_satb_data(const struct kase *k, struct ctx *c, char *got, size_t g
             harness_error(c, "the guest of a vdc_satb_data case did not reach the end of its DSV1 verdict before until_mclk: its SATB is not final");
             return;
         }
+        if (check_source) {
+            char verdict[96];
+            char msg[120];
+            const size_t last = (size_t)count - 1u;
+            const uint32_t pattern_last = (uint32_t)((w0 + step * last) & 0xFFFFu);
+
+            judge_dsv1(c, ci->ram8k + V_OFF, 34u, 1u, verdict, sizeof verdict);
+            snprintf(msg, sizeof msg, "policy %s: the final source pattern word equals the initial SATB word", vd_policy_name(p));
+            check(c, pattern_last != satb_test_word(initial, last), msg);
+        }
         if (from_vram) { /* the block must not be a copy of an all-equal region: at least 16 distinct words (a vacuity guard) */
             unsigned distinct = 0u;
 
             for (j = 0u; j < (unsigned)count; j++) {
-                uint32_t wj = (uint32_t)ci->vdc_vram[2u * (vaddr + j)] | ((uint32_t)ci->vdc_vram[2u * (vaddr + j) + 1u] << 8u);
+                uint32_t wj = satb_test_word(ci->vdc_vram, (size_t)vaddr + j);
                 unsigned m;
                 int seen = 0;
 
                 for (m = 0u; m < j && !seen; m++) {
-                    seen = wj == ((uint32_t)ci->vdc_vram[2u * (vaddr + m)] | ((uint32_t)ci->vdc_vram[2u * (vaddr + m) + 1u] << 8u));
+                    seen = wj == satb_test_word(ci->vdc_vram, (size_t)vaddr + m);
                 }
                 distinct += seen ? 0u : 1u;
             }
             check(c, distinct >= 16u, "the source block of a vdc_satb_data case in the second form holds fewer than 16 distinct words: the case could pass on an empty copy");
         }
         for (j = 0u; j < (unsigned)count; j++) {
-            uint32_t want = from_vram ? ((uint32_t)ci->vdc_vram[2u * (vaddr + j)] | ((uint32_t)ci->vdc_vram[2u * (vaddr + j) + 1u] << 8u)) : (uint32_t)((w0 + step * (unsigned long long)j) & 0xFFFFu);
-            uint32_t have = (uint32_t)ci->vdc_satb[2u * j] | ((uint32_t)ci->vdc_satb[2u * j + 1u] << 8u);
+            uint32_t pattern = (uint32_t)((w0 + step * j) & 0xFFFFu);
+            uint32_t want = pattern;
+            uint32_t have = satb_test_word(ci->vdc_satb, j);
             char msg[200];
 
-            snprintf(msg, sizeof msg, "policy %s: SATB word %u holds $%04X, the pattern has $%04X", vd_policy_name(p), j, (unsigned)have, (unsigned)want);
+            if (check_source || from_vram) {
+                size_t address = (size_t)vaddr + j;
+                uint32_t source_word = satb_test_word(ci->vdc_vram, address);
+
+                if (check_source) {
+                    snprintf(msg, sizeof msg, "policy %s: VRAM word $%04X holds $%04X, expected $%04X", vd_policy_name(p), (unsigned)address, (unsigned)source_word, (unsigned)pattern);
+                    check(c, source_word == pattern, msg);
+                } else {
+                    want = source_word;
+                }
+            }
+            if (preserve) {
+                want = satb_test_word(initial, j);
+            }
+            snprintf(msg, sizeof msg, "policy %s: SATB word %u holds $%04X, expected $%04X", vd_policy_name(p), j, (unsigned)have, (unsigned)want);
             check(c, have == want, msg);
             words++;
         }

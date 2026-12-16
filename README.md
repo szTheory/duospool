@@ -32,6 +32,9 @@ leftmost-pixel bit order, flips, the CGY field value 2, the 12-slot and 17th spr
 flag that stays clear while its enable is clear and every other collision row are assumptions. Withheld for sprites: overflow timing,
 collision timing, collision of transparent pixels, the sprite width modes (SM and VM other than 0) and sprite pattern addressing for CGY 2.
 
+The [SATB count and trigger evidence](docs/evidence/v1.11/satb-count-and-trigger.md) records a repeatable
+256-word copy after a high-byte DVSSR write and unchanged SATB after a low-byte-only write in matched fixtures.
+
 Phase 5 (PSG raw audio) covers the tone, attenuation, DDA and noise paths; LFO modulation was split off at the cut line into Phase 5.1, which adds it.
 DuoSpool executes the authored PSG diagnostic fixtures and emits a timestamped PSG register-event log (DSPE v1) and PCM (DSPA v1: one
 point sample per 192 master clocks, 2 x u32 unsigned) before any host resampling. The PSG entries listed as supported below are E1

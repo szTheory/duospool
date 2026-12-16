@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Authored 256 KiB HuCard for the H7-12(b) matched-write observation. The
+# generated image is never committed; size and digest pin the local recipe.
+id = "vdc_satb_write"
+kind = "authored"
+source = "fixtures/src/vdc_satb_write.s"
+recipe = "vdc-satb-write: ca65 --cpu huc6280 -D ROMBANKS=32 -I fixtures/lib -o build/gate/fx/vdc-satb-write.o fixtures/src/vdc_satb_write.s; ld65 -C fixtures/lib/hucard.cfg -D ROMBANKS=32 -o build/gate/fixtures/vdc-satb-write.pce build/gate/fx/vdc-satb-write.o"
+toolchain = "cc65 V2.19 (ca65 prints V2.18; identity by encoding-matrix bytes, plan 03-08), Homebrew bottle 2.19 locally, hashed by sha256sum or shasum -a 256"
+size = 262144
+sha256 = "42331779e5add02cad377b6305d13691c61c033b6d53ae37ed0f294373ea0c22"
+licence = "0BSD"
+notices = "none: assembled at gate time from the project-owned source and fixtures/lib helpers (0BSD); no HuC, PCEAS or cc65 library or startup code, no emulator code, no game content"
+redistribution = "generated-not-committed"
+meaning = "High-byte ST2 #$10 after matched source uploads at VRAM word addresses $0010 and $1000; DSV1 check records the later VD milestone and the conformance runner judges all 256 SATB words against the $1000 authored progression. A pass is not a support claim."
+verdict_source = "manual-cite:H7-4+manual-cite:H7-12"

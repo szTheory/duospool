@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+id = "LED-VID-0020"
+statement = "A VRAM-to-SATB block transfer in the base HuCard profile copies the manual's stated 256 words in the authored high-byte-write case."
+profile = "pce-hucard-2btn"
+status = "assumed"
+sources = ["FACT|H7-12|note (b) states a transfer count of 256 words"]
+evidence = ["E0|tests/conformance/cases/vdc_satb_write_high.toml: all 256 internal SATB words, including word 255, matched the authored pattern under three power-on policies", "E0|docs/evidence/v1.11/satb-count-and-trigger.md: missing and 255-word copies fail"]
+disagreement = "No count disagreement recorded for the manual statement and the tested DuoSpool path. Physical count remains unresolved."
+pinning_test = "TEST:vdc_satb_write_high"
+updated = "2026-12-15"
+assumption = "The test observes internal SATB bytes. An H7-12 count-boundary assertion exposed through a guest-fixture observable is still missing."
+withheld = ["hardware accuracy", "transfer timing", "game compatibility"]
+revisit_phase = 36
+origin = "36-CONTEXT Evidence"

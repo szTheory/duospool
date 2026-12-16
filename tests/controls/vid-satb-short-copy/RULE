@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Toy control: copy one fewer word so the observed high-byte payload misses word
+# 255, while the low-byte baseline comparison remains independent and green.
+tag=rule-vid-satb-short-copy
+file=src/core/vdc.c
+anchor=i < (uint32_t)SATB_WORDS
+replace=i < (uint32_t)(SATB_WORDS - 1u)

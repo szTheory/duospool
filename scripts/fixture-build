@@ -49,7 +49,7 @@ usage() {
 # (F2) and ROMBANKS a number of 8 KiB banks; a stem with no line here has only its own image (32 banks). The four ds-proto variants are the DSV1 protocol controls (see fixtures/lib/verdict.inc); the two mmu-mpr variants are the
 # 384 KiB and 1 MiB images of the memory-map fixture, whose literals that differ by image size come from conditional assembly on ROMBANKS in the one source. The two cpu-blk variants (plan 03-25) are the 65536-byte long transfer (-D LEN0) and the interrupt around a 4096-byte transfer (-D BLK_IRQ) of the block-transfer fixture. The vdc-irq-263 variant (plan 04-17, F-38) is the
 # 263-line image of the interrupt measurements (-D LINES=263), whose only difference is the frame-period literal.
-# The vce-pal-nopal variant (plan 04-13, D-167, Pitfall 13) is the vce_pal image with the palette-initialisation block left out (-D NOPAL): a control image whose border differs between the power-on policies, so the policy guard can fail; it carries no DSV1 judgement.
+# The vdc-satb-write-low variant is the low-byte twin of the single-write H7-12(b) fixture, assembled from the same source with only the ST2-to-ST1 opcode switch (-D SATB_WRITE_LOW). The vce-pal-nopal variant (plan 04-13, D-167, Pitfall 13) is the vce_pal image with the palette-initialisation block left out (-D NOPAL): a control image whose border differs between the power-on policies, so the policy guard can fail; it carries no DSV1 judgement.
 variants='ds_proto ds-proto-predone 32 -D DSV_PREDONE
 ds_proto ds-proto-nodone 32 -D DSV_NODONE
 ds_proto ds-proto-badsum 32 -D DSV_BADSUM
@@ -59,6 +59,7 @@ mmu_mpr mmu-mpr-1m 128
 cpu_blk cpu-blk-len0 32 -D LEN0
 cpu_blk cpu-blk-irq 32 -D BLK_IRQ
 vdc_irq vdc-irq-263 32 -D LINES=263
+vdc_satb_write vdc-satb-write-low 32 -D SATB_WRITE_LOW
 vce_pal vce-pal-nopal 32 -D NOPAL'
 
 src=$root/fixtures/src
