@@ -182,6 +182,14 @@ standing instructions so a later phase does not re-ask or re-derive them.
 
 ### CI and release: review efficiency after every run
 
+- On every CI/CD run or rerun, review job and step timings, queue delays, and
+  failure logs while work is running and at completion. Look for critical-path
+  bottlenecks, duplicate setup or assertions, low-value tests, and cheap checks
+  that can surface specific failures sooner. Prefer measured improvements that
+  shorten time to actionable feedback. Before removing or narrowing a check,
+  show where its unique coverage and diagnostics are preserved or why the
+  behavior it tests is obsolete. Make low-risk changes within the authorized
+  scope and record concrete opportunities that need separate scope.
 - Whenever a CI run is happening or has finished, look for low-hanging ways to make
   it faster and cheaper (iteration time, runner minutes, redundant jobs, caching,
   path filters) without weakening the evidence each job provides. Do not leave
