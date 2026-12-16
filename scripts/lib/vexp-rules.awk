@@ -42,6 +42,9 @@ function violf(file, code, ln, detail) {
   printf "V\t%s\t%s\t%s\t%s\n", file, code, ln, detail
   nviol++
 }
+function zero_bound_fixture(file) {
+  return file == "fixtures/src/satb_visible.vexp" || file == "fixtures/src/satb_repeat.vexp"
+}
 function isname(s, cap) {
   return (length(s) >= 1 && length(s) < cap && s ~ /^[a-z][a-z0-9_]*$/)
 }
@@ -441,7 +444,7 @@ END {
       c = sc_case[i]
       # This fixture observes the zero SATB baseline itself. Require the
       # explicit binding on every literal case and its record sweep.
-      policy_bound = (sc_file[i] == "fixtures/src/satb_visible.vexp")
+      policy_bound = zero_bound_fixture(sc_file[i])
       if (policy_bound && vc_zero[c] != 1) {
         violf(sc_file[i], "VIDEO_FIXTURE_NO_POLICY", sc_ln[i], "the case " c " must explicitly bind the zero power-on policy")
       }
@@ -469,7 +472,7 @@ END {
       sub(/^.*\//, "", stem)
       sub(/\.vexp$/, "", stem)
       gsub(/_/, "-", stem)
-      if (!(stem in pol_rom) && file_list[i] != "fixtures/src/satb_visible.vexp") {
+      if (!(stem in pol_rom) && !zero_bound_fixture(file_list[i])) {
         violf(file_list[i], "VIDEO_FIXTURE_NO_POLICY", 0, "the ROM " stem " of this file is not in the roms= list of the case vdc_poweron_policy_diff: its records are not judged policy independent (D-167)")  # rule-video-fixture-policy
       }
     }

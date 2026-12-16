@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+
+id = "satb_repeat"
+kind = "authored"
+source = "fixtures/src/satb_repeat.s"
+recipe = "satb-repeat: ca65 --cpu huc6280 -D ROMBANKS=32 -I fixtures/lib -o build/gate/fx/satb-repeat.o fixtures/src/satb_repeat.s; ld65 -C fixtures/lib/hucard.cfg -D ROMBANKS=32 -o build/gate/fixtures/satb-repeat.pce build/gate/fx/satb-repeat.o"
+toolchain = "cc65 V2.19 (ca65 prints V2.18; identity by encoding-matrix bytes, plan 03-08), Homebrew bottle 2.19 locally, hashed by sha256sum or shasum -a 256"
+size = 262144
+sha256 = "8c223c3f51efe5a0cd462706fdd831c9d5b2c62af8971cb8d3d7539c4e6f8bfa"
+licence = "0BSD"
+notices = "none: assembled at gate time from the project-owned source and fixtures/lib helpers (0BSD); no HuC, PCEAS or cc65 library or startup code, no emulator code, no game content"
+redistribution = "generated-not-committed"
+meaning = "Authored zero-policy SATB repeat-on scene with source-attribute readbacks"
+verdict_source = "manual-cite:H7-11+manual-cite:H7-12+manual-cite:H7-13+manual-cite:H7-20+manual-cite:H7-21+manual-cite:H7-24"

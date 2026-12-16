@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Preserve the first triggered copy and repeat on later frames after completion.
+tag=rule-vid-satb-repeat-forced
+file=src/core/beam.c
+anchor=inst->satb_pending != 0u || ((uint32_t)inst->vdc_reg[SLOT_DCR] & (uint32_t)DCR_DSR) != 0u
+replace=inst->satb_pending != 0u || (inst->satb_done_at != 0u)

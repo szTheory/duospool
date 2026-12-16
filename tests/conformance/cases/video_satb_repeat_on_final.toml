@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+
+id = "video_satb_repeat_on_final"
+kind = "video"
+fixture = "authored:satb-repeat"
+request = "bind.powerup_policy=zero"
+expect = "rom=satb-repeat;id=36;scene=video_satb_repeat_on_final"
+meaning = "Check the repeated SATB target and stable reference after the source rewrite"
+required = true
+control = false
+expect_outcome = "pass"
+pins = ["LED-VID-0022"]
+until_mclk = 3400000
+checks = 2

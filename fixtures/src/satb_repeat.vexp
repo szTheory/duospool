@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# H7-20 puts sprite 63's attribute at word 255. H7-13/H7-21 place the sprites
+# at active line 80, dots 40..55 and 72..87. H7-24 gives 256 + 16*palette + 1:
+# palette 3 is 305, palette 4 is 321, and palette 2 is 289. Each scene checks
+# two separate initial (frames 2 and 3) and settled (frames 6 and 7) rows.
+scene	video_satb_repeat_on_reference	case=video_satb_repeat_on_reference	role=literal
+group	video_satb_repeat_on_reference	initial_target	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_repeat_on_reference	initial_target	line=active+80;x=32..63;held=2	index=8*15,16*305,8*31
+row	video_satb_repeat_on_reference	initial_target	line=active+80;x=32..63;held=3	index=8*15,16*305,8*31
+group	video_satb_repeat_on_reference	initial_reference	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_repeat_on_reference	initial_reference	line=active+80;x=56..88;held=2	index=8*31,8*0,16*289,0
+row	video_satb_repeat_on_reference	initial_reference	line=active+80;x=56..88;held=3	index=8*31,8*0,16*289,0
+group	video_satb_repeat_on_reference	settled_reference	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_repeat_on_reference	settled_reference	line=active+80;x=56..88;held=6	index=8*31,8*0,16*289,0
+row	video_satb_repeat_on_reference	settled_reference	line=active+80;x=56..88;held=7	index=8*31,8*0,16*289,0
+
+scene	video_satb_repeat_off_reference	case=video_satb_repeat_off_reference	role=literal
+group	video_satb_repeat_off_reference	initial_target	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_repeat_off_reference	initial_target	line=active+80;x=32..63;held=2	index=8*15,16*305,8*31
+row	video_satb_repeat_off_reference	initial_target	line=active+80;x=32..63;held=3	index=8*15,16*305,8*31
+group	video_satb_repeat_off_reference	initial_reference	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_repeat_off_reference	initial_reference	line=active+80;x=56..88;held=2	index=8*31,8*0,16*289,0
+row	video_satb_repeat_off_reference	initial_reference	line=active+80;x=56..88;held=3	index=8*31,8*0,16*289,0
+group	video_satb_repeat_off_reference	settled_reference	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_repeat_off_reference	settled_reference	line=active+80;x=56..88;held=6	index=8*31,8*0,16*289,0
+row	video_satb_repeat_off_reference	settled_reference	line=active+80;x=56..88;held=7	index=8*31,8*0,16*289,0
+
+scene	video_satb_repeat_on_final	case=video_satb_repeat_on_final	role=literal
+group	video_satb_repeat_on_final	initial_target	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_repeat_on_final	initial_target	line=active+80;x=32..63;held=2	index=8*15,16*305,8*31
+row	video_satb_repeat_on_final	initial_target	line=active+80;x=32..63;held=3	index=8*15,16*305,8*31
+group	video_satb_repeat_on_final	initial_reference	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_repeat_on_final	initial_reference	line=active+80;x=56..88;held=2	index=8*31,8*0,16*289,0
+row	video_satb_repeat_on_final	initial_reference	line=active+80;x=56..88;held=3	index=8*31,8*0,16*289,0
+group	video_satb_repeat_on_final	settled_target	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_repeat_on_final	settled_target	line=active+80;x=32..63;held=6	index=8*15,16*321,8*31
+row	video_satb_repeat_on_final	settled_target	line=active+80;x=32..63;held=7	index=8*15,16*321,8*31
+group	video_satb_repeat_on_final	settled_reference	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_repeat_on_final	settled_reference	line=active+80;x=56..88;held=6	index=8*31,8*0,16*289,0
+row	video_satb_repeat_on_final	settled_reference	line=active+80;x=56..88;held=7	index=8*31,8*0,16*289,0
+
+scene	video_satb_repeat_off_final	case=video_satb_repeat_off_final	role=literal
+group	video_satb_repeat_off_final	initial_target	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_repeat_off_final	initial_target	line=active+80;x=32..63;held=2	index=8*15,16*305,8*31
+row	video_satb_repeat_off_final	initial_target	line=active+80;x=32..63;held=3	index=8*15,16*305,8*31
+group	video_satb_repeat_off_final	initial_reference	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_repeat_off_final	initial_reference	line=active+80;x=56..88;held=2	index=8*31,8*0,16*289,0
+row	video_satb_repeat_off_final	initial_reference	line=active+80;x=56..88;held=3	index=8*31,8*0,16*289,0
+group	video_satb_repeat_off_final	settled_target	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_repeat_off_final	settled_target	line=active+80;x=32..63;held=6	index=8*15,16*305,8*31
+row	video_satb_repeat_off_final	settled_target	line=active+80;x=32..63;held=7	index=8*15,16*305,8*31
+group	video_satb_repeat_off_final	settled_reference	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_repeat_off_final	settled_reference	line=active+80;x=56..88;held=6	index=8*31,8*0,16*289,0
+row	video_satb_repeat_off_final	settled_reference	line=active+80;x=56..88;held=7	index=8*31,8*0,16*289,0

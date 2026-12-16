@@ -5,3 +5,5 @@ vdc_satb_write_high
 vdc_satb_write_low	pass
 video_satb_visible_high
 video_satb_visible_low	pass
+video_satb_repeat_on_reference
+video_satb_repeat_off_reference

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+video_satb_repeat_off_final
+video_satb_repeat_on_final	pass
+video_satb_repeat_on_reference	pass
+video_satb_repeat_off_reference	pass

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+
+id = "video_satb_repeat_off_reference"
+kind = "video"
+fixture = "authored:satb-repeat-off"
+request = "bind.powerup_policy=zero"
+expect = "rom=satb-repeat-off;id=36;scene=video_satb_repeat_off_reference"
+meaning = "Check the initial SATB target and the stable reference before and after the source rewrite"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 3400000
+checks = 2

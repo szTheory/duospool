@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+id = "LED-VID-0022"
+statement = "VL1 (E1 documentary): In the authored zero-policy base HuCard cases, DuoSpool's DCR bit 4 repeat behavior matches H7-11: after the guest rewrites SATB source word 255 from palette 3 to palette 4, the settled target index changes from 305 to 321; with repeat clear it remains 305."
+profile = "pce-hucard-2btn"
+status = "supported"
+sources = ["FACT|H7-11|DCR bit 4 is the SATB repeat flag", "FACT|H7-12|note (b) names the DVSSR high-byte trigger and 256-word table", "FACT|H7-20|sprite entry attributes are word 4*n+3", "FACT|H7-24|sprite raw index uses the palette nibble and SG pixel"]
+evidence = ["E1|fixtures/src/satb_repeat.vexp: MAN rows match H7-20/H7-24 literals", "E0|docs/evidence/v1.16/satb-repeat.md: readbacks, ROM delta, controls and repeat exports", "E0|tests/controls/vid-satb-repeat-suppressed and vid-satb-repeat-forced: red/pass matrix"]
+disagreement = "The fixture demonstrates the modeled result only. No physical capture tests repeat behavior, and completion timing or status is not established here."
+pinning_test = "TEST:video_satb_repeat_on_final"
+updated = "2026-12-16"
+withheld = ["hardware accuracy", "physical repeat behavior", "transfer timing", "completion status", "game compatibility"]
+origin = "44-CONTEXT Evidence"

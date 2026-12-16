@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Preserve the trigger-armed copy but suppress repeat at later VBlank entries.
+tag=rule-vid-satb-repeat-suppressed
+file=src/core/beam.c
+anchor=inst->satb_pending != 0u || ((uint32_t)inst->vdc_reg[SLOT_DCR] & (uint32_t)DCR_DSR) != 0u
+replace=inst->satb_pending != 0u
