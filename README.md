@@ -108,17 +108,19 @@ Flags (usage: `sh scripts/check [--selftest [NAME] | --stage NAME | --docs-only 
   `CHECK RESULT PASS (docs-only fast path)`, never the bare line of the full gate. Its verdicts go to `build/gate/results-docs-only.tsv`.
   CI runs the same classifier first and takes this path only for such a change. A documentation-only commit runs this; every other commit runs the full gate.
 
-On macOS, `native-host` runs the relocated fixture and synthetic media checks without opening the player.
-`native-host-negatives` tests the marker checker and real-time callback guard, and
-`native-production-build` compiles the non-proof app. On other platforms these stages report a named platform skip.
-The legacy desktop tracer, picker and lifecycle suite is on demand during the
-[host migration](docs/integration/player-migration.md). Run the full desktop stage only when needed:
+The custom AppKit player is deprecated. Its macOS checks run on demand
+using `--stage native-host` for relocated fixtures and media without an app
+window, `--stage native-host-negatives` for marker and callback controls, and
+`--stage native-production-build` to compile the app. The stages report a
+platform skip outside macOS. For the full legacy desktop suite, run:
 
 ```sh
 DUOSPOOL_NATIVE_DESKTOP=1 sh scripts/check --stage native-host
 ```
 
 For a focused desktop check, use `sh consumer/build-macos.sh --proof-local tracer`, `ui-shell`, or `ui`.
+See the [player migration coverage map](docs/integration/player-migration.md)
+for the LibFuturo Player and RetroArch verification.
 
 ## Native macOS pacing diagnostics
 
@@ -136,7 +138,7 @@ The headless sink is synthetic. AppKit draw and source-node callback
 observations are E0 host evidence. Physical display and audible output
 are outside these diagnostics. See the [fixture pacing evidence](docs/evidence/v1.10/native-pacing.md).
 
-## Native macOS local play (installed-only)
+## Deprecated native macOS local play
 
 The native host is a separate Objective-C/AppKit application built only against the installed package and macOS system
 frameworks. It is not part of the portable gate's tool prerequisites.
