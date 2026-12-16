@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+
+id = "vdc_satb_write_high"
+kind = "vdc_satb_data"
+fixture = "authored:vdc-satb-write"
+request = ""
+expect = "rom=vdc-satb-write;satb=4660:247:256;source=4096:copy"
+meaning = "Observe all 256 SATB words after the isolated DVSSR high-byte write with repeat disabled"
+required = true
+control = false
+expect_outcome = "pass"
+pins = ["LED-VID-0020"]
+until_mclk = 1500000

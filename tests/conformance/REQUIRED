@@ -299,6 +299,8 @@ vdc_advance_pure
 vdc_satb
 mutate_sweep_vdc_satb
 vdc_satb_data
+vdc_satb_write_high
+vdc_satb_write_low
 vdc_snapshot_mid_dma
 vdc_dma_lenr_live
 vdc_vblank_wrap

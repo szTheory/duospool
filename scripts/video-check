@@ -82,7 +82,7 @@ for e in "$ledger"/LED-*.toml; do
   printf 'L\t%s\n' "$(basename "$e" .toml)" >> "$facts"
 done
 
-# the toy registry (D-173): the exempt list, the toys (RULE file and EXPECT columns) and the guest-kind cases
+# the toy registry: the exempt list, the toys and the guest-driven fixture cases
 exfile="$root/tests/conformance/VIDEO_TOY_EXEMPT"
 ctl="$root/tests/controls"
 if [ -f "$exfile" ] || [ -d "$ctl" ]; then
@@ -111,10 +111,13 @@ if [ -f "$exfile" ] || [ -d "$ctl" ]; then
     set -- "$root"/tests/conformance/cases/*.toml
     if [ -f "$1" ]; then
       awk '
-        FNR == 1 { if (id != "" && kind == "guest") print "Y\t" id; id = ""; kind = "" }
+        FNR == 1 { flush(); id = ""; kind = "" }
         /^id = "/ { id = $0; sub(/^id = "/, "", id); sub(/".*$/, "", id) }
         /^kind = "/ { kind = $0; sub(/^kind = "/, "", kind); sub(/".*$/, "", kind) }
-        END { if (id != "" && kind == "guest") print "Y\t" id }
+        END { flush() }
+        function flush() {
+          if (id != "" && (kind == "guest" || kind == "vdc_satb_data")) print "Y\t" id
+        }
       ' "$@" >> "$facts" || dead "the case reader failed"
     fi
   fi

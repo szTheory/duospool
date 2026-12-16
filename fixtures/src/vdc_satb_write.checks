@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# vdc_satb_write.checks - the DSV1 milestone check for both matched guest variants.
+# The SATB data assertions live in kind_vdc_satb_data in the test runner; this
+# guest check independently records the documented VD status bit after a wait.
+id=34
+checks=1
+1	vd-after-warmup	MAN:H7-4	After the bounded warm-up, a later vertical blank sets VD (status bit 5, $20)

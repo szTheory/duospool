@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Toy control: suppress the SATB copy with a warning-clean zero-iteration loop.
+# The high-byte case must detect the missing payload; the low-byte case stays
+# green because its specified result is the boot-local baseline.
+tag=rule-vid-satb-no-copy
+file=src/core/vdc.c
+anchor=i < (uint32_t)SATB_WORDS
+replace=i > (uint32_t)SATB_WORDS
