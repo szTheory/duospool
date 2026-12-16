@@ -38,28 +38,22 @@ record loss. The frontend run below covers the complete software recording.
 
 | Route | Evidence | Remaining coverage |
 | --- | --- | --- |
-| LibFuturo Player 0.2.0 on macOS arm64 | The installed executable links its built-in cores and has no DuoSpool profile or loadable adapter entry point. The public player source likewise has no HuCard dispatch. A separate macOS headless adapter check linked against a fresh installed DuoSpool archive and matched video and nonzero stereo PCM against the direct C path. The authored fixture showed neutral, Button I, and release in that adapter check. | Register DuoSpool in the player and its matching relocated SDK. Expose and verify explicit PC Engine and TurboGrafx-16 choices. The current DuoSpool LibFuturo adapter selects TurboGrafx-16 only. |
+| Local LibFuturo Player candidate on macOS arm64 | The relocated Player and matching SDK were built from a pinned source with the opt-in DuoSpool route. The Console and Open actions delivered a visible TurboGrafx-16 cue and eight complete black PC Engine frames for the authored probe. [Installed candidate evidence](../evidence/v1.13/libfuturo-player.md) | Full Player media, logical input and content lifecycle acceptance remain pending. The stock Player 0.2.0 is a separate build without the DuoSpool route. |
 | RetroArch 1.22.2 on Linux arm64 | The isolated actual frontend recorded complete frames, meaningful stereo PCM and logical Button I, II and Right presses and releases in both modes. Both modes reset, closed, quit, reopened and refused malformed-size content. The guest's PC Engine probe stayed black and the TurboGrafx-16 probe drew. [Reproduction and observed results](../evidence/v1.13/retroarch-fixture.md) | The software capture leaves workstation focus transitions and physical controller behavior outside this run. |
-
-The installed LibFuturo route and the headless fit-check use separate entry
-points. [LibFuturo Player routing source](https://github.com/szTheory/libfuturo/blob/2ccbab43f35119ed3d374e9c799a386bf0401d56/src/macos-host/LFHostSession.m)
 
 The legacy picker failure occurred when the custom AppKit test opened its
 picker with the keyboard before quit. RetroArch completed using its own
-content entry point. LibFuturo Player has a separate picker implementation.
-Its DuoSpool verification is blocked by the missing profile and package
-integration before picker behavior can be exercised. The legacy desktop suite
-stays on demand. Formal deprecation and removal wait for a working LibFuturo
-Player route and closure of any remaining player-level acceptance gaps.
+content entry point. The installed LibFuturo candidate's authored probe
+used the Player's Open action with a fixture URL supplied at its picker
+response boundary. The broader cancellation, failure and retry behaviors
+remain part of acceptance. The legacy desktop suite stays on demand.
 
 ## Remaining migration work
 
-1. Register DuoSpool in a matching LibFuturo Player and SDK. Verify a clean
-   local installation and guest-visible selection of both console bindings.
-2. Verify installed Player video, audio, logical input and content lifecycle
+1. Verify installed Player video, audio, logical input and content lifecycle
    in both modes. Retain the on-demand AppKit desktop checks until the
    supported routes meet equivalent acceptance.
-3. After acceptance, deprecate AppKit, remove redundant routine gate wiring,
+2. After acceptance, deprecate AppKit, remove redundant routine gate wiring,
    and inventory the AppKit entry point, build wrapper, picker and lifecycle
    XCTest project, and host-only pacing and audio diagnostics for later removal.
    Preserve the portable fixtures and historical evidence.

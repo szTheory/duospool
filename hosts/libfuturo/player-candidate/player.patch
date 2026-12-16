@@ -1,0 +1,1425 @@
+diff --git a/src/macos-host/CMakeLists.txt b/src/macos-host/CMakeLists.txt
+index 48edf5f..a07a593 100644
+--- a/src/macos-host/CMakeLists.txt
++++ b/src/macos-host/CMakeLists.txt
+@@ -215,6 +215,31 @@ function(lf_macos_host_add_notice_resources target package_prefix)
+       "${_lf_notice_nesturbator_third_party}"
+       "${_lf_notice_nesturbator_dabg}")
+   endif()
++  if(LF_HOST_DUOSPOOL_CANDIDATE)
++    set(_lf_notice_duospool_mit
++      "${_lf_install_prefix}/share/licenses/duospool/LICENSE-MIT")
++    set(_lf_notice_duospool_apache
++      "${_lf_install_prefix}/share/licenses/duospool/LICENSE-APACHE")
++    set(_lf_notice_nesturbator_license
++      "${_lf_install_prefix}/share/licenses/nesturbator/LICENSE")
++    set(_lf_notice_nesturbator_third_party
++      "${_lf_install_prefix}/share/licenses/nesturbator/THIRD-PARTY-NOTICES.md")
++    foreach(_lf_required_notice IN ITEMS
++        "${_lf_notice_duospool_mit}"
++        "${_lf_notice_duospool_apache}"
++        "${_lf_notice_nesturbator_license}"
++        "${_lf_notice_nesturbator_third_party}")
++      if(NOT EXISTS "${_lf_required_notice}")
++        message(FATAL_ERROR
++          "DuoSpool candidate linked-code notice is missing: ${_lf_required_notice}")
++      endif()
++    endforeach()
++    list(APPEND _lf_notice_resources
++      "${_lf_notice_duospool_mit}"
++      "${_lf_notice_duospool_apache}"
++      "${_lf_notice_nesturbator_license}"
++      "${_lf_notice_nesturbator_third_party}")
++  endif()
+   foreach(_lf_notice IN LISTS _lf_notice_resources)
+     if(NOT EXISTS "${_lf_notice}")
+       message(FATAL_ERROR "required product notice is missing: ${_lf_notice}")
+@@ -243,19 +268,45 @@ function(lf_macos_host_add_notice_resources target package_prefix)
+         MACOSX_PACKAGE_LOCATION Resources/Notices/Nesturbator)
+     endforeach()
+   endif()
++  if(LF_HOST_DUOSPOOL_CANDIDATE)
++    foreach(_lf_candidate_notice
++        "${_lf_notice_duospool_mit}"
++        "${_lf_notice_duospool_apache}")
++      set_source_files_properties("${_lf_candidate_notice}" PROPERTIES
++        MACOSX_PACKAGE_LOCATION Resources/Notices/DuoSpool)
++    endforeach()
++    foreach(_lf_candidate_notice
++        "${_lf_notice_nesturbator_license}"
++        "${_lf_notice_nesturbator_third_party}")
++      set_source_files_properties("${_lf_candidate_notice}" PROPERTIES
++        MACOSX_PACKAGE_LOCATION Resources/Notices/Nesturbator)
++    endforeach()
++  endif()
+   target_sources("${target}" PRIVATE ${_lf_notice_resources})
+ endfunction()
+ 
+ # This file is both the reusable source manifest consumed by the test project
+ # and a standalone product build when configured from src/macos-host itself.
+ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_LIST_DIR)
++  project(libfuturo_player LANGUAGES C OBJC)
+   option(LF_HOST_DUAL_PROFILE
+     "Build the profile-aware A78 and DMG product player" OFF)
++  option(LF_HOST_DUOSPOOL_CANDIDATE
++    "Build the opt-in DuoSpool LibFuturo Player candidate" OFF)
++  if(LF_HOST_DUOSPOOL_CANDIDATE AND
++     (NOT APPLE OR NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR
++      NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$" OR
++      (DEFINED CMAKE_OSX_ARCHITECTURES AND
++       NOT CMAKE_OSX_ARCHITECTURES STREQUAL "" AND
++       NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64") OR
++      NOT LF_HOST_DUAL_PROFILE OR LF_HOST_PROFILE_PAL))
++    message(FATAL_ERROR
++      "DuoSpool candidate requires the macOS arm64 dual-profile Player configuration")
++  endif()
+   if(LF_HOST_EXPERIMENTAL_NES AND NOT LF_HOST_DUAL_PROFILE)
+     message(FATAL_ERROR
+       "Experimental NES requires LF_HOST_DUAL_PROFILE=ON")
+   endif()
+-  project(libfuturo_player LANGUAGES C OBJC)
+   include(CTest)
+ 
+   set(CMAKE_C_STANDARD 17)
+@@ -342,8 +393,13 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_LIST_DIR)
+   find_library(AUDIOTOOLBOX_FRAMEWORK AudioToolbox REQUIRED)
+   find_program(CODESIGN_EXECUTABLE codesign REQUIRED)
+ 
+-  add_executable(${LF_MACOS_HOST_PRODUCT_TARGET} MACOSX_BUNDLE
+-    ${LF_MACOS_HOST_PRODUCTION_SOURCES})
++  if(LF_HOST_DUOSPOOL_CANDIDATE)
++    add_executable(${LF_MACOS_HOST_PRODUCT_TARGET} MACOSX_BUNDLE
++      EXCLUDE_FROM_ALL ${LF_MACOS_HOST_PRODUCTION_SOURCES})
++  else()
++    add_executable(${LF_MACOS_HOST_PRODUCT_TARGET} MACOSX_BUNDLE
++      ${LF_MACOS_HOST_PRODUCTION_SOURCES})
++  endif()
+   lf_macos_host_add_notice_resources(
+     ${LF_MACOS_HOST_PRODUCT_TARGET} "${_lf_install_prefix}")
+   set_target_properties(${LF_MACOS_HOST_PRODUCT_TARGET} PROPERTIES
+@@ -355,8 +411,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_LIST_DIR)
+     set_target_properties(${LF_MACOS_HOST_PRODUCT_TARGET} PROPERTIES
+       OUTPUT_NAME "${LF_MACOS_HOST_PRODUCT_BUNDLE_NAME}")
+   endif()
+-  lf_macos_host_add_signing_target(
+-    ${LF_MACOS_HOST_PRODUCT_TARGET} "${_lf_install_prefix}")
++  if(NOT LF_HOST_DUOSPOOL_CANDIDATE)
++    lf_macos_host_add_signing_target(
++      ${LF_MACOS_HOST_PRODUCT_TARGET} "${_lf_install_prefix}")
++  endif()
+   target_link_libraries(${LF_MACOS_HOST_PRODUCT_TARGET} PRIVATE
+     libfuturo::libfuturo
+     "${APPKIT_FRAMEWORK}"
+@@ -381,6 +439,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_LIST_DIR)
+     target_compile_definitions(${LF_MACOS_HOST_PRODUCT_TARGET} PRIVATE
+       LF_HOST_DUAL_PROFILE=1)
+   endif()
++  if(LF_HOST_DUOSPOOL_CANDIDATE)
++    target_compile_definitions(${LF_MACOS_HOST_PRODUCT_TARGET} PRIVATE
++      LF_HOST_DUOSPOOL_CANDIDATE=1)
++  endif()
+   target_include_directories(${LF_MACOS_HOST_PRODUCT_TARGET} PRIVATE
+     "${LF_MACOS_HOST_APPLICATION_INCLUDE_DIR}")
+   target_compile_options(${LF_MACOS_HOST_PRODUCT_TARGET} PRIVATE
+diff --git a/src/macos-host/LFAudioOutput.h b/src/macos-host/LFAudioOutput.h
+index d9dec7d..dc880f7 100644
+--- a/src/macos-host/LFAudioOutput.h
++++ b/src/macos-host/LFAudioOutput.h
+@@ -22,6 +22,10 @@ enum { LFHostNESPresentationRate = 60 };
+ - (instancetype)initWithNativeOutput;
+ - (instancetype)initWithNativeOutputChannelCount:(uint32_t)channelCount
+                           maximumScalarCapacity:(size_t)maximumScalarCapacity;
++- (instancetype)initWithNativeOutputChannelCount:(uint32_t)channelCount
++                          maximumScalarCapacity:(size_t)maximumScalarCapacity
++                             sourceRateNumerator:(uint32_t)sourceRateNumerator
++                           sourceRateDenominator:(uint32_t)sourceRateDenominator;
+ - (void)setMuted:(BOOL)muted;
+ - (BOOL)pausePlayback;
+ - (BOOL)resumePlayback:(NSError *_Nullable *_Nullable)error;
+diff --git a/src/macos-host/LFAudioOutput.m b/src/macos-host/LFAudioOutput.m
+index d998d5a..1c07726 100644
+--- a/src/macos-host/LFAudioOutput.m
++++ b/src/macos-host/LFAudioOutput.m
+@@ -49,7 +49,9 @@ static uint64_t lf_audio_monotonic_nanoseconds(void) {
+ 
+ @interface LFAudioOutput ()
+ - (void)initializeAudioGraphWithChannelCount:(uint32_t)channelCount
+-                      maximumScalarCapacity:(size_t)maximumScalarCapacity;
++                      maximumScalarCapacity:(size_t)maximumScalarCapacity
++                         sourceRateNumerator:(uint32_t)sourceRateNumerator
++                       sourceRateDenominator:(uint32_t)sourceRateDenominator;
+ - (BOOL)resumePlayerWhenOutputReady;
+ - (BOOL)scheduleSamples:(const int16_t *)samples count:(size_t)sampleCount
+        matchNESInterval:(BOOL)matchNESInterval;
+@@ -86,6 +88,9 @@ static uint64_t lf_audio_monotonic_nanoseconds(void) {
+   size_t _maximumRenderFrames;
+   BOOL _hasPreviousNESSample;
+   int16_t _previousNESSample;
++  uint32_t _sourceRateNumerator;
++  uint32_t _sourceRateDenominator;
++  uint64_t _resamplePhase;
+ #if defined(LF_AUDIO_OUTPUT_TESTING)
+   BOOL _playbackMarkerScheduled;
+ #endif
+@@ -105,12 +110,24 @@ static uint64_t lf_audio_monotonic_nanoseconds(void) {
+ 
+ - (instancetype)initWithNativeOutputChannelCount:(uint32_t)channelCount
+                           maximumScalarCapacity:(size_t)maximumScalarCapacity {
++  return [self initWithNativeOutputChannelCount:channelCount
++                        maximumScalarCapacity:maximumScalarCapacity
++                           sourceRateNumerator:48000U
++                         sourceRateDenominator:1U];
++}
++
++- (instancetype)initWithNativeOutputChannelCount:(uint32_t)channelCount
++                          maximumScalarCapacity:(size_t)maximumScalarCapacity
++                             sourceRateNumerator:(uint32_t)sourceRateNumerator
++                           sourceRateDenominator:(uint32_t)sourceRateDenominator {
+   self = [super init];
+   if (self == nil) {
+     return nil;
+   }
+   [self initializeAudioGraphWithChannelCount:channelCount
+-                      maximumScalarCapacity:maximumScalarCapacity];
++                      maximumScalarCapacity:maximumScalarCapacity
++                         sourceRateNumerator:sourceRateNumerator
++                       sourceRateDenominator:sourceRateDenominator];
+   return self;
+ }
+ 
+@@ -139,33 +156,56 @@ static uint64_t lf_audio_monotonic_nanoseconds(void) {
+   _requirePlaybackEvidence = requirePlaybackEvidence;
+   _lockFreeCheckOverride = [override copy];
+   [self initializeAudioGraphWithChannelCount:channelCount
+-                      maximumScalarCapacity:maximumScalarCapacity];
++                      maximumScalarCapacity:maximumScalarCapacity
++                         sourceRateNumerator:48000U
++                       sourceRateDenominator:1U];
+   return self;
+ }
+ #endif
+ 
+ - (void)initializeAudioGraphWithChannelCount:(uint32_t)channelCount
+-                      maximumScalarCapacity:(size_t)maximumScalarCapacity {
++                      maximumScalarCapacity:(size_t)maximumScalarCapacity
++                         sourceRateNumerator:(uint32_t)sourceRateNumerator
++                       sourceRateDenominator:(uint32_t)sourceRateDenominator {
+   if ((channelCount != 1U && channelCount != 2U) ||
+       maximumScalarCapacity == 0U ||
+-      maximumScalarCapacity % (size_t)channelCount != 0U) {
++      maximumScalarCapacity % (size_t)channelCount != 0U ||
++      sourceRateNumerator == 0U || sourceRateDenominator == 0U) {
+     _constructionError = lf_audio_error();
+     return;
+   }
+   const size_t maximumFrameCount =
+       maximumScalarCapacity / (size_t)channelCount;
++  const uint64_t outputRateDenominator =
++      UINT64_C(48000) * (uint64_t)sourceRateDenominator;
++  const BOOL inputRateIsOutputRate =
++      outputRateDenominator == (uint64_t)sourceRateNumerator;
++  size_t maximumRenderFrames = maximumFrameCount;
++  if (!inputRateIsOutputRate) {
++    const __uint128_t scaledMaximum =
++        (__uint128_t)maximumFrameCount * outputRateDenominator;
++    const __uint128_t scaledFrames =
++        (scaledMaximum + sourceRateNumerator - 1U) / sourceRateNumerator;
++    if (scaledFrames >= SIZE_MAX) {
++      _constructionError = lf_audio_error();
++      return;
++    }
++    maximumRenderFrames = (size_t)scaledFrames + 1U;
++  }
+   if (maximumFrameCount == 0U ||
+-      maximumFrameCount > LF_AUDIO_BUFFER_POOL_MAX_SUPPORTED_FRAMES) {
++      maximumRenderFrames > LF_AUDIO_BUFFER_POOL_MAX_SUPPORTED_FRAMES) {
+     _constructionError = lf_audio_error();
+     return;
+   }
+   _channelCount = channelCount;
+   _maximumSampleCount = (NSUInteger)maximumScalarCapacity;
++  _sourceRateNumerator = sourceRateNumerator;
++  _sourceRateDenominator = sourceRateDenominator;
+   // A NES packet may be presented as one complete host interval. Its
+   // public input capacity stays at 799 even though the player needs 800.
+-  _maximumRenderFrames =
+-      channelCount == 1U && maximumFrameCount == LFNESSampleCapacity
+-          ? LFNESPresentationFrames : maximumFrameCount;
++  _maximumRenderFrames = inputRateIsOutputRate && channelCount == 1U &&
++          maximumFrameCount == LFNESSampleCapacity
++      ? LFNESPresentationFrames : maximumRenderFrames;
+   _callbackState = [[LFAudioOutputCallbackState alloc] init];
+   if (!lf_audio_buffer_pool_init(&_callbackState->pool, _maximumRenderFrames)) {
+     _constructionError = lf_audio_error();
+@@ -174,7 +214,8 @@ static uint64_t lf_audio_monotonic_nanoseconds(void) {
+ 
+   _sourceFormat = [[AVAudioFormat alloc]
+       initWithCommonFormat:AVAudioPCMFormatInt16
+-               sampleRate:LFAudioOutputSampleRate
++               sampleRate:(double)sourceRateNumerator /
++                             (double)sourceRateDenominator
+                  channels:channelCount
+               interleaved:YES];
+   if (_sourceFormat == nil) {
+@@ -512,9 +553,37 @@ static uint64_t lf_audio_monotonic_nanoseconds(void) {
+     return NO;
+   }
+ 
++  const size_t inputFrameCount = sampleCount / (size_t)_channelCount;
++  const uint64_t resampleStepDenominator =
++      UINT64_C(48000) * (uint64_t)_sourceRateDenominator;
++  const BOOL resampleSourceRate =
++      resampleStepDenominator != (uint64_t)_sourceRateNumerator;
++  uint64_t resamplePhase = _resamplePhase;
++  const uint64_t resamplePacketSpan =
++      (uint64_t)inputFrameCount * resampleStepDenominator;
++  size_t frameCount = matchNESInterval ? LFNESPresentationFrames
++                                      : inputFrameCount;
++  if (!matchNESInterval && resampleSourceRate) {
++    frameCount = 0U;
++    while (resamplePhase < resamplePacketSpan) {
++      if (frameCount >= _maximumRenderFrames) {
++        lf_audio_buffer_pool_schedule_end(&_callbackState->pool);
++        return NO;
++      }
++      ++frameCount;
++      if (resamplePhase > UINT64_MAX - _sourceRateNumerator) {
++        lf_audio_buffer_pool_schedule_end(&_callbackState->pool);
++        return NO;
++      }
++      resamplePhase += _sourceRateNumerator;
++    }
++    _resamplePhase = resamplePhase - resamplePacketSpan;
++    if (frameCount == 0U) {
++      lf_audio_buffer_pool_schedule_end(&_callbackState->pool);
++      return YES;
++    }
++  }
+   lf_audio_buffer_token token = {0U, 0U, 0U};
+-  const size_t frameCount = matchNESInterval ? LFNESPresentationFrames
+-                                             : sampleCount / (size_t)_channelCount;
+   const lf_audio_buffer_claim_result claim = lf_audio_buffer_pool_claim(
+       &_callbackState->pool, frameCount, &token);
+   if (claim == LF_AUDIO_BUFFER_DROPPED) {
+@@ -553,6 +622,29 @@ static uint64_t lf_audio_monotonic_nanoseconds(void) {
+       output[frame] = sample / 32768.0F;
+     }
+     _previousNESSample = samples[sampleCount - 1U];
++  } else if (resampleSourceRate) {
++    const uint64_t initialPhase = _resamplePhase + resamplePacketSpan -
++        (uint64_t)frameCount * (uint64_t)_sourceRateNumerator;
++    uint64_t sourcePhase = initialPhase;
++    for (size_t frame = 0U; frame < frameCount; ++frame) {
++      const size_t sourceIndex =
++          (size_t)(sourcePhase / resampleStepDenominator);
++      const uint64_t fractionalPhase =
++          sourcePhase % resampleStepDenominator;
++      const size_t boundedIndex = MIN(sourceIndex, inputFrameCount - 1U);
++      const size_t nextIndex = MIN(boundedIndex + 1U, inputFrameCount - 1U);
++      const float fraction =
++          (float)fractionalPhase / (float)resampleStepDenominator;
++      for (uint32_t channel = 0U; channel < _channelCount; ++channel) {
++        const float left = (float)samples[
++            boundedIndex * (size_t)_channelCount + channel];
++        const float right = (float)samples[
++            nextIndex * (size_t)_channelCount + channel];
++        buffer.floatChannelData[channel][frame] =
++            (left + fraction * (right - left)) / 32768.0F;
++      }
++      sourcePhase += _sourceRateNumerator;
++    }
+   } else {
+     for (size_t frame = 0U; frame < frameCount; ++frame) {
+       for (uint32_t channel = 0U; channel < _channelCount; ++channel) {
+diff --git a/src/macos-host/LFHost.h b/src/macos-host/LFHost.h
+index c3730de..50fd5d6 100644
+--- a/src/macos-host/LFHost.h
++++ b/src/macos-host/LFHost.h
+@@ -36,9 +36,16 @@ typedef NS_ENUM(NSInteger, LFHostProfileKind) {
+   LFHostProfileKindDMG = 2,
+   LFHostProfileKindPAL = 3,
+   LFHostProfileKindNES = 4,
++  LFHostProfileKindDuoSpool = 5,
+ };
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++typedef LFAudioOutput *_Nullable (^LFHostAudioOutputFactory)(
++    uint32_t channelCount, size_t maximumScalarCapacity,
++    uint32_t sourceRateNumerator, uint32_t sourceRateDenominator);
++#else
+ typedef LFAudioOutput *_Nullable (^LFHostAudioOutputFactory)(
+     uint32_t channelCount, size_t maximumScalarCapacity);
++#endif
+ 
+ #if defined(LF_HOST_DIAGNOSTICS) && !defined(LF_HOST_SESSION_TESTING)
+ /* Production copy of the installed-host observation vocabulary. The installed
+@@ -141,6 +148,10 @@ FOUNDATION_EXPORT NSString *_Nullable LFHostFailureStageForOpenError(
+    before the instance is created. The factory runs on the serialized owner. */
+ - (BOOL)configureAudioOutputFactoryBeforeOpen:
+     (LFHostAudioOutputFactory)factory;
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++/* Capture the checked Console menu selection before the next .pce open. */
++- (BOOL)setDuoSpoolPCEngineModeBeforeOpen:(BOOL)pcEngine;
++#endif
+ /* Pause or resume the steady guest scheduler and native audio as one action. */
+ - (void)setSteadyUpdatesPaused:(BOOL)paused
+                     completion:(LFHostCompletion)completion;
+diff --git a/src/macos-host/LFHostApplication.m b/src/macos-host/LFHostApplication.m
+index a21e423..c75b3d1 100644
+--- a/src/macos-host/LFHostApplication.m
++++ b/src/macos-host/LFHostApplication.m
+@@ -1553,6 +1553,13 @@ cleanup:
+ #endif
+ 
+ @interface LFHostApplicationDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation>
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++@property(nonatomic, copy) NSString *duoSpoolVerificationMode;
++@property(nonatomic, copy) NSString *duoSpoolVerificationPath;
++#if !defined(LF_MACOS_HOST_TESTING)
++@property(nonatomic) int exitCode;
++#endif
++#endif
+ #if defined(LF_MACOS_HOST_TESTING)
+ @property(nonatomic, copy) NSString *contentPath;
+ @property(nonatomic, copy) NSString *testNESFixturePath;
+@@ -1599,6 +1606,11 @@ cleanup:
+ #endif
+ - (void)startHost;
+ - (void)openContent:(nullable id)sender;
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++- (void)selectDuoSpoolConsole:(nullable id)sender;
++- (void)driveDuoSpoolInstalledVerification;
++- (void)finishDuoSpoolInstalledVerificationWithError:(nullable NSString *)error;
++#endif
+ - (void)resetGame:(nullable id)sender;
+ - (void)selectGame:(nullable id)sender;
+ - (void)toggleGamePause:(nullable id)sender;
+@@ -1930,6 +1942,15 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+   NSMenu *_gameMenu;
+   NSMenu *_viewMenu;
+   NSMenuItem *_openMenuItem;
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  NSMenuItem *_duoSpoolTG16MenuItem;
++  NSMenuItem *_duoSpoolPCEngineMenuItem;
++  BOOL _duoSpoolUsePCEngine;
++  BOOL _duoSpoolOpenActionSent;
++  BOOL _duoSpoolConsoleActionSent;
++  BOOL _duoSpoolVerificationFinished;
++  NSUInteger _duoSpoolPresentedFrameCount;
++#endif
+   NSMenuItem *_resetMenuItem;
+   NSMenuItem *_selectMenuItem;
+   NSMenuItem *_pauseMenuItem;
+@@ -3148,6 +3169,9 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+   const LFHostProfileKind profileKind = session.selectedProfileKind;
+   if (profileKind != LFHostProfileKindA78 &&
+       profileKind != LFHostProfileKindDMG
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++      && profileKind != LFHostProfileKindDuoSpool
++#endif
+ #if defined(LF_HOST_EXPERIMENTAL_NES)
+       && profileKind != LFHostProfileKindNES
+ #endif
+@@ -3163,6 +3187,10 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+           ? LFInputProfileKindDMG
+ #if defined(LF_HOST_EXPERIMENTAL_NES)
+       : profileKind == LFHostProfileKindNES ? LFInputProfileKindNES
++#endif
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++      : profileKind == LFHostProfileKindDuoSpool
++            ? LFInputProfileKindDuoSpool
+ #endif
+                                             : LFInputProfileKindA78];
+ #if defined(LF_HOST_EXPERIMENTAL_NES)
+@@ -3172,6 +3200,14 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+         @"Experimental NES uses nesturbator-ntsc-v1 from Nesturbator v0.1.20. The RGB24 display is 256 by 240 pixels. Arrow keys move, Z is A, X is B, Return is Start, and Shift is Select. The player uses its host-owned nominal 60/1-Hz presentation timing; this is not a cadence reported by the core. NES battery RAM and machine snapshots are not persisted, so game-written progress may be lost when the session closes.";
+     _statusLabel.accessibilityHelp = _gameView.accessibilityHelp;
+   } else
++#endif
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  if (profileKind == LFHostProfileKindDuoSpool) {
++    _gameView.accessibilityLabel = @"DuoSpool display";
++    _gameView.accessibilityHelp =
++        @"DuoSpool presents 256 by 240 RGB24 frames. Use Arrow keys for directions, Z for Button I, X for Button II, and Return for Run. Game > Select sends a guest Select pulse. The Console menu chooses TurboGrafx-16 or PC Engine for the next HuCard open. This candidate uses an authored I/O probe and does not establish broad game compatibility or hardware accuracy.";
++    _statusLabel.accessibilityHelp = _gameView.accessibilityHelp;
++  } else
+ #endif
+   if (profileKind == LFHostProfileKindDMG) {
+     _gameView.accessibilityLabel = @"DMG display";
+@@ -3497,6 +3533,10 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+       self.testDMGBatteryStage != LFHostTestDMGBatteryStageNone
+           ? NSApplicationActivationPolicyAccessory
+           : NSApplicationActivationPolicyRegular];
++#elif defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  [NSApp setActivationPolicy:self.duoSpoolVerificationMode.length > 0U
++          ? NSApplicationActivationPolicyAccessory
++          : NSApplicationActivationPolicyRegular];
+ #else
+   [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+ #endif
+@@ -3507,7 +3547,11 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+                            NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable)
+                   backing:NSBackingStoreBuffered
+                     defer:NO];
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  _window.title = @"DuoSpool";
++#else
+   _window.title = @"libfuturo";
++#endif
+   _window.delegate = self;
+   _window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
+   _contentAttempt = 0U;
+@@ -3546,6 +3590,15 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+         }
+       }
+        supportedButtonsMask:UINT32_C(0x0000F1F1)];
++#elif defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  _inputState = [[LFInputState alloc]
++      initWithButtonsHandler:^(uint32_t buttons) {
++        LFHostApplicationDelegate *strongSelf = weakSelf;
++        if (strongSelf != nil && strongSelf->_session != nil) {
++          [strongSelf->_session setInputButtons:buttons];
++        }
++      }
++       supportedButtonsMask:UINT32_C(0x000000FF)];
+ #else
+   _inputState = [[LFInputState alloc]
+       initWithButtonsHandler:^(uint32_t buttons) {
+@@ -3566,6 +3619,9 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+ #if defined(LF_HOST_PROFILE_PAL)
+   _statusLabel.accessibilityHelp =
+       @"Player 1 uses Arrow keys and Z or Space for Button 1. Player 2 uses W, A, S, D for directions and F for Button 1. Held input is sampled at the start of each guest advance; a tap shorter than one frame can be missed. Display colors use an approximate, uncalibrated emulator palette.";
++#elif defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  _statusLabel.accessibilityHelp =
++      @"Use Arrow keys for directions, Z for Button I, X for Button II, and Return for Run. Game > Select sends a guest Select pulse. The Console menu chooses TurboGrafx-16 or PC Engine for the next HuCard open.";
+ #else
+   _statusLabel.accessibilityHelp =
+       @"Player 1 uses Arrow keys, Z for right fire (Space is an equivalent alias), and X for left fire. Player 2 uses W, A, S, D for directions, F for right fire, and G for left fire. Z, X, G, W, A, S, D, F, and R are recognized by typed letter and matching US keyboard physical position; if one key event maps differently by those interpretations, typed letter wins. Hold R for console Reset or use Game > Reset. Other keys in the game view are ignored. Held-key input is sampled at the start of each guest advance; a tap shorter than one frame can be missed. Display colors use a warm NTSC emulator palette approximation, not calibrated Atari hardware or CRT output. A78 keyboard controls are available only while an A78 session is active.";
+@@ -3635,6 +3691,11 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+   _gameView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+   _gameView.wantsLayer = YES;
+   _gameView.inputState = _inputState;
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  _gameView.accessibilityLabel = @"DuoSpool display";
++  _gameView.accessibilityHelp =
++      @"DuoSpool presents 256 by 240 RGB24 frames. The authored I/O probe distinguishes the two explicit console configurations.";
++#else
+   _gameView.accessibilityLabel = @"Atari 7800 display";
+ #if defined(LF_HOST_PROFILE_PAL)
+   _gameView.accessibilityHelp =
+@@ -3642,6 +3703,7 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+ #else
+   _gameView.accessibilityHelp =
+       @"The Atari 7800 display is 320 by 242 pixels. The warm NTSC colors are an emulator palette approximation, not calibrated Atari hardware or CRT output.";
++#endif
+ #endif
+   [container addSubview:_gameView];
+   [container addSubview:_statusLabel];
+@@ -3705,6 +3767,32 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+   [_fileMenu addItem:openItem];
+   fileItem.submenu = _fileMenu;
+   [mainMenu addItem:fileItem];
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  NSMenuItem *consoleItem = [[NSMenuItem alloc] initWithTitle:@"Console"
++                                                       action:nil
++                                                keyEquivalent:@""];
++  NSMenu *consoleMenu = [[NSMenu alloc] initWithTitle:@"Console"];
++  _duoSpoolTG16MenuItem = [[NSMenuItem alloc]
++      initWithTitle:@"TurboGrafx-16"
++             action:@selector(selectDuoSpoolConsole:)
++      keyEquivalent:@""];
++  _duoSpoolTG16MenuItem.target = self;
++  _duoSpoolTG16MenuItem.tag = 0;
++  _duoSpoolTG16MenuItem.state = NSControlStateValueOn;
++  _duoSpoolTG16MenuItem.accessibilityLabel = @"TurboGrafx-16";
++  [consoleMenu addItem:_duoSpoolTG16MenuItem];
++  _duoSpoolPCEngineMenuItem = [[NSMenuItem alloc]
++      initWithTitle:@"PC Engine"
++             action:@selector(selectDuoSpoolConsole:)
++      keyEquivalent:@""];
++  _duoSpoolPCEngineMenuItem.target = self;
++  _duoSpoolPCEngineMenuItem.tag = 1;
++  _duoSpoolPCEngineMenuItem.state = NSControlStateValueOff;
++  _duoSpoolPCEngineMenuItem.accessibilityLabel = @"PC Engine";
++  [consoleMenu addItem:_duoSpoolPCEngineMenuItem];
++  consoleItem.submenu = consoleMenu;
++  [mainMenu addItem:consoleItem];
++#endif
+   NSMenuItem *viewItem = [[NSMenuItem alloc] initWithTitle:@"View"
+                                                     action:nil
+                                              keyEquivalent:@""];
+@@ -3876,6 +3964,81 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+       return;
+     }
+     [strongSelf applyPresentationForSession:strongSelf->_session];
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++    if (strongSelf.duoSpoolVerificationMode.length > 0U &&
++        !strongSelf->_duoSpoolVerificationFinished) {
++      ++strongSelf->_duoSpoolPresentedFrameCount;
++      const NSUInteger pixelCount = 256U * 240U;
++      const BOOL completeFrame =
++          strongSelf->_duoSpoolConsoleActionSent &&
++          strongSelf->_duoSpoolOpenActionSent &&
++          strongSelf->_session.selectedProfileKind ==
++              LFHostProfileKindDuoSpool &&
++          frame.generation != 0U && frame.sequence != 0U &&
++          frame.rawIndices.length == pixelCount * 3U &&
++          frame.displaySurface.width == 256U &&
++          frame.displaySurface.height == 240U &&
++          frame.displaySurface.bytesPerRow == 256U * 4U &&
++          frame.displaySurface.rgbaBytes.length == pixelCount * 4U;
++      if (!completeFrame) {
++        [strongSelf finishDuoSpoolInstalledVerificationWithError:
++            @"incomplete-rgb24-frame"];
++        return;
++      }
++      const uint8_t *rgb = frame.rawIndices.bytes;
++      const uint8_t *rgba = frame.displaySurface.rgbaBytes.bytes;
++      NSUInteger nonblackPixels = 0U;
++      NSUInteger surfaceNonblackPixels = 0U;
++      BOOL alphaIsOpaque = YES;
++      for (NSUInteger pixel = 0U; pixel < pixelCount; ++pixel) {
++        const NSUInteger rgbOffset = pixel * 3U;
++        const NSUInteger rgbaOffset = pixel * 4U;
++        if (rgb[rgbOffset] != 0U || rgb[rgbOffset + 1U] != 0U ||
++            rgb[rgbOffset + 2U] != 0U) {
++          ++nonblackPixels;
++        }
++        if (rgba[rgbaOffset] != 0U || rgba[rgbaOffset + 1U] != 0U ||
++            rgba[rgbaOffset + 2U] != 0U) {
++          ++surfaceNonblackPixels;
++        }
++        alphaIsOpaque &= rgba[rgbaOffset + 3U] == UINT8_MAX;
++      }
++      if (!alphaIsOpaque || surfaceNonblackPixels != nonblackPixels) {
++        [strongSelf finishDuoSpoolInstalledVerificationWithError:
++            @"rgb24-display-surface-mismatch"];
++        return;
++      }
++      const BOOL pceMode =
++          [strongSelf.duoSpoolVerificationMode isEqualToString:@"pce"];
++      if (pceMode && nonblackPixels != 0U) {
++        [strongSelf finishDuoSpoolInstalledVerificationWithError:
++            @"pc-engine-probe-not-black"];
++        return;
++      }
++      const BOOL expectedCue = pceMode
++          ? strongSelf->_duoSpoolPresentedFrameCount >= 8U
++          : nonblackPixels > 0U;
++      if (expectedCue) {
++        (void)fprintf(stdout,
++            "duospool_player_probe: mode=%s bit=%u complete_frames=%lu generation=%llu sequence=%llu rgb24_bytes=%lu nonblack_pixels=%lu cue=%s result=pass\n",
++            pceMode ? "pce" : "tg16", pceMode ? 1U : 0U,
++            (unsigned long)strongSelf->_duoSpoolPresentedFrameCount,
++            (unsigned long long)frame.generation,
++            (unsigned long long)frame.sequence,
++            (unsigned long)frame.rawIndices.length,
++            (unsigned long)nonblackPixels,
++            pceMode ? "black" : "nonblack");
++        (void)fflush(stdout);
++        [strongSelf finishDuoSpoolInstalledVerificationWithError:nil];
++        return;
++      }
++      if (strongSelf->_duoSpoolPresentedFrameCount >= 120U) {
++        [strongSelf finishDuoSpoolInstalledVerificationWithError:
++            @"guest-cue-not-observed"];
++        return;
++      }
++    }
++#endif
+ #if defined(LF_MACOS_HOST_TESTING) && defined(LF_HOST_EXPERIMENTAL_NES)
+     if (strongSelf.testNESReplayPath.length > 0U) {
+       NSArray *steps = strongSelf->_testNESReplayScenario[@"steps"];
+@@ -4383,8 +4546,14 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+   /* Detect incomplete evidence on the shipped launch path, before the initial
+      content-open branch, so the one-offer recovery alert is presented first and
+      no second sheet competes with the picker. */
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  if (self.duoSpoolVerificationMode.length == 0U) {
++    [self detectIncompleteDiagnosticsEvidence];
++  }
++#else
+   [self detectIncompleteDiagnosticsEvidence];
+ #endif
++#endif
+ #if defined(LF_MACOS_HOST_TESTING)
+   if (self.contentPath.length > 0U) {
+     [self beginOpenContentAtPath:self.contentPath];
+@@ -4411,6 +4580,18 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+   }
+ #endif
+ #else
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  if (self.duoSpoolVerificationMode.length > 0U) {
++    __weak LFHostApplicationDelegate *weakProofSelf = self;
++    dispatch_async(dispatch_get_main_queue(), ^{
++      LFHostApplicationDelegate *strongSelf = weakProofSelf;
++      if (strongSelf != nil) {
++        [strongSelf driveDuoSpoolInstalledVerification];
++      }
++    });
++  } else
++#endif
++  {
+ #if defined(LF_HOST_DIAGNOSTICS)
+   if (_incompleteDiagnosticsOfferQueue.count > 0U) {
+     [self presentNextIncompleteDiagnosticsOffer];
+@@ -4419,6 +4600,7 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+   {
+     [self showOpenPanel];
+   }
++  }
+ #endif
+ }
+ - (void)postAccessibilityAnnouncement:(NSString *)announcement
+@@ -4467,25 +4649,32 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+   }
+   NSString *title = nil;
+   NSString *announcementText = nil;
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  NSString *applicationTitle = @"DuoSpool";
++#else
++  NSString *applicationTitle = @"libfuturo";
++#endif
+   switch (state) {
+     case LFHostContentFeedbackNoContent:
+-      title = @"libfuturo — No content";
++      title = [NSString stringWithFormat:@"%@ — No content", applicationTitle];
+       announcementText = @"No content is open.";
+       basename = nil;
+       break;
+     case LFHostContentFeedbackOpening:
+-      title = @"libfuturo — Opening";
++      title = [NSString stringWithFormat:@"%@ — Opening", applicationTitle];
+       announcementText = @"Opening content.";
+       break;
+     case LFHostContentFeedbackReady:
+       if (basename.length == 0U) {
+         return NO;
+       }
+-      title = [NSString stringWithFormat:@"libfuturo — Ready: %@", basename];
++      title = [NSString stringWithFormat:@"%@ — Ready: %@", applicationTitle,
++                                         basename];
+       announcementText = [NSString stringWithFormat:@"Ready: %@", basename];
+       break;
+     case LFHostContentFeedbackStopped:
+-      title = @"libfuturo — Playback stopped";
++      title = [NSString stringWithFormat:@"%@ — Playback stopped",
++                                         applicationTitle];
+       announcementText =
+           @"Playback stopped. The console stopped running this game. Choose Open to play another game.";
+       basename = nil;
+@@ -5331,7 +5520,11 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+   return NO;
+ #elif defined(LF_HOST_DUAL_PROFILE)
+   return [self canOperateGame] &&
+-         _session.selectedProfileKind == LFHostProfileKindA78 &&
++         (_session.selectedProfileKind == LFHostProfileKindA78
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++          || _session.selectedProfileKind == LFHostProfileKindDuoSpool
++#endif
++         ) &&
+          _steadyUpdatesRunning && !_sessionPaused && !_pauseRequestPending &&
+          [_session canQueueConsoleSelectPulse];
+ #else
+@@ -5364,6 +5557,12 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+ }
+ #endif
+ - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  if (menuItem == _duoSpoolTG16MenuItem ||
++      menuItem == _duoSpoolPCEngineMenuItem) {
++    return YES;
++  }
++#endif
+   if (menuItem.action == @selector(openContent:)) {
+     return [self canOpenContent];
+   }
+@@ -5811,6 +6010,88 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+   }
+   [self showOpenPanel];
+ }
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++- (void)selectDuoSpoolConsole:(id)sender {
++  NSAssert([NSThread isMainThread], @"Console menu actions run on AppKit");
++  if (sender == _duoSpoolTG16MenuItem && _duoSpoolTG16MenuItem.tag == 0) {
++    _duoSpoolUsePCEngine = NO;
++  } else if (sender == _duoSpoolPCEngineMenuItem &&
++             _duoSpoolPCEngineMenuItem.tag == 1) {
++    _duoSpoolUsePCEngine = YES;
++  } else {
++    return;
++  }
++  _duoSpoolTG16MenuItem.state = _duoSpoolUsePCEngine
++      ? NSControlStateValueOff : NSControlStateValueOn;
++  _duoSpoolPCEngineMenuItem.state = _duoSpoolUsePCEngine
++      ? NSControlStateValueOn : NSControlStateValueOff;
++}
++
++- (void)driveDuoSpoolInstalledVerification {
++  NSAssert([NSThread isMainThread], @"Player proof actions run on AppKit");
++  if (self.duoSpoolVerificationMode.length == 0U ||
++      self.duoSpoolVerificationPath.length == 0U) {
++    return;
++  }
++  NSMenuItem *consoleItem =
++      [self.duoSpoolVerificationMode isEqualToString:@"pce"]
++          ? _duoSpoolPCEngineMenuItem : _duoSpoolTG16MenuItem;
++  const BOOL consoleSent = consoleItem != nil &&
++      [NSApp sendAction:consoleItem.action
++                     to:consoleItem.target
++                   from:consoleItem];
++  _duoSpoolConsoleActionSent = consoleSent;
++  if (!consoleSent ||
++      _duoSpoolUsePCEngine !=
++          [self.duoSpoolVerificationMode isEqualToString:@"pce"] ||
++      consoleItem.state != NSControlStateValueOn) {
++    [self finishDuoSpoolInstalledVerificationWithError:
++        @"console-menu-action"];
++    return;
++  }
++
++  const BOOL openSent = _openMenuItem != nil &&
++      [NSApp sendAction:_openMenuItem.action
++                     to:_openMenuItem.target
++                   from:_openMenuItem];
++  _duoSpoolOpenActionSent = openSent;
++  if (!openSent || _openPanel == nil) {
++    [self finishDuoSpoolInstalledVerificationWithError:@"open-menu-action"];
++    return;
++  }
++  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
++                               (int64_t)(8U * NSEC_PER_SEC)),
++                 dispatch_get_main_queue(), ^{
++    if (!self->_duoSpoolVerificationFinished) {
++      [self finishDuoSpoolInstalledVerificationWithError:@"presentation-timeout"];
++    }
++  });
++}
++
++- (void)finishDuoSpoolInstalledVerificationWithError:(NSString *)error {
++  NSAssert([NSThread isMainThread], @"Player proof result runs on AppKit");
++  if (_duoSpoolVerificationFinished) {
++    return;
++  }
++  _duoSpoolVerificationFinished = YES;
++  if (error != nil) {
++    const char *mode = self.duoSpoolVerificationMode != nil
++        ? self.duoSpoolVerificationMode.UTF8String : "invalid";
++    (void)fprintf(stderr,
++                  "duospool_player_probe: mode=%s result=fail reason=%s\n",
++                  mode, error.UTF8String);
++    (void)fflush(stderr);
++    self.exitCode = EXIT_FAILURE;
++  }
++  __weak LFHostApplicationDelegate *weakSelf = self;
++  [self requestDrainWithCompletion:^{
++    LFHostApplicationDelegate *strongSelf = weakSelf;
++    if (strongSelf != nil && strongSelf->_window != nil) {
++      [strongSelf->_window performClose:nil];
++    }
++  }];
++}
++#endif
+ - (void)resetGame:(id)sender {
+   (void)sender;
+   if (![self canResetGame]) {
+@@ -12731,6 +13012,9 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+   NSMutableArray<UTType *> *contentTypes = [NSMutableArray array];
+   NSMutableArray<NSString *> *extensions = [NSMutableArray
+       arrayWithArray:@[@"a78", @"gb", @"gbc"]];
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  [extensions addObject:@"pce"];
++#endif
+ #if defined(LF_HOST_EXPERIMENTAL_NES)
+   [extensions addObject:@"nes"];
+ #endif
+@@ -12835,6 +13119,25 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+ #endif
+     }
+   }];
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  if (self.duoSpoolVerificationPath.length > 0U) {
++    __weak LFHostApplicationDelegate *weakProofSelf = self;
++    dispatch_async(dispatch_get_main_queue(), ^{
++      LFHostApplicationDelegate *strongSelf = weakProofSelf;
++      if (strongSelf == nil || strongSelf->_openPanel != panel ||
++          strongSelf->_duoSpoolVerificationFinished) {
++        return;
++      }
++      [panel orderOut:nil];
++      NSURL *fixtureURL = [NSURL fileURLWithPath:
++          strongSelf.duoSpoolVerificationPath];
++      [strongSelf completeOpenPanel:panel
++                            response:NSModalResponseOK
++                          selectedURL:fixtureURL];
++    });
++    return;
++  }
++#endif
+ #if defined(LF_MACOS_HOST_TESTING)
+   if (self.testPanelFlow || self.testProfilePlayer || self.testNESPlayback ||
+       self.testNESInteraction) {
+@@ -14250,6 +14553,21 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+ #endif
+ #if defined(LF_HOST_DUAL_PROFILE) && !defined(LF_HOST_PROFILE_PAL)
+     if (enableAudioOutput && audioOutput == nil) {
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++      LFHostAudioOutputFactory outputFactory = ^LFAudioOutput *(
++          uint32_t channelCount, size_t maximumScalarCapacity,
++          uint32_t sourceRateNumerator, uint32_t sourceRateDenominator) {
++        LFAudioOutput *created = [[LFAudioOutput alloc]
++            initWithNativeOutputChannelCount:channelCount
++                      maximumScalarCapacity:maximumScalarCapacity
++                       sourceRateNumerator:sourceRateNumerator
++                     sourceRateDenominator:sourceRateDenominator];
++        if (created != nil) {
++          lf_live_audio_output = created;
++        }
++        return created;
++      };
++#else
+       LFHostAudioOutputFactory outputFactory = ^LFAudioOutput *(
+           uint32_t channelCount, size_t maximumScalarCapacity) {
+ #if defined(LF_MACOS_HOST_TESTING)
+@@ -14271,6 +14589,7 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+         }
+         return created;
+       };
++#endif
+       if (![session configureAudioOutputFactoryBeforeOpen:outputFactory]) {
+ #if defined(LF_MACOS_HOST_TESTING)
+         strongSelf->_testFlowFailed = YES;
+@@ -14287,6 +14606,15 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+ #endif
+     weakSession = session;
+     strongSelf->_session = session;
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++    if ([path.pathExtension caseInsensitiveCompare:@"pce"] == NSOrderedSame &&
++        ![session setDuoSpoolPCEngineModeBeforeOpen:
++            strongSelf->_duoSpoolUsePCEngine]) {
++      [strongSelf finishDuoSpoolInstalledVerificationWithError:
++          @"console-mode-capture"];
++      return;
++    }
++#endif
+ #if defined(LF_HOST_DIAGNOSTICS)
+     /* Watch this open attempt for failure evidence. Production always installs;
+        the installed test host installs only for the three failure journeys so
+@@ -14432,6 +14760,13 @@ static NSString *lf_support_report_sha256(NSData *bytes) {
+ #endif
+         return;
+       }
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++      if (completedSelf.duoSpoolVerificationMode.length > 0U) {
++        [completedSelf finishDuoSpoolInstalledVerificationWithError:
++            @"content-open-failed"];
++        return;
++      }
++#endif
+       if ([error.domain isEqualToString:LFHostSessionErrorDomain] &&
+           error.code == LFHostSessionErrorPlaybackStopped) {
+         [completedSelf handlePlaybackEnd:error
+@@ -17370,11 +17705,33 @@ int LFHostTestMain(int argc, const char *argv[]) {
+ }
+ #elif defined(LF_MACOS_HOST_PRODUCT_ENTRY)
+ int main(int argc, const char *argv[]) {
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  NSString *duoSpoolMode = nil;
++  NSString *duoSpoolPath = nil;
++  if (argc == 4 && strcmp(argv[1], "--verify-duospool-console") == 0) {
++    duoSpoolMode = [NSString stringWithUTF8String:argv[2]];
++    duoSpoolPath = [NSString stringWithUTF8String:argv[3]];
++    if ((![duoSpoolMode isEqualToString:@"tg16"] &&
++         ![duoSpoolMode isEqualToString:@"pce"]) ||
++        !duoSpoolPath.isAbsolutePath ||
++        [duoSpoolPath.pathExtension caseInsensitiveCompare:@"pce"] !=
++            NSOrderedSame) {
++      (void)fputs("usage: Player --verify-duospool-console tg16|pce <absolute .pce fixture>\n",
++                  stderr);
++      return EXIT_FAILURE;
++    }
++  } else if (argc != 1) {
++    (void)fputs("usage: Player [--verify-duospool-console tg16|pce <absolute .pce fixture>]\n",
++                stderr);
++    return EXIT_FAILURE;
++  }
++#else
+   (void)argv;
+   if (argc != 1) {
+     (void)fputs("Application-specific arguments are not supported.\n", stderr);
+     return EXIT_FAILURE;
+   }
++#endif
+   @autoreleasepool {
+     if (!NSApplicationLoad()) {
+       (void)fprintf(stderr,
+@@ -17389,10 +17746,18 @@ int main(int argc, const char *argv[]) {
+     }
+     LFHostApplicationDelegate *delegate =
+         [[LFHostApplicationDelegate alloc] init];
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++    delegate.duoSpoolVerificationMode = duoSpoolMode;
++    delegate.duoSpoolVerificationPath = duoSpoolPath;
++#endif
+     [application setDelegate:delegate];
+     [delegate startHost];
+     [application run];
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++    return delegate.exitCode;
++#else
+     return EXIT_SUCCESS;
++#endif
+   }
+ }
+ #else
+diff --git a/src/macos-host/LFHostAudioMetadata.h b/src/macos-host/LFHostAudioMetadata.h
+index a75236c..5013876 100644
+--- a/src/macos-host/LFHostAudioMetadata.h
++++ b/src/macos-host/LFHostAudioMetadata.h
+@@ -15,6 +15,19 @@ static inline int lf_host_audio_tuple_is_supported(
+          channels == expectedChannels;
+ }
+ 
++static inline int lf_host_audio_tuple_is_supported_at_rate(
++    lf_audio_encoding encoding, lf_audio_layout layout,
++    uint32_t rateNumerator, uint32_t rateDenominator, uint32_t channels,
++    uint32_t expectedChannels, uint32_t expectedRateNumerator,
++    uint32_t expectedRateDenominator) {
++  return encoding == LF_AUDIO_S16_NATIVE &&
++         layout == LF_AUDIO_INTERLEAVED &&
++         rateNumerator == expectedRateNumerator &&
++         rateDenominator == expectedRateDenominator &&
++         (expectedChannels == 1U || expectedChannels == 2U) &&
++         channels == expectedChannels;
++}
++
+ static inline int lf_host_profile_audio_is_supported(
+     const lf_profile *profile, uint32_t expectedChannels) {
+   return profile != NULL &&
+diff --git a/src/macos-host/LFHostSession.m b/src/macos-host/LFHostSession.m
+index c43ea67..72c03d4 100644
+--- a/src/macos-host/LFHostSession.m
++++ b/src/macos-host/LFHostSession.m
+@@ -258,6 +258,15 @@ static LFHostProfileKind lf_profile_kind_for_content(NSData *content,
+   const size_t size = content.length;
+   const BOOL nesExtension =
+       [path.pathExtension caseInsensitiveCompare:@"nes"] == NSOrderedSame;
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  const BOOL duoSpoolExtension =
++      [path.pathExtension caseInsensitiveCompare:@"pce"] == NSOrderedSame;
++  if (duoSpoolExtension) {
++    return size > 0U && size <= (size_t)1048576U
++               ? LFHostProfileKindDuoSpool
++               : LFHostProfileKindUnknown;
++  }
++#endif
+   if (nesExtension) {
+ #if defined(LF_HOST_EXPERIMENTAL_NES)
+     return size >= 4U && memcmp(bytes, "NES\x1a", 4U) == 0
+@@ -306,6 +315,75 @@ static LFHostProfileKind lf_profile_kind_for_content(NSData *content,
+              : LFHostProfileKindUnknown;
+ }
+ 
++static BOOL lf_session_profile_audio_is_supported(
++    LFHostProfileKind kind, const lf_profile *profile, uint32_t channels) {
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  if (kind == LFHostProfileKindDuoSpool) {
++    return profile != NULL &&
++           lf_host_audio_tuple_is_supported_at_rate(
++               profile->audio_encoding, profile->audio_layout,
++               profile->audio_rate_numerator, profile->audio_rate_denominator,
++               profile->audio_channels, channels, 111862U, 1U);
++  }
++#else
++  (void)kind;
++#endif
++  return lf_host_profile_audio_is_supported(profile, channels);
++}
++
++static BOOL lf_session_result_audio_is_supported(
++    LFHostProfileKind kind, const lf_run_result *result, uint32_t channels) {
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  if (kind == LFHostProfileKindDuoSpool) {
++    return result != NULL &&
++           lf_host_audio_tuple_is_supported_at_rate(
++               result->audio_encoding, result->audio_layout,
++               result->audio_rate_numerator, result->audio_rate_denominator,
++               result->audio_channels, channels, 111862U, 1U);
++  }
++#else
++  (void)kind;
++#endif
++  return lf_host_result_audio_is_supported(result, channels);
++}
++
++static uint32_t lf_session_audio_source_rate_numerator(
++    LFHostProfileKind kind, const lf_profile *profile) {
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  if (kind == LFHostProfileKindDuoSpool && profile != NULL) {
++    return profile->audio_rate_numerator;
++  }
++#else
++  (void)kind;
++  (void)profile;
++#endif
++  return 48000U;
++}
++
++static uint32_t lf_session_audio_source_rate_denominator(
++    LFHostProfileKind kind, const lf_profile *profile) {
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  if (kind == LFHostProfileKindDuoSpool && profile != NULL) {
++    return profile->audio_rate_denominator;
++  }
++#else
++  (void)kind;
++  (void)profile;
++#endif
++  return 1U;
++}
++
++static uint32_t lf_host_console_select_input_mask(LFHostProfileKind kind) {
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  if (kind == LFHostProfileKindDuoSpool) {
++    return UINT32_C(0x00000004);
++  }
++#else
++  (void)kind;
++#endif
++  return LF_MUHTARI_NTSC_V1_INPUT_CONSOLE_SELECT;
++}
++
+ 
+ #if defined(LF_HOST_DIAGNOSTICS)
+ /* Formats the session's opened profile identity from its real fields. Nil
+@@ -357,6 +435,9 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+   LFAudioOutput *_audioOutput;
+   LFHostAudioOutputFactory _audioOutputFactory;
+   LFHostProfileKind _selectedProfileKind;
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  BOOL _duoSpoolPCEngineMode;
++#endif
+   dispatch_source_t _timer;
+   lf_instance *_instance;
+   lf_profile _profile;
+@@ -799,10 +880,11 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+ 
+ - (BOOL)canQueueConsoleSelectPulse {
+   @synchronized(self) {
++    const uint32_t selectMask =
++        lf_host_console_select_input_mask(_selectedProfileKind);
+     return _opened && _timerStarted && !_paused && !_stopping &&
+            !_stopQueued && !_stopFinished &&
+-           (_profile.input_mask &
+-            LF_MUHTARI_NTSC_V1_INPUT_CONSOLE_SELECT) != 0U;
++           (_profile.input_mask & selectMask) != 0U;
+   }
+ }
+ 
+@@ -824,6 +906,48 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+ }
+ 
+ - (BOOL)profileIsSupported:(NSString **)message {
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  if (_selectedProfileKind == LFHostProfileKindDuoSpool) {
++    const char *expectedConfiguration = _duoSpoolPCEngineMode
++        ? "duospool-hucard-pc-engine" : "duospool-hucard-default";
++    const BOOL supported =
++        _profile.profile_id != NULL &&
++        strcmp(_profile.profile_id, "duospool-pce-hucard-2btn-v1") == 0 &&
++        _profile.core_id != NULL && strcmp(_profile.core_id, "duospool") == 0 &&
++        _profile.build_id != NULL &&
++        strcmp(_profile.build_id, "duospool-libfuturo-fit-v1") == 0 &&
++        _profile.effective_configuration_id != NULL &&
++        strcmp(_profile.effective_configuration_id, expectedConfiguration) == 0 &&
++        _profile.api_revision == 1U && _profile.behavior_revision == 1U &&
++        _profile.input_mask == UINT32_C(0x000000FF) &&
++        _profile.max_work_units == 1U &&
++        _profile.max_guest_units == 1000000U &&
++        _profile.atomic_quantum_units == 1U &&
++        _profile.max_overshoot_units == 0U &&
++        _profile.time_unit == LF_TIME_FRAME &&
++        _profile.input_sampling == LF_INPUT_AT_ADVANCE_START &&
++        _profile.video_format == LF_VIDEO_RGB24 &&
++        _profile.video_width == 256U && _profile.video_height == 240U &&
++        _profile.video_bytes_per_pixel == 3U &&
++        _profile.min_video_stride_bytes == 768U &&
++        lf_session_profile_audio_is_supported(
++            LFHostProfileKindDuoSpool, &_profile, 2U) &&
++        _profile.audio_rate_numerator == 111862U &&
++        _profile.audio_rate_denominator == 1U &&
++        _profile.max_audio_samples_per_call == 3742U &&
++        _profile.media_extent_bytes == 0U &&
++        _profile.max_content_bytes == (size_t)1048576U &&
++        _profile.frame_rate_numerator == 59826U &&
++        _profile.frame_rate_denominator == 1000U &&
++        (_audioOutput == nil ||
++         (_audioOutput.maximumSampleCount == 3742U &&
++          _audioOutput.channelCount == 2U));
++    if (!supported) {
++      *message = @"The installed DuoSpool profile does not match the candidate Player contract.";
++    }
++    return supported;
++  }
++#endif
+ #if defined(LF_HOST_EXPERIMENTAL_NES)
+   if (_selectedProfileKind == LFHostProfileKindNES) {
+     const BOOL supported =
+@@ -956,6 +1080,18 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+   }
+ }
+ 
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++- (BOOL)setDuoSpoolPCEngineModeBeforeOpen:(BOOL)pcEngine {
++  @synchronized(self) {
++    if (_stopping || _opening || _opened || _instance != NULL) {
++      return NO;
++    }
++    _duoSpoolPCEngineMode = pcEngine;
++    return YES;
++  }
++}
++#endif
++
+ - (void)setInputButtons:(uint32_t)buttons {
+   BOOL received = NO;
+   BOOL replayDelivery = NO;
+@@ -988,10 +1124,11 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+ 
+ - (void)queueConsoleSelectPulse {
+   @synchronized(self) {
++    const uint32_t selectMask =
++        lf_host_console_select_input_mask(_selectedProfileKind);
+     if (_opened && _timerStarted && !_paused && !_stopping &&
+         !_stopQueued && !_stopFinished &&
+-        (_profile.input_mask &
+-         LF_MUHTARI_NTSC_V1_INPUT_CONSOLE_SELECT) != 0U) {
++        (_profile.input_mask & selectMask) != 0U) {
+       _consoleSelectPulsePending = YES;
+     }
+   }
+@@ -1044,9 +1181,11 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+   uint64_t resetPulseGeneration = 0U;
+   BOOL resetPulsePending = NO;
+   BOOL selectPulsePending = NO;
++  const uint32_t selectMask =
++      lf_host_console_select_input_mask(_selectedProfileKind);
+   @synchronized(self) {
+     latestButtons = _inputButtons & _profile.input_mask;
+-    latestButtons &= ~LF_MUHTARI_NTSC_V1_INPUT_CONSOLE_SELECT;
++    latestButtons &= ~selectMask;
+     resetPulseGeneration = _queuedResetPulseGeneration;
+     resetPulsePending =
+         resetPulseGeneration != _consumedResetPulseGeneration &&
+@@ -1055,10 +1194,9 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+       latestButtons |= LF_MUHTARI_NTSC_V1_INPUT_CONSOLE_RESET;
+     }
+     selectPulsePending = _consoleSelectPulsePending &&
+-        (_profile.input_mask &
+-         LF_MUHTARI_NTSC_V1_INPUT_CONSOLE_SELECT) != 0U;
++        (_profile.input_mask & selectMask) != 0U;
+     if (selectPulsePending) {
+-      latestButtons |= LF_MUHTARI_NTSC_V1_INPUT_CONSOLE_SELECT;
++      latestButtons |= selectMask;
+     }
+   }
+   lf_input input = {.struct_size = sizeof(input), .buttons = latestButtons};
+@@ -1141,7 +1279,8 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+       result.video_width == _profile.video_width &&
+       result.video_height == _profile.video_height &&
+       result.video_stride_bytes == _videoStrideBytes &&
+-      lf_host_result_audio_is_supported(&result, _profile.audio_channels) &&
++      lf_session_result_audio_is_supported(
++          _selectedProfileKind, &result, _profile.audio_channels) &&
+       result.core_ticks_valid == 0U &&
+       (isNES ? result.core_tick_time_unit == LF_TIME_NES_HALF_MASTER_TICK &&
+                    result.cumulative_core_ticks == _lastCumulativeCoreTicks
+@@ -1154,8 +1293,15 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+   const BOOL completedStopReasonAllowed =
+       result.stop_reason == LF_STOP_BUDGET_REACHED ||
+       (isDMG && result.stop_reason == LF_STOP_CORE_HALTED);
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  const BOOL isDuoSpool =
++      _selectedProfileKind == LFHostProfileKindDuoSpool;
++#else
++  const BOOL isDuoSpool = NO;
++#endif
++  const BOOL usesRGB24 = isNES || isDuoSpool;
+   const BOOL videoFormatSupported =
+-      result.video_format == (isNES ? LF_VIDEO_RGB24 : LF_VIDEO_INDEX8);
++      result.video_format == (usesRGB24 ? LF_VIDEO_RGB24 : LF_VIDEO_INDEX8);
+   const BOOL coreTicksSupported =
+       isNES ? (result.core_ticks_valid == 1U &&
+                result.core_tick_time_unit == LF_TIME_NES_HALF_MASTER_TICK &&
+@@ -1171,7 +1317,8 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+       result.time_unit != _profile.time_unit ||
+       result.video_width != _profile.video_width ||
+       result.video_height != _profile.video_height ||
+-      !lf_host_result_audio_is_supported(&result, _profile.audio_channels) ||
++      !lf_session_result_audio_is_supported(
++          _selectedProfileKind, &result, _profile.audio_channels) ||
+       result.video_stride_bytes != _videoStrideBytes ||
+       result.video_extent_bytes != _videoBytes ||
+       result.audio_produced_samples > _audioCapacity ||
+@@ -1218,7 +1365,7 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+ #endif
+   NSData *raw = [NSData dataWithBytes:_video length:_videoBytes];
+   LFDisplaySurface *displaySurface = nil;
+-  if (isNES) {
++  if (usesRGB24) {
+     displaySurface = [LFDisplayAdapter surfaceForRGB24:raw
+                                                  width:(NSUInteger)_profile.video_width
+                                                 height:(NSUInteger)_profile.video_height
+@@ -1820,9 +1967,17 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+       NSError *readerError = nil;
+       const BOOL nesExtension =
+           [path.pathExtension caseInsensitiveCompare:@"nes"] == NSOrderedSame;
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++      const BOOL duoSpoolExtension =
++          [path.pathExtension caseInsensitiveCompare:@"pce"] == NSOrderedSame;
++#endif
+ #if defined(LF_HOST_EXPERIMENTAL_NES)
+       const size_t maximumContentBytes =
+-          nesExtension ? (size_t)67108864U : (size_t)1048704U;
++          nesExtension ? (size_t)67108864U :
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++          duoSpoolExtension ? (size_t)1048576U :
++#endif
++          (size_t)1048704U;
+ #else
+       if (nesExtension) {
+         [self stopWithCompletion:^{
+@@ -1834,7 +1989,12 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+         }];
+         return;
+       }
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++      const size_t maximumContentBytes = duoSpoolExtension
++          ? (size_t)1048576U : (size_t)1048704U;
++#else
+       const size_t maximumContentBytes = 1048704U;
++#endif
+ #endif
+       contentBytes = [self->_contentReader
+           readAtPath:path
+@@ -1919,6 +2079,13 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+     const char *profileID = NULL;
+     const char *configurationID = NULL;
+     const char *profileQueryConfigurationID = NULL;
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++    if (self->_selectedProfileKind == LFHostProfileKindDuoSpool) {
++      profileID = "duospool-pce-hucard-2btn-v1";
++      configurationID = self->_duoSpoolPCEngineMode
++          ? "duospool-hucard-pc-engine" : "duospool-hucard-default";
++    } else
++#endif
+ #if defined(LF_HOST_EXPERIMENTAL_NES)
+     if (self->_selectedProfileKind == LFHostProfileKindNES) {
+       profileID = "nesturbator-ntsc-v1";
+@@ -1998,9 +2165,19 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+       return;
+     }
+     if (self->_audioOutputFactory != nil) {
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++      self->_audioOutput = self->_audioOutputFactory(
++          self->_profile.audio_channels,
++          self->_profile.max_audio_samples_per_call,
++          lf_session_audio_source_rate_numerator(
++              self->_selectedProfileKind, &self->_profile),
++          lf_session_audio_source_rate_denominator(
++              self->_selectedProfileKind, &self->_profile));
++#else
+       self->_audioOutput = self->_audioOutputFactory(
+           self->_profile.audio_channels,
+           self->_profile.max_audio_samples_per_call);
++#endif
+       self->_audioOutputFactory = nil;
+       if (self->_audioOutput == nil ||
+           self->_audioOutput.maximumSampleCount !=
+@@ -2060,8 +2237,15 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+     const BOOL selectedIsA78 =
+         self->_selectedProfileKind == LFHostProfileKindA78 ||
+         self->_selectedProfileKind == LFHostProfileKindPAL;
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++    const BOOL selectedIsDuoSpool =
++        self->_selectedProfileKind == LFHostProfileKindDuoSpool;
++#else
++    const BOOL selectedIsDuoSpool = NO;
++#endif
+     const BOOL contentMatchesSelected =
+-        selectedIsA78 ? detectedKind == LFHostProfileKindA78
++        selectedIsDuoSpool ? detectedKind == LFHostProfileKindDuoSpool
++        : selectedIsA78 ? detectedKind == LFHostProfileKindA78
+                       : detectedKind == self->_selectedProfileKind;
+     if (!contentMatchesSelected) {
+       contentBytes = nil;
+@@ -2124,6 +2308,13 @@ static NSString *lf_host_diagnostics_profile_identity(const lf_profile *profile)
+                             0U);
+     status = lf_load(self->_instance, &load, &loaded);
+     [self releaseCoreCall];
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++    if (status == LF_OK && self->_selectedProfileKind == LFHostProfileKindDuoSpool &&
++        (configurationID == NULL || loaded.effective_configuration_id == NULL ||
++         strcmp(configurationID, loaded.effective_configuration_id) != 0)) {
++      status = LF_UNSUPPORTED;
++    }
++#endif
+     const BOOL loadAccepted =
+         status == LF_OK && loaded.loaded == 1U &&
+         loaded.content_size_bytes == load.content_size_bytes;
+diff --git a/src/macos-host/LFInputState.h b/src/macos-host/LFInputState.h
+index efabad7..80636b8 100644
+--- a/src/macos-host/LFInputState.h
++++ b/src/macos-host/LFInputState.h
+@@ -15,6 +15,7 @@ typedef NS_ENUM(NSUInteger, LFInputProfileKind) {
+   LFInputProfileKindDMG = 1,
+   LFInputProfileKindPAL = 2,
+   LFInputProfileKindNES = 3,
++  LFInputProfileKindDuoSpool = 4,
+ };
+ 
+ @interface LFInputState : NSObject
+diff --git a/src/macos-host/LFInputState.m b/src/macos-host/LFInputState.m
+index d2a8a7a..1b9b1a0 100644
+--- a/src/macos-host/LFInputState.m
++++ b/src/macos-host/LFInputState.m
+@@ -125,6 +125,8 @@ static uint32_t lf_dmg_buttons_for_characters(NSString *characters) {
+     _supportedButtonsMask = supportedButtonsMask;
+ #if defined(LF_HOST_PROFILE_PAL)
+     _profileKind = LFInputProfileKindPAL;
++#elif defined(LF_HOST_DUOSPOOL_CANDIDATE)
++    _profileKind = LFInputProfileKindDuoSpool;
+ #else
+     _profileKind = LFInputProfileKindA78;
+ #endif
+@@ -138,7 +140,9 @@ static uint32_t lf_dmg_buttons_for_characters(NSString *characters) {
+     return NO;
+   }
+   uint32_t bit = 0U;
+-  if (_profileKind == LFInputProfileKindDMG ||
++  if (_profileKind == LFInputProfileKindDuoSpool && event.keyCode == 36U) {
++    bit = UINT32_C(0x0008); /* Return: port 0 Run */
++  } else if (_profileKind == LFInputProfileKindDMG ||
+       _profileKind == LFInputProfileKindNES) {
+     const NSEventModifierFlags ignoredModifiers =
+         NSEventModifierFlagCommand | NSEventModifierFlagControl |
+@@ -225,7 +229,8 @@ static uint32_t lf_dmg_buttons_for_characters(NSString *characters) {
+   if (profileKind != LFInputProfileKindA78 &&
+       profileKind != LFInputProfileKindDMG &&
+       profileKind != LFInputProfileKindPAL &&
+-      profileKind != LFInputProfileKindNES) {
++      profileKind != LFInputProfileKindNES &&
++      profileKind != LFInputProfileKindDuoSpool) {
+     return;
+   }
+   if (_profileKind == profileKind) {
+@@ -241,6 +246,9 @@ static uint32_t lf_dmg_buttons_for_characters(NSString *characters) {
+       case LFInputProfileKindNES:
+         _supportedButtonsMask = UINT32_C(0x0000FFFF);
+         break;
++      case LFInputProfileKindDuoSpool:
++        _supportedButtonsMask = UINT32_C(0x000000FF);
++        break;
+       case LFInputProfileKindPAL:
+         _supportedButtonsMask = UINT32_C(0x0000F1F1);
+         break;

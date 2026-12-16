@@ -1,0 +1,402 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1087f4c..156843a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -13,6 +13,12 @@ option(LIBFUTURO_ENABLE_MUHTARI
+   "Build and install the optional Muhtari profile" OFF)
+ option(LIBFUTURO_ENABLE_GABBABOY
+   "Build and install the optional GabbaBoy DMG profile" OFF)
++option(LIBFUTURO_ENABLE_DUOSPOOL
++  "Build and install the optional DuoSpool HuCard profile" OFF)
++set(DUOSPOOL_PREFIX "" CACHE PATH
++  "Installed public DuoSpool release package prefix")
++set(DUOSPOOL_ADAPTER_SOURCE "" CACHE FILEPATH
++  "DuoSpool LibFuturo adapter source file")
+ option(LIBFUTURO_BUILD_WEB
+   "Build the opt-in Emscripten package for the exact selected Muhtari API profiles" OFF)
+ # Keep native-only options out of the browser configure graph: the product
+@@ -75,6 +81,9 @@ endif()
+ # excluding every native-only Nesturbator probe, instrumented library and
+ # adapter source before any of those targets can be configured or fetched.
+ if(LIBFUTURO_BUILD_WEB)
++  if(LIBFUTURO_ENABLE_DUOSPOOL)
++    message(FATAL_ERROR "LIBFUTURO_ENABLE_DUOSPOOL is native-only")
++  endif()
+   if(NOT EMSCRIPTEN)
+     message(FATAL_ERROR
+       "LIBFUTURO_BUILD_WEB requires the Emscripten CMake toolchain (emcmake)")
+@@ -326,6 +335,10 @@ if(LIBFUTURO_BUILD_WEB)
+ endif()
+ 
+ if(LIBFUTURO_NESTURBATOR_EXPERIMENTAL_PACKAGE)
++  if(LIBFUTURO_ENABLE_DUOSPOOL)
++    message(FATAL_ERROR
++      "DuoSpool requires the normal native SDK packaging path")
++  endif()
+   set(_libfuturo_combined_release_package FALSE)
+   if(LIBFUTURO_ENABLE_MUHTARI OR LIBFUTURO_ENABLE_GABBABOY)
+     if(NOT LIBFUTURO_ENABLE_MUHTARI OR NOT LIBFUTURO_ENABLE_GABBABOY OR
+@@ -704,12 +717,18 @@ function(lf_compute_build_fingerprint target_name result_var)
+     message(FATAL_ERROR "Could not enumerate ${target_name} sources for its build identity")
+   endif()
+   set(_source_labels "")
++  set(_external_source_files "")
+   foreach(_source IN LISTS _target_sources)
+-    if(_source MATCHES "\\$<" OR IS_ABSOLUTE "${_source}")
++    if(LIBFUTURO_ENABLE_DUOSPOOL AND
++       _source STREQUAL "${DUOSPOOL_ADAPTER_SOURCE}")
++      list(APPEND _source_labels "duospool/libfuturo_adapter.c")
++      list(APPEND _external_source_files "${_source}")
++    elseif(_source MATCHES "\\$<" OR IS_ABSOLUTE "${_source}")
+       message(FATAL_ERROR
+         "${target_name} source is not a repository-relative build input: ${_source}")
++    else()
++      list(APPEND _source_labels "${_source}")
+     endif()
+-    list(APPEND _source_labels "${_source}")
+   endforeach()
+   list(SORT _source_labels)
+   string(JOIN "\n" _source_manifest ${_source_labels})
+@@ -726,6 +745,7 @@ function(lf_compute_build_fingerprint target_name result_var)
+     CMakeLists.txt
+     cmake/NesturbatorProbe.cmake
+     cmake/NesturbatorInstrumented.cmake)
++  list(REMOVE_ITEM _fingerprint_files "duospool/libfuturo_adapter.c")
+   if(LIBFUTURO_ENABLE_MUHTARI)
+     list(APPEND _fingerprint_files cmake/MuhtariProbe.cmake)
+   endif()
+@@ -758,6 +778,14 @@ function(lf_compute_build_fingerprint target_name result_var)
+     file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${_input}" _input_hash)
+     lf_build_fingerprint_record(_records "file/${_input}" "${_input_hash}")
+   endforeach()
++  foreach(_input IN LISTS _external_source_files)
++    if(NOT EXISTS "${_input}")
++      message(FATAL_ERROR "Missing external ${target_name} source: ${_input}")
++    endif()
++    file(SHA256 "${_input}" _input_hash)
++    lf_build_fingerprint_record(_records
++      "file/duospool/libfuturo_adapter.c" "${_input_hash}")
++  endforeach()
+ 
+   foreach(_property COMPILE_DEFINITIONS COMPILE_OPTIONS LINK_LIBRARIES
+       INCLUDE_DIRECTORIES SYSTEM_INCLUDE_DIRECTORIES COMPILE_FEATURES
+@@ -773,6 +801,10 @@ function(lf_compute_build_fingerprint target_name result_var)
+       "${_joined_value}")
+     string(REPLACE "${CMAKE_BINARY_DIR}" "<build>" _joined_value
+       "${_joined_value}")
++    if(LIBFUTURO_ENABLE_DUOSPOOL AND target_name STREQUAL "libfuturo")
++      string(REPLACE "${DUOSPOOL_PREFIX}" "<duospool-prefix>"
++        _joined_value "${_joined_value}")
++    endif()
+     lf_build_fingerprint_record(_records
+       "target/${target_name}/${_property}" "${_joined_value}")
+   endforeach()
+@@ -827,6 +859,33 @@ function(lf_compute_build_fingerprint target_name result_var)
+     lf_build_fingerprint_record(_records "selection/gabbaboy" "omitted")
+   endif()
+ 
++  if(LIBFUTURO_ENABLE_DUOSPOOL AND target_name STREQUAL "libfuturo")
++    lf_build_fingerprint_record(_records "selection/duospool"
++      "enabled;core=duospool;profile=duospool-pce-hucard-2btn-v1;default=duospool-hucard-default;alternate=duospool-hucard-pc-engine;adapter-api=1;adapter-behavior=1")
++    get_filename_component(_duospool_adapter_dir
++      "${DUOSPOOL_ADAPTER_SOURCE}" DIRECTORY)
++    set(_duospool_fingerprint_files
++      "${_duospool_adapter_dir}/libfuturo.h"
++      "${_duospool_adapter_dir}/ds_libfuturo_limits.h"
++      "${DUOSPOOL_PREFIX}/include/duospool/duospool.h"
++      "${_duospool_archive}"
++      "${_duospool_license_mit}"
++      "${_duospool_license_apache}")
++    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
++      ${_duospool_fingerprint_files})
++    foreach(_duospool_input IN LISTS _duospool_fingerprint_files)
++      if(NOT EXISTS "${_duospool_input}")
++        message(FATAL_ERROR
++          "Missing DuoSpool fingerprint input: ${_duospool_input}")
++      endif()
++      file(SHA256 "${_duospool_input}" _duospool_input_hash)
++      get_filename_component(_duospool_input_name "${_duospool_input}" NAME)
++      lf_build_fingerprint_record(_records
++        "dependency/duospool/${_duospool_input_name}"
++        "${_duospool_input_hash}")
++    endforeach()
++  endif()
++
+   foreach(_variable CMAKE_BUILD_TYPE CMAKE_CONFIGURATION_TYPES CMAKE_C_STANDARD
+       CMAKE_C_STANDARD_REQUIRED CMAKE_C_EXTENSIONS CMAKE_C_COMPILER_ID
+       CMAKE_C_COMPILER_VERSION CMAKE_C_COMPILER_TARGET
+@@ -967,6 +1026,64 @@ add_library(libfuturo STATIC
+ )
+ add_library(libfuturo::libfuturo ALIAS libfuturo)
+ target_link_libraries(libfuturo PRIVATE nesturbator::nesturbator)
++if(LIBFUTURO_ENABLE_DUOSPOOL)
++  if(DUOSPOOL_PREFIX STREQUAL "")
++    message(FATAL_ERROR
++      "DUOSPOOL_PREFIX is required when LIBFUTURO_ENABLE_DUOSPOOL=ON")
++  endif()
++  if(NOT IS_ABSOLUTE "${DUOSPOOL_PREFIX}" OR
++     NOT EXISTS "${DUOSPOOL_PREFIX}/include/duospool/duospool.h")
++    message(FATAL_ERROR
++      "DUOSPOOL_PREFIX must be an installed DuoSpool prefix with include/duospool/duospool.h")
++  endif()
++  if(DUOSPOOL_ADAPTER_SOURCE STREQUAL "" OR
++     NOT IS_ABSOLUTE "${DUOSPOOL_ADAPTER_SOURCE}" OR
++     NOT EXISTS "${DUOSPOOL_ADAPTER_SOURCE}")
++    message(FATAL_ERROR
++      "DUOSPOOL_ADAPTER_SOURCE must name an existing absolute DuoSpool adapter source")
++  endif()
++
++  set(_duospool_archive_relative "")
++  foreach(_candidate_archive IN ITEMS
++      "${CMAKE_INSTALL_LIBDIR}/libduospool.a"
++      "lib/libduospool.a"
++      "lib64/libduospool.a")
++    if(NOT IS_ABSOLUTE "${_candidate_archive}" AND
++       EXISTS "${DUOSPOOL_PREFIX}/${_candidate_archive}")
++      set(_duospool_archive_relative "${_candidate_archive}")
++      break()
++    endif()
++  endforeach()
++  if(_duospool_archive_relative STREQUAL "")
++    message(FATAL_ERROR
++      "DUOSPOOL_PREFIX must contain exactly the installed library layout expected by this SDK (lib or lib64/libduospool.a)")
++  endif()
++  set(_duospool_archive
++    "${DUOSPOOL_PREFIX}/${_duospool_archive_relative}")
++  set(_duospool_license_mit
++    "${DUOSPOOL_PREFIX}/share/doc/duospool/LICENSE-MIT")
++  set(_duospool_license_apache
++    "${DUOSPOOL_PREFIX}/share/doc/duospool/LICENSE-APACHE")
++  foreach(_required_file IN ITEMS
++      "${DUOSPOOL_PREFIX}/include/duospool/duospool.h"
++      "${_duospool_archive}"
++      "${_duospool_license_mit}"
++      "${_duospool_license_apache}")
++    if(NOT EXISTS "${_required_file}")
++      message(FATAL_ERROR
++        "The installed DuoSpool package is missing required file: ${_required_file}")
++    endif()
++  endforeach()
++  target_sources(libfuturo PRIVATE "${DUOSPOOL_ADAPTER_SOURCE}")
++  set_source_files_properties("${DUOSPOOL_ADAPTER_SOURCE}" PROPERTIES
++    COMPILE_DEFINITIONS DUOSPOOL_LIBFUTURO_NAMESPACED=1)
++  target_include_directories(libfuturo PRIVATE
++    "${DUOSPOOL_PREFIX}/include")
++  target_link_libraries(libfuturo PRIVATE
++    "$<BUILD_INTERFACE:${_duospool_archive}>"
++    "$<INSTALL_INTERFACE:$<INSTALL_PREFIX>/${CMAKE_INSTALL_LIBDIR}/libduospool.a>")
++  target_compile_definitions(libfuturo PRIVATE LF_HAS_DUOSPOOL=1)
++endif()
+ if(LIBFUTURO_ENABLE_MUHTARI)
+   target_sources(libfuturo PRIVATE src/muhtari_adapter.c)
+   target_link_libraries(libfuturo PRIVATE muhtari::muhtari)
+@@ -1090,6 +1207,12 @@ install(FILES
+   DESTINATION "${_libfuturo_cmake_dir}"
+ )
+ install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/libfuturo")
++if(LIBFUTURO_ENABLE_DUOSPOOL)
++  install(FILES "${_duospool_archive}"
++    DESTINATION "${CMAKE_INSTALL_LIBDIR}")
++  install(FILES "${_duospool_license_mit}" "${_duospool_license_apache}"
++    DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/duospool")
++endif()
+ install(FILES
+     "${nesturbator_SOURCE_DIR}/LICENSE"
+     "${nesturbator_SOURCE_DIR}/THIRD-PARTY-NOTICES.md"
+diff --git a/src/synthetic.c b/src/synthetic.c
+index 53cec87..b188861 100644
+--- a/src/synthetic.c
++++ b/src/synthetic.c
+@@ -24,6 +24,9 @@ static const char k_synthetic_profile_id[] = "synthetic-v1";
+ static const char k_synthetic_core_id[] = "synthetic";
+ static const char k_synthetic_media_identity[] = "synthetic-media-v1";
+ static const char k_synthetic_configuration_id[] = "synthetic-default";
++#if defined(LF_HAS_DUOSPOOL)
++static const char k_duospool_profile_id[] = "duospool-pce-hucard-2btn-v1";
++#endif
+ #if !defined(LF_WEB_BUILD)
+ static const char k_nesturbator_profile_id[] = "nesturbator-ntsc-v1";
+ #endif
+@@ -46,7 +49,8 @@ typedef enum lf_owner_kind {
+   LF_OWNER_NESTURBATOR = 2,
+ #endif
+   LF_OWNER_MUHTARI = 3,
+-  LF_OWNER_GABBABOY = 4
++  LF_OWNER_GABBABOY = 4,
++  LF_OWNER_DUOSPOOL = 5
+ } lf_owner_kind;
+ 
+ /* One row per profile id. Public entry points validate their arguments in a
+@@ -68,6 +72,9 @@ struct lf_instance {
+   lf_allocate_fn allocate;
+   lf_deallocate_fn deallocate;
+   void *allocator_context;
++#if defined(LF_HAS_DUOSPOOL)
++  lf_instance *duospool;
++#endif
+ #if !defined(LF_WEB_BUILD)
+   lf_nesturbator_state *nesturbator;
+ #endif
+@@ -102,6 +109,44 @@ struct lf_profile_descriptor {
+                                 size_t extent_bytes);
+ };
+ 
++#if defined(LF_HAS_DUOSPOOL)
++lf_status ds_lf_adapter_get_profile(const char *profile_id,
++                                    const char *configuration_id,
++                                    lf_profile *out);
++lf_status ds_lf_adapter_get_capability(const char *profile_id,
++                                       const char *configuration_id,
++                                       lf_capability capability,
++                                       uint32_t *supported);
++lf_status ds_lf_adapter_create(const char *profile_id,
++                               const lf_create_options *options,
++                               lf_instance **out);
++lf_status ds_lf_adapter_destroy(lf_instance **owned);
++lf_status ds_lf_adapter_set_input(lf_instance *instance,
++                                  const lf_input *input);
++lf_status ds_lf_adapter_load(lf_instance *instance,
++                             const lf_load_request *request,
++                             lf_load_result *out);
++lf_status ds_lf_adapter_advance(lf_instance *instance,
++                                const lf_run_request *request,
++                                lf_run_result *out);
++lf_status ds_lf_adapter_copy_media(lf_instance *instance,
++                                   uint8_t *destination,
++                                   size_t capacity_bytes,
++                                   lf_media_info *out);
++lf_status ds_lf_adapter_import_media(lf_instance *instance,
++                                     const char *identity,
++                                     const uint8_t *source,
++                                     size_t extent_bytes);
++lf_status ds_lf_adapter_get_snapshot_size(lf_instance *instance,
++                                          size_t *required_bytes);
++lf_status ds_lf_adapter_capture_snapshot(lf_instance *instance,
++                                         uint8_t *destination,
++                                         size_t capacity_bytes);
++lf_status ds_lf_adapter_restore_snapshot(lf_instance *instance,
++                                         const uint8_t *source,
++                                         size_t extent_bytes);
++#endif
++
+ static void *default_allocate(void *context, size_t bytes) {
+   (void)context;
+   return malloc(bytes);
+@@ -766,6 +811,92 @@ static lf_status gabbaboy_restore_snapshot(lf_instance *instance,
+ }
+ #endif
+ 
++#if defined(LF_HAS_DUOSPOOL)
++/* DuoSpool has its own opaque adapter instance. Keep it behind the SDK-owned
++   instance and forward only from the ordinary descriptor dispatcher. */
++static lf_status duospool_query_profile(const char *profile_id,
++                                        const char *configuration_id,
++                                        lf_profile *out) {
++  return ds_lf_adapter_get_profile(profile_id, configuration_id, out);
++}
++
++static lf_status duospool_capability(const char *profile_id,
++                                     const char *configuration_id,
++                                     lf_capability capability,
++                                     uint32_t *supported) {
++  return ds_lf_adapter_get_capability(profile_id, configuration_id,
++                                      capability, supported);
++}
++
++static lf_status duospool_create(const char *profile_id,
++                                 lf_instance *instance) {
++  const lf_create_options options = {
++      .struct_size = sizeof(options),
++      .allocate = instance->allocate,
++      .deallocate = instance->deallocate,
++      .allocator_context = instance->allocator_context,
++  };
++  return ds_lf_adapter_create(profile_id, &options, &instance->duospool);
++}
++
++static void duospool_release(lf_instance *instance) {
++  (void)ds_lf_adapter_destroy(&instance->duospool);
++}
++
++static lf_status duospool_set_input(lf_instance *instance,
++                                    const lf_input *input) {
++  return ds_lf_adapter_set_input(instance->duospool, input);
++}
++
++static lf_status duospool_load(lf_instance *instance,
++                               const lf_load_request *request,
++                               lf_load_result *out) {
++  return ds_lf_adapter_load(instance->duospool, request, out);
++}
++
++static lf_status duospool_advance(lf_instance *instance,
++                                  const lf_run_request *request,
++                                  lf_run_result *out) {
++  return ds_lf_adapter_advance(instance->duospool, request, out);
++}
++
++static lf_status duospool_copy_media(lf_instance *instance,
++                                     uint8_t *destination,
++                                     size_t capacity_bytes,
++                                     lf_media_info *out) {
++  return ds_lf_adapter_copy_media(instance->duospool, destination,
++                                  capacity_bytes, out);
++}
++
++static lf_status duospool_import_media(lf_instance *instance,
++                                       const char *identity,
++                                       const uint8_t *source,
++                                       size_t extent_bytes) {
++  return ds_lf_adapter_import_media(instance->duospool, identity, source,
++                                    extent_bytes);
++}
++
++static lf_status duospool_snapshot_size(lf_instance *instance,
++                                        size_t *required_bytes) {
++  return ds_lf_adapter_get_snapshot_size(instance->duospool,
++                                         required_bytes);
++}
++
++static lf_status duospool_capture_snapshot(lf_instance *instance,
++                                           uint8_t *destination,
++                                           size_t capacity_bytes) {
++  return ds_lf_adapter_capture_snapshot(instance->duospool, destination,
++                                        capacity_bytes);
++}
++
++static lf_status duospool_restore_snapshot(lf_instance *instance,
++                                           const uint8_t *source,
++                                           size_t extent_bytes) {
++  return ds_lf_adapter_restore_snapshot(instance->duospool, source,
++                                        extent_bytes);
++}
++#endif
++
+ /* The profile table. Each row is compiled under the guard its profile id
+    constant has. A new core adds its wrappers above and one row here. */
+ static const lf_profile_descriptor k_profile_descriptors[] = {
+@@ -872,6 +1003,24 @@ static const lf_profile_descriptor k_profile_descriptors[] = {
+         .restore_snapshot = gabbaboy_restore_snapshot,
+     },
+ #endif
++#if defined(LF_HAS_DUOSPOOL)
++    {
++        .profile_id = k_duospool_profile_id,
++        .owner_kind = LF_OWNER_DUOSPOOL,
++        .query_profile = duospool_query_profile,
++        .capability = duospool_capability,
++        .create = duospool_create,
++        .release = duospool_release,
++        .set_input = duospool_set_input,
++        .load = duospool_load,
++        .advance = duospool_advance,
++        .copy_media = duospool_copy_media,
++        .import_media = duospool_import_media,
++        .snapshot_size = duospool_snapshot_size,
++        .capture_snapshot = duospool_capture_snapshot,
++        .restore_snapshot = duospool_restore_snapshot,
++    },
++#endif
+ };
+ 
+ /* NULL for a NULL, unknown or (in this build) unavailable profile id. */
