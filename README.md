@@ -108,13 +108,17 @@ Flags (usage: `sh scripts/check [--selftest [NAME] | --stage NAME | --docs-only 
   `CHECK RESULT PASS (docs-only fast path)`, never the bare line of the full gate. Its verdicts go to `build/gate/results-docs-only.tsv`.
   CI runs the same classifier first and takes this path only for such a change. A documentation-only commit runs this; every other commit runs the full gate.
 
-The native macOS stages are `native-host`, `native-host-negatives` and `native-production-build`. `native-host` runs the tracer, the fixture input
-oracle, the isolated media oracle and the integrated UI lifecycle from one relocated installed package; `native-host-negatives`
-mutates the combined marker log and a source copy and requires each control to fail; `native-production-build` compiles and links
-the documented non-proof app (`DS_HOST_PROOF` unset) and requires its `proof=0` build marker, so the normal local-use path cannot
-rot unnoticed. `sh scripts/check --selftest native-host-results`
-proves the marker checker distinguishes a valid log from a missing, silent, duplicated, wrong or broken one. On a non-macOS
-host all three stages record `SKIP`; that is an explicit platform gap and establishes no native runtime coverage.
+On macOS, `native-host` runs the relocated fixture and synthetic media checks without opening the player.
+`native-host-negatives` tests the marker checker and real-time callback guard, and
+`native-production-build` compiles the non-proof app. On other platforms these stages report a named platform skip.
+The legacy desktop tracer, picker and lifecycle suite is on demand during the
+[host migration](docs/integration/player-migration.md). Run the full desktop stage only when needed:
+
+```sh
+DUOSPOOL_NATIVE_DESKTOP=1 sh scripts/check --stage native-host
+```
+
+For a focused desktop check, use `sh consumer/build-macos.sh --proof-local tracer`, `ui-shell`, or `ui`.
 
 ## Native macOS pacing diagnostics
 
@@ -152,7 +156,7 @@ focus loss releases every held button. The selected file is read-only and is nev
 logged, and no bookmark, recent entry or payload copy is stored.
 
 The native proof runs the same installed build through `sh consumer/build-macos.sh --proof-local MODE`, where `MODE` is
-`tracer`, `fixture`, `pacing`, `pacing-app`, `media-video`, `media`, `ui-shell`, `ui` or `all`. It installs the package and builds the fixture into a
+`tracer`, `fixture`, `pacing`, `pacing-app`, `media-video`, `media`, `ui-shell`, `ui`, `headless` or `all`. It installs the package and builds the fixture into a
 private `/private/tmp/duospool-macos-proof.*` scratch, then runs `scripts/consumer-proof native` against that relocated copy.
 The `ui` mode runs the XCTest lifecycle: real keyboard events, a proof-only held key released by window focus loss, a fresh
 reset generation, a deleted-selection refusal and recovery, startup failure, quit during the session, and three
@@ -161,8 +165,9 @@ the proof exercises the production app-side panel configuration and completion p
 unverified. The UI interval takes a bounded `/private/tmp/duospool-macos-ui-lock`, so concurrent invocations serialize or
 report a named timeout.
 
-Prerequisites for the native proof: macOS, Xcode with `xcrun` and a macOS SDK, an interactive GUI session (the XCTest UI
-runner), `pkgconf` or `pkg-config`, and `ca65`/`ld65` for the fixture build. A missing harness is a typed error, distinct from
+Prerequisites for the native proof: macOS, Xcode with `xcrun` and a macOS SDK,
+`pkgconf` or `pkg-config`, and `ca65`/`ld65` for the fixture build. Desktop modes also need an
+interactive GUI session. A missing harness is a typed error, distinct from
 a content refusal.
 
 Evidence limits: the acceptance content is the project-authored 0BSD `consumer_io` fixture only. Every native result is E0

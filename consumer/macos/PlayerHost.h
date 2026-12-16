@@ -72,14 +72,16 @@ void DSFrameSnapshotDestroy(DSFrameSnapshot *snapshot);
 - (BOOL)proofStarted;
 - (BOOL)enablePacingAudioLog;
 - (NSString *)pacingAudioLog;
+- (BOOL)enableAudioDiagnosis;
+- (NSString *)audioDiagnosisLog;
 - (uint32_t)proofGeneration;
 - (BOOL)proofQuiesceTimedOut;
 #endif
 @end
 
 #if defined(DS_HOST_PROOF)
-/* A fixture-proof-only engine-start failure injected after node ownership is
- * established, so the media suite can exercise the real unwind. */
+/* A fixture-proof-only, device-free audio-start refusal used by the isolated
+ * media controls before source-node or engine graph construction. */
 extern int DSHostProofFailAudioStart;
 #endif
 

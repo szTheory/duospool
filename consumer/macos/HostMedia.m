@@ -411,10 +411,61 @@ refuse_staged:
 #if defined(DS_HOST_PROOF)
 enum { DSPaceAudioCapacity = 256 };
 typedef struct {
+    uint32_t status; /* 0 missing, 1 available, 2 invalid */
+    uint32_t deviceID;
+    uint32_t sampleFormat;
+    uint32_t channelCount;
+    uint32_t interleaved;
+    double sampleRate;
+    uint64_t tick;
+} DSAudioProofRoute;
+
+typedef struct {
     _Atomic unsigned int count;
     uint64_t hostTime[DSPaceAudioCapacity];
     _Atomic uint32_t requested[DSPaceAudioCapacity];
 } DSPaceAudioLog;
+
+static DSAudioProofRoute ds_audio_proof_route(AVAudioEngine *engine)
+{
+    DSAudioProofRoute result = {0};
+    AVAudioOutputNode *output;
+    AVAudioFormat *format;
+
+    if (engine == nil) {
+        return result;
+    }
+    output = engine.outputNode;
+    if (output == nil || output.AUAudioUnit == nil) {
+        result.status = 2u;
+        return result;
+    }
+    result.deviceID = (uint32_t)output.AUAudioUnit.deviceID;
+    format = [output outputFormatForBus:0u];
+    if (format != nil) {
+        result.sampleRate = format.sampleRate;
+        result.channelCount = format.channelCount;
+        result.sampleFormat = (uint32_t)format.commonFormat;
+        result.interleaved = format.isInterleaved ? 1u : 0u;
+    }
+    result.tick = mach_absolute_time();
+    result.status = result.deviceID != 0u && result.sampleRate > 0.0 && result.channelCount != 0u ? 1u : 2u;
+    return result;
+}
+
+static BOOL ds_audio_proof_relative_tick(uint64_t tick, uint64_t origin, uint64_t *relative)
+{
+    if (relative == NULL || origin == 0u || tick < origin) {
+        return NO;
+    }
+    *relative = tick - origin;
+    return YES;
+}
+
+static const char *ds_audio_proof_route_status(uint32_t status)
+{
+    return status == 1u ? "available" : (status == 2u ? "invalid" : "missing");
+}
 #endif
 
 @implementation DSAudioOutput {
@@ -427,6 +478,14 @@ typedef struct {
     uint32_t _generation;
 #if defined(DS_HOST_PROOF)
     DSPaceAudioLog *_pacingAudioLog;
+    DSAudioProofTrace *_audioDiagnosis;
+    DSAudioProofRoute _audioRouteStart;
+    DSAudioProofRoute _audioRouteStop;
+    uint64_t _audioStartBegin;
+    uint64_t _audioStartEnd;
+    uint64_t _audioStopBegin;
+    uint64_t _audioStopEnd;
+    uint32_t _audioStartStatus;
 #endif
 }
 
@@ -461,6 +520,13 @@ typedef struct {
 
             _renderBlock = ^OSStatus(BOOL *isSilence, const AudioTimeStamp *timestamp, AVAudioFrameCount frameCount,
                                      AudioBufferList *outputData) {
+#if defined(DS_HOST_PROOF)
+                if (context->ring->proofTrace != NULL) {
+                    uint32_t valid = timestamp != NULL && (timestamp->mFlags & kAudioTimeStampHostTimeValid) != 0u ? 1u : 0u;
+                    uint64_t ticks = valid != 0u ? timestamp->mHostTime : 0u;
+                    return DSAudioRenderObserved(context, isSilence, frameCount, outputData, valid, ticks);
+                }
+#endif
                 (void)timestamp;
                 return DSAudioRender(context, isSilence, frameCount, outputData);
             };
@@ -485,6 +551,9 @@ typedef struct {
         return YES;
     }
     if (ring == NULL || context == NULL || _renderBlock == nil || !DSAudioRingLockFree(ring)) {
+#if defined(DS_HOST_PROOF)
+        if (_audioDiagnosis != NULL) _audioStartStatus = 2u;
+#endif
         if (error != NULL) {
             *error = @"Audio output could not start.";
         }
@@ -493,6 +562,9 @@ typedef struct {
     format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:DSAudioSampleRate()
                                                  channels:2 interleaved:NO];
     if (format == nil) {
+#if defined(DS_HOST_PROOF)
+        if (_audioDiagnosis != NULL) _audioStartStatus = 2u;
+#endif
         if (error != NULL) {
             *error = @"Audio output could not start.";
         }
@@ -504,6 +576,21 @@ typedef struct {
     }
     context->generation = _generation;
     DSAudioRingReset(ring, _generation);
+#if defined(DS_HOST_PROOF)
+    /* Keep the isolated media failure control device-free: reject before an
+     * AVAudioSourceNode or engine graph is created. The normal start-failure
+     * unwind below still handles failures from a real engine start. */
+    if (DSHostProofFailAudioStart != 0) {
+        _audioStartBegin = _audioDiagnosis != NULL ? mach_absolute_time() : 0u;
+        _audioStartEnd = _audioDiagnosis != NULL ? mach_absolute_time() : 0u;
+        if (_audioDiagnosis != NULL) _audioStartStatus = 2u;
+        DSAudioRingStop(ring);
+        if (error != NULL) {
+            *error = @"Audio output could not start.";
+        }
+        return NO;
+    }
+#endif
     AVAudioSourceNodeRenderBlock block = _renderBlock;
 #if defined(DS_HOST_PROOF)
     DSPaceAudioLog *log = _pacingAudioLog;
@@ -519,7 +606,12 @@ typedef struct {
                 }
                 atomic_store_explicit(&log->requested[slot], frameCount, memory_order_release);
             }
-            OSStatus status = DSAudioRender(context, isSilence, frameCount, outputData);
+            uint32_t halValid = ring->proofTrace != NULL && timestamp != NULL &&
+                                        (timestamp->mFlags & kAudioTimeStampHostTimeValid) != 0u
+                                    ? 1u
+                                    : 0u;
+            uint64_t halTicks = halValid != 0u ? timestamp->mHostTime : 0u;
+            OSStatus status = DSAudioRenderObserved(context, isSilence, frameCount, outputData, halValid, halTicks);
             atomic_fetch_sub_explicit(&ring->inFlight, 1u, memory_order_release);
             return status;
         };
@@ -530,11 +622,12 @@ typedef struct {
     engine = [[AVAudioEngine alloc] init];
     [engine attachNode:source];
     [engine connect:source to:engine.mainMixerNode format:format];
+#if defined(DS_HOST_PROOF)
+    _audioStartBegin = _audioDiagnosis != NULL ? mach_absolute_time() : 0u;
+#endif
     started = [engine startAndReturnError:&startError];
 #if defined(DS_HOST_PROOF)
-    if (DSHostProofFailAudioStart != 0) {
-        started = NO;
-    }
+    _audioStartEnd = _audioDiagnosis != NULL ? mach_absolute_time() : 0u;
 #endif
     if (!started) {
         [engine stop];
@@ -543,6 +636,9 @@ typedef struct {
         _source = nil;
         _engine = nil;
         _started = NO;
+#if defined(DS_HOST_PROOF)
+        if (_audioDiagnosis != NULL) _audioStartStatus = 2u;
+#endif
         DSAudioRingStop(ring);
         if (error != NULL) {
             *error = @"Audio output could not start.";
@@ -552,12 +648,27 @@ typedef struct {
     _source = source;
     _engine = engine;
     _started = YES;
+#if defined(DS_HOST_PROOF)
+    if (_audioDiagnosis != NULL) {
+        _audioStartStatus = 1u;
+        _audioRouteStart = ds_audio_proof_route(engine);
+    }
+#endif
     return YES;
 }
 
 - (void)stopAndClear
 {
     NSAssert(NSThread.isMainThread, @"Audio graph changes stay on the AppKit thread");
+#if defined(DS_HOST_PROOF)
+    /* Worker teardown and the stop completion both clear the output. Keep
+     * the clock bracket for the stop that actually sampled the route. */
+    BOOL captureStop = _audioDiagnosis != NULL && _audioStopBegin == 0u;
+    if (captureStop) {
+        _audioStopBegin = mach_absolute_time();
+        if (_started && _engine != nil) _audioRouteStop = ds_audio_proof_route(_engine);
+    }
+#endif
     if (_engine != nil) {
         [_engine stop];
         if (_source != nil) {
@@ -571,6 +682,9 @@ typedef struct {
     if (_ring != NULL) {
         DSAudioRingStop(_ring);
     }
+#if defined(DS_HOST_PROOF)
+    if (captureStop) _audioStopEnd = mach_absolute_time();
+#endif
 }
 
 - (BOOL)pushPCMBytes:(const uint8_t *)bytes byteCount:(uint64_t)byteCount frameCount:(uint32_t)count lost:(uint32_t)lost
@@ -648,6 +762,193 @@ typedef struct {
         atomic_init(&_pacingAudioLog->requested[i], 0u);
     }
     return YES;
+}
+
+- (BOOL)enableAudioDiagnosis
+{
+    if (_started || _ring == NULL || _audioDiagnosis != NULL) return NO;
+    _audioDiagnosis = calloc(1u, sizeof(*_audioDiagnosis));
+    if (_audioDiagnosis == NULL || !DSAudioProofTraceInit(_audioDiagnosis, (uint32_t)DSAudioProofProducerCapacity,
+                                                          (uint32_t)DSAudioProofCallbackCapacity)) {
+        free(_audioDiagnosis);
+        _audioDiagnosis = NULL;
+        return NO;
+    }
+    _ring->proofTrace = _audioDiagnosis;
+    return YES;
+}
+
+/* AUDIO_DIAG v1 private line schema (Plan 02 handoff):
+ * BEGIN declares generation, mach timebase, source PCM rate, bounds, reserved
+ * counts, saturation, quiescence, start/callback/route statuses and endpoint.
+ * CLOCK uses exact decimal run-relative mach_absolute_time ticks (origin is
+ * audio_start begin). ROUTE has phase/status/tick/device_id/sample_rate/
+ * channels/sample_format/interleaved; absent values are the token `na`.
+ * PRODUCER has seq/kind/reason/generation/source_seq/first/start_mclk/end_mclk/
+ * produced/sink_loss/accepted/overflow/cursor/read_cursor/write_before/
+ * write_after/store_begin/store_end. CALLBACK has reservation seq/kind/reason/
+ * context_generation/observed_generation/requested/supplied/zero_filled/
+ * cursor/read_before/write_observed/read_after/acquire_begin/acquire_end/
+ * hal_valid/hal_ticks. Cursor and bracket fields are `na` when cursor=absent;
+ * HAL ticks are `na` when hal_valid=0. Producer kinds are accepted and
+ * validation_refused; callback kinds are render, stale_generation, early_reject
+ * and no_writable. Reason integers are the DSAudioProofReason values in
+ * AudioRender.h. END is complete only when every reserved slot was
+ * release-published and the engine and callbacks are quiescent. */
+- (NSString *)audioDiagnosisLog
+{
+    DSAudioProofTrace *trace = _audioDiagnosis;
+    NSMutableString *text = [[NSMutableString alloc] init];
+    mach_timebase_info_data_t timebase = {0};
+    uint32_t producerCount = 0u;
+    uint32_t callbackCount = 0u;
+    uint32_t saturated = 0u;
+    uint64_t origin = _audioStartBegin;
+    uint64_t relativeStartEnd = 0u;
+    uint64_t relativeStopBegin = 0u;
+    uint64_t relativeStopEnd = 0u;
+    uint64_t relativeRouteTick = 0u;
+    uint32_t i;
+    BOOL quiesced;
+    BOOL complete;
+
+    quiesced = !_started && _ring != NULL && _ring->quiesceTimedOut == 0u &&
+               atomic_load_explicit(&_ring->inFlight, memory_order_acquire) == 0u;
+    if (trace == NULL || !quiesced) {
+        const char *reason = trace == NULL ? "trace_unavailable" : "callback_quiescence_failed";
+        [text appendFormat:@"AUDIO_DIAG_BEGIN version=1 status=refused generation=na timebase_numer=na timebase_denom=na source_rate=%.6f producer_capacity=na callback_capacity=na producer_count=na callback_count=na saturated=na quiesced=%u start_status=%s callback_status=unobserved route_start_status=%s route_stop_status=%s furthest_endpoint=%s\n",
+            DSAudioSampleRate(), quiesced ? 1u : 0u, _audioStartStatus == 1u ? "started" : (_audioStartStatus == 2u ? "failed" : "unavailable"),
+            ds_audio_proof_route_status(_audioRouteStart.status), ds_audio_proof_route_status(_audioRouteStop.status),
+            _audioRouteStart.status != 0u ? "route_start" : (_audioStartStatus == 1u ? "audio_started" : "audio_start")];
+        [text appendFormat:@"AUDIO_DIAG_FAILURE reason=%s\nAUDIO_DIAG_END status=refused producer_rows=na callback_rows=na\n", reason];
+        return text;
+    }
+    producerCount = atomic_load_explicit(&trace->producerReserved, memory_order_acquire);
+    callbackCount = atomic_load_explicit(&trace->callbackReserved, memory_order_acquire);
+    saturated = atomic_load_explicit(&trace->saturated, memory_order_acquire);
+    complete = DSAudioProofTraceReady(trace);
+    if (mach_timebase_info(&timebase) != KERN_SUCCESS || timebase.denom == 0u || origin == 0u ||
+        !ds_audio_proof_relative_tick(_audioStartEnd, origin, &relativeStartEnd) ||
+        !ds_audio_proof_relative_tick(_audioStopBegin, origin, &relativeStopBegin) ||
+        !ds_audio_proof_relative_tick(_audioStopEnd, origin, &relativeStopEnd) || _audioStopEnd < _audioStopBegin) {
+        complete = NO;
+    }
+    if (complete) {
+        for (i = 0u; i < producerCount; i++) {
+            const DSAudioProofProducerPayload *record = &trace->producers[i].value;
+            uint64_t relative;
+            if (record->kind == (uint32_t)DSAudioProofAccepted &&
+                (!ds_audio_proof_relative_tick(record->storeBegin, origin, &relative) ||
+                 !ds_audio_proof_relative_tick(record->storeEnd, origin, &relative) ||
+                 record->storeEnd < record->storeBegin)) {
+                complete = NO;
+                break;
+            }
+        }
+    }
+    if (complete) {
+        for (i = 0u; i < callbackCount; i++) {
+            const DSAudioProofCallbackPayload *record = &trace->callbacks[i].value;
+            uint64_t relative;
+            if (record->hasCursorSnapshot != 0u &&
+                (!ds_audio_proof_relative_tick(record->acquireBegin, origin, &relative) ||
+                 !ds_audio_proof_relative_tick(record->acquireEnd, origin, &relative) ||
+                 record->acquireEnd < record->acquireBegin)) {
+                complete = NO;
+                break;
+            }
+        }
+    }
+    if (complete && ((_audioRouteStart.status == 1u &&
+                      (!ds_audio_proof_relative_tick(_audioRouteStart.tick, origin, &relativeRouteTick) ||
+                       _audioRouteStart.tick < _audioStartEnd)) ||
+                     (_audioRouteStop.status == 1u &&
+                      (!ds_audio_proof_relative_tick(_audioRouteStop.tick, origin, &relativeRouteTick) ||
+                       _audioRouteStop.tick < _audioStopBegin || _audioRouteStop.tick > _audioStopEnd)))) {
+        complete = NO;
+    }
+    [text appendFormat:@"AUDIO_DIAG_BEGIN version=1 status=%s generation=%u timebase_numer=%u timebase_denom=%u source_rate=%.6f producer_capacity=%u callback_capacity=%u producer_count=%u callback_count=%u saturated=%u quiesced=1 start_status=%s callback_status=%s route_start_status=%s route_stop_status=%s furthest_endpoint=%s\n",
+        complete ? "complete" : "refused",
+        _generation, timebase.numer, timebase.denom, DSAudioSampleRate(), trace->producerCapacity, trace->callbackCapacity,
+        producerCount, callbackCount, saturated, _audioStartStatus == 1u ? "started" : (_audioStartStatus == 2u ? "failed" : "unavailable"),
+        callbackCount != 0u ? "observed" : "absent", ds_audio_proof_route_status(_audioRouteStart.status),
+        ds_audio_proof_route_status(_audioRouteStop.status), callbackCount != 0u ? "audio_callback" :
+            (_audioRouteStop.status != 0u ? "route_stop" : (_audioRouteStart.status != 0u ? "route_start" : "audio_start"))];
+    if (!complete) {
+        [text appendString:@"AUDIO_DIAG_FAILURE reason=trace_incomplete_or_clock_invalid\nAUDIO_DIAG_END status=refused producer_rows=0 callback_rows=0\n"];
+        return text;
+    }
+    [text appendFormat:@"AUDIO_DIAG_CLOCK phase=audio_start begin=0 end=%llu\nAUDIO_DIAG_CLOCK phase=audio_stop begin=%llu end=%llu\n",
+        (unsigned long long)relativeStartEnd, (unsigned long long)relativeStopBegin, (unsigned long long)relativeStopEnd];
+    {
+        DSAudioProofRoute routes[2] = {_audioRouteStart, _audioRouteStop};
+        const char *phases[2] = {"start", "stop"};
+        uint32_t routeIndex;
+        for (routeIndex = 0u; routeIndex < 2u; routeIndex++) {
+            DSAudioProofRoute route = routes[routeIndex];
+            uint64_t relativeTick = 0u;
+            BOOL hasTick = route.status != 0u && ds_audio_proof_relative_tick(route.tick, origin, &relativeTick);
+            if (route.status == 0u || !hasTick) {
+                [text appendFormat:@"AUDIO_DIAG_ROUTE phase=%s status=%s tick=na device_id=na sample_rate=na channels=na sample_format=na interleaved=na\n",
+                    phases[routeIndex], route.status == 0u ? "missing" : "invalid"];
+            } else {
+                [text appendFormat:@"AUDIO_DIAG_ROUTE phase=%s status=%s tick=%llu device_id=%u sample_rate=%.6f channels=%u sample_format=%u interleaved=%u\n",
+                    phases[routeIndex], ds_audio_proof_route_status(route.status), (unsigned long long)relativeTick,
+                    route.deviceID, route.sampleRate, route.channelCount, route.sampleFormat, route.interleaved];
+            }
+        }
+    }
+    for (i = 0u; i < producerCount; i++) {
+        const DSAudioProofProducerPayload *record = &trace->producers[i].value;
+        if (record->hasCursorSnapshot == 0u) {
+            [text appendFormat:@"AUDIO_DIAG_PRODUCER seq=%llu kind=validation_refused reason=%u generation=%llu source_seq=%llu first=%llu start_mclk=%llu end_mclk=%llu produced=na sink_loss=na accepted=na overflow=na cursor=absent read_cursor=na write_before=na write_after=na store_begin=na store_end=na\n",
+                (unsigned long long)record->sequence, record->reason, (unsigned long long)record->generation,
+                (unsigned long long)record->sourceSequence, (unsigned long long)record->firstPCMIndex,
+                (unsigned long long)record->startMclk, (unsigned long long)record->endMclk];
+        } else {
+            uint64_t storeBegin = record->storeBegin - origin;
+            uint64_t storeEnd = record->storeEnd - origin;
+            [text appendFormat:@"AUDIO_DIAG_PRODUCER seq=%llu kind=accepted reason=0 generation=%llu source_seq=%llu first=%llu start_mclk=%llu end_mclk=%llu produced=%llu sink_loss=%llu accepted=%llu overflow=%llu cursor=present read_cursor=%u write_before=%u write_after=%u store_begin=%llu store_end=%llu\n",
+                (unsigned long long)record->sequence, (unsigned long long)record->generation,
+                (unsigned long long)record->sourceSequence, (unsigned long long)record->firstPCMIndex,
+                (unsigned long long)record->startMclk, (unsigned long long)record->endMclk,
+                (unsigned long long)record->produced, (unsigned long long)record->sinkLoss,
+                (unsigned long long)record->accepted, (unsigned long long)record->overflow, record->readCursor,
+                record->writeBefore, record->writeAfter, (unsigned long long)storeBegin, (unsigned long long)storeEnd];
+        }
+    }
+    for (i = 0u; i < callbackCount; i++) {
+        const DSAudioProofCallbackPayload *record = &trace->callbacks[i].value;
+        const char *kind = record->kind == (uint32_t)DSAudioProofRender ? "render" :
+                           (record->kind == (uint32_t)DSAudioProofStale ? "stale_generation" :
+                            (record->kind == (uint32_t)DSAudioProofEarlyReject ? "early_reject" : "no_writable"));
+        if (record->hasCursorSnapshot == 0u) {
+            [text appendFormat:@"AUDIO_DIAG_CALLBACK seq=%llu kind=%s reason=%u context_generation=%u observed_generation=%u requested=%u supplied=0 zero_filled=0 cursor=absent read_before=na write_observed=na read_after=na acquire_begin=na acquire_end=na hal_valid=%u hal_ticks=%s",
+                (unsigned long long)record->sequence, kind, record->reason, record->contextGeneration,
+                record->observedGeneration, record->requested, record->halTimestampValid,
+                record->halTimestampValid != 0u ? "" : "na"];
+            if (record->halTimestampValid != 0u) {
+                [text appendFormat:@"%llu", (unsigned long long)record->halTimestamp];
+            }
+            [text appendString:@"\n"];
+        } else {
+            uint64_t acquireBegin = record->acquireBegin - origin;
+            uint64_t acquireEnd = record->acquireEnd - origin;
+            [text appendFormat:@"AUDIO_DIAG_CALLBACK seq=%llu kind=%s reason=%u context_generation=%u observed_generation=%u requested=%u supplied=%u zero_filled=%u cursor=present read_before=%u write_observed=%u read_after=%u acquire_begin=%llu acquire_end=%llu hal_valid=%u hal_ticks=",
+                (unsigned long long)record->sequence, kind, record->reason, record->contextGeneration,
+                record->observedGeneration, record->requested, record->supplied, record->validZeroFilled,
+                record->readBefore, record->writeObserved, record->readAfter,
+                (unsigned long long)acquireBegin, (unsigned long long)acquireEnd, record->halTimestampValid];
+            if (record->halTimestampValid != 0u) {
+                [text appendFormat:@"%llu", (unsigned long long)record->halTimestamp];
+            } else {
+                [text appendString:@"na"];
+            }
+            [text appendString:@"\n"];
+        }
+    }
+    [text appendFormat:@"AUDIO_DIAG_END status=complete producer_rows=%u callback_rows=%u\n", producerCount, callbackCount];
+    return text;
 }
 
 - (NSString *)pacingAudioLog

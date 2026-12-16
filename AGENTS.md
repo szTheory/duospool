@@ -73,6 +73,16 @@ examples are engineering evidence, not PC Engine hardware facts or an
 instruction to inherit another project's release, security, CI, or execution
 stop. Do not rely on another private workspace for project context.
 
+## Player and test direction
+
+- Prioritize LibFuturo Player and RetroArch. Move core behavior checks to
+  headless fixtures and preserve distinct integration coverage in the actual
+  supported player before deprecating the custom AppKit player.
+- Run the shared gate and workstation tests headless by default. Use focused
+  or on-demand desktop checks while coverage is migrating. If a visible test
+  window is required, label it DuoSpool and close it at the end of the test.
+  Keep physical Steam Deck checks in the Deck session.
+
 ## Local gate
 
 The single local verification command is `sh scripts/check`. CI runs the same command (record 0006), so a green local

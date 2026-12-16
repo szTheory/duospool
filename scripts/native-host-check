@@ -2,13 +2,10 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
-# native-host-check FILE - validate the complete native-host marker inventory
-# (plan 12-05-02; T-12-14). The gate stage native-host writes one combined log
-# from consumer-proof native ... all; this checker is the one place that decides
-# whether that log carries every required positive exactly once. A missing,
-# silent, duplicated or wrong result is a failure, never a pass.
+# native-host-check [--headless] FILE - validate the native-host marker
+# inventory. The default validates the opt-in desktop suite.
 #
-# usage: native-host-check FILE
+# usage: native-host-check [--headless] FILE
 #        native-host-check --sample
 #        native-host-check --selftest-idle FILE
 # exit  : 0 every required marker is present and unique (or --selftest-idle
@@ -50,7 +47,7 @@ NATIVE_TEARDOWN worker=joined audio=stopped guest=cleared
 NATIVE_TRACER outcome=pass'
 
 usage() {
-  echo "usage: native-host-check FILE | native-host-check --sample | native-host-check --selftest-idle FILE" >&2
+  echo "usage: native-host-check [--headless] FILE | native-host-check --sample | native-host-check --selftest-idle FILE" >&2
   exit 2
 }
 
@@ -76,7 +73,22 @@ fail() {
 }
 
 [ $# -ge 1 ] || usage
+headless=0
 case $1 in
+  --headless)
+    headless=1
+    shift
+    required_steps='native-relocated-package native-sources-absent native-fixture-identity
+native-dependencies-contained native-payload-free native-source-isolation
+native-fixture native-callback-safety native-media'
+    unique_markers=''
+    required_lines='PACE_CONTROLS ok
+NATIVE_FIXTURE_CONTROL wrong-expected ok
+NATIVE_MEDIA_CONTROL wrong-pixel ok
+NATIVE_MEDIA_CONTROL malformed-refused ok
+NATIVE_MEDIA_CONTROL audio-counter-refused ok
+CONSUMER_PROOF_NATIVE_RESULT ok mode=headless evidence=E0-repeatability-only'
+    ;;
   --sample)
     [ $# -eq 1 ] || usage
     sample
@@ -131,18 +143,26 @@ while IFS= read -r line; do
 done <<EOF
 $required_lines
 EOF
-grep -Eq '^NATIVE_GUEST_READY mclk=[0-9]+ check=pass evidence=E0-repeatability-only$' "$file" || fail guest_ready_shape
-grep -Eq '^NATIVE_RAW_VIDEO records=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || fail raw_video_shape
-grep -Eq '^NATIVE_FRAME_PRESENTED frame=[0-9]+ width=[1-9][0-9]* height=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || fail frame_shape
-grep -Eq '^NATIVE_RAW_PCM frames=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || fail raw_pcm_shape
-grep -Eq '^NATIVE_AUDIO_CALLBACK count=[1-9][0-9]* underflow=[0-9]+ overflow=[0-9]+ evidence=E0-repeatability-only$' "$file" || fail audio_callback_shape
+if [ "$headless" -eq 1 ]; then
+  if grep -Eq '^(NATIVE_(APP_PICKER|UI|TRACER|AUDIO_CALLBACK|FRAME_PRESENTED)|CONSUMER_PROOF_NATIVE_RESULT ok mode=(all|tracer|ui|ui-shell)( |$))' "$file"; then
+    fail desktop_marker_in_headless
+  fi
+else
+  grep -Eq '^NATIVE_GUEST_READY mclk=[0-9]+ check=pass evidence=E0-repeatability-only$' "$file" || fail guest_ready_shape
+  grep -Eq '^NATIVE_RAW_VIDEO records=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || fail raw_video_shape
+  grep -Eq '^NATIVE_FRAME_PRESENTED frame=[0-9]+ width=[1-9][0-9]* height=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || fail frame_shape
+  grep -Eq '^NATIVE_RAW_PCM frames=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || fail raw_pcm_shape
+  grep -Eq '^NATIVE_AUDIO_CALLBACK count=[1-9][0-9]* underflow=[0-9]+ overflow=[0-9]+ evidence=E0-repeatability-only$' "$file" || fail audio_callback_shape
+fi
 media_video_count=$(grep -Ec '^NATIVE_MEDIA_VIDEO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || true)
 [ "$media_video_count" -eq 1 ] || fail media_video_shape
 media_audio_count=$(grep -Ec '^NATIVE_MEDIA_AUDIO_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || true)
 [ "$media_audio_count" -eq 1 ] || fail media_audio_shape
 fixture_result_count=$(grep -Ec '^NATIVE_FIXTURE_RESULT ok cases=[1-9][0-9]* evidence=E0-repeatability-only$' "$file" || true)
 [ "$fixture_result_count" -eq 1 ] || fail fixture_result_shape
-fixture_count=$(grep -Ec '^NATIVE_FIXTURE size=[0-9]+ sha256=[0-9a-f]{64} evidence=E0-repeatability-only$' "$file" || true)
-[ "$fixture_count" -eq 1 ] || fail "fixture_identity_count_$fixture_count"
+if [ "$headless" -eq 0 ]; then
+  fixture_count=$(grep -Ec '^NATIVE_FIXTURE size=[0-9]+ sha256=[0-9a-f]{64} evidence=E0-repeatability-only$' "$file" || true)
+  [ "$fixture_count" -eq 1 ] || fail "fixture_identity_count_$fixture_count"
+fi
 echo "NATIVE_HOST_RESULTS ok"
 exit 0
