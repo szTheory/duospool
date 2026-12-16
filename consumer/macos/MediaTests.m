@@ -456,6 +456,198 @@ static DSAudioRing *ds_media_ring(void)
     return ring;
 }
 
+static void ds_media_audio_diagnosis_cases(void)
+{
+    uint8_t pcm[16u];
+    DSAudioRing *ring = ds_media_ring();
+    DSAudioProofTrace *trace = calloc(1u, sizeof(*trace));
+    DSAudioRenderContext context;
+    float left[8] = {0.0f};
+    float right[8] = {0.0f};
+    DSBufferList2 list;
+    uint32_t accepted = 0u;
+    int valid;
+
+    ds_media_case("audio-diagnosis");
+    ds_media_assert("audio-diagnosis", "storage", ring != NULL && trace != NULL ? 1u : 0u, 1u);
+    if (ring == NULL || trace == NULL) {
+        free(ring);
+        free(trace);
+        return;
+    }
+    ds_media_assert("audio-diagnosis", "trace-init", DSAudioProofTraceInit(trace, 4u, 4u) ? 1u : 0u, 1u);
+    ring->proofTrace = trace;
+    ds_media_assert("audio-diagnosis", "callback-atomics-lock-free", DSAudioRingLockFree(ring) ? 1u : 0u, 1u);
+    context.ring = ring;
+    context.generation = 1u;
+
+    /* A rejected sink batch is typed separately and changes no production totals. */
+    valid = DSAudioPushPCM(ring, pcm, 15u, 2u, 0u, 2u, 0u, 0u, 384u, &accepted);
+    ds_media_assert_int("audio-diagnosis", "validation-refusal", valid, 0);
+    ds_media_assert("audio-diagnosis", "validation-refusal-kind", trace->producers[0].value.kind,
+                    (uint64_t)DSAudioProofRefused);
+    ds_media_assert("audio-diagnosis", "validation-refusal-reason", trace->producers[0].value.reason,
+                    (uint64_t)DSAudioProofReasonByteCount);
+    ds_media_assert("audio-diagnosis", "validation-refusal-no-cursor", trace->producers[0].value.hasCursorSnapshot, 0u);
+    ds_media_assert("audio-diagnosis", "validation-refusal-no-overflow",
+                    atomic_load_explicit(&ring->overflowFrames, memory_order_acquire), 0u);
+    ds_media_assert("audio-diagnosis", "validation-refusal-readout", DSAudioProofTraceReady(trace) ? 1u : 0u, 1u);
+
+    /* Healthy push/render: accepted and supplied frame counts match. */
+    DSAudioRingReset(ring, 1u);
+    (void)DSAudioProofTraceInit(trace, 4u, 4u);
+    ds_media_pcm(pcm, 6094848u, 0u);
+    ds_media_pcm(pcm + 8u, 0u, 6094848u);
+    valid = DSAudioPushPCM(ring, pcm, sizeof(pcm), 2u, 0u, 2u, 0u, 0u, 384u, &accepted);
+    ds_media_planar(&list, left, right, 2u);
+    (void)DSAudioRender(&context, NULL, 2u, (AudioBufferList *)&list);
+    ds_media_assert_int("audio-diagnosis", "healthy-push", valid, 1);
+    ds_media_assert("audio-diagnosis", "healthy-accepted", accepted, 2u);
+    ds_media_assert("audio-diagnosis", "healthy-records-ready", DSAudioProofTraceReady(trace) ? 1u : 0u, 1u);
+    ds_media_assert("audio-diagnosis", "healthy-produced", trace->producers[0].value.produced, 2u);
+    ds_media_assert("audio-diagnosis", "healthy-published-accepted", trace->producers[0].value.accepted, 2u);
+    ds_media_assert("audio-diagnosis", "healthy-write-after", trace->producers[0].value.writeAfter, 2u);
+    ds_media_assert("audio-diagnosis", "healthy-supplied", trace->callbacks[0].value.supplied, 2u);
+    ds_media_assert("audio-diagnosis", "healthy-zero-fill", trace->callbacks[0].value.validZeroFilled, 0u);
+    ds_media_assert("audio-diagnosis", "healthy-post-read", trace->callbacks[0].value.readAfter, 2u);
+
+    /* Deterministically render before a later enqueue: no clock sleep or engine. */
+    DSAudioRingReset(ring, 2u);
+    context.generation = 2u;
+    (void)DSAudioProofTraceInit(trace, 4u, 4u);
+    ds_media_planar(&list, left, right, 4u);
+    (void)DSAudioRender(&context, NULL, 4u, (AudioBufferList *)&list);
+    valid = DSAudioPushPCM(ring, pcm, sizeof(pcm), 2u, 0u, 2u, 0u, 0u, 384u, &accepted);
+    ds_media_assert_int("audio-diagnosis", "delayed-push", valid, 1);
+    ds_media_assert("audio-diagnosis", "delayed-short-zero-fill", trace->callbacks[0].value.validZeroFilled, 4u);
+    ds_media_assert("audio-diagnosis", "delayed-callback-before-enqueue",
+                    trace->callbacks[0].value.acquireEnd <= trace->producers[0].value.storeBegin ? 1u : 0u, 1u);
+    ds_media_assert("audio-diagnosis", "delayed-records-ready", DSAudioProofTraceReady(trace) ? 1u : 0u, 1u);
+
+    /* Available PCM remains supplied; only the increased request is zero-filled. */
+    DSAudioRingReset(ring, 3u);
+    context.generation = 3u;
+    (void)DSAudioProofTraceInit(trace, 4u, 4u);
+    valid = DSAudioPushPCM(ring, pcm, sizeof(pcm), 2u, 0u, 2u, 0u, 0u, 384u, &accepted);
+    ds_media_planar(&list, left, right, 4u);
+    (void)DSAudioRender(&context, NULL, 4u, (AudioBufferList *)&list);
+    ds_media_assert_int("audio-diagnosis", "demand-push", valid, 1);
+    ds_media_assert("audio-diagnosis", "demand-requested", trace->callbacks[0].value.requested, 4u);
+    ds_media_assert("audio-diagnosis", "demand-supplied", trace->callbacks[0].value.supplied, 2u);
+    ds_media_assert("audio-diagnosis", "demand-zero-fill", trace->callbacks[0].value.validZeroFilled, 2u);
+    ds_media_assert("audio-diagnosis", "demand-records-ready", DSAudioProofTraceReady(trace) ? 1u : 0u, 1u);
+
+    /* Early invalid-list and oversize rejections do not claim cursor snapshots. */
+    DSAudioRingReset(ring, 4u);
+    context.generation = 4u;
+    (void)DSAudioProofTraceInit(trace, 4u, 4u);
+    (void)DSAudioRender(&context, NULL, 4u, NULL);
+    (void)DSAudioRender(&context, NULL, (UInt32)DSHostAudioMaxRenderFrames + 1u, NULL);
+    ds_media_assert("audio-diagnosis", "early-invalid-kind", trace->callbacks[0].value.kind,
+                    (uint64_t)DSAudioProofEarlyReject);
+    ds_media_assert("audio-diagnosis", "early-invalid-reason", trace->callbacks[0].value.reason,
+                    (uint64_t)DSAudioProofReasonInvalidList);
+    ds_media_assert("audio-diagnosis", "early-invalid-no-snapshot", trace->callbacks[0].value.hasCursorSnapshot, 0u);
+    ds_media_assert("audio-diagnosis", "early-oversize-reason", trace->callbacks[1].value.reason,
+                    (uint64_t)DSAudioProofReasonOversize);
+    ds_media_assert("audio-diagnosis", "early-records-ready", DSAudioProofTraceReady(trace) ? 1u : 0u, 1u);
+
+    /* Buffer rejection occurs after the acquire snapshot and consumes nothing. */
+    DSAudioRingReset(ring, 5u);
+    context.generation = 5u;
+    (void)DSAudioProofTraceInit(trace, 4u, 4u);
+    valid = DSAudioPushPCM(ring, pcm, sizeof(pcm), 2u, 0u, 2u, 0u, 0u, 384u, &accepted);
+    ds_media_planar(&list, left, right, 4u);
+    list.mBuffers[0].mNumberChannels = 2u;
+    list.mBuffers[1].mNumberChannels = 2u;
+    list.mBuffers[0].mDataByteSize = 8u * (UInt32)sizeof(float);
+    list.mBuffers[1].mDataByteSize = 8u * (UInt32)sizeof(float);
+    (void)DSAudioRender(&context, NULL, 4u, (AudioBufferList *)&list);
+    ds_media_assert_int("audio-diagnosis", "unwritable-push", valid, 1);
+    ds_media_assert("audio-diagnosis", "unwritable-kind", trace->callbacks[0].value.kind,
+                    (uint64_t)DSAudioProofNoWritableBuffer);
+    ds_media_assert("audio-diagnosis", "unwritable-has-snapshot", trace->callbacks[0].value.hasCursorSnapshot, 1u);
+    ds_media_assert("audio-diagnosis", "unwritable-zero-not-valid", trace->callbacks[0].value.validZeroFilled, 0u);
+    ds_media_assert("audio-diagnosis", "unwritable-post-read", trace->callbacks[0].value.readAfter, 0u);
+    ds_media_assert("audio-diagnosis", "unwritable-no-consume", atomic_load_explicit(&ring->consumedFrames, memory_order_acquire), 0u);
+
+    /* Stale generation is recorded before buffer validation and without a snapshot. */
+    DSAudioRingReset(ring, 6u);
+    context.generation = 5u;
+    (void)DSAudioProofTraceInit(trace, 4u, 4u);
+    (void)DSAudioRender(&context, NULL, 7u, NULL);
+    ds_media_assert("audio-diagnosis", "stale-kind", trace->callbacks[0].value.kind, (uint64_t)DSAudioProofStale);
+    ds_media_assert("audio-diagnosis", "stale-context-generation", trace->callbacks[0].value.contextGeneration, 5u);
+    ds_media_assert("audio-diagnosis", "stale-observed-generation", trace->callbacks[0].value.observedGeneration, 6u);
+    ds_media_assert("audio-diagnosis", "stale-no-snapshot", trace->callbacks[0].value.hasCursorSnapshot, 0u);
+
+    /* Even a zero-frame request reserves and publishes a callback record. */
+    DSAudioRingReset(ring, 7u);
+    context.generation = 7u;
+    (void)DSAudioProofTraceInit(trace, 4u, 4u);
+    ds_media_planar(&list, left, right, 0u);
+    (void)DSAudioRenderObserved(&context, NULL, 0u, (AudioBufferList *)&list, 1u, UINT64_C(123456));
+    ds_media_assert("audio-diagnosis", "zero-request-published",
+                    atomic_load_explicit(&trace->callbacks[0].published, memory_order_acquire), 1u);
+    ds_media_assert("audio-diagnosis", "zero-request-explicit", trace->callbacks[0].value.requested, 0u);
+    ds_media_assert("audio-diagnosis", "zero-request-valid-has-timestamp", trace->callbacks[0].value.halTimestampValid, 1u);
+    ds_media_assert("audio-diagnosis", "zero-request-raw-hal-time", trace->callbacks[0].value.halTimestamp, UINT64_C(123456));
+    ds_media_assert("audio-diagnosis", "zero-request-records-ready", DSAudioProofTraceReady(trace) ? 1u : 0u, 1u);
+
+    /* Sink loss and ring overflow remain separate accounting fields. */
+    DSAudioRingReset(ring, 8u);
+    (void)DSAudioProofTraceInit(trace, 4u, 4u);
+    valid = DSAudioPushPCM(ring, pcm, sizeof(pcm), 2u, 2u, 4u, 0u, 0u, 768u, &accepted);
+    ds_media_assert_int("audio-diagnosis", "sink-loss-push", valid, 1);
+    ds_media_assert("audio-diagnosis", "sink-loss-produced", trace->producers[0].value.produced, 4u);
+    ds_media_assert("audio-diagnosis", "sink-loss-count", trace->producers[0].value.sinkLoss, 2u);
+    ds_media_assert("audio-diagnosis", "sink-loss-overflow", trace->producers[0].value.overflow, 0u);
+    atomic_store_explicit(&ring->readCursor, 2u, memory_order_relaxed);
+    atomic_store_explicit(&ring->writeCursor, 2u + (uint32_t)DSHostAudioRingFrames, memory_order_relaxed);
+    valid = DSAudioPushPCM(ring, pcm, 8u, 1u, 0u, 1u, 4u, 768u, 960u, &accepted);
+    ds_media_assert_int("audio-diagnosis", "overflow-push", valid, 1);
+    ds_media_assert("audio-diagnosis", "overflow-record-count", trace->producers[1].value.overflow, 1u);
+    ds_media_assert("audio-diagnosis", "legacy-sink-loss-counter", atomic_load_explicit(&ring->coreLostFrames, memory_order_acquire), 2u);
+    ds_media_assert("audio-diagnosis", "legacy-overflow-counter", atomic_load_explicit(&ring->overflowFrames, memory_order_acquire), 1u);
+
+    /* Unsigned cursor arithmetic crosses UINT32_MAX with the same FIFO data. */
+    DSAudioRingReset(ring, 9u);
+    context.generation = 9u;
+    (void)DSAudioProofTraceInit(trace, 4u, 4u);
+    atomic_store_explicit(&ring->readCursor, UINT32_MAX - 1u, memory_order_relaxed);
+    atomic_store_explicit(&ring->writeCursor, UINT32_MAX - 1u, memory_order_relaxed);
+    valid = DSAudioPushPCM(ring, pcm, sizeof(pcm), 2u, 0u, 2u, 0u, 0u, 384u, &accepted);
+    ds_media_planar(&list, left, right, 2u);
+    (void)DSAudioRender(&context, NULL, 2u, (AudioBufferList *)&list);
+    ds_media_assert_int("audio-diagnosis", "wrap-push", valid, 1);
+    ds_media_assert("audio-diagnosis", "wrap-write-before", trace->producers[0].value.writeBefore, UINT32_MAX - 1u);
+    ds_media_assert("audio-diagnosis", "wrap-write-after", trace->producers[0].value.writeAfter, 0u);
+    ds_media_assert("audio-diagnosis", "wrap-read-after", trace->callbacks[0].value.readAfter, 0u);
+    ds_media_assert("audio-diagnosis", "wrap-supplied", trace->callbacks[0].value.supplied, 2u);
+    ds_media_assert("audio-diagnosis", "wrap-records-ready", DSAudioProofTraceReady(trace) ? 1u : 0u, 1u);
+
+    /* A full trace refuses publication conservatively but never changes the ring. */
+    DSAudioRingReset(ring, 10u);
+    (void)DSAudioProofTraceInit(trace, 1u, 1u);
+    valid = DSAudioPushPCM(ring, pcm, 8u, 1u, 0u, 1u, 0u, 0u, 192u, &accepted);
+    valid += DSAudioPushPCM(ring, pcm + 8u, 8u, 1u, 0u, 1u, 1u, 192u, 384u, &accepted);
+    ds_media_assert_int("audio-diagnosis", "saturation-pushes-valid", valid, 2);
+    ds_media_assert("audio-diagnosis", "saturation-flag", atomic_load_explicit(&trace->saturated, memory_order_acquire), 1u);
+    ds_media_assert("audio-diagnosis", "saturation-readout-refused", DSAudioProofTraceReady(trace) ? 0u : 1u, 1u);
+    ds_media_assert("audio-diagnosis", "saturation-ring-write", atomic_load_explicit(&ring->writeCursor, memory_order_acquire), 2u);
+
+    /* Quiesced readout refuses a missing release publication independently of count. */
+    DSAudioRingReset(ring, 11u);
+    (void)DSAudioProofTraceInit(trace, 1u, 1u);
+    (void)DSAudioPushPCM(ring, pcm, 8u, 1u, 0u, 1u, 0u, 0u, 192u, &accepted);
+    ds_media_assert("audio-diagnosis", "published-slot-ready", DSAudioProofTraceReady(trace) ? 1u : 0u, 1u);
+    atomic_store_explicit(&trace->producers[0].published, 0u, memory_order_release);
+    ds_media_assert("audio-diagnosis", "missing-slot-refused", DSAudioProofTraceReady(trace) ? 0u : 1u, 1u);
+
+    free(ring);
+    free(trace);
+}
+
 static void ds_media_audio_cases(void)
 {
     uint8_t pcm[DSHostPCMFrames * 8u];
@@ -825,7 +1017,8 @@ static void ds_media_audio_cases(void)
         ds_media_assert("audio-block", "after-stop-consumed", [output consumedFrameCount], 2u);
     }
 
-    /* The proof-only engine-start failure reuses the native unwind. */
+    /* The proof-only refusal exercises ring cleanup without constructing or
+     * starting a host audio graph in this isolated, device-free suite. */
     ds_media_case("audio-start-failure");
     {
         DSAudioOutput *output = [[DSAudioOutput alloc] init];
@@ -833,6 +1026,7 @@ static void ds_media_audio_cases(void)
         BOOL started;
 
         ds_media_assert("audio-start-failure", "output", output != nil ? 1u : 0u, 1u);
+        ds_media_assert("audio-start-failure", "enable-trace", [output enableAudioDiagnosis] ? 1u : 0u, 1u);
         DSHostProofFailAudioStart = 1;
         started = [output start:&error];
         DSHostProofFailAudioStart = 0;
@@ -842,6 +1036,12 @@ static void ds_media_audio_cases(void)
         ds_media_assert("audio-start-failure", "no-quiesce-timeout", [output proofQuiesceTimedOut] ? 0u : 1u, 1u);
         [output stopAndClear];
         ds_media_assert("audio-start-failure", "still-stopped", [output proofStarted] ? 0u : 1u, 1u);
+        NSString *trace = [output audioDiagnosisLog];
+        [output stopAndClear];
+        ds_media_assert("audio-start-failure", "stop-witness-preserved",
+                        [[output audioDiagnosisLog] isEqualToString:trace] ? 1u : 0u, 1u);
+        ds_media_assert("audio-start-failure", "trace-complete",
+                        [trace containsString:@"AUDIO_DIAG_END status=complete"] ? 1u : 0u, 1u);
     }
 
     /* Concurrent producer and consumer share the real lock-free ring. */
@@ -938,6 +1138,7 @@ int main(int argc, char **argv)
                    g_cases);
         } else {
             ds_media_audio_cases();
+            ds_media_audio_diagnosis_cases();
             printf("NATIVE_MEDIA_AUDIO_RESULT %s cases=%d evidence=E0-repeatability-only\n", g_failures == 0 ? "ok" : "FAIL",
                    g_cases);
         }

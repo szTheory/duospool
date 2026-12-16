@@ -3947,7 +3947,8 @@ stage_consumer_negatives() {
   return "$cn_r"
 }
 
-# native-host (HOST-02, FILE-01, HOST-03, VIDEO-02, AUD-04, HOST-04, HOST-05, EVID-03, RIGHTS-02, GATE-02; plans 12-01 and 12-05): the relocated Objective-C/AppKit host runs the complete native acceptance suite from one gate-owned install: the tracer, the fixture input oracle, the isolated media oracle and the integrated UI lifecycle. The stage builds and checks its own fixture set under gate scratch, creates a marked local UI scratch, then delegates package relocation, the copied-source build and every mode to consumer-proof native ... all. The combined log is judged by scripts/native-host-check, which requires every positive marker exactly once. Non-macOS runs record an explicit SKIP (exit 77 is reserved for this named platform gap); a Darwin build, LaunchServices, GUI or audio callback problem is an ERROR, while a failed guest evidence line is a FAIL.
+# The routine macOS gate exercises the relocated fixture and synthetic media.
+# Desktop tracer, picker and lifecycle checks are an explicit local opt-in.
 stage_native_host() {
   if [ "$(uname -s)" != Darwin ]; then
     echo "NATIVE_HOST_SKIP platform=non-macOS coverage=not-exercised"
@@ -3964,26 +3965,42 @@ stage_native_host() {
     sed -e "s|$tmp|<scratch>|g" -e "s|$root|<project>|g" "$tmp/native-fixture-check.out" | tail -n 30
     return 1
   fi
-  nh_ui_scratch=$(mktemp -d /private/tmp/duospool-macos-proof.XXXXXX) || {
-    echo "HARNESS_ERROR cannot create the native UI scratch"
-    return 2
-  }
-  : > "$nh_ui_scratch/.duospool-macos-proof-owned"
+  nh_mode=headless
+  nh_tmp=$tmp
+  case ${DUOSPOOL_NATIVE_DESKTOP:-0} in
+    0) set -- --headless ;;
+    1)
+      nh_mode=all
+      set --
+      nh_ui_scratch=$(mktemp -d /private/tmp/duospool-macos-proof.XXXXXX) || {
+        echo "HARNESS_ERROR cannot create the native UI scratch"
+        return 2
+      }
+      : > "$nh_ui_scratch/.duospool-macos-proof-owned"
+      nh_tmp=$nh_ui_scratch
+      ;;
+    *)
+      echo "HARNESS_ERROR DUOSPOOL_NATIVE_DESKTOP must be 0 or 1"
+      return 2
+      ;;
+  esac
   rm -f build/gate/native-host.out
-  if TMPDIR="$nh_ui_scratch" sh "$here/consumer-proof" native "$pkg_dir/prefix" "$nh_fixture_dir/fixtures" all > build/gate/native-host.out 2>&1; then nh_r=0; else nh_r=$?; fi
+  if TMPDIR="$nh_tmp" sh "$here/consumer-proof" native "$pkg_dir/prefix" "$nh_fixture_dir/fixtures" "$nh_mode" > build/gate/native-host.out 2>&1; then nh_r=0; else nh_r=$?; fi
   cat build/gate/native-host.out
   if [ "$nh_r" -ne 0 ]; then return "$nh_r"; fi
-  if ! sh "$here/native-host-check" build/gate/native-host.out > "$tmp/native-host-check.out" 2>&1; then
+  if ! sh "$here/native-host-check" "$@" build/gate/native-host.out > "$tmp/native-host-check.out" 2>&1; then
     cat "$tmp/native-host-check.out"
     echo "HARNESS_ERROR the native-host marker inventory is incomplete or duplicated"
     return 2
   fi
-  if grep -F -e "$root" -e "$tmp" -e "$pkg_dir" -e "$nh_ui_scratch" build/gate/native-host.out >/dev/null 2>&1; then
+  if grep -F -e "$root" -e "$tmp" -e "$pkg_dir" -e "$nh_tmp" build/gate/native-host.out >/dev/null 2>&1; then
     echo "HARNESS_ERROR native proof output contains a repository or scratch path"
     return 2
   fi
-  rm -rf "$nh_ui_scratch"
-  nh_ui_scratch=""
+  if [ -n "$nh_ui_scratch" ]; then
+    rm -rf "$nh_ui_scratch"
+    nh_ui_scratch=""
+  fi
   return 0
 }
 

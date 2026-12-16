@@ -190,7 +190,7 @@ callback_body_ok() {
   cb_calls=$(printf '%s\n' "$cb_body" | sed -e 's://.*$::' | grep -oE '[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\(' | sed -e 's/[[:space:]]*($//' | sort -u) || true
   for cb_call in $cb_calls; do
     case $cb_call in
-      atomic_load_explicit | atomic_store_explicit | atomic_fetch_add_explicit | atomic_fetch_sub_explicit | memset | memcpy | sizeof | if | for | while | switch | OSStatus | DSAudioRender | ds_audio_silence) ;;
+      atomic_load_explicit | atomic_store_explicit | atomic_fetch_add_explicit | atomic_fetch_sub_explicit | atomic_compare_exchange_weak_explicit | mach_absolute_time | memset | memcpy | sizeof | defined | if | for | while | switch | OSStatus | DSAudioRender | DSAudioRenderObserved | ds_audio_trace_reserve | ds_audio_silence) ;;
       *) return 1 ;;
     esac
   done
@@ -209,6 +209,8 @@ check_callback_safety() {
   if callback_body_ok "$cs_scratch/AudioRender.mutated.c" '/* DS_AUDIO_RENDER_LEAF_BEGIN */' '/* DS_AUDIO_RENDER_LEAF_END */'; then return 1; fi
   awk -v begin='/* DS_AUDIO_RENDER_BLOCK_BEGIN */' '{ print } index($0, begin) { print "    dispatch_async((dispatch_queue_t)0, ^{});" }' "$cs_host" > "$cs_scratch/HostMedia.mutated.m" || return 1
   if callback_body_ok "$cs_scratch/HostMedia.mutated.m" '/* DS_AUDIO_RENDER_BLOCK_BEGIN */' '/* DS_AUDIO_RENDER_BLOCK_END */'; then return 1; fi
+  awk -v begin='/* DS_AUDIO_PACING_BLOCK_BEGIN */' '{ print } index($0, begin) { print "    malloc(1);" }' "$cs_host" > "$cs_scratch/HostMedia.pacing-mutated.m" || return 1
+  if callback_body_ok "$cs_scratch/HostMedia.pacing-mutated.m" '/* DS_AUDIO_PACING_BLOCK_BEGIN */' '/* DS_AUDIO_PACING_BLOCK_END */'; then return 1; fi
   printf 'NATIVE_MEDIA_CALLBACK_SAFETY ok\n'
   printf 'NATIVE_MEDIA_CALLBACK_SAFETY_CONTROL ok\n'
 }
@@ -276,7 +278,7 @@ proof_run() {
   mode=$1
   [ "$(uname -s)" = Darwin ] || fail platform_not_darwin
   command -v xcrun >/dev/null 2>&1 || fail xcode_toolchain_missing
-  case $mode in tracer | fixture | pacing | pacing-app | media-video | media | ui-shell | ui | all) ;; *) fail 'unknown proof mode' ;; esac
+  case $mode in tracer | fixture | pacing | pacing-app | media-video | media | ui-shell | ui | headless | all) ;; *) fail 'unknown proof mode' ;; esac
   tmpbase=/private/tmp
   [ -d "$tmpbase" ] && [ -w "$tmpbase" ] || fail task_tmpdir_unavailable
   scratch=$(mktemp -d "$tmpbase/duospool-macos-proof.XXXXXX") || fail scratch_create_failed
@@ -318,7 +320,10 @@ proof_run() {
   proof_pid=$!
   proof_ticks=0
   proof_watchdog_ticks=600
-  if [ "$mode" = ui-shell ]; then proof_watchdog_ticks=1800; fi
+  if [ "$mode" = pacing-app ] && [ "${DUOSPOOL_AUDIO_DIAG:-0}" = 1 ]; then
+    proof_watchdog_ticks=2400
+  fi
+  if [ "$mode" = ui-shell ] || [ "$mode" = headless ]; then proof_watchdog_ticks=1800; fi
   if [ "$mode" = ui ] || [ "$mode" = all ]; then proof_watchdog_ticks=7200; fi
   while kill -0 "$proof_pid" 2>/dev/null && [ "$proof_ticks" -lt "$proof_watchdog_ticks" ]; do
     sleep 0.1

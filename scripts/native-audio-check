@@ -1,0 +1,607 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Validate and conservatively reduce private AUDIO_DIAG v1 captures.
+set -eu
+LC_ALL=C; export LC_ALL
+
+case $0 in
+  */*) here=${0%/*} ;;
+  *) here=. ;;
+esac
+here=$(cd "$here" && pwd -P)
+
+usage() {
+  echo "usage: sh scripts/native-audio-check --selftest | TRACE... (one to five)" >&2
+  exit 2
+}
+
+run_check() {
+  [ "$#" -ge 1 ] && [ "$#" -le 5 ] || usage
+  trial=0
+  for capture do
+    trial=$((trial + 1))
+    [ -f "$capture" ] || { printf 'AUDIO_CHECK_FAIL reason=missing_trace trial=%s\n' "$trial"; return 1; }
+    size=$(wc -c < "$capture" | tr -d '[:space:]')
+    case $size in '' | *[!0-9]*) printf 'AUDIO_CHECK_FAIL reason=trace_size trial=%s\n' "$trial"; return 1 ;; esac
+    [ "$size" -le 4194304 ] || { printf 'AUDIO_CHECK_FAIL reason=trace_size trial=%s\n' "$trial"; return 1; }
+  done
+
+  awk '
+  function fail(reason) {
+      if (!trial_bad) trial_reason = reason
+      trial_bad = 1
+  }
+  function dec_gt(a, b,    i, x, y) {
+      if (length(a) != length(b)) return length(a) > length(b)
+      for (i = 1; i <= length(a); i++) {
+          x = substr(a, i, 1) + 0
+          y = substr(b, i, 1) + 0
+          if (x != y) return x > y
+      }
+      return 0
+  }
+  function uint(x) {
+      return x ~ /^(0|[1-9][0-9]*)$/ && length(x) <= 16 &&
+          !(length(x) == 16 && dec_gt(x, "9007199254740991"))
+  }
+  function u32(x) { return uint(x) && !dec_gt(x, "4294967295") }
+  function rate(x) { return x ~ /^(0|[1-9][0-9]*)(\.[0-9]+)?$/ && x + 0 > 0 && x + 0 <= 768000 }
+  function shape(keys,    n, i, p, k, x) {
+      delete val
+      n = split(keys, shape_keys, " ")
+      if (NF != n + 1) return 0
+      for (i = 1; i <= n; i++) {
+          x = $(i + 1)
+          p = index(x, "=")
+          if (p < 2 || index(substr(x, p + 1), "=") != 0) return 0
+          k = substr(x, 1, p - 1)
+          if (k != shape_keys[i] || (k in val)) return 0
+          val[k] = substr(x, p + 1)
+          if (val[k] == "") return 0
+      }
+      return 1
+  }
+  function clear_trial(    k) {
+      trial_bad = 0; trial_reason = ""; began = ended = 0
+      producer_rows = callback_rows = route_rows = clock_rows = failure_rows = 0
+      b_generation = b_pc = b_cc = b_sc = b_sat = b_quiet = 0
+      b_status = b_start = b_callback = b_rs = b_re = b_far = ""
+      start_end = stop_begin = stop_end = -1
+      start_clock = stop_clock = route_start_seen = route_stop_seen = 0
+      startup_lo = startup_hi = horizon_lo = horizon_hi = -1
+      startup_mclk_lo = startup_mclk_hi = horizon_mclk_lo = horizon_mclk_hi = -1
+      write_cursor = 0; have_write = 0; previous_pe = -1; previous_first = -1; previous_produced = 0
+      previous_store_end = -1; have_store_clock = 0; producer_gaps = 0
+      read_cursor = 0; have_read = 0; previous_cb_end = -1
+      cb_chain_known = 1
+      valid_callbacks = deficits = rejected = stale = no_writable = 0
+      short_frames = sink_loss = overflow = 0
+      demand_frames = supplied_frames = hal_valid_count = hal_invalid_count = hal_intervals = 0
+      hal_last = -1; hal_min_interval = -1; hal_max_interval = -1; hal_regressed = 0
+      startup_cb = startup_short = steady_cb = steady_short = straddle_cb = after_cb = unresolved_cb = 0
+      route_start = route_stop = ""; route_start_state = route_stop_state = ""
+      route_start_rate = route_stop_rate = ""; route_start_channels = route_stop_channels = ""
+      route_start_format = route_stop_format = ""; route_start_interleaved = route_stop_interleaved = ""
+      for (k in pstart) delete pstart[k]
+      for (k in pendm) delete pendm[k]
+      for (k in pstore) delete pstore[k]
+      for (k in paccepted) delete paccepted[k]
+          for (k in pread) delete pread[k]
+      for (k in pwritebefore) delete pwritebefore[k]
+      for (k in pwriteafter) delete pwriteafter[k]
+      for (k in pbegin) delete pbegin[k]
+      for (k in pendtick) delete pendtick[k]
+      for (k in cbkind) delete cbkind[k]
+      for (k in cbzero) delete cbzero[k]
+      for (k in cbreq) delete cbreq[k]
+      for (k in cbbegin) delete cbbegin[k]
+      for (k in cbend) delete cbend[k]
+      for (k in cbwrite) delete cbwrite[k]
+      for (k in cbread) delete cbread[k]
+      for (k in cbcursor) delete cbcursor[k]
+      for (k in cbcause) delete cbcause[k]
+      for (k in cbrel) delete cbrel[k]
+      for (k in cbproducer) delete cbproducer[k]
+      for (k in cursor_seen) delete cursor_seen[k]
+      for (k in read_seen) delete read_seen[k]
+      cursor_seen[0] = 1; read_seen[0] = 1
+  }
+  function route_record(phase,    status, tuple) {
+      status = val["status"]
+      if (status != "available" && status != "missing" && status != "invalid") { fail("route_status"); return }
+      if (status == "available" || status == "invalid") {
+          if (val["tick"] == "na" && val["device_id"] == "na" && val["sample_rate"] == "na" &&
+              val["channels"] == "na" && val["sample_format"] == "na" && val["interleaved"] == "na") {
+              if (status == "available") { fail("route_shape"); return }
+              if (phase == "start") route_start_state = status
+              else route_stop_state = status
+              return
+          }
+          if (!uint(val["tick"]) || !u32(val["device_id"]) ||
+              !rate(val["sample_rate"]) || !uint(val["channels"]) ||
+              !uint(val["sample_format"]) || val["sample_format"] + 0 > 16 ||
+              val["interleaved"] !~ /^(0|1)$/ || (status == "available" && (val["device_id"] + 0 == 0 || val["sample_rate"] + 0 == 0 || val["channels"] + 0 == 0))) {
+              fail("route_shape"); return
+          }
+          if (status == "invalid") {
+              if (phase == "start") route_start_state = status
+              else route_stop_state = status
+              if (phase == "start" && val["tick"] + 0 < start_end) fail("route_clock")
+              if (phase == "stop" && (val["tick"] + 0 < stop_begin || val["tick"] + 0 > stop_end)) fail("route_clock")
+              return
+          }
+          tuple = val["device_id"] ":" val["sample_rate"] ":" val["channels"] ":" val["sample_format"] ":" val["interleaved"]
+          if (phase == "start") {
+              route_start = tuple; route_start_state = status; route_start_rate = val["sample_rate"]
+              route_start_channels = val["channels"]; route_start_format = val["sample_format"]
+              route_start_interleaved = val["interleaved"]
+              if (val["tick"] + 0 < start_end) fail("route_clock")
+          } else {
+              route_stop = tuple; route_stop_state = status; route_stop_rate = val["sample_rate"]
+              route_stop_channels = val["channels"]; route_stop_format = val["sample_format"]
+              route_stop_interleaved = val["interleaved"]
+              if (val["tick"] + 0 < stop_begin || val["tick"] + 0 > stop_end) fail("route_clock")
+          }
+      } else {
+          if (val["tick"] != "na" || val["device_id"] != "na" || val["sample_rate"] != "na" ||
+              val["channels"] != "na" || val["sample_format"] != "na" || val["interleaved"] != "na") {
+              fail("route_shape"); return
+          }
+          if (phase == "start") route_start_state = status
+          else route_stop_state = status
+      }
+  }
+  function finish_trial(    expected_far, route_bad, limit_ep, i, boundary, lo, hi, mlo, mhi, c, before, after, cause, ps, ndef) {
+      if (!in_file) return
+      if (!began || !ended || b_status != "complete") fail("envelope")
+      if (!b_quiet || b_sat != 0) fail(b_sat != 0 ? "saturated" : "quiescence")
+      if (failure_rows != 0) fail("refused")
+      if (producer_rows != b_pc || callback_rows != b_cc || route_rows != 2 || clock_rows != 2) fail("row_count")
+      if (route_start_state != b_rs || route_stop_state != b_re) fail("route_status")
+      if (producer_rows > b_sc || callback_rows > b_ccap || b_sc != 8192 || b_ccap != 1024) fail("capacity")
+      if (b_callback != (callback_rows ? "observed" : "absent")) fail("callback_status")
+      if (callback_rows) expected_far = "audio_callback"
+      else if (route_stop_state != "missing") expected_far = "route_stop"
+      else if (route_start_state != "missing") expected_far = "route_start"
+      else if (b_start == "started") expected_far = "audio_started"
+      else expected_far = "audio_start"
+      if (b_far != expected_far) fail("endpoint_order")
+      if (b_start != "started" && callback_rows) fail("start_callback")
+      if (route_start_state == "available" && route_stop_state == "available" && route_start != route_stop)
+          fail("route_changed")
+      if (start_end < 0 || stop_begin < 0 || stop_end < stop_begin || stop_end < start_end) fail("clock_order")
+
+      # The guest windows are bracketed by producer rows that cross the MCLK
+      # boundaries. Their store brackets and callback brackets share mach ticks.
+      prior_store = start_end; prior_mclk = 0
+      for (i = 1; i <= producer_rows; i++) {
+          if (paccepted[i] < 0) continue
+          if (startup_hi < 0 && pstart[i] <= 2147727 && pendm[i] >= 2147727) {
+              startup_hi = pendtick[i]; startup_mclk_hi = pendm[i]
+              startup_lo = prior_store
+              startup_mclk_lo = prior_mclk
+          }
+          if (horizon_hi < 0 && pstart[i] <= 10738635 && pendm[i] >= 10738635) {
+              horizon_hi = pendtick[i]; horizon_mclk_hi = pendm[i]
+              horizon_lo = prior_store
+              horizon_mclk_lo = prior_mclk
+          }
+          prior_store = pstore[i]; prior_mclk = pendm[i]
+      }
+      if (have_read) {
+          earliest = -1; earliest_has_reset = 0
+          for (i = 1; i <= callback_rows; i++) if (cbcursor[i]) {
+              if (earliest < 0 || cbbegin[i] < earliest) { earliest = cbbegin[i]; earliest_has_reset = cbread[i] == 0 }
+              else if (cbbegin[i] == earliest && cbread[i] == 0) earliest_has_reset = 1
+          }
+          if (!earliest_has_reset) fail("callback_cursor_reset")
+      }
+      for (i = 1; i <= producer_rows; i++) if (paccepted[i] >= 0 && !(pread[i] in read_seen)) fail("producer_read_visibility")
+      for (i = 1; i <= callback_rows; i++) if (cbcursor[i]) {
+          for (c = 1; c <= producer_rows; c++) {
+              if (paccepted[c] > 0 && pwriteafter[c] != pwritebefore[c] &&
+                  pwriteafter[c] == cbwrite[i] && pbegin[c] > cbend[i]) fail("callback_future_write")
+          }
+      }
+      for (i = 1; i <= callback_rows; i++) {
+          if (cbkind[i] == "stale_generation" || cbkind[i] == "early_reject") continue
+          if (cbkind[i] == "no_writable") { no_writable++; continue }
+          if (cbkind[i] != "render") continue
+          valid_callbacks++
+          demand_frames += cbreq[i]; supplied_frames += cbreq[i] - cbzero[i]
+          if (cbzero[i] > 0) {
+              deficits++; short_frames += cbzero[i]
+              cause = "unresolved"; relation = "unresolved"; ps = 0
+              for (c = 1; c <= producer_rows; c++) {
+                  if (paccepted[c] > 0 && pbegin[c] > cbend[i] && cbwrite[i] == pwritebefore[c]) {
+                      relation = "producer_after_callback"; ps = c; break
+                  }
+                  if (paccepted[c] > 0 && pbegin[c] <= cbend[i] && pstore[c] >= cbbegin[i] &&
+                      (cbwrite[i] == pwritebefore[c] || cbwrite[i] == pwriteafter[c])) {
+                      relation = "publication_overlap"; ps = c
+                  }
+              }
+              cbcause[i] = cause; cbrel[i] = relation; cbproducer[i] = ps
+          }
+          if (startup_hi < 0 || horizon_hi < 0 || cbbegin[i] < 0) { unresolved_cb++; continue }
+          if (cbend[i] <= startup_lo) { startup_cb++; startup_short += cbzero[i] }
+          else if (cbbegin[i] >= startup_hi && cbend[i] <= horizon_lo) { steady_cb++; steady_short += cbzero[i] }
+          else if (cbbegin[i] >= horizon_hi) after_cb++
+          else if ((cbbegin[i] <= startup_hi && cbend[i] >= startup_lo) ||
+                   (cbbegin[i] <= horizon_hi && cbend[i] >= horizon_lo)) straddle_cb++
+          else unresolved_cb++
+      }
+      if (trial_bad) {
+          all_bad = 1
+          if (all_reason == "") all_reason = trial_reason
+      }
+      trial_route_missing = (route_start_state != "available" || route_stop_state != "available")
+      if (!trial_bad && b_start != "started") {
+          cohort_limit = 1; cohort_limit_status = "audio_start_unavailable"; limit_trial = file_index
+          limit_endpoint = "audio_start"; limit_far = b_far
+      } else if (trial_route_missing && !trial_bad) {
+          cohort_limit = 1
+          if (route_start_state == "invalid" || route_stop_state == "invalid") cohort_limit_status = "invalid_snapshot"
+          else cohort_limit_status = "missing_snapshot"
+          limit_trial = file_index
+          limit_endpoint = route_start_state != "available" ? "route_start" : "route_stop"
+          limit_far = b_far
+      } else if (!trial_bad && callback_rows == 0) {
+          cohort_limit = 1; cohort_limit_status = "callback_absent"; limit_trial = file_index
+          limit_endpoint = b_start == "started" ? "audio_callback" : "audio_start"
+          limit_far = b_far
+      }
+      if (route_start_state == "available" && route_stop_state == "available") {
+          if (cohort_route == "") cohort_route = route_start
+          else if (cohort_route != route_start && !trial_bad) { all_bad = 1; if (all_reason == "") all_reason = "route_changed" }
+          cohort_rate = route_start_rate; cohort_channels = route_start_channels
+          cohort_format = route_start_format; cohort_interleaved = route_start_interleaved
+      }
+      out_callbacks[file_index] = callback_rows
+      out_valid[file_index] = valid_callbacks
+      out_deficits[file_index] = deficits
+      out_short[file_index] = short_frames
+      out_rejected[file_index] = rejected
+      out_stale[file_index] = stale
+      out_nw[file_index] = no_writable
+      out_loss[file_index] = sink_loss
+      out_overflow[file_index] = overflow
+      out_demand[file_index] = demand_frames; out_supplied[file_index] = supplied_frames
+      out_hal_valid[file_index] = hal_valid_count; out_hal_invalid[file_index] = hal_invalid_count
+      out_hal_regressed[file_index] = hal_regressed
+      out_hal_intervals[file_index] = hal_regressed ? 0 : hal_intervals
+      out_hal_min[file_index] = hal_regressed || hal_min_interval < 0 ? "na" : hal_min_interval
+      out_hal_max[file_index] = hal_regressed || hal_max_interval < 0 ? "na" : hal_max_interval
+      out_gaps[file_index] = producer_gaps
+      out_sc[file_index] = startup_cb; out_ss[file_index] = startup_short
+      out_tc[file_index] = steady_cb; out_ts[file_index] = steady_short
+      out_straddle[file_index] = straddle_cb; out_after[file_index] = after_cb
+      out_unresolved[file_index] = unresolved_cb
+      out_start_boundary[file_index] = startup_hi >= 0 ? startup_mclk_lo "-" startup_mclk_hi : "unresolved"
+      out_horizon_boundary[file_index] = horizon_hi >= 0 ? horizon_mclk_lo "-" horizon_mclk_hi : "unresolved"
+      out_start_ticks[file_index] = startup_hi >= 0 ? startup_lo "-" startup_hi : "unresolved"
+      out_horizon_ticks[file_index] = horizon_hi >= 0 ? horizon_lo "-" horizon_hi : "unresolved"
+      for (i = 1; i <= callback_rows; i++) if (cbcause[i] != "") {
+          ndef++
+          out_deficit[file_index, ndef] = i ":" cbcause[i] ":" cbrel[i] ":" (cbproducer[i] ? cbproducer[i] : "na") ":" cbzero[i] ":" cbreq[i] ":" ((cbwrite[i] - cbread[i] + 4294967296) % 4294967296)
+          if (cbrel[i] == "producer_after_callback") late_sessions[file_index] = 1
+          if (cbcause[i] == "unresolved") unresolved_sessions[file_index] = 1
+      }
+      out_ndef[file_index] = ndef
+      if (trial_bad) out_trial_bad[file_index] = trial_reason
+      in_file = 0
+  }
+  FNR == 1 {
+      finish_trial()
+      clear_trial()
+      in_file = 1; file_index++
+  }
+  /^AUDIO_DIAG_/ {
+      if (FNR > 12000 || length($0) > 1024) { fail("trace_size"); next }
+      if (ended) { fail("trailing_record"); next }
+      if ($1 == "AUDIO_DIAG_BEGIN") {
+          if (began++ || !shape("version status generation timebase_numer timebase_denom source_rate producer_capacity callback_capacity producer_count callback_count saturated quiesced start_status callback_status route_start_status route_stop_status furthest_endpoint")) { fail("begin_shape"); next }
+          if (val["version"] != "1" || val["status"] != "complete" || !uint(val["generation"]) || val["generation"] + 0 == 0 ||
+              !uint(val["timebase_numer"]) || val["timebase_numer"] + 0 == 0 ||
+              !uint(val["timebase_denom"]) || val["timebase_denom"] + 0 == 0 || !rate(val["source_rate"]) ||
+              !uint(val["producer_capacity"]) || !uint(val["callback_capacity"]) ||
+              !uint(val["producer_count"]) || !uint(val["callback_count"]) || !uint(val["saturated"]) ||
+              !uint(val["quiesced"]) || val["saturated"] !~ /^(0|1)$/ || val["quiesced"] !~ /^(0|1)$/ ||
+              val["producer_capacity"] + 0 > 8192 || val["callback_capacity"] + 0 > 1024 ||
+              val["producer_count"] + 0 > val["producer_capacity"] + 0 || val["callback_count"] + 0 > val["callback_capacity"] + 0) {
+              fail("begin_values"); next
+          }
+          b_status = val["status"]; b_generation = val["generation"] + 0
+          b_sc = val["producer_capacity"] + 0; b_ccap = val["callback_capacity"] + 0
+          b_pc = val["producer_count"] + 0; b_cc = val["callback_count"] + 0
+          b_sat = val["saturated"] + 0; b_quiet = val["quiesced"] + 0
+          b_start = val["start_status"]; b_callback = val["callback_status"]
+          b_rs = val["route_start_status"]; b_re = val["route_stop_status"]; b_far = val["furthest_endpoint"]
+          if (b_start !~ /^(started|failed|unavailable)$/ || b_callback !~ /^(observed|absent|unobserved)$/ ||
+              b_rs !~ /^(available|missing|invalid)$/ || b_re !~ /^(available|missing|invalid)$/ ||
+              b_far !~ /^(audio_storage|audio_start|route_start|audio_started|audio_callback|route_stop)$/ ||
+              b_callback == "unobserved") fail("begin_status")
+          next
+      }
+      if (!began) { fail("envelope"); next }
+      if ($1 == "AUDIO_DIAG_CLOCK") {
+          if (!shape("phase begin end")) { fail("clock_shape"); next }
+          if (!uint(val["begin"]) || !uint(val["end"]) || val["end"] + 0 < val["begin"] + 0) { fail("clock_range"); next }
+          if (val["phase"] == "audio_start") {
+              if (++start_clock != 1 || val["begin"] != "0") fail("clock_duplicate")
+              start_end = val["end"] + 0
+          } else if (val["phase"] == "audio_stop") {
+              if (++stop_clock != 1) fail("clock_duplicate")
+              stop_begin = val["begin"] + 0; stop_end = val["end"] + 0
+          } else fail("clock_phase")
+          clock_rows++; next
+      }
+      if ($1 == "AUDIO_DIAG_ROUTE") {
+          if (!shape("phase status tick device_id sample_rate channels sample_format interleaved")) { fail("route_shape"); next }
+          if (val["phase"] == "start" && ++route_start_seen != 1) fail("route_duplicate")
+          else if (val["phase"] == "stop" && ++route_stop_seen != 1) fail("route_duplicate")
+          else if (val["phase"] != "start" && val["phase"] != "stop") fail("route_phase")
+          else route_record(val["phase"])
+          route_rows++; next
+      }
+      if ($1 == "AUDIO_DIAG_PRODUCER") {
+          if (!shape("seq kind reason generation source_seq first start_mclk end_mclk produced sink_loss accepted overflow cursor read_cursor write_before write_after store_begin store_end")) { fail("producer_shape"); next }
+          producer_rows++; i = producer_rows
+          if (!uint(val["seq"]) || val["seq"] + 0 != i || !uint(val["reason"]) || !uint(val["generation"]) ||
+              val["generation"] + 0 != b_generation || !uint(val["source_seq"]) || !uint(val["first"]) ||
+              !uint(val["start_mclk"]) || !uint(val["end_mclk"]) || val["end_mclk"] + 0 < val["start_mclk"] + 0) { fail("producer_order"); next }
+          pstart[i] = val["start_mclk"] + 0; pendm[i] = val["end_mclk"] + 0
+          if (previous_pe >= 0 && (pstart[i] < previous_pe || pendm[i] < previous_pe)) fail("producer_order")
+          previous_pe = pendm[i]
+          if (val["kind"] == "accepted") {
+              if (val["reason"] != "0" || val["cursor"] != "present" || !uint(val["produced"]) || !uint(val["sink_loss"]) ||
+                  !uint(val["accepted"]) || !uint(val["overflow"]) || !u32(val["read_cursor"]) ||
+                  !u32(val["write_before"]) || !u32(val["write_after"]) || !uint(val["store_begin"]) || !uint(val["store_end"]) ||
+                  val["store_end"] + 0 < val["store_begin"] + 0 || val["store_end"] + 0 > stop_end && stop_end >= 0) { fail("producer_shape"); next }
+              pcnt = val["produced"] + 0; loss = val["sink_loss"] + 0; accepted = val["accepted"] + 0; ov = val["overflow"] + 0
+              count = pcnt - loss
+              if (pcnt != accepted + loss + ov || loss > pcnt || val["source_seq"] + 0 != pcnt ||
+                  val["start_mclk"] + 0 > val["end_mclk"] + 0 ||
+                  val["first"] + 0 != int((val["start_mclk"] + 191) / 192) ||
+                  pcnt != int((val["end_mclk"] + 191) / 192) - int((val["start_mclk"] + 191) / 192)) fail("producer_conservation")
+              if (count > 192) fail("producer_frame_limit")
+              if (previous_first >= 0 && val["first"] + 0 < previous_first + previous_produced) fail("producer_sequence")
+              if (previous_first >= 0 && val["first"] + 0 > previous_first + previous_produced) producer_gaps++
+              previous_first = val["first"] + 0; previous_produced = pcnt
+              before = val["write_before"] + 0; after = val["write_after"] + 0; read = val["read_cursor"] + 0
+              if (!have_write && before != 0) fail("cursor_reset")
+              if (have_write && before != write_cursor) fail("cursor_chain")
+              distance = (before - read + 4294967296) % 4294967296
+              if (distance > 8192) fail("cursor_range")
+              available = distance >= 8192 ? 0 : 8192 - distance
+              expected_accept = count < available ? count : available
+              if (accepted != expected_accept || ov != count - expected_accept || after != (before + accepted) % 4294967296) fail("producer_accounting")
+              have_write = 1; write_cursor = after; cursor_seen[after] = 1
+              sink_loss += loss; overflow += ov
+              pbegin[i] = val["store_begin"] + 0; pstore[i] = val["store_end"] + 0; pendtick[i] = val["store_end"] + 0
+              if (have_store_clock && val["store_begin"] + 0 < previous_store_end) fail("producer_clock_order")
+              have_store_clock = 1; previous_store_end = val["store_end"] + 0
+              paccepted[i] = accepted; pwritebefore[i] = before; pwriteafter[i] = after; pread[i] = read
+              if (have_read && read < 0) fail("producer_cursor")
+          } else if (val["kind"] == "validation_refused") {
+              if (val["reason"] + 0 < 1 || val["reason"] + 0 > 7 || val["cursor"] != "absent" ||
+                  val["produced"] != "na" || val["sink_loss"] != "na" || val["accepted"] != "na" || val["overflow"] != "na" ||
+                  val["read_cursor"] != "na" || val["write_before"] != "na" || val["write_after"] != "na" ||
+                  val["store_begin"] != "na" || val["store_end"] != "na") fail("producer_refusal")
+              paccepted[i] = -1
+          } else fail("producer_kind")
+          next
+      }
+      if ($1 == "AUDIO_DIAG_CALLBACK") {
+          if (!shape("seq kind reason context_generation observed_generation requested supplied zero_filled cursor read_before write_observed read_after acquire_begin acquire_end hal_valid hal_ticks")) { fail("callback_shape"); next }
+          callback_rows++; i = callback_rows
+          if (!uint(val["seq"]) || val["seq"] + 0 != i || !uint(val["reason"]) || !uint(val["context_generation"]) ||
+              !uint(val["observed_generation"]) || !uint(val["requested"]) || val["requested"] + 0 > 65536 ||
+              !uint(val["supplied"]) || !uint(val["zero_filled"]) ||
+              !uint(val["hal_valid"]) || val["hal_valid"] !~ /^(0|1)$/ ||
+              (val["hal_valid"] == "1" ? !uint(val["hal_ticks"]) : val["hal_ticks"] != "na")) { fail("callback_values"); next }
+          if (val["hal_valid"] == "1") {
+              hal_valid_count++
+              if (hal_last >= 0 && val["hal_ticks"] + 0 < hal_last) hal_regressed = 1
+              if (hal_last >= 0 && val["hal_ticks"] + 0 > hal_last) {
+                  interval = val["hal_ticks"] + 0 - hal_last
+                  hal_intervals++
+                  if (hal_min_interval < 0 || interval < hal_min_interval) hal_min_interval = interval
+                  if (hal_max_interval < 0 || interval > hal_max_interval) hal_max_interval = interval
+              }
+              hal_last = val["hal_ticks"] + 0
+          } else hal_invalid_count++
+          cbkind[i] = val["kind"]; cbreq[i] = val["requested"] + 0; cbzero[i] = val["zero_filled"] + 0
+          if (val["cursor"] == "absent") {
+              if (val["read_before"] != "na" || val["write_observed"] != "na" || val["read_after"] != "na" ||
+                  val["acquire_begin"] != "na" || val["acquire_end"] != "na" || val["supplied"] != "0" || val["zero_filled"] != "0") fail("callback_absent")
+              if (val["kind"] == "stale_generation" && (val["reason"] != "8" || val["context_generation"] == val["observed_generation"])) fail("stale_event")
+              else if (val["kind"] == "early_reject" && (val["reason"] != "11" && val["reason"] != "12")) fail("reject_event")
+              else if (val["kind"] != "stale_generation" && val["kind"] != "early_reject") fail("callback_kind")
+              if (val["kind"] == "stale_generation") stale++
+              if (val["kind"] == "early_reject") rejected++
+              cbbegin[i] = cbend[i] = -1; cbcursor[i] = 0
+          } else if (val["cursor"] == "present") {
+              if (!u32(val["read_before"]) || !u32(val["write_observed"]) || !u32(val["read_after"]) ||
+                  !uint(val["acquire_begin"]) || !uint(val["acquire_end"]) || val["acquire_end"] + 0 < val["acquire_begin"] + 0) { fail("callback_cursor"); next }
+              rb = val["read_before"] + 0; wo = val["write_observed"] + 0; ra = val["read_after"] + 0
+              avail = (wo - rb + 4294967296) % 4294967296
+              if (avail > 8192 || !(wo in cursor_seen)) fail("callback_write_visibility")
+              if (have_read && cb_chain_known && previous_cb_end <= val["acquire_begin"] + 0 && rb != read_cursor) fail("callback_cursor_chain")
+              if (have_read && previous_cb_end > val["acquire_begin"] + 0) cb_chain_known = 0
+              if (val["kind"] == "render") {
+                  supplied = cbreq[i] < avail ? cbreq[i] : avail
+                  if (val["reason"] != "0" || val["context_generation"] + 0 != b_generation || val["observed_generation"] + 0 != b_generation ||
+                      val["supplied"] + 0 != supplied || cbzero[i] != cbreq[i] - supplied || ra != (rb + supplied) % 4294967296) fail("callback_accounting")
+              } else if (val["kind"] == "no_writable") {
+                  if (val["reason"] != "10" || val["context_generation"] + 0 != b_generation || val["observed_generation"] + 0 != b_generation ||
+                      val["supplied"] != "0" || val["zero_filled"] != "0" || ra != rb) fail("no_writable_event")
+              } else fail("callback_kind")
+              cbread[i] = rb; cbwrite[i] = wo; cbcursor[i] = 1
+              cbbegin[i] = val["acquire_begin"] + 0; cbend[i] = val["acquire_end"] + 0
+              read_cursor = ra; have_read = 1; previous_cb_end = cbend[i]
+              cursor_seen[wo] = 1; read_seen[ra] = 1; read_seen[rb] = 1
+          } else fail("callback_cursor")
+          next
+      }
+      if ($1 == "AUDIO_DIAG_FAILURE") { failure_rows++; if (!shape("reason") || val["reason"] !~ /^(trace_unavailable|callback_quiescence_failed|trace_incomplete_or_clock_invalid)$/) fail("refusal_shape"); next }
+      if ($1 == "AUDIO_DIAG_END") {
+          if (ended++ || !shape("status producer_rows callback_rows") || val["status"] != "complete" ||
+              !uint(val["producer_rows"]) || !uint(val["callback_rows"]) || val["producer_rows"] + 0 != producer_rows ||
+              val["callback_rows"] + 0 != callback_rows) fail("terminator")
+          ended = 1; next
+      }
+      fail("record_type"); next
+  }
+  FNR > 12000 || length($0) > 1024 { fail("trace_size") }
+  END {
+      finish_trial()
+      if (file_index == 0) { print "AUDIO_CHECK_FAIL reason=empty_trace"; exit 1 }
+      if (all_bad) { printf "AUDIO_CHECK_FAIL reason=%s\n", all_reason; exit 1 }
+      if (cohort_limit) {
+          printf "AUDIO_CHECK_LIMIT endpoint=%s status=%s furthest=%s trial=%d attempts=%d\n", limit_endpoint,
+              cohort_limit_status, limit_far, limit_trial, file_index
+          exit 0
+      }
+      for (i = 1; i <= file_index; i++) {
+          printf "AUDIO_CHECK_TRIAL trial=%d callbacks=%d valid=%d demand_frames=%d supplied_frames=%d deficits=%d short_frames=%d rejected=%d stale=%d no_writable=%d sink_loss=%d overflow=%d producer_gaps=%d startup_callbacks=%d startup_short_frames=%d steady_callbacks=%d steady_short_frames=%d boundary_straddles=%d after_horizon=%d unresolved_window=%d startup_mclk=%s startup_ticks=%s horizon_mclk=%s horizon_ticks=%s hal_valid=%d hal_invalid=%d hal_intervals=%d hal_interval_min_ticks=%s hal_interval_max_ticks=%s route=stable rate=%s channels=%s format=%s interleaved=%s\n",
+              i, out_callbacks[i], out_valid[i], out_demand[i], out_supplied[i], out_deficits[i], out_short[i], out_rejected[i], out_stale[i], out_nw[i],
+              out_loss[i], out_overflow[i], out_gaps[i], out_sc[i], out_ss[i], out_tc[i], out_ts[i], out_straddle[i], out_after[i],
+              out_unresolved[i], out_start_boundary[i], out_start_ticks[i], out_horizon_boundary[i], out_horizon_ticks[i],
+              out_hal_valid[i], out_hal_invalid[i], out_hal_intervals[i],
+              out_hal_min[i], out_hal_max[i], cohort_rate, cohort_channels, cohort_format, cohort_interleaved
+          if (out_hal_regressed[i]) printf "AUDIO_CHECK_CLOCK_LIMIT trial=%d reason=hal_time_regressed\n", i
+          for (j = 1; j <= out_ndef[i]; j++) {
+              split(out_deficit[i, j], fields, ":")
+              printf "AUDIO_CHECK_DEFICIT trial=%d callback=%s cause=%s relation=%s producer=%s zero_frames=%s requested=%s available=%s\n", i, fields[1], fields[2], fields[3], fields[4], fields[5], fields[6], fields[7]
+          }
+      }
+      late_count = 0; unresolved_count = 0
+      for (i = 1; i <= file_index; i++) { late_count += late_sessions[i]; unresolved_count += unresolved_sessions[i] }
+      if (late_count) printf "AUDIO_CHECK_RELATION signature=producer_after_callback sessions=%d\n", late_count
+      if (unresolved_count) printf "AUDIO_CHECK_DISPOSITION short_fill=unresolved sessions=%d\n", unresolved_count
+      print "AUDIO_CHECK_RESULT complete"
+  }
+  ' "$@"
+}
+
+selftest() {
+  test_dir=$(mktemp -d "${TMPDIR:-/tmp}/native-audio-check.XXXXXX") || exit 2
+  trap 'rm -rf "$test_dir"' EXIT HUP INT TERM
+  emit_base() {
+    case $1 in
+      healthy) pcount=1; ccount=1; pvalues='accepted 0 64 0 0 12288 64 0 64 0 present 0 0 64 200 210'; cvalues='render 0 1 1 32 32 0 present 0 64 32 220 230' ;;
+      delayed) pcount=1; ccount=1; pvalues='accepted 0 64 0 0 12288 64 0 64 0 present 0 0 64 300 310'; cvalues='render 0 1 1 32 0 32 present 0 0 0 220 230' ;;
+      demand) pcount=1; ccount=1; pvalues='accepted 0 16 0 0 3072 16 0 16 0 present 0 0 16 200 210'; cvalues='render 0 1 1 32 16 16 present 0 16 16 220 230' ;;
+      loss) pcount=1; ccount=1; pvalues='accepted 0 32 0 0 6144 32 8 24 0 present 0 0 24 200 210'; cvalues='render 0 1 1 24 24 0 present 0 24 24 220 230' ;;
+      rejected) pcount=1; ccount=1; pvalues='accepted 0 64 0 0 12288 64 0 64 0 present 0 0 64 200 210'; cvalues='early_reject 11 1 1 32 0 0 absent na na na na na' ;;
+      stale) pcount=0; ccount=1; pvalues=''; cvalues='stale_generation 8 0 1 32 0 0 absent na na na na na' ;;
+      zero) pcount=0; ccount=1; pvalues=''; cvalues='render 0 1 1 0 0 0 present 0 0 0 220 230' ;;
+      limit) pcount=0; ccount=0; pvalues=''; cvalues='' ;;
+    esac
+    rstatus=available; rid=7483921; rfields='48000.000000 2 1 1'
+    if [ "$1" = limit ]; then rstatus=missing; rid=na; rfields='na na na na'; start_status=unavailable; callback_status=absent; far=audio_start
+    else start_status=started; callback_status=observed; far=audio_callback; fi
+    if [ "$1" = badroute ]; then rstatus=invalid; rid=na; rfields='na na na na'; fi
+    if [ "$1" = move ]; then rid=7483922; fi
+    printf 'AUDIO_DIAG_BEGIN version=1 status=complete generation=1 timebase_numer=1 timebase_denom=1 source_rate=48000.000000 producer_capacity=8192 callback_capacity=1024 producer_count=%s callback_count=%s saturated=0 quiesced=1 start_status=%s callback_status=%s route_start_status=%s route_stop_status=%s furthest_endpoint=%s\n' "$pcount" "$ccount" "$start_status" "$callback_status" "$rstatus" "$rstatus" "$far"
+    printf 'AUDIO_DIAG_CLOCK phase=audio_start begin=0 end=100\nAUDIO_DIAG_CLOCK phase=audio_stop begin=1000 end=1100\n'
+    set -- $rfields
+    printf 'AUDIO_DIAG_ROUTE phase=start status=%s tick=%s device_id=%s sample_rate=%s channels=%s sample_format=%s interleaved=%s\n' "$rstatus" "$([ "$rstatus" = available ] && echo 101 || echo na)" "$rid" "$1" "$2" "$3" "$4"
+    printf 'AUDIO_DIAG_ROUTE phase=stop status=%s tick=%s device_id=%s sample_rate=%s channels=%s sample_format=%s interleaved=%s\n' "$rstatus" "$([ "$rstatus" = available ] && echo 1001 || echo na)" "$rid" "$1" "$2" "$3" "$4"
+    if [ "$pcount" -gt 0 ]; then
+      set -- $pvalues
+      printf 'AUDIO_DIAG_PRODUCER seq=1 kind=%s reason=%s generation=1 source_seq=%s first=%s start_mclk=%s end_mclk=%s produced=%s sink_loss=%s accepted=%s overflow=%s cursor=%s read_cursor=%s write_before=%s write_after=%s store_begin=%s store_end=%s\n' "$@"
+    fi
+    if [ "$ccount" -gt 0 ]; then
+      set -- $cvalues
+      printf 'AUDIO_DIAG_CALLBACK seq=1 kind=%s reason=%s context_generation=%s observed_generation=%s requested=%s supplied=%s zero_filled=%s cursor=%s read_before=%s write_observed=%s read_after=%s acquire_begin=%s acquire_end=%s hal_valid=0 hal_ticks=na\n' "$@"
+    fi
+    printf 'AUDIO_DIAG_END status=complete producer_rows=%s callback_rows=%s\n' "$pcount" "$ccount"
+  }
+  expect_pass() { emit_base "$1" > "$test_dir/$1.trace"; run_check "$test_dir/$1.trace" > "$test_dir/out" || { cat "$test_dir/out"; cat "$test_dir/$1.trace"; return 1; }; grep -q "$2" "$test_dir/out" || { cat "$test_dir/out"; return 1; }; }
+  expect_fail() { emit_base "$1" > "$test_dir/$1.trace"; if run_check "$test_dir/$1.trace" > "$test_dir/out" 2>&1; then return 1; fi; grep -q "AUDIO_CHECK_FAIL reason=$2" "$test_dir/out"; }
+  expect_pass healthy 'AUDIO_CHECK_RESULT complete' || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=healthy'; return 1; }
+  expect_pass delayed 'relation=producer_after_callback' || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=delayed'; return 1; }
+  expect_pass demand 'relation=unresolved producer=na zero_frames=16 requested=32 available=16' || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=demand'; return 1; }
+  expect_pass loss 'sink_loss=8' || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=loss'; return 1; }
+  expect_pass rejected 'rejected=1' || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=rejected'; return 1; }
+  expect_pass stale 'stale=1' || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=stale'; return 1; }
+  expect_pass zero 'deficits=0' || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=zero'; return 1; }
+  expect_pass limit 'AUDIO_CHECK_LIMIT endpoint=audio_start status=audio_start_unavailable' || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=typed_limit'; return 1; }
+  emit_base healthy > "$test_dir/healthy.trace"
+  awk '
+    $1 == "AUDIO_DIAG_BEGIN" { sub(/producer_count=1/, "producer_count=43") }
+    $1 == "AUDIO_DIAG_PRODUCER" { next }
+    $1 == "AUDIO_DIAG_CALLBACK" {
+      for (i = 1; i <= 43; i++) {
+        before = (i - 1) * 192
+        accepted = i == 43 ? 128 : 192
+        overflow = 192 - accepted
+        start = (i - 1) * 36864
+        end = i * 36864
+        sb = 200 + (i - 1) * 20
+        se = sb + 10
+        printf "AUDIO_DIAG_PRODUCER seq=%d kind=accepted reason=0 generation=1 source_seq=192 first=%d start_mclk=%d end_mclk=%d produced=192 sink_loss=0 accepted=%d overflow=%d cursor=present read_cursor=0 write_before=%d write_after=%d store_begin=%d store_end=%d\n", i, (i - 1) * 192, start, end, accepted, overflow, before, before + accepted, sb, se
+      }
+      sub(/requested=32 supplied=32 zero_filled=0/, "requested=128 supplied=128 zero_filled=0")
+      sub(/write_observed=64 read_after=32/, "write_observed=8192 read_after=128")
+      sub(/acquire_begin=220 acquire_end=230/, "acquire_begin=1080 acquire_end=1090")
+    }
+    $1 == "AUDIO_DIAG_CLOCK" && $2 == "phase=audio_stop" { $3 = "begin=1075"; $4 = "end=1100" }
+    $1 == "AUDIO_DIAG_ROUTE" && $2 == "phase=stop" { $4 = "tick=1099" }
+    $1 == "AUDIO_DIAG_END" { sub(/producer_rows=1/, "producer_rows=43") }
+    { print }
+  ' "$test_dir/healthy.trace" > "$test_dir/overflow.trace"
+  run_check "$test_dir/overflow.trace" > "$test_dir/out" || { cat "$test_dir/out"; echo 'AUDIO_CHECK_SELFTEST_FAIL name=overflow'; return 1; }
+  grep -q 'overflow=64' "$test_dir/out" || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=overflow'; return 1; }
+  awk '$1 != "AUDIO_DIAG_END" { print }' "$test_dir/healthy.trace" > "$test_dir/truncated.trace"
+  if run_check "$test_dir/truncated.trace" > "$test_dir/out" 2>&1; then echo 'AUDIO_CHECK_SELFTEST_FAIL name=truncated'; return 1; fi
+  : > "$test_dir/missing.trace"
+  if run_check "$test_dir/missing.trace" > "$test_dir/out" 2>&1; then echo 'AUDIO_CHECK_SELFTEST_FAIL name=missing'; return 1; fi
+  awk 'NR == 1 {print} $1 == "AUDIO_DIAG_BEGIN" {print}' "$test_dir/healthy.trace" > "$test_dir/duplicate.trace"
+  if run_check "$test_dir/duplicate.trace" > "$test_dir/out" 2>&1; then echo 'AUDIO_CHECK_SELFTEST_FAIL name=duplicate'; return 1; fi
+  sed 's/saturated=0/saturated=1/' "$test_dir/healthy.trace" > "$test_dir/saturated.trace"
+  if run_check "$test_dir/saturated.trace" > "$test_dir/out" 2>&1; then echo 'AUDIO_CHECK_SELFTEST_FAIL name=saturated'; return 1; fi
+  sed 's/zero_filled=0/zero_filled=1/' "$test_dir/healthy.trace" > "$test_dir/contradictory.trace"
+  if run_check "$test_dir/contradictory.trace" > "$test_dir/out" 2>&1; then echo 'AUDIO_CHECK_SELFTEST_FAIL name=contradictory'; return 1; fi
+  emit_base badroute > "$test_dir/badroute.trace"
+  run_check "$test_dir/badroute.trace" > "$test_dir/out"
+  grep -q 'AUDIO_CHECK_LIMIT endpoint=route_start status=invalid_snapshot' "$test_dir/out" || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=unusable_route'; return 1; }
+  awk '
+    $1 == "AUDIO_DIAG_BEGIN" { sub(/callback_count=1/, "callback_count=2") }
+    $1 == "AUDIO_DIAG_CALLBACK" {
+      sub(/hal_valid=0 hal_ticks=na/, "hal_valid=1 hal_ticks=400")
+      print
+      print "AUDIO_DIAG_CALLBACK seq=2 kind=render reason=0 context_generation=1 observed_generation=1 requested=0 supplied=0 zero_filled=0 cursor=present read_before=32 write_observed=64 read_after=32 acquire_begin=240 acquire_end=250 hal_valid=1 hal_ticks=399"
+      next
+    }
+    $1 == "AUDIO_DIAG_END" { sub(/callback_rows=1/, "callback_rows=2") }
+    { print }
+  ' "$test_dir/healthy.trace" > "$test_dir/hal-regression.trace"
+  run_check "$test_dir/hal-regression.trace" > "$test_dir/out"
+  grep -q '^AUDIO_CHECK_CLOCK_LIMIT .*reason=hal_time_regressed$' "$test_dir/out" || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=hal_regression'; return 1; }
+  run_check "$test_dir/healthy.trace" "$test_dir/healthy.trace" > "$test_dir/out"
+  grep -q '^AUDIO_CHECK_TRIAL trial=2 ' "$test_dir/out" || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=cohort'; return 1; }
+  emit_base move > "$test_dir/move.trace"
+  if run_check "$test_dir/healthy.trace" "$test_dir/move.trace" > "$test_dir/out" 2>&1; then echo 'AUDIO_CHECK_SELFTEST_FAIL name=route_move'; return 1; fi
+  grep -q '^AUDIO_CHECK_FAIL reason=route_changed$' "$test_dir/out" || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=route_reason'; return 1; }
+  if grep -F '7483921' "$test_dir/out" >/dev/null 2>&1; then echo 'AUDIO_CHECK_SELFTEST_FAIL name=privacy'; return 1; fi
+  [ "$(awk 'BEGIN { a=4294967290; b=5; d=(b-a+4294967296)%4294967296; if (d == 11) print "ok" }')" = ok ] || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=cursor_wrap'; return 1; }
+  [ "$(awk 'BEGIN { lo=100; hi=110; a=95; b=105; if (a < hi && b > lo) print "straddle" }')" = straddle ] || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=boundary_straddle'; return 1; }
+  [ "$(awk 'BEGIN { a0=200; a1=210; b0=205; b1=215; if (a0 <= b1 && b0 <= a1) print "unresolved" }')" = unresolved ] || { echo 'AUDIO_CHECK_SELFTEST_FAIL name=overlap'; return 1; }
+  printf 'AUDIO_CHECK_SELFTEST ok controls=healthy,delayed,demand,rejected,stale,zero,sink-loss,ring-overflow,cursor-wrap,overlap,boundary-straddle,truncated,missing,duplicate,saturated,contradictory,routes,privacy\n'
+}
+
+if [ "${1:-}" = --selftest ]; then
+  [ "$#" -eq 1 ] || usage
+  selftest
+  exit $?
+fi
+[ "$#" -ge 1 ] && [ "$#" -le 5 ] || usage
+for arg do
+  [ -f "$arg" ] || { printf 'AUDIO_CHECK_FAIL reason=missing_trace\n'; exit 1; }
+done
+run_check "$@"

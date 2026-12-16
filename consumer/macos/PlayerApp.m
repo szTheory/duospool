@@ -269,6 +269,7 @@
     NSUInteger _proofPickerIndex;
     BOOL _proofPickerEnabled;
     BOOL _paceMode;
+    BOOL _traceAudioDiagnosis;
     BOOL _paceScheduled;
     BOOL _paceDrew;
     dispatch_source_t _proofTimer;
@@ -302,12 +303,15 @@
             _proofPickerEnabled = YES;
         }
         NSUInteger i;
-        for (i = 1u; i + 1u < arguments.count; i++) {
-            if ([arguments[i] isEqualToString:@"--trace"] || [arguments[i] isEqualToString:@"--pacing-app"]) {
+        for (i = 1u; i < arguments.count; i++) {
+            if ([arguments[i] isEqualToString:@"--trace-audio-diagnosis"]) {
+                _traceAudioDiagnosis = YES;
+            }
+            if (i + 1u < arguments.count &&
+                ([arguments[i] isEqualToString:@"--trace"] || [arguments[i] isEqualToString:@"--pacing-app"])) {
                 _traceMode = [arguments[i] isEqualToString:@"--trace"];
                 _paceMode = !_traceMode;
                 _traceURL = [NSURL fileURLWithPath:arguments[i + 1u]];
-                break;
             }
         }
         if ([environment[@"DUOSPOOL_UI_PROOF_FAIL_AUDIO"] isEqualToString:@"1"]) {
@@ -366,7 +370,8 @@
     }];
 #if defined(DS_HOST_PROOF)
     if (_paceMode) {
-        if (![_session enablePacing:@"i"] || ![_audioOutput enablePacingAudioLog]) {
+        if (![_session enablePacing:@"i"] || ![_audioOutput enablePacingAudioLog] ||
+            (_traceAudioDiagnosis && ![_audioOutput enableAudioDiagnosis])) {
             [self failTrace:@"pace_setup" refusal:NO];
             return;
         }
@@ -960,9 +965,10 @@
     [_session stopWithCompletion:^{
         BOOL observedAudio = [self->_audioOutput callbackCount] != 0u && ![self->_audioOutput proofQuiesceTimedOut] &&
                              [self->_audioOutput inFlightCallbackCount] == 0u;
-        printf("PACE_ENDPOINT draw=%s audio=%s\n%s%s", self->_paceDrew ? "ordinary" : "unavailable",
+        NSString *diagnosis = self->_traceAudioDiagnosis ? [self->_audioOutput audioDiagnosisLog] : @"";
+        printf("PACE_ENDPOINT draw=%s audio=%s\n%s%s%s", self->_paceDrew ? "ordinary" : "unavailable",
             observedAudio ? "device" : "unavailable",
-            self->_session.pacingTrace.UTF8String, self->_audioOutput.pacingAudioLog.UTF8String);
+            self->_session.pacingTrace.UTF8String, self->_audioOutput.pacingAudioLog.UTF8String, diagnosis.UTF8String);
         fflush(stdout);
         self->_sessionStopped = YES;
         [NSApp terminate:nil];
@@ -1008,6 +1014,13 @@
         [_audioOutput stopAndClear];
         printf("HARNESS_ERROR NATIVE_TRACER reason=%s\n", refusal ? "load_refused" : code.UTF8String);
         printf("NATIVE_TEARDOWN worker=joined audio=stopped guest=cleared\n");
+        if (_paceMode && _traceAudioDiagnosis) {
+            if (_audioOutput != nil) {
+                printf("%s", _audioOutput.audioDiagnosisLog.UTF8String);
+            } else {
+                printf("AUDIO_DIAG_BEGIN version=1 status=refused generation=na timebase_numer=na timebase_denom=na source_rate=na producer_capacity=na callback_capacity=na producer_count=na callback_count=na saturated=na quiesced=0 start_status=unavailable callback_status=unobserved route_start_status=missing route_stop_status=missing furthest_endpoint=audio_storage\nAUDIO_DIAG_FAILURE reason=trace_unavailable\nAUDIO_DIAG_END status=refused producer_rows=na callback_rows=na\n");
+            }
+        }
         printf("NATIVE_TRACER outcome=error\n");
         fflush(stdout);
         _sessionStopped = YES;
@@ -1017,6 +1030,9 @@
     [_session stopWithCompletion:^{
         printf("HARNESS_ERROR NATIVE_TRACER reason=%s\n", refusal ? "load_refused" : code.UTF8String);
         printf("NATIVE_TEARDOWN worker=joined audio=stopped guest=cleared\n");
+        if (self->_paceMode && self->_traceAudioDiagnosis) {
+            printf("%s", self->_audioOutput.audioDiagnosisLog.UTF8String);
+        }
         printf("NATIVE_TRACER outcome=error\n");
         fflush(stdout);
         self->_sessionStopped = YES;
