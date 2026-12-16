@@ -14,6 +14,21 @@
  * rest black. The DSVR field offsets and the integer colour/PCM rules are duplicated here on purpose (see the comment on the
  * validator) so a bug in one host conversion cannot hide behind a shared helper.
  */
+#if defined(DUOSPOOL_LIBFUTURO_NAMESPACED)
+#define lf_get_profile ds_lf_adapter_get_profile
+#define lf_get_capability ds_lf_adapter_get_capability
+#define lf_create ds_lf_adapter_create
+#define lf_destroy ds_lf_adapter_destroy
+#define lf_set_input ds_lf_adapter_set_input
+#define lf_load ds_lf_adapter_load
+#define lf_advance ds_lf_adapter_advance
+#define lf_get_snapshot_size ds_lf_adapter_get_snapshot_size
+#define lf_capture_snapshot ds_lf_adapter_capture_snapshot
+#define lf_restore_snapshot ds_lf_adapter_restore_snapshot
+#define lf_copy_media ds_lf_adapter_copy_media
+#define lf_import_media ds_lf_adapter_import_media
+#endif
+
 #include "libfuturo.h"
 #include "ds_libfuturo_limits.h"
 
@@ -53,11 +68,12 @@ _Static_assert(DS_LF_AUDIO_MAX_SAMPLES <= DS_LF_AUDIO_SAMPLES, "the declared per
 /* the profile and capability identifiers (static, read-only; the API is string-keyed) */
 static const char LF_PROFILE_ID[] = "duospool-pce-hucard-2btn-v1";
 static const char LF_CORE_ID[] = "duospool";
-static const char LF_BUILD_ID[] = "duospool-libfuturo-fit-v1";
-static const char LF_CONFIG_ID[] = "duospool-hucard-default";
+static const char DS_LF_BUILD_ID[] = "duospool-libfuturo-fit-v1";
+static const char LF_CONFIG_TG16_ID[] = "duospool-hucard-default";
+static const char LF_CONFIG_PCE_ID[] = "duospool-hucard-pc-engine";
 
 /* the pce-hucard-2btn r1 bindings; lines_per_frame is 263 for the 59.826 fps contract. The default console is
- * TurboGrafx-16, so io_1000_d6_value binds 0; this adapter has no console option in this phase. */
+ * TurboGrafx-16, so io_1000_d6_value binds 0; PC Engine binds the same bit to 1. */
 static const duospool_binding ds_lf_bindings[7] = {
     {"io_1000_d6_value", "0"}, {"io_1000_d7_value", "1"}, {"lines_per_frame", "263"}, {"psg_tick_divisor", "6"},
     {"content_byte_order", "pce"}, {"content_copier_header", "refuse"}, {"powerup_policy", "zero"},
@@ -324,25 +340,26 @@ static void ds_lf_release(struct ds_lf_instance *st)
     st->loaded = 0;
 }
 
-/* an unknown profile or a non-default configuration is unsupported; a NULL configuration selects the default */
+/* an unknown profile or configuration is unsupported; NULL selects TurboGrafx-16 */
 static int ds_lf_known(const char *profile_id, const char *configuration_id)
 {
     if (profile_id == NULL || strcmp(profile_id, LF_PROFILE_ID) != 0) {
         return 0;
     }
-    if (configuration_id != NULL && strcmp(configuration_id, LF_CONFIG_ID) != 0) {
+    if (configuration_id != NULL && strcmp(configuration_id, LF_CONFIG_TG16_ID) != 0 &&
+        strcmp(configuration_id, LF_CONFIG_PCE_ID) != 0) {
         return 0;
     }
     return 1;
 }
 
-static void ds_lf_fill_profile(lf_profile *p)
+static void ds_lf_fill_profile(lf_profile *p, const char *configuration_id)
 {
     memset(p, 0, sizeof *p);
     p->struct_size = sizeof(lf_profile);
     p->profile_id = LF_PROFILE_ID;
     p->core_id = LF_CORE_ID;
-    p->build_id = LF_BUILD_ID;
+    p->build_id = DS_LF_BUILD_ID;
     p->api_revision = 1u;
     p->behavior_revision = 1u;
     p->input_mask = 0xFFu;
@@ -365,7 +382,7 @@ static void ds_lf_fill_profile(lf_profile *p)
     p->max_audio_samples_per_call = (size_t)DS_LF_AUDIO_MAX_SAMPLES;
     p->media_extent_bytes = 0u;
     p->max_content_bytes = (size_t)DS_LIBFUTURO_MAX_CONTENT;
-    p->effective_configuration_id = LF_CONFIG_ID;
+    p->effective_configuration_id = configuration_id;
     p->frame_rate_numerator = 59826u;
     p->frame_rate_denominator = 1000u;
 }
@@ -385,7 +402,9 @@ lf_status lf_get_profile(const char *profile_id, const char *configuration_id, l
     if (!ds_lf_known(profile_id, configuration_id)) {
         return LF_UNSUPPORTED;
     }
-    ds_lf_fill_profile(out);
+    ds_lf_fill_profile(out, configuration_id == NULL || strcmp(configuration_id, LF_CONFIG_TG16_ID) == 0
+                                ? LF_CONFIG_TG16_ID
+                                : LF_CONFIG_PCE_ID);
     return LF_OK;
 }
 
@@ -536,6 +555,8 @@ lf_status lf_load(lf_instance *instance, const lf_load_request *request, lf_load
     void *new_mem_base = NULL;
     size_t new_mem_size = 0u;
     uint8_t carry[DS_LF_CARRY_MAX];
+    duospool_binding bindings[sizeof ds_lf_bindings / sizeof ds_lf_bindings[0]];
+    const char *effective_configuration_id;
     size_t carry_len = 0u;
     uint64_t machine_time = 0u;
     uint32_t status;
@@ -555,9 +576,12 @@ lf_status lf_load(lf_instance *instance, const lf_load_request *request, lf_load
     if (request->content_size_bytes > (size_t)DS_LIBFUTURO_MAX_CONTENT) {
         return LF_LIMIT_EXCEEDED;
     }
-    if (request->configuration_id != NULL && strcmp(request->configuration_id, LF_CONFIG_ID) != 0) {
+    if (!ds_lf_known(LF_PROFILE_ID, request->configuration_id)) {
         return LF_UNSUPPORTED;
     }
+    effective_configuration_id = request->configuration_id == NULL || strcmp(request->configuration_id, LF_CONFIG_TG16_ID) == 0
+                                     ? LF_CONFIG_TG16_ID
+                                     : LF_CONFIG_PCE_ID;
     /* own a copy of the content (LC-OWN-01); the caller may release its bytes after this call */
     new_content = (uint8_t *)ds_lf_alloc(st, request->content_size_bytes);
     if (new_content == NULL) {
@@ -573,8 +597,10 @@ lf_status lf_load(lf_instance *instance, const lf_load_request *request, lf_load
     boot_request.struct_size = (uint32_t)sizeof boot_request;
     boot_request.profile_id = "pce-hucard-2btn";
     boot_request.profile_rev = 1u;
-    boot_request.binding_count = (uint32_t)(sizeof ds_lf_bindings / sizeof ds_lf_bindings[0]);
-    boot_request.bindings = ds_lf_bindings;
+    memcpy(bindings, ds_lf_bindings, sizeof bindings);
+    bindings[0].value = strcmp(effective_configuration_id, LF_CONFIG_PCE_ID) == 0 ? "1" : "0";
+    boot_request.binding_count = (uint32_t)(sizeof bindings / sizeof bindings[0]);
+    boot_request.bindings = bindings;
     boot_request.mapper = "plain";
     boot_request.byte_order = DUOSPOOL_BYTE_ORDER_PCE;
     boot_request.header = DUOSPOOL_HEADER_NONE;
@@ -616,7 +642,7 @@ lf_status lf_load(lf_instance *instance, const lf_load_request *request, lf_load
     st->loaded = 1;
     out->loaded = 1u;
     out->content_size_bytes = request->content_size_bytes;
-    out->effective_configuration_id = LF_CONFIG_ID;
+    out->effective_configuration_id = effective_configuration_id;
     return LF_OK;
 }
 
