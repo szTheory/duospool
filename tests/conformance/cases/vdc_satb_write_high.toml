@@ -10,5 +10,5 @@ meaning = "Observe all 256 SATB words after the isolated DVSSR high-byte write w
 required = true
 control = false
 expect_outcome = "pass"
-pins = ["LED-VID-0020"]
+pins = []
 until_mclk = 1500000

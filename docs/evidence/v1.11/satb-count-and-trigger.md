@@ -60,6 +60,9 @@ progress through vertical blanking. The transfer verdict uses the data.
 | [256-word count](../../../ledger/entries/LED-VID-0020.toml) | All 256 words matched, including word 255. [The pinned test](../../../tests/conformance/cases/vdc_satb_write_high.toml) reads internal SATB bytes, so the ledger retains the qualified status pending a manual-tagged guest-fixture assertion that exposes the count boundary. |
 | [High-byte trigger](../../../ledger/entries/LED-VID-0021.toml) | The high-byte path copied its source and [the pinned low-byte path](../../../tests/conformance/cases/vdc_satb_write_low.toml) preserved the initial data. The ledger retains the qualified status pending a manual-tagged guest-fixture assertion that exposes the byte-trigger effect. |
 
+Phase 36 recorded the dispositions above. The later raw-video witness
+updates both claims for the authored cases. [Phase 43 evidence](../v1.15/satb-visible.md)
+
 The guest's manual-tagged row covers VD progress. The H7-12(b) verdicts use
 test-only observation of internal data. Physical behavior and compatibility
 remain open.

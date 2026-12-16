@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# H7-20 puts sprite 63's attribute at 4*63+3 = 255. H7-13 and H7-21
+# give origin (32,64): raw display line 80, dots 40..55 for sprite 63
+# and dots 72..87 for sprite 0. Solid SG0 and clear SG1..3 give pixel 1.
+# H7-24 gives 256 + 16*palette + 1: 305 (bank 3), 289 (bank 2), and
+# 257 if word 255 is left zero after a short copy. H7-18 gives the
+# markers' background indexes 15 and 31. Held frames sample the stable windows.
+scene	video_satb_visible_high	case=video_satb_visible_high	role=literal
+group	video_satb_visible_high	baseline	form=ROWS	class=MAN:H7-18	sym=order	kills=F0,F1
+row	video_satb_visible_high	baseline	line=active+80;x=32..88;held=2	index=8*15,16*0,8*31,25*0
+group	video_satb_visible_high	first	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_visible_high	first	line=active+80;x=56..88;held=7	index=8*31,8*0,16*289,0
+group	video_satb_visible_high	last	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_visible_high	last	line=active+80;x=32..63;held=7	index=8*15,16*305,8*31
+scene	video_satb_visible_low	case=video_satb_visible_low	role=literal
+group	video_satb_visible_low	baseline	form=ROWS	class=MAN:H7-18	sym=order	kills=F0,F1
+row	video_satb_visible_low	baseline	line=active+80;x=32..88;held=2	index=8*15,16*0,8*31,25*0
+group	video_satb_visible_low	preserved	form=ROWS	class=MAN:H7-24	sym=order	kills=F0,F1
+row	video_satb_visible_low	preserved	line=active+80;x=32..88;held=7	index=8*15,16*0,8*31,25*0

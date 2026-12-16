@@ -1,15 +1,13 @@
 # SPDX-License-Identifier: 0BSD
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 id = "LED-VID-0021"
-statement = "With repeat disabled in the authored base HuCard cases, a DVSSR high-byte write triggers the transfer and a low-byte-only write preserves SATB."
+statement = "With repeat disabled, DuoSpool's authored base HuCard cases show a DVSSR high-byte write triggering the transfer and a low-byte-only write preserving SATB."
 profile = "pce-hucard-2btn"
-status = "assumed"
+status = "supported"
 sources = ["FACT|H7-12|note (b) names access to the DVSSR high byte as the trigger", "CODE|docs/evidence/v1.11/satb-count-and-trigger.md|MAME sets its pending flag on either byte"]
-evidence = ["E0|tests/conformance/cases/vdc_satb_write_low.toml: all SATB words equal that boot's initial values", "E0|tests/conformance/cases/vdc_satb_write_high.toml: matched high-byte path copies the authored pattern", "E0|docs/evidence/v1.11/satb-count-and-trigger.md: either-byte mutation changes the low-byte path verdict"]
+evidence = ["E1|fixtures/src/satb_visible.vexp: high-byte access adds the sprites and low-byte access preserves the baseline", "E0|docs/evidence/v1.15/satb-visible.md: raw controls", "E0|docs/evidence/v1.11/satb-count-and-trigger.md: matched internal checks under three policies"]
 disagreement = "DuoSpool matches the manual's named trigger in the matched case. MAME arms on either byte in the cited implementation. Physical behavior is unresolved."
-pinning_test = "TEST:vdc_satb_write_low"
-updated = "2026-12-15"
-assumption = "The trigger observation uses internal SATB bytes. An H7-12 trigger assertion exposed through a guest-fixture observable is still missing."
+pinning_test = "TEST:video_satb_visible_low"
+updated = "2026-12-16"
 withheld = ["hardware accuracy", "transfer timing", "game compatibility"]
-revisit_phase = 36
 origin = "36-CONTEXT Evidence"

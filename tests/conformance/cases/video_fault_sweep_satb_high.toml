@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+
+id = "video_fault_sweep_satb_high"
+kind = "video_fault_sweep"
+fixture = "authored:satb-visible"
+request = "bind.powerup_policy=zero"
+expect = "rom=satb-visible;id=35;scene=video_satb_visible_high"
+meaning = "Show each raw index group detects its declared record faults"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 3400000
+checks = 1

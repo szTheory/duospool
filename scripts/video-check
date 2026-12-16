@@ -134,6 +134,7 @@ if [ -d "$root/tests/conformance/cases" ]; then
     awk '
       FNR == NR { if ($0 !~ /^#/ && $0 !~ /^[ \t]*$/) req[$1] = 1; next }
       FNR == 1 { flush() }
+      /^request = "bind[.]powerup_policy=zero"$/ { zero = 1 }
       /^id = "/ { id = $0; sub(/^id = "/, "", id); sub(/".*$/, "", id) }
       /^kind = "/ { kind = $0; sub(/^kind = "/, "", kind); sub(/".*$/, "", kind) }
       /^expect = "/ { ex = $0; sub(/^expect = "/, "", ex); sub(/"[ \t]*$/, "", ex) }
@@ -142,14 +143,14 @@ if [ -d "$root/tests/conformance/cases" ]; then
         if (id != "" && (kind == "video" || kind == "video_fault_sweep")) {
           sc = ""
           if (match(ex, /(^|;)scene=[a-z0-9_]+/)) { sc = substr(ex, RSTART, RLENGTH); sub(/^;?scene=/, "", sc) }
-          printf "VC\t%s\t%s\t%s\t%s\n", id, kind, sc, (id in req) ? 1 : 0
+          printf "VC\t%s\t%s\t%s\t%d\t%d\n", id, kind, sc, (id in req), zero
         }
         if (id == "vdc_poweron_policy_diff" && match(ex, /^roms=[^;]*/)) {
           rl = substr(ex, 6, RLENGTH - 5)
           n = split(rl, a, ",")
           for (i = 1; i <= n; i++) { sub(/@.*$/, "", a[i]); printf "PR\t%s\n", a[i] }
         }
-        id = ""; kind = ""; ex = ""
+        id = ""; kind = ""; ex = ""; zero = 0
       }
     ' "$reqf" "$@" >> "$facts" || dead "the inventory reader failed"
   fi
