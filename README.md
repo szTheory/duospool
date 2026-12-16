@@ -38,6 +38,12 @@ write. The earlier internal checks compare all 256 words under three
 power-on policies. [Raw video evidence](docs/evidence/v1.15/satb-visible.md) ·
 [Internal checks](docs/evidence/v1.11/satb-count-and-trigger.md)
 
+The repeat-on SATB fixture rewrites sprite 63's source attribute after its
+initial copy. Under zero power-on state, the settled raw index changes from
+305 to 321 with DCR bit 4 set and stays 305 with it clear. This is a scoped
+model observation, not a hardware claim. [Repeat evidence](docs/evidence/v1.16/satb-repeat.md) ·
+[Claim disposition](ledger/entries/LED-VID-0022.toml)
+
 Phase 5 (PSG raw audio) covers the tone, attenuation, DDA and noise paths; LFO modulation was split off at the cut line into Phase 5.1, which adds it.
 DuoSpool executes the authored PSG diagnostic fixtures and emits a timestamped PSG register-event log (DSPE v1) and PCM (DSPA v1: one
 point sample per 192 master clocks, 2 x u32 unsigned) before any host resampling. The PSG entries listed as supported below are E1
@@ -65,12 +71,13 @@ compatibility or qualification.
 
 Supported entries (bounded evidence): LED-CPU-0001, LED-CPU-0002, LED-CPU-0005, LED-CPU-0014, LED-CPU-0016,
 LED-IRQ-0002, LED-IRQ-0004 (part a only), LED-VID-0006, LED-VID-0008, LED-VID-0009, LED-VID-0014, LED-VID-0016,
-LED-VID-0017, LED-VID-0020, LED-VID-0021, LED-AUD-0005 and LED-AUD-0008. Supported here means the model equals the cited manual page: a documentary comparison, not a hardware measurement.
+LED-VID-0017, LED-VID-0020, LED-VID-0021, LED-VID-0022, LED-AUD-0005 and LED-AUD-0008. Supported here means the model equals the cited manual page: a documentary comparison, not a hardware measurement.
 Support applies only to the behavior covered by the recorded evidence. E0 establishes repeatability only. E4 is differential triage only. Neither qualifies a claim for support. DuoSpool claims neither physical hardware accuracy nor broad game compatibility. Assumed, open, and deferred entries are shown in the full claim inventory linked above.
 Each Phase 4 entry is scoped by its statement to the page-stated part only: LED-VID-0008 covers the RR, DV and VD flags, their
 enables and the clear on read (the OR and CR flags are raised by the sprite model, a labelled assumption outside the E1 statement), LED-VID-0009 the next-line statements for BXR and
-BYR, LED-VID-0014 the trigger, the length and the DCR bits of the VRAM copy (the cancel at a display start is a modelling reading), and
-LED-VID-0017 exactly the control register contents 00h and 01h. LED-AUD-0005 covers the wave RAM modes with the D/A load stated for
+BYR, LED-VID-0014 the trigger, the length and the DCR bits of the VRAM copy (the cancel at a display start is a modelling reading),
+LED-VID-0017 exactly the control register contents 00h and 01h, and LED-VID-0022 the repeat-on/off settled effect in the authored
+zero-policy HuCards after one source rewrite. LED-AUD-0005 covers the wave RAM modes with the D/A load stated for
 chON 1 and DDA 1 only (a latch load with chON 0 is a labelled assumption), and LED-AUD-0008 covers silence at chON 0, at R1 or R5 $00 and at a P8-10 sum of
 16 or more, and a strictly lower level per register step only while that sum stays at most 4.
 

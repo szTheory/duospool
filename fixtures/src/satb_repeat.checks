@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Guest readbacks prove the old and rewritten palette bytes in VRAM word $10ff.
+id=36
+checks=2
+1	attribute-before-rewrite	MAN:H7-5	Source attribute word 255 reads palette byte 3 before the rewrite
+2	attribute-after-rewrite	MAN:H7-5	Source attribute word 255 reads palette byte 4 after the rewrite

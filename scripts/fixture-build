@@ -61,6 +61,7 @@ cpu_blk cpu-blk-irq 32 -D BLK_IRQ
 vdc_irq vdc-irq-263 32 -D LINES=263
 vdc_satb_write vdc-satb-write-low 32 -D SATB_WRITE_LOW
 satb_visible satb-visible-low 32 -D SATB_WRITE_LOW
+satb_repeat satb-repeat-off 32 -D SATB_REPEAT=0
 vce_pal vce-pal-nopal 32 -D NOPAL'
 
 src=$root/fixtures/src

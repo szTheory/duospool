@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+
+id = "video_fault_sweep_satb_repeat_on_reference"
+kind = "video_fault_sweep"
+fixture = "authored:satb-repeat"
+request = "bind.powerup_policy=zero"
+expect = "rom=satb-repeat;id=36;scene=video_satb_repeat_on_reference"
+meaning = "Show the initial and reference groups detect their declared record faults"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 3400000
+checks = 2
