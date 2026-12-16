@@ -523,6 +523,10 @@ void retro_set_input_state(retro_input_state_t cb)
     ds_input_state = cb;
 }
 
+#ifdef DS_LIBRETRO_STATE_PROOF
+#include "state_proof.inc"
+#endif
+
 /* ---- lifecycle ---- */
 
 void retro_init(void)
@@ -530,12 +534,18 @@ void retro_init(void)
     /* idempotent reset: free any singleton left by a frontend that called init twice (or loaded without unloading) instead of
      * memsetting over live allocations, then clear the state. The libretro contract calls init once, so this is a robustness path. */
     ds_release();
+#ifdef DS_LIBRETRO_STATE_PROOF
+    ds_proof_clear();
+#endif
 }
 
 /* release every buffer and clear the stored callbacks; idempotent, safe after retro_unload_game and safe to call twice */
 void retro_deinit(void)
 {
     ds_release();
+#ifdef DS_LIBRETRO_STATE_PROOF
+    ds_proof_clear();
+#endif
     ds_environ = NULL;
     ds_log = NULL;
     ds_video = NULL;
@@ -555,7 +565,11 @@ void retro_get_system_info(struct retro_system_info *info)
         return;
     }
     memset(info, 0, sizeof *info);
+#ifdef DS_LIBRETRO_STATE_PROOF
+    info->library_name = "duospool (state proof)";
+#else
     info->library_name = "duospool";
+#endif
     info->library_version = "0.3.0";
     info->valid_extensions = "pce";
     info->need_fullpath = false;
@@ -815,6 +829,7 @@ void retro_run(void)
     }
 }
 
+#ifndef DS_LIBRETRO_STATE_PROOF
 size_t retro_serialize_size(void)
 {
     return 0u;
@@ -833,6 +848,7 @@ bool retro_unserialize(const void *data, size_t len)
     (void)len;
     return false;
 }
+#endif
 
 void retro_cheat_reset(void)
 {
