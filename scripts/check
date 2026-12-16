@@ -4756,7 +4756,7 @@ stage_preview_negatives() {
 }
 
 # console (phase 29; CONS-02, CONS-04): the seven runs of scripts/console-runs on the gate module and on the preview module, judged by
-# scripts/console-check, and the source guard over the console default of every host. Equal outputs of one implementation are E0
+# scripts/console-check, and the source guard over the retained console bindings. Equal outputs of one implementation are E0
 # repeatability only; the guard is a source constant check, not a macOS runtime proof.
 # cg_runs MODULE FIXTURE OUT: write the seven runs; a failed run or a leaked path is a harness error
 cg_runs() {
@@ -4796,10 +4796,10 @@ stage_console() {
   return 0
 }
 
-# cg_files: the thirteen files the guard reads, derived from its own rules
-cg_files="hosts/libretro/libretro.c hosts/libfuturo/libfuturo_adapter.c hosts/libfuturo/fitcheck.c consumer/macos/MachineSession.m consumer/main.c tests/conformance/runner.c tests/api/api_test.c tests/bench/bench.c tests/fuzz/target_script.c scripts/run-check consumer/run-cli.sh scripts/consumer-proof scripts/check"
+# Files required by the portable guard rules.
+cg_portable_files="hosts/libretro/libretro.c hosts/libfuturo/libfuturo_adapter.c hosts/libfuturo/fitcheck.c consumer/main.c tests/conformance/runner.c tests/api/api_test.c tests/bench/bench.c tests/fuzz/target_script.c scripts/run-check consumer/run-cli.sh scripts/consumer-proof scripts/check"
 
-# cg_copy DIR: copy the thirteen guarded files to DIR at their repository paths; a file that is missing from the tree or from the copy
+# cg_copy DIR: copy the selected guard inputs to DIR at their repository paths; a file that is missing from the tree or from the copy
 # is a broken control (T-29-06), so the guard cannot be passing over a smaller set than the one it names
 cg_copy() {
   rm -rf "$1"
@@ -4834,11 +4834,21 @@ cg_fault() {
     return 1
   fi
   mv "$cgf_root/mutated.tmp" "$cgf_root/$cgf_file"
-  if ! checker sh "$here/console-default-guard" --root "$cgf_root" --expect "$cgf_exp" > "$tmp/case.out"; then
+  if ! cg_guard --root "$cgf_root" --expect "$cgf_exp" > "$tmp/case.out"; then
     cat "$tmp/case.out"
     echo "CONTROL BROKEN console-guard-$cgf_name"
     return 1
   fi
+  return 0
+}
+
+cg_guard() {
+  checker sh "$here/console-default-guard" ${cg_guard_flag:+"$cg_guard_flag"} "$@"
+}
+
+cg_run_fault() {
+  cg_n=$((cg_n + 1))
+  cg_fault "$@" || { cg_frc=$?; [ "$cg_frc" -ne 2 ] || return 2; cg_bad=1; }
   return 0
 }
 
@@ -4859,11 +4869,13 @@ stage_console_negatives() {
   cg_n=$n
   cg_bad=0
   cg_scratch="$tmp/console-neg"
+  cg_files=$cg_portable_files
+  cg_guard_flag=
   rm -rf "$cg_scratch"
   mkdir -p "$cg_scratch/home" "$cg_scratch/tmp" || { echo "HARNESS_ERROR cannot create the console negatives scratch"; return 2; }
   # (b) the guard, on scratch roots: the unmutated copy passes, then one fault per file and per rule
   cg_copy "$cg_scratch/base" || { cg_rc=$?; [ "$cg_rc" -eq 2 ] && return 2; cg_bad=1; }
-  if ! checker sh "$here/console-default-guard" --root "$cg_scratch/base" > "$tmp/case.out"; then
+  if ! cg_guard --root "$cg_scratch/base" > "$tmp/case.out"; then
     cat "$tmp/case.out"; cg_bad=1; echo "CONTROL BROKEN console-guard-baseline"
   fi
   cg_n=$((cg_n + 1))
@@ -4872,24 +4884,10 @@ stage_console_negatives() {
   cg_anch=CONSOLE_GUARD_ANCHOR
   cg_flip_bind='s/\(--bind io_1000_d6_\)value=1/\1value=0/'
   cg_flip_entry='s/{"io_1000_d6_value", "1"}/{"io_1000_d6_value", "0"}/'
-  cg_run_fault() {
-    cg_n=$((cg_n + 1))
-    cg_fault "$@" || { cg_frc=$?; [ "$cg_frc" -ne 2 ] || return 2; cg_bad=1; }
-    return 0
-  }
   cg_run_fault libretro-table "$cg_dflt" hosts/libretro/libretro.c sed -e 's/{"io_1000_d6_value", DS_CONSOLE_D6_TG16}/{"io_1000_d6_value", "1"}/' || return 2
   cg_run_fault libretro-define "$cg_dflt" hosts/libretro/libretro.c sed -e 's/^#define DS_CONSOLE_D6_TG16 "0"/#define DS_CONSOLE_D6_TG16 "1"/' || return 2
   cg_run_fault libfuturo-table "$cg_dflt" hosts/libfuturo/libfuturo_adapter.c sed -e 's/{"io_1000_d6_value", "0"}/{"io_1000_d6_value", "1"}/' || return 2
   cg_run_fault fitcheck-table "$cg_dflt" hosts/libfuturo/fitcheck.c sed -e 's/{"io_1000_d6_value", "0"}/{"io_1000_d6_value", "1"}/' || return 2
-  cg_run_fault macos-product "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/^#define DSHostProductD6 "0"/#define DSHostProductD6 "1"/' || return 2
-  cg_run_fault macos-select "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/DSHostD6Default DSHostProofD6/DSHostD6Default SWAPTMP/' \
-    -e 's/DSHostD6Default DSHostProductD6/DSHostD6Default DSHostProofD6/' -e 's/DSHostD6Default SWAPTMP/DSHostD6Default DSHostProductD6/' || return 2
-  cg_run_fault macos-proof "$cg_expl" consumer/macos/MachineSession.m sed -e 's/^#define DSHostProofD6 "1"/#define DSHostProofD6 "0"/' || return 2
-  cg_run_fault macos-pad-product "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/^#define DSHostProductNeutralPad 0xBFu/#define DSHostProductNeutralPad 0xFFu/' || return 2
-  cg_run_fault macos-pad-proof "$cg_expl" consumer/macos/MachineSession.m sed -e 's/^#define DSHostProofNeutralPad 0xFFu/#define DSHostProofNeutralPad 0xBFu/' || return 2
-  cg_run_fault macos-pad-select "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/DSHostNeutralPad DSHostProofNeutralPad/DSHostNeutralPad SWAPTMP/' \
-    -e 's/DSHostNeutralPad DSHostProductNeutralPad/DSHostNeutralPad DSHostProofNeutralPad/' -e 's/DSHostNeutralPad SWAPTMP/DSHostNeutralPad DSHostProductNeutralPad/' || return 2
-  cg_run_fault macos-table "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/{"io_1000_d6_value", DSHostD6Default}/{"io_1000_d6_value", "1"}/' || return 2
   cg_run_fault explicit-main "$cg_expl" consumer/main.c sed -e "$cg_flip_entry" || return 2
   cg_run_fault explicit-runner "$cg_expl" tests/conformance/runner.c sed -e "$cg_flip_entry" || return 2
   cg_run_fault explicit-api "$cg_expl" tests/api/api_test.c sed -e "$cg_flip_entry" || return 2
@@ -4903,8 +4901,6 @@ stage_console_negatives() {
     !d && (i = index($0, p)) { $0 = substr($0, 1, i - 1) q substr($0, i + length(p)); d = 1 } { print }' || return 2
   cg_run_fault anchor-libretro "$cg_anch" hosts/libretro/libretro.c sed -e '/{"io_1000_d6_value", /d' || return 2
   cg_run_fault anchor-libfuturo "$cg_anch" hosts/libfuturo/libfuturo_adapter.c sed -e '/{"io_1000_d6_value", /d' || return 2
-  cg_run_fault anchor-macos "$cg_anch" consumer/macos/MachineSession.m sed -e '/^#define DSHostProductD6 /d' || return 2
-  cg_run_fault anchor-macos-pad "$cg_anch" consumer/macos/MachineSession.m sed -e '/^#define DSHostProductNeutralPad /d' || return 2
   # (c) live: an image that never reads bit 6 cannot pass the check
   if ! build/gate/ds_runner --emit plain-512k > "$cg_scratch/plain-512k.pce"; then
     echo "HARNESS_ERROR build/gate/ds_runner --emit plain-512k failed"
@@ -5015,6 +5011,41 @@ stage_console_negatives() {
   [ "$cg_bad" -eq 0 ] || return 1
   echo "CONSOLE_NEG_RESULT ok controls=$cg_n evidence=E0-repeatability-only"
   return 0
+}
+
+# The legacy console guard only reads source constants and can run without macOS tools or a window.
+legacy_appkit_console() {
+  checker sh "$here/console-default-guard" --appkit || return $?
+  echo "APPKIT_CONSOLE_STAGE ok evidence=source-constant-not-runtime-proof"
+}
+
+legacy_appkit_console_negatives() {
+  cg_scratch="$tmp/appkit-console-neg"
+  cg_files=consumer/macos/MachineSession.m
+  cg_guard_flag=--appkit
+  cg_n=0
+  cg_bad=0
+  cg_dflt=CONSOLE_DEFAULT_NOT_TG16
+  cg_expl=CONSOLE_EXPLICIT_CHANGED
+  cg_anch=CONSOLE_GUARD_ANCHOR
+
+  cg_copy "$cg_scratch/base" || return $?
+  cg_guard --root "$cg_scratch/base" || return $?
+  mkdir "$cg_scratch/missing" || return 2
+  cg_guard --root "$cg_scratch/missing" --expect "$cg_anch" || return $?
+  cg_run_fault macos-product "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/^#define DSHostProductD6 "0"/#define DSHostProductD6 "1"/' || return 2
+  cg_run_fault macos-select "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/DSHostD6Default DSHostProofD6/DSHostD6Default SWAPTMP/' \
+    -e 's/DSHostD6Default DSHostProductD6/DSHostD6Default DSHostProofD6/' -e 's/DSHostD6Default SWAPTMP/DSHostD6Default DSHostProductD6/' || return 2
+  cg_run_fault macos-proof "$cg_expl" consumer/macos/MachineSession.m sed -e 's/^#define DSHostProofD6 "1"/#define DSHostProofD6 "0"/' || return 2
+  cg_run_fault macos-pad-product "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/^#define DSHostProductNeutralPad 0xBFu/#define DSHostProductNeutralPad 0xFFu/' || return 2
+  cg_run_fault macos-pad-proof "$cg_expl" consumer/macos/MachineSession.m sed -e 's/^#define DSHostProofNeutralPad 0xFFu/#define DSHostProofNeutralPad 0xBFu/' || return 2
+  cg_run_fault macos-pad-select "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/DSHostNeutralPad DSHostProofNeutralPad/DSHostNeutralPad SWAPTMP/' \
+    -e 's/DSHostNeutralPad DSHostProductNeutralPad/DSHostNeutralPad DSHostProofNeutralPad/' -e 's/DSHostNeutralPad SWAPTMP/DSHostNeutralPad DSHostProductNeutralPad/' || return 2
+  cg_run_fault macos-table "$cg_dflt" consumer/macos/MachineSession.m sed -e 's/{"io_1000_d6_value", DSHostD6Default}/{"io_1000_d6_value", "1"}/' || return 2
+  cg_run_fault anchor-macos "$cg_anch" consumer/macos/MachineSession.m sed -e '/^#define DSHostProductD6 /d' || return 2
+  cg_run_fault anchor-macos-pad "$cg_anch" consumer/macos/MachineSession.m sed -e '/^#define DSHostProductNeutralPad /d' || return 2
+  [ "$cg_bad" -eq 0 ] || return 1
+  echo "APPKIT_CONSOLE_NEG_RESULT ok controls=$((cg_n + 1)) evidence=source-constant-not-runtime-proof"
 }
 
 # readme_claim_re: the withheld-claim expression both adapter README helpers and scripts/docs-check apply. One definition in this
@@ -8540,6 +8571,8 @@ run_stage pcm-diff stage_pcm_diff
 # required stage inventory. The portable and adapter stages above
 # continue to run in the full gate.
 case "$only_stage" in
+  appkit-console) run_stage appkit-console legacy_appkit_console ;;
+  appkit-console-negatives) run_stage appkit-console-negatives legacy_appkit_console_negatives ;;
   native-host) run_stage native-host legacy_native_host ;;
   native-host-negatives) run_stage native-host-negatives legacy_native_host_negatives ;;
   native-production-build) run_stage native-production-build legacy_native_production_build ;;

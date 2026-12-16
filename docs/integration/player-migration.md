@@ -30,6 +30,26 @@ Each stage can rebuild its own prerequisites.
 | Format refusals | `sh scripts/check --stage conformance` and `sh scripts/check --stage headless` | Conformance cases such as `ref_size_8192` and `ref_header_copier512` check typed HuCard admission refusals. The headless matrix includes missing, truncated and corrupt captured artifacts and malformed manifests. |
 | Both effective I/O bindings | `sh scripts/check --stage conformance` and `sh scripts/check --stage console` | `io_probe_d6_0` observes guest bit value `00` and path marker `01`. `io_probe_d6_1` observes `40` and marker `02`. The libretro harness ties named options and reset application to the expected frame outcomes. |
 
+The shared `console` stage checks the libretro and LibFuturo defaults and
+explicit headless bindings. Its runtime matrix exercises both console
+outcomes on the gate and preview libretro modules. `console-negatives` checks
+source-binding faults, malformed evidence, and a module that ignores the
+console choice. The relocated installed C consumer runs separately under
+`consumer-proof`, with controls under `consumer-negatives`.
+
+For an absence check, make a fresh disposable checkout of the revision being
+tested. Remove `consumer/macos/` and `consumer/build-macos.sh` from that copy,
+confirm both paths are absent, and run each stage with `--timing`.
+
+```sh
+for stage in console console-negatives libfuturo libfuturo-negatives consumer-proof consumer-negatives; do
+  sh scripts/check --stage "$stage" --timing || exit "$?"
+done
+```
+
+In a separate intact checkout, run `sh scripts/check --timing` for the full
+headless gate. Save the receipts before removing the disposable checkouts.
+
 The on-demand `media-video` suite still exercises AppKit's own malformed
 record parser. The portable checks cover the raw stream, sink contract and
 record loss. The frontend run below covers the complete software recording.
@@ -51,9 +71,20 @@ acceptance by the supported routes' own checks.
 
 ## Legacy AppKit removal inventory
 
-The full gate and its Linux CI wrapper no longer dispatch the three legacy
-stages. Their named invocations and the desktop proof remain available on
-demand. Candidates for later removal:
+The full gate and its Linux CI wrapper dispatch only the retained checks.
+Run the legacy source proof with `sh scripts/check --stage appkit-console`
+and its fault controls with `sh scripts/check --stage appkit-console-negatives`.
+These stages check the AppKit binding selection, product and proof values,
+and expected neutral pad bytes (`BF` and `FF`). They need the legacy source
+and run without a macOS build or window. The native fixture, marker and
+callback controls, production build, and desktop proof also remain on demand.
+
+Full removal would retire the reproducible standalone native macOS fallback.
+The DuoSpool route was verified in the pinned local LibFuturo Player candidate.
+Stock Player 0.2.0 lacks that route. The adoption and fallback decision stays
+open. [Local package handoff](../evidence/v1.14/libfuturo-handoff.md)
+
+Candidates for later removal:
 
 - The standalone app and media layer in `consumer/macos/`, including
   `PlayerApp.m`, `MachineSession.m`, `HostMedia.m` and `AudioRender.c`.

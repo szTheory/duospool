@@ -122,7 +122,9 @@ The custom AppKit player is deprecated. Its macOS checks run on demand
 using `--stage native-host` for relocated fixtures and media without an app
 window, `--stage native-host-negatives` for marker and callback controls, and
 `--stage native-production-build` to compile the app. The stages report a
-platform skip outside macOS. For the full legacy desktop suite, run:
+platform skip outside macOS. The source-only `--stage appkit-console` and
+`--stage appkit-console-negatives` run on any gate platform. For the full
+legacy desktop suite, run:
 
 ```sh
 DUOSPOOL_NATIVE_DESKTOP=1 sh scripts/check --stage native-host
