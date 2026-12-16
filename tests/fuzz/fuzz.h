@@ -35,6 +35,8 @@ extern struct ds_fuzz_info ds_fuzz_last;
 
 int ds_fuzz_loader(const uint8_t *d, size_t n);
 int ds_fuzz_script(const uint8_t *d, size_t n);
+/* the save-state load path (target_state.c, target_state.h). Its input is a whole state file, far above DS_FUZZ_INPUT_CAP */
+int ds_fuzz_state(const uint8_t *d, size_t n);
 
 /* an invariant failed: print INVARIANT TARGET: WHAT on stderr and return 1 (the value a target returns) */
 int ds_fuzz_fail(const char *target, const char *what);
