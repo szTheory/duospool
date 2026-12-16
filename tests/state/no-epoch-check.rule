@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The source mutation of the state negatives stage (SLOT-01): the codec no longer
+# refuses another behaviour epoch (the file length is never zero there). The
+# state proof harness must fail on its case named epoch.
+tag=rule-state-no-epoch
+file=hosts/libretro/ds_state.c
+anchor=if (epoch != DS_BEHAVIOUR_EPOCH) {
+replace=if (epoch != DS_BEHAVIOUR_EPOCH && len == 0u) {
