@@ -3947,9 +3947,10 @@ stage_consumer_negatives() {
   return "$cn_r"
 }
 
-# The routine macOS gate exercises the relocated fixture and synthetic media.
-# Desktop tracer, picker and lifecycle checks are an explicit local opt-in.
-stage_native_host() {
+# The on-demand legacy macOS stage exercises the relocated fixture and
+# synthetic media. Its desktop tracer, picker and lifecycle checks use an
+# explicit local opt-in.
+legacy_native_host() {
   if [ "$(uname -s)" != Darwin ]; then
     echo "NATIVE_HOST_SKIP platform=non-macOS coverage=not-exercised"
     return 77
@@ -4008,7 +4009,7 @@ stage_native_host() {
 # real-time callback whitelist are shown able to fail. Each control mutates the
 # log or a source copy and requires a typed refusal; a control that passes is
 # broken. No full UI suite is rerun for a marker mutation.
-stage_native_host_negatives() {
+legacy_native_host_negatives() {
   if [ "$(uname -s)" != Darwin ]; then
     echo "NATIVE_HOST_NEGATIVES_SKIP platform=non-macOS coverage=not-exercised"
     return 77
@@ -5447,13 +5448,13 @@ stage_libfuturo_negatives() {
 }
 
 # native-production-build (CR-01, phase 12 fix): the documented non-proof build
-# path is compiled and linked by the gate so it cannot silently rot again.
+# path can still be compiled and linked by an explicit legacy stage request.
 # `build-macos.sh --build` with DS_HOST_PROOF unset is exactly the README's
 # normal local-use command; the stage requires its NATIVE_BUILD marker with
 # proof=0, so a build script that exits 0 without producing a product is a
 # harness error, never a pass. Non-macOS records SKIP (the same named platform
 # gap as native-host).
-stage_native_production_build() {
+legacy_native_production_build() {
   if [ "$(uname -s)" != Darwin ]; then
     echo "NATIVE_PRODUCTION_BUILD_SKIP platform=non-macOS coverage=not-exercised"
     return 77
@@ -8534,9 +8535,15 @@ run_stage triage-summary-negatives stage_triage_summary_negatives
 run_stage pair-trace stage_pair_trace
 run_stage sweep-titles stage_sweep_titles
 run_stage pcm-diff stage_pcm_diff
-run_stage native-host stage_native_host
-run_stage native-host-negatives stage_native_host_negatives
-run_stage native-production-build stage_native_production_build
+
+# The deprecated AppKit player keeps its explicit checks outside the
+# required stage inventory. The portable and adapter stages above
+# continue to run in the full gate.
+case "$only_stage" in
+  native-host) run_stage native-host legacy_native_host ;;
+  native-host-negatives) run_stage native-host-negatives legacy_native_host_negatives ;;
+  native-production-build) run_stage native-production-build legacy_native_production_build ;;
+esac
 
 if [ -n "$only_stage" ]; then
   # one stage: its own CHECK line is the whole output; the exit status is that stage's verdict

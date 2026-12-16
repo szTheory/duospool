@@ -3,44 +3,126 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # Build and qualify the pinned local arm64 Player from a task-owned prefix.
-# Usage: sh verify.sh [--build-only] LIBFUTURO_CHECKOUT SCRATCH_PARENT
-#        sh verify.sh --observe QUALIFIED_WORK_DIRECTORY
+# Usage: sh verify.sh [--acceptance] [--build-only] LIBFUTURO_CHECKOUT SCRATCH_PARENT
+#        sh verify.sh [--acceptance] --observe QUALIFIED_WORK_DIRECTORY
 # Each build invocation retains its own receipts and logs under SCRATCH_PARENT.
 set -eu
 LC_ALL=C
 export LC_ALL
+
+run_installed_player() {
+  proof_directory=$(mktemp -d "$work/$1.XXXXXX") || return
+  shift
+  mkdir "$proof_directory/home" "$proof_directory/tmp" || return
+  launchctl asuser "$(id -u)" env -i HOME="$proof_directory/home" \
+    CFFIXED_USER_HOME="$proof_directory/home" TMPDIR="$proof_directory/tmp" \
+    PATH=/usr/bin:/bin:/opt/homebrew/bin \
+    python3 - "$work" "$binary" "$@" <<'PY'
+import subprocess
+import sys
+
+work, binary, *arguments = sys.argv[1:]
+result = subprocess.run([binary, *arguments], cwd=work, timeout=35)
+if result.returncode != 0:
+    print(f"Player process status {result.returncode}", file=sys.stderr)
+sys.exit(result.returncode)
+PY
+}
+
+observe_acceptance() {
+  fixture="$work/fixtures/fixtures/consumer-io.pce"
+  test "$(shasum -a 256 "$fixture" | cut -d ' ' -f 1)" = 76abddfa1fef24c07df054c846b931eeccd2d71c65bb76f2e56e951c83fe69bb
+  malformed="$work/malformed.pce"
+  test "$(wc -c < "$malformed" | tr -d ' ')" = 29
+  test "$(shasum -a 256 "$malformed" | cut -d ' ' -f 1)" = d5e1afc439d3fe64f1e7a62a378b19fca86bc2c83c9a653b723149eaabcfa839
+  for mode in tg16 pce; do
+    for run in initial reopen; do
+      receipt="$work/acceptance-$mode-$run.log"
+      if ! run_installed_player "acceptance-$mode-$run" \
+        --verify-duospool-acceptance "$mode" "$fixture" "$malformed" >"$receipt" 2>&1; then
+        cat "$receipt" >&2
+        exit 1
+      fi
+      cat "$receipt"
+      if ! awk -v mode="$mode" '
+        $1 == "duospool_player_acceptance:" {
+          count++
+          for (i = 2; i <= NF; i++) {
+            if (split($i, value, "=") != 2 || value[1] in field) bad = 1
+            field[value[1]] = value[2]
+          }
+        }
+        $1 == "duospool_audio_acceptance_v1" {
+          audioCount++
+          for (i = 2; i <= NF; i++) {
+            if (split($i, value, "=") != 2 || value[1] in audio) bad = 1
+            audio[value[1]] = value[2]
+          }
+        }
+        function uint(value) { return value ~ /^[0-9]+$/ }
+        function q15(value) { return value ~ /^-?[0-9]+$/ && value + 0 >= -32768 && value + 0 <= 32767 }
+        END {
+          cueCount = split(field["sequences"], sequence, ",")
+          ordered = cueCount == 7 && uint(sequence[1]) && sequence[1] + 0 > 0
+          for (i = 2; i <= cueCount; i++)
+            ordered = ordered && uint(sequence[i]) && sequence[i] + 0 > sequence[i - 1] + 0
+          exit !(bad != 1 && count == 1 && field["mode"] == mode && field["result"] == "pass" &&
+                 field["input"] == "press-release" && field["reset"] == "fresh" &&
+                 field["cancel"] == "advancing" && field["refusal"] == "advancing" &&
+                 field["late_error"] == "shown" && field["retry"] == "fresh" &&
+                 field["close"] == "drained" && field["pcm"] == "stereo-played" &&
+                 field["width"] == "256" && field["height"] == "240" && field["rgb24_bytes"] == "184320" &&
+                 field["cues"] == "neutral,I,released,II,released,right,released" && ordered &&
+                 uint(field["complete_frames"]) && field["complete_frames"] + 0 >= cueCount &&
+                 uint(field["initial_generation"]) && field["initial_generation"] + 0 > 0 &&
+                 uint(field["reset_generation"]) &&
+                 field["reset_generation"] + 0 > field["initial_generation"] + 0 &&
+                 uint(field["retry_generation"]) &&
+                 field["retry_generation"] + 0 > field["reset_generation"] + 0 &&
+                 uint(field["cancel_before"]) && uint(field["cancel_after"]) &&
+                 field["cancel_after"] + 0 > field["cancel_before"] + 0 &&
+                 uint(field["refusal_before"]) && uint(field["refusal_after"]) &&
+                 field["refusal_before"] + 0 >= field["cancel_after"] + 0 &&
+                 field["refusal_after"] + 0 > field["refusal_before"] + 0 &&
+                 audioCount == 1 && audio["rate_hz"] == "48000" && audio["channels"] == "2" &&
+                 audio["played_back"] == "1" && uint(audio["frames"]) && audio["frames"] + 0 > 1 &&
+                 uint(audio["samples"]) && audio["samples"] + 0 == 2 * audio["frames"] &&
+                 uint(audio["left_positive"]) && uint(audio["right_positive"]) &&
+                 audio["left_positive"] + 0 > 0 && audio["right_positive"] + 0 > 0 &&
+                 audio["left_positive"] + 0 <= audio["frames"] + 0 &&
+                 audio["right_positive"] + 0 <= audio["frames"] + 0 &&
+                 audio["left_variation"] == "1" && audio["right_variation"] == "1" &&
+                 q15(audio["left_min_q15"]) && q15(audio["left_max_q15"]) &&
+                 q15(audio["right_min_q15"]) && q15(audio["right_max_q15"]) &&
+                 audio["left_max_q15"] + 0 > 0 && audio["right_max_q15"] + 0 > 0 &&
+                 audio["left_min_q15"] + 0 < audio["left_max_q15"] + 0 &&
+                 audio["right_min_q15"] + 0 < audio["right_max_q15"] + 0)
+        }
+      ' "$receipt"; then
+        echo "Missing or invalid $mode $run lifecycle receipt." >&2
+        exit 1
+      fi
+    done
+  done
+  printf 'PLAYER_ACCEPTANCE_RESULT pass\n'
+}
 
 observe_player() {
   installed="$work/installed/DuoSpool.app"
   executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$installed/Contents/Info.plist")
   binary="$installed/Contents/MacOS/$executable"
   grep -Fxq "$(shasum -a 256 "$binary")" "$work/identity.txt"
+  if [ "$acceptance" -eq 1 ]; then
+    grep -Fxq 'duospool_acceptance=1' "$work/identity.txt"
+  fi
   fixture="$work/fixtures/fixtures/io-probe.pce"
   test "$(shasum -a 256 "$fixture" | cut -d ' ' -f 1)" = 6bd914fafd978d4077cef0eb0d179aa6d767f3774a7f8c1b5023a676b96d7f3b
   for path in upstream duospool sdk-build player-build core-build sdk-relocated core-prefix; do
     test ! -e "$work/$path"
   done
   for mode in tg16 pce; do
-    run_dir=$(mktemp -d "$work/probe-$mode.XXXXXX")
-    mkdir "$run_dir/home" "$run_dir/tmp"
-    if ! launchctl asuser "$(id -u)" env -i HOME="$run_dir/home" \
-      CFFIXED_USER_HOME="$run_dir/home" TMPDIR="$run_dir/tmp" \
-      PATH=/usr/bin:/bin:/opt/homebrew/bin \
-      python3 - "$binary" "$mode" "$fixture" "$work" >"$work/player-$mode.log" 2>&1 <<'PY'
-import subprocess
-import sys
-
-binary, mode, fixture, work = sys.argv[1:]
-result = subprocess.run(
-    [binary, "--verify-duospool-console", mode, fixture],
-    cwd=work,
-    timeout=35,
-)
-if result.returncode != 0:
-    print(f"Player process status {result.returncode}", file=sys.stderr)
-sys.exit(result.returncode)
-PY
-    then
+    if ! run_installed_player "probe-$mode" --verify-duospool-console "$mode" "$fixture" \
+      >"$work/player-$mode.log" 2>&1; then
       cat "$work/player-$mode.log" >&2
       exit 1
     fi
@@ -70,8 +152,16 @@ PY
     fi
   done
   printf 'PLAYER_PROOF_RESULT pass\n'
+  if grep -Fxq 'duospool_acceptance=1' "$work/identity.txt"; then
+    observe_acceptance
+  fi
 }
 
+acceptance=0
+if [ "$#" -gt 0 ] && [ "$1" = "--acceptance" ]; then
+  acceptance=1
+  shift
+fi
 if [ "$#" -eq 2 ] && [ "$1" = "--observe" ]; then
   work=$(cd "$2" && pwd -P)
   observe_player
@@ -83,7 +173,7 @@ if [ "$#" -eq 3 ] && [ "$1" = "--build-only" ]; then
   shift
 fi
 if [ "$#" -ne 2 ]; then
-  echo "usage: sh verify.sh [--build-only] LIBFUTURO_CHECKOUT SCRATCH_PARENT" >&2
+  echo "usage: sh verify.sh [--acceptance] [--build-only] LIBFUTURO_CHECKOUT SCRATCH_PARENT" >&2
   exit 2
 fi
 if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
@@ -110,6 +200,11 @@ rm "$work/upstream.tar" "$work/duospool.tar"
 cp "$root/hosts/libfuturo/libfuturo_adapter.c" "$work/duospool/hosts/libfuturo/"
 git -C "$work/upstream" apply --check "$here/sdk.patch" "$here/player.patch"
 git -C "$work/upstream" apply "$here/sdk.patch" "$here/player.patch"
+if [ "$acceptance" -eq 1 ]; then
+  git -C "$work/upstream" apply --check "$here/acceptance.patch"
+  git -C "$work/upstream" apply "$here/acceptance.patch"
+  printf 'DuoSpool malformed HuCard v1\n' >"$work/malformed.pce"
+fi
 
 sdk_path=$(xcrun --sdk macosx --show-sdk-path)
 clang_path=$(xcrun --find clang)
@@ -208,6 +303,10 @@ fi
   shasum -a 256 "$here/sdk.patch" "$here/player.patch" \
     "$work/duospool/hosts/libfuturo/libfuturo_adapter.c" \
     "$work/sdk-relocated"/lib/*.a "$binary"
+  if [ "$acceptance" -eq 1 ]; then
+    printf 'duospool_acceptance=1\n'
+    shasum -a 256 "$here/acceptance.patch" "$work/malformed.pce"
+  fi
 } >"$work/identity.txt"
 
 for path in upstream duospool sdk-build player-build core-build sdk-relocated; do

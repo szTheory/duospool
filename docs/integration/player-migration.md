@@ -1,21 +1,21 @@
 # Player migration
 
-DuoSpool’s player priorities are LibFuturo Player and RetroArch. The routine
-macOS gate keeps the custom player's isolated fixture and media coverage and
-runs without an app window. The hosted gate already runs on Ubuntu. The native
-fixture proof binds the PC Engine I/O value, while the custom app defaults to
-TurboGrafx-16. Run focused desktop coverage on demand with
+DuoSpool’s player priorities are LibFuturo Player and RetroArch. Both routes
+passed the authored-fixture acceptance checks, and the custom AppKit player
+is deprecated. Its checks run on demand. The native fixture proof binds the
+PC Engine I/O value, while the custom app defaults to TurboGrafx-16. Run
+focused desktop coverage with
 `sh consumer/build-macos.sh --proof-local tracer`, `ui-shell` or `ui`. Use
 `DUOSPOOL_NATIVE_DESKTOP=1 sh scripts/check --stage native-host` for the
 full legacy desktop check.
 
-| Custom-player check | What it proves today | Where coverage belongs |
+| Legacy custom-player check | What it observes | Replacement coverage |
 | --- | --- | --- |
-| `fixture` and `pacing` | Authored `consumer-io` guest sees neutral, I and II transitions, asserts expected raw cues and PCM, and exercises queue, focus-release, reset and frame-delivery behavior with synthetic audio | Carry guest-visible input, complete frame and raw PCM expectations into headless checks. Keep queue, polling, held-button release and reset at each player seam. |
-| `media-video` | Checks malformed and lost DSVR records, decoded pixel values and complete frames | Keep format and raw-video checks headless. Exercise the actual player's pixel format, dimensions, full-frame delivery and output in both console modes. |
-| `media` | Checks PCM counter validation, conversion, bounded ring and render behavior with synthetic requests, including underflow and overflow | Keep the guest PCM oracle headless. At each actual player, assert audio format, meaningful nonempty output and correct behavior through stop or reload. AppKit ring-specific checks follow the custom player out only after its retirement. |
-| `tracer` and `pacing-app` | Checks a relocated installed build, authored fixture identity, a complete native frame, a real audio callback, teardown and bounded timing diagnostics | Verify installed LibFuturo Player and isolated RetroArch produce video and audio and stop cleanly. Keep AppKit timing on demand until the new paths have equivalent player-level evidence. |
-| `ui-shell` and `ui` | App-side picker admission, cancellation, refusal/recovery, real keyboard event mapping, release on focus loss, reset, startup failure, quit while busy, and repeated launch/open/reset/quit | Prove content lifecycle and input at the respective player entry point. Keep AppKit picker and lifecycle checks on demand during migration. The old suite exercises the app-side picker seam. |
+| `fixture` and `pacing` | Authored `consumer-io` guest cues, keyboard mapping, reset, focus-release and synthetic audio | Headless guest input and release checks, plus observed logical transitions and reset in both actual players. AppKit-specific focus and queue checks remain on demand. |
+| `media-video` | Malformed and lost DSVR records, decoded pixel values and complete frames | Headless record and raw-video checks. Both actual players observe complete fixture frames with the expected dimensions, formats and cues in both modes. |
+| `media` | PCM validation, conversion, bounded ring, render, underflow and overflow | Headless PCM oracle and each actual player's meaningful stereo output. AppKit ring diagnostics remain on demand. |
+| `tracer` and `pacing-app` | A relocated installed build with an authored fixture, complete frame, audio callback, teardown and bounded timing diagnostics | Installed LibFuturo and isolated RetroArch verified software output and teardown. Legacy AppKit timing diagnostics remain available on demand. |
+| `ui-shell` and `ui` | Picker admission, cancellation and recovery, focus release, reset, and repeated launch/open/reset/quit | Installed LibFuturo verified its own picker completion, refusal continuity, error and retry. RetroArch verified its own content entry and lifecycle. Legacy UI checks remain available on demand. |
 
 ## Portable authored-fixture coverage
 
@@ -38,25 +38,32 @@ record loss. The frontend run below covers the complete software recording.
 
 | Route | Evidence | Remaining coverage |
 | --- | --- | --- |
-| Local LibFuturo Player candidate on macOS arm64 | The relocated Player and matching SDK were built from a pinned source with the opt-in DuoSpool route. The Console and Open actions delivered a visible TurboGrafx-16 cue and eight complete black PC Engine frames for the authored probe. [Installed candidate evidence](../evidence/v1.13/libfuturo-player.md) | Full Player media, logical input and content lifecycle acceptance remain pending. The stock Player 0.2.0 is a separate build without the DuoSpool route. |
+| Local LibFuturo Player candidate on macOS arm64 | The pinned, relocated Player and SDK exposed both guest I/O choices. Both modes delivered complete fixture output, meaningful stereo playback, press and release, reset, close and fresh reopen. Cancellation and early refusal preserved progress, and a later core error permitted retry. [Candidate identity and console proof](../evidence/v1.13/libfuturo-player.md) · [Installed acceptance](../evidence/v1.13/libfuturo-player-acceptance.md) | Stock Player 0.2.0 is a separate build. This local candidate's software observations leave physical devices and rendered picker keyboard navigation outside the run. |
 | RetroArch 1.22.2 on Linux arm64 | The isolated actual frontend recorded complete frames, meaningful stereo PCM and logical Button I, II and Right presses and releases in both modes. Both modes reset, closed, quit, reopened and refused malformed-size content. The guest's PC Engine probe stayed black and the TurboGrafx-16 probe drew. [Reproduction and observed results](../evidence/v1.13/retroarch-fixture.md) | The software capture leaves workstation focus transitions and physical controller behavior outside this run. |
 
-The legacy picker failure occurred when the custom AppKit test opened its
-picker with the keyboard before quit. RetroArch completed using its own
-content entry point. The installed LibFuturo candidate's authored probe
-used the Player's Open action with a fixture URL supplied at its picker
-response boundary. The broader cancellation, failure and retry behaviors
-remain part of acceptance. The legacy desktop suite stays on demand.
+The legacy keyboard-picker failure occurred when the custom AppKit test
+opened its picker before quit. It remains an open behavior of the deprecated
+app. RetroArch passed with its own content entry point. LibFuturo passed its
+Open action, attached picker sheet, and registered app-side completion with
+controlled selections and cancellation, followed by a visible error on a
+later core refusal. The earlier AppKit failure is superseded for routine
+acceptance by the supported routes' own checks.
 
-## Remaining migration work
+## Legacy AppKit removal inventory
 
-1. Verify installed Player video, audio, logical input and content lifecycle
-   in both modes. Retain the on-demand AppKit desktop checks until the
-   supported routes meet equivalent acceptance.
-2. After acceptance, deprecate AppKit, remove redundant routine gate wiring,
-   and inventory the AppKit entry point, build wrapper, picker and lifecycle
-   XCTest project, and host-only pacing and audio diagnostics for later removal.
-   Preserve the portable fixtures and historical evidence.
+The full gate and its Linux CI wrapper no longer dispatch the three legacy
+stages. Their named invocations and the desktop proof remain available on
+demand. Candidates for later removal:
+
+- The standalone app and media layer in `consumer/macos/`, including
+  `PlayerApp.m`, `MachineSession.m`, `HostMedia.m` and `AudioRender.c`.
+- The native build wrapper in `consumer/build-macos.sh`, its native branch
+  in `scripts/consumer-proof`, and the legacy checker and explicit stage
+  dispatch in `scripts/native-host-check` and `scripts/check`.
+- The picker and lifecycle XCTest project, `consumer/macos/ui-proof.sh`,
+  native fixture and media tests, and AppKit-only pacing, ring and tracer
+  diagnostics. Keep the portable fixture sources, raw media and conformance
+  checks, and published historical evidence.
 
 Use a relevant path filter or manual invocation for player-specific checks.
 Add recurring hosted work only where it provides distinct evidence.
