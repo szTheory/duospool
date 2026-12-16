@@ -427,3 +427,7 @@ video_fault_sweep_work_twin
 record_bindings_263
 io_probe_d6_1
 io_probe_d6_0
+video_satb_visible_high
+video_fault_sweep_satb_high
+video_satb_visible_low
+video_fault_sweep_satb_low

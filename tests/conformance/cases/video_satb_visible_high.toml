@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+
+id = "video_satb_visible_high"
+kind = "video"
+fixture = "authored:satb-visible"
+request = "bind.powerup_policy=zero"
+expect = "rom=satb-visible;id=35;scene=video_satb_visible_high"
+meaning = "Check pre-write and settled raw pixel indexes"
+required = true
+control = false
+expect_outcome = "pass"
+pins = ["LED-VID-0020"]
+until_mclk = 3400000
+checks = 1

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The raw video assertions, including word 255, are in satb_visible.vexp.
+id=35
+checks=1
+1	vd-after-scene	MAN:H7-4	VD is set after the bounded scene holds

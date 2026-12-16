@@ -60,6 +60,7 @@ cpu_blk cpu-blk-len0 32 -D LEN0
 cpu_blk cpu-blk-irq 32 -D BLK_IRQ
 vdc_irq vdc-irq-263 32 -D LINES=263
 vdc_satb_write vdc-satb-write-low 32 -D SATB_WRITE_LOW
+satb_visible satb-visible-low 32 -D SATB_WRITE_LOW
 vce_pal vce-pal-nopal 32 -D NOPAL'
 
 src=$root/fixtures/src
@@ -153,7 +154,7 @@ write_classes() {
 
 # write_vexp STEM NAME (plan 04-07; D-171, F-5, F-38): OUT/fixtures/NAME.vexp.tsv carries the rows of SRC/STEM.vexp, the hand-written literal rows of a video scene, to the runner (the runner reads build/gate/fixtures/NAME.* by a relative path and takes no argument for it). Comments and blank lines are dropped; every other line is a row of one of the four kinds
 # scene (3 fields after the kind), group (6), row (4) and golden (2), TAB separated, no empty field and no space inside a field; the full grammar, the class lint and the role and kill rules are judged by scripts/video-check and again by the runner, so this writer only shapes the file. A malformed row, an unknown kind or no row at all is a harness error (exit 2), never an empty file.
-# The file is written only for the base image of a stem that has a .vexp source. awk runs with its status tested and nothing on the left of a pipe (CR-01).
+# The base image and any variants share the stem's .vexp source. awk runs with its status tested and nothing on the left of a pipe (CR-01).
 write_vexp() {
   wv_vexp=$src/$1.vexp
   [ -f "$wv_vexp" ] || return 0
@@ -240,6 +241,7 @@ build_one() {
   printf '%s %s %s\n' "$b_name" "$bytes" "$sha" >> "$out/fixtures-authored.used"
   write_observe "$b_stem" "$b_name"
   write_classes "$b_stem" "$b_name"
+  write_vexp "$b_stem" "$b_name"
   n=$((n + 1))
 }
 
@@ -254,7 +256,6 @@ for s in "$src"/*.s; do
   esac
   name=$(printf '%s' "$stem" | tr '_' '-')
   build_one "$stem" "$name" 32
-  write_vexp "$stem" "$name"
   write_aexp "$stem" "$name"
   # the variants of this source: one image per line of the list, built from the same source with the -D switches of that line
   while read -r v_stem v_name v_banks v_flags; do

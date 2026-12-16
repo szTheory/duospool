@@ -167,7 +167,7 @@ BEGIN {
 }
 $1 == "A" { toy_active = ($2 == "1"); next }
 $1 == "I" { inv_active = ($2 == "1"); next }
-$1 == "VC" { vc_kind[$2] = $3; vc_scene[$2] = $4; vc_req[$2] = $5; vc_list[++nvc] = $2; next }
+$1 == "VC" { vc_kind[$2] = $3; vc_scene[$2] = $4; vc_req[$2] = $5; vc_zero[$2] = $6; vc_list[++nvc] = $2; next }
 $1 == "PR" { pol_rom[$2] = 1; next }
 $1 == "C" { cite_img[$2] = 1; next }
 $1 == "L" { ledger_id[$2] = 1; next }
@@ -439,13 +439,25 @@ END {
   if (inv_active) {
     for (i = 1; i <= ns; i++) {
       c = sc_case[i]
+      # This fixture observes the zero SATB baseline itself. Require the
+      # explicit binding on every literal case and its record sweep.
+      policy_bound = (sc_file[i] == "fixtures/src/satb_visible.vexp")
+      if (policy_bound && vc_zero[c] != 1) {
+        violf(sc_file[i], "VIDEO_FIXTURE_NO_POLICY", sc_ln[i], "the case " c " must explicitly bind the zero power-on policy")
+      }
       if (!(c in vc_kind) || vc_kind[c] != "video" || vc_scene[c] != sc_name[i] || vc_req[c] != "1") {
         violf(sc_file[i], "VIDEO_SCENE_NO_CASE", sc_ln[i], "the scene " sc_name[i] " names the case " c ", which is not a REQUIRED case of kind video whose expect names the scene " sc_name[i])  # rule-video-scene-case
       }
       if (sc_role[i] == "literal") {
         nsw = 0
         for (j = 1; j <= nvc; j++) {
-          if (vc_kind[vc_list[j]] == "video_fault_sweep" && vc_scene[vc_list[j]] == sc_name[i] && vc_req[vc_list[j]] == "1") nsw++
+          sweep = vc_list[j]
+          if (vc_kind[sweep] == "video_fault_sweep" && vc_scene[sweep] == sc_name[i] && vc_req[sweep] == "1") {
+            nsw++
+            if (policy_bound && vc_zero[sweep] != 1) {
+              violf(sc_file[i], "VIDEO_FIXTURE_NO_POLICY", sc_ln[i], "the sweep " sweep " must explicitly bind the zero power-on policy")
+            }
+          }
         }
         if (nsw != 1) {
           violf(sc_file[i], "VIDEO_SCENE_NO_SWEEP", sc_ln[i], "the literal scene " sc_name[i] " has " nsw " REQUIRED video_fault_sweep cases: it needs exactly one, so every literal group is shown live by its declared faults (D-172)")  # rule-video-scene-sweep
@@ -457,7 +469,7 @@ END {
       sub(/^.*\//, "", stem)
       sub(/\.vexp$/, "", stem)
       gsub(/_/, "-", stem)
-      if (!(stem in pol_rom)) {
+      if (!(stem in pol_rom) && file_list[i] != "fixtures/src/satb_visible.vexp") {
         violf(file_list[i], "VIDEO_FIXTURE_NO_POLICY", 0, "the ROM " stem " of this file is not in the roms= list of the case vdc_poweron_policy_diff: its records are not judged policy independent (D-167)")  # rule-video-fixture-policy
       }
     }
