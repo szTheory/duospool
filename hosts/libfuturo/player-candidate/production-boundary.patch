@@ -1,0 +1,809 @@
+diff --git a/src/macos-host/LFHostApplication.m b/src/macos-host/LFHostApplication.m
+--- a/src/macos-host/LFHostApplication.m
++++ b/src/macos-host/LFHostApplication.m
+@@ -95,6 +95,32 @@
+ #endif
+ #endif
+ static LFAudioOutput *lf_live_audio_output = nil;
++
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++/* This is only an AppKit-boundary admission check. The session owner still
++   opens and validates every accepted file with LFContentReader, which remains
++   authoritative if the filesystem changes after this metadata check. */
++static BOOL lf_duospool_picker_url_is_present_regular_content(NSURL *url) {
++  if (url == nil || !url.isFileURL || url.path.length == 0U) {
++    return NO;
++  }
++  NSString *extension = url.pathExtension.lowercaseString;
++  BOOL supported = [extension isEqualToString:@"a78"] ||
++                   [extension isEqualToString:@"gb"] ||
++                   [extension isEqualToString:@"gbc"] ||
++                   [extension isEqualToString:@"pce"];
++#if defined(LF_HOST_EXPERIMENTAL_NES)
++  supported = supported || [extension isEqualToString:@"nes"];
++#endif
++  if (!supported) {
++    return NO;
++  }
++  NSDictionary<NSFileAttributeKey, id> *attributes =
++      [[NSFileManager defaultManager] attributesOfItemAtPath:url.path error:nil];
++  return attributes != nil &&
++         [attributes[NSFileType] isEqualToString:NSFileTypeRegular];
++}
++#endif
+ 
+ #if defined(LF_MACOS_HOST_TESTING) || defined(LF_HOST_DIAGNOSTICS)
+ typedef enum {
+@@ -1553,13 +1579,6 @@
+ #endif
+ 
+ @interface LFHostApplicationDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation>
+-#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
+-@property(nonatomic, copy) NSString *duoSpoolVerificationMode;
+-@property(nonatomic, copy) NSString *duoSpoolVerificationPath;
+-#if !defined(LF_MACOS_HOST_TESTING)
+-@property(nonatomic) int exitCode;
+-#endif
+-#endif
+ #if defined(LF_MACOS_HOST_TESTING)
+ @property(nonatomic, copy) NSString *contentPath;
+ @property(nonatomic, copy) NSString *testNESFixturePath;
+@@ -1608,8 +1627,9 @@
+ - (void)openContent:(nullable id)sender;
+ #if defined(LF_HOST_DUOSPOOL_CANDIDATE)
+ - (void)selectDuoSpoolConsole:(nullable id)sender;
+-- (void)driveDuoSpoolInstalledVerification;
+-- (void)finishDuoSpoolInstalledVerificationWithError:(nullable NSString *)error;
++- (void)beginOpenContentAtPath:(NSString *)path
++          duoSpoolRestartBytes:(nullable NSData *)restartBytes
++                 pcEngineMode:(BOOL)pcEngineMode;
+ #endif
+ - (void)resetGame:(nullable id)sender;
+ - (void)selectGame:(nullable id)sender;
+@@ -1946,10 +1966,6 @@
+   NSMenuItem *_duoSpoolTG16MenuItem;
+   NSMenuItem *_duoSpoolPCEngineMenuItem;
+   BOOL _duoSpoolUsePCEngine;
+-  BOOL _duoSpoolOpenActionSent;
+-  BOOL _duoSpoolConsoleActionSent;
+-  BOOL _duoSpoolVerificationFinished;
+-  NSUInteger _duoSpoolPresentedFrameCount;
+ #endif
+   NSMenuItem *_resetMenuItem;
+   NSMenuItem *_selectMenuItem;
+@@ -3533,10 +3549,6 @@
+       self.testDMGBatteryStage != LFHostTestDMGBatteryStageNone
+           ? NSApplicationActivationPolicyAccessory
+           : NSApplicationActivationPolicyRegular];
+-#elif defined(LF_HOST_DUOSPOOL_CANDIDATE)
+-  [NSApp setActivationPolicy:self.duoSpoolVerificationMode.length > 0U
+-          ? NSApplicationActivationPolicyAccessory
+-          : NSApplicationActivationPolicyRegular];
+ #else
+   [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+ #endif
+@@ -3621,7 +3633,7 @@
+       @"Player 1 uses Arrow keys and Z or Space for Button 1. Player 2 uses W, A, S, D for directions and F for Button 1. Held input is sampled at the start of each guest advance; a tap shorter than one frame can be missed. Display colors use an approximate, uncalibrated emulator palette.";
+ #elif defined(LF_HOST_DUOSPOOL_CANDIDATE)
+   _statusLabel.accessibilityHelp =
+-      @"Use Arrow keys for directions, Z for Button I, X for Button II, and Return for Run. Game > Select sends a guest Select pulse. The Console menu chooses TurboGrafx-16 or PC Engine for the next HuCard open.";
++      @"Use Arrow keys for directions, Z for Button I, X for Button II, and Return for Run. Game > Reset restarts the loaded HuCard from fresh machine state. Game > Select sends a guest Select pulse. The Console menu chooses TurboGrafx-16 or PC Engine for the next HuCard open.";
+ #else
+   _statusLabel.accessibilityHelp =
+       @"Player 1 uses Arrow keys, Z for right fire (Space is an equivalent alias), and X for left fire. Player 2 uses W, A, S, D for directions, F for right fire, and G for left fire. Z, X, G, W, A, S, D, F, and R are recognized by typed letter and matching US keyboard physical position; if one key event maps differently by those interpretations, typed letter wins. Hold R for console Reset or use Game > Reset. Other keys in the game view are ignored. Held-key input is sampled at the start of each guest advance; a tap shorter than one frame can be missed. Display colors use a warm NTSC emulator palette approximation, not calibrated Atari hardware or CRT output. A78 keyboard controls are available only while an A78 session is active.";
+@@ -3964,81 +3976,6 @@
+       return;
+     }
+     [strongSelf applyPresentationForSession:strongSelf->_session];
+-#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
+-    if (strongSelf.duoSpoolVerificationMode.length > 0U &&
+-        !strongSelf->_duoSpoolVerificationFinished) {
+-      ++strongSelf->_duoSpoolPresentedFrameCount;
+-      const NSUInteger pixelCount = 256U * 240U;
+-      const BOOL completeFrame =
+-          strongSelf->_duoSpoolConsoleActionSent &&
+-          strongSelf->_duoSpoolOpenActionSent &&
+-          strongSelf->_session.selectedProfileKind ==
+-              LFHostProfileKindDuoSpool &&
+-          frame.generation != 0U && frame.sequence != 0U &&
+-          frame.rawIndices.length == pixelCount * 3U &&
+-          frame.displaySurface.width == 256U &&
+-          frame.displaySurface.height == 240U &&
+-          frame.displaySurface.bytesPerRow == 256U * 4U &&
+-          frame.displaySurface.rgbaBytes.length == pixelCount * 4U;
+-      if (!completeFrame) {
+-        [strongSelf finishDuoSpoolInstalledVerificationWithError:
+-            @"incomplete-rgb24-frame"];
+-        return;
+-      }
+-      const uint8_t *rgb = frame.rawIndices.bytes;
+-      const uint8_t *rgba = frame.displaySurface.rgbaBytes.bytes;
+-      NSUInteger nonblackPixels = 0U;
+-      NSUInteger surfaceNonblackPixels = 0U;
+-      BOOL alphaIsOpaque = YES;
+-      for (NSUInteger pixel = 0U; pixel < pixelCount; ++pixel) {
+-        const NSUInteger rgbOffset = pixel * 3U;
+-        const NSUInteger rgbaOffset = pixel * 4U;
+-        if (rgb[rgbOffset] != 0U || rgb[rgbOffset + 1U] != 0U ||
+-            rgb[rgbOffset + 2U] != 0U) {
+-          ++nonblackPixels;
+-        }
+-        if (rgba[rgbaOffset] != 0U || rgba[rgbaOffset + 1U] != 0U ||
+-            rgba[rgbaOffset + 2U] != 0U) {
+-          ++surfaceNonblackPixels;
+-        }
+-        alphaIsOpaque &= rgba[rgbaOffset + 3U] == UINT8_MAX;
+-      }
+-      if (!alphaIsOpaque || surfaceNonblackPixels != nonblackPixels) {
+-        [strongSelf finishDuoSpoolInstalledVerificationWithError:
+-            @"rgb24-display-surface-mismatch"];
+-        return;
+-      }
+-      const BOOL pceMode =
+-          [strongSelf.duoSpoolVerificationMode isEqualToString:@"pce"];
+-      if (pceMode && nonblackPixels != 0U) {
+-        [strongSelf finishDuoSpoolInstalledVerificationWithError:
+-            @"pc-engine-probe-not-black"];
+-        return;
+-      }
+-      const BOOL expectedCue = pceMode
+-          ? strongSelf->_duoSpoolPresentedFrameCount >= 8U
+-          : nonblackPixels > 0U;
+-      if (expectedCue) {
+-        (void)fprintf(stdout,
+-            "duospool_player_probe: mode=%s bit=%u complete_frames=%lu generation=%llu sequence=%llu rgb24_bytes=%lu nonblack_pixels=%lu cue=%s result=pass\n",
+-            pceMode ? "pce" : "tg16", pceMode ? 1U : 0U,
+-            (unsigned long)strongSelf->_duoSpoolPresentedFrameCount,
+-            (unsigned long long)frame.generation,
+-            (unsigned long long)frame.sequence,
+-            (unsigned long)frame.rawIndices.length,
+-            (unsigned long)nonblackPixels,
+-            pceMode ? "black" : "nonblack");
+-        (void)fflush(stdout);
+-        [strongSelf finishDuoSpoolInstalledVerificationWithError:nil];
+-        return;
+-      }
+-      if (strongSelf->_duoSpoolPresentedFrameCount >= 120U) {
+-        [strongSelf finishDuoSpoolInstalledVerificationWithError:
+-            @"guest-cue-not-observed"];
+-        return;
+-      }
+-    }
+-#endif
+ #if defined(LF_MACOS_HOST_TESTING) && defined(LF_HOST_EXPERIMENTAL_NES)
+     if (strongSelf.testNESReplayPath.length > 0U) {
+       NSArray *steps = strongSelf->_testNESReplayScenario[@"steps"];
+@@ -4546,13 +4483,7 @@
+   /* Detect incomplete evidence on the shipped launch path, before the initial
+      content-open branch, so the one-offer recovery alert is presented first and
+      no second sheet competes with the picker. */
+-#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
+-  if (self.duoSpoolVerificationMode.length == 0U) {
+-    [self detectIncompleteDiagnosticsEvidence];
+-  }
+-#else
+   [self detectIncompleteDiagnosticsEvidence];
+-#endif
+ #endif
+ #if defined(LF_MACOS_HOST_TESTING)
+   if (self.contentPath.length > 0U) {
+@@ -4580,18 +4511,6 @@
+   }
+ #endif
+ #else
+-#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
+-  if (self.duoSpoolVerificationMode.length > 0U) {
+-    __weak LFHostApplicationDelegate *weakProofSelf = self;
+-    dispatch_async(dispatch_get_main_queue(), ^{
+-      LFHostApplicationDelegate *strongSelf = weakProofSelf;
+-      if (strongSelf != nil) {
+-        [strongSelf driveDuoSpoolInstalledVerification];
+-      }
+-    });
+-  } else
+-#endif
+-  {
+ #if defined(LF_HOST_DIAGNOSTICS)
+   if (_incompleteDiagnosticsOfferQueue.count > 0U) {
+     [self presentNextIncompleteDiagnosticsOffer];
+@@ -4599,7 +4518,6 @@
+ #endif
+   {
+     [self showOpenPanel];
+-  }
+   }
+ #endif
+ }
+@@ -5510,7 +5428,13 @@
+   return NO;
+ #elif defined(LF_HOST_DUAL_PROFILE)
+   return [self canOperateGame] &&
+-         _session.selectedProfileKind == LFHostProfileKindA78;
++         (_session.selectedProfileKind == LFHostProfileKindA78
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++          || (_session.selectedProfileKind == LFHostProfileKindDuoSpool &&
++              _session.canRestartDuoSpool && _steadyUpdatesRunning &&
++              !_sessionPaused && !_pauseRequestPending)
++#endif
++         );
+ #else
+   return [self canOperateGame];
+ #endif
+@@ -6026,77 +5950,28 @@
+   _duoSpoolPCEngineMenuItem.state = _duoSpoolUsePCEngine
+       ? NSControlStateValueOn : NSControlStateValueOff;
+ }
+-
+-- (void)driveDuoSpoolInstalledVerification {
+-  NSAssert([NSThread isMainThread], @"Player proof actions run on AppKit");
+-  if (self.duoSpoolVerificationMode.length == 0U ||
+-      self.duoSpoolVerificationPath.length == 0U) {
+-    return;
+-  }
+-  NSMenuItem *consoleItem =
+-      [self.duoSpoolVerificationMode isEqualToString:@"pce"]
+-          ? _duoSpoolPCEngineMenuItem : _duoSpoolTG16MenuItem;
+-  const BOOL consoleSent = consoleItem != nil &&
+-      [NSApp sendAction:consoleItem.action
+-                     to:consoleItem.target
+-                   from:consoleItem];
+-  _duoSpoolConsoleActionSent = consoleSent;
+-  if (!consoleSent ||
+-      _duoSpoolUsePCEngine !=
+-          [self.duoSpoolVerificationMode isEqualToString:@"pce"] ||
+-      consoleItem.state != NSControlStateValueOn) {
+-    [self finishDuoSpoolInstalledVerificationWithError:
+-        @"console-menu-action"];
+-    return;
+-  }
+-
+-  const BOOL openSent = _openMenuItem != nil &&
+-      [NSApp sendAction:_openMenuItem.action
+-                     to:_openMenuItem.target
+-                   from:_openMenuItem];
+-  _duoSpoolOpenActionSent = openSent;
+-  if (!openSent || _openPanel == nil) {
+-    [self finishDuoSpoolInstalledVerificationWithError:@"open-menu-action"];
+-    return;
+-  }
+-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+-                               (int64_t)(8U * NSEC_PER_SEC)),
+-                 dispatch_get_main_queue(), ^{
+-    if (!self->_duoSpoolVerificationFinished) {
+-      [self finishDuoSpoolInstalledVerificationWithError:@"presentation-timeout"];
+-    }
+-  });
+-}
+-
+-- (void)finishDuoSpoolInstalledVerificationWithError:(NSString *)error {
+-  NSAssert([NSThread isMainThread], @"Player proof result runs on AppKit");
+-  if (_duoSpoolVerificationFinished) {
+-    return;
+-  }
+-  _duoSpoolVerificationFinished = YES;
+-  if (error != nil) {
+-    const char *mode = self.duoSpoolVerificationMode != nil
+-        ? self.duoSpoolVerificationMode.UTF8String : "invalid";
+-    (void)fprintf(stderr,
+-                  "duospool_player_probe: mode=%s result=fail reason=%s\n",
+-                  mode, error.UTF8String);
+-    (void)fflush(stderr);
+-    self.exitCode = EXIT_FAILURE;
+-  }
+-  __weak LFHostApplicationDelegate *weakSelf = self;
+-  [self requestDrainWithCompletion:^{
+-    LFHostApplicationDelegate *strongSelf = weakSelf;
+-    if (strongSelf != nil && strongSelf->_window != nil) {
+-      [strongSelf->_window performClose:nil];
+-    }
+-  }];
+-}
+ #endif
+ - (void)resetGame:(id)sender {
+   (void)sender;
+   if (![self canResetGame]) {
+     return;
+   }
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  if (_session.selectedProfileKind == LFHostProfileKindDuoSpool) {
++    BOOL pcEngineMode = NO;
++    NSData *content = [_session
++        copyDuoSpoolContentForRestartWithPCEngineMode:&pcEngineMode];
++    if (content == nil) {
++      return;
++    }
++    NSString *sourceName = _contentBasename.length > 0U
++        ? _contentBasename : @"duospool-restart.pce";
++    [self beginOpenContentAtPath:sourceName
++          duoSpoolRestartBytes:content
++                 pcEngineMode:pcEngineMode];
++    return;
++  }
++#endif
+   [_session queueConsoleResetPulse];
+ }
+ - (void)selectGame:(id)sender {
+@@ -13119,25 +12994,6 @@
+ #endif
+     }
+   }];
+-#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
+-  if (self.duoSpoolVerificationPath.length > 0U) {
+-    __weak LFHostApplicationDelegate *weakProofSelf = self;
+-    dispatch_async(dispatch_get_main_queue(), ^{
+-      LFHostApplicationDelegate *strongSelf = weakProofSelf;
+-      if (strongSelf == nil || strongSelf->_openPanel != panel ||
+-          strongSelf->_duoSpoolVerificationFinished) {
+-        return;
+-      }
+-      [panel orderOut:nil];
+-      NSURL *fixtureURL = [NSURL fileURLWithPath:
+-          strongSelf.duoSpoolVerificationPath];
+-      [strongSelf completeOpenPanel:panel
+-                            response:NSModalResponseOK
+-                          selectedURL:fixtureURL];
+-    });
+-    return;
+-  }
+-#endif
+ #if defined(LF_MACOS_HOST_TESTING)
+   if (self.testPanelFlow || self.testProfilePlayer || self.testNESPlayback ||
+       self.testNESInteraction) {
+@@ -13365,6 +13221,18 @@
+ #endif
+     return;
+   }
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  if (_session != nil &&
++      _session.selectedProfileKind == LFHostProfileKindDuoSpool &&
++      !lf_duospool_picker_url_is_present_regular_content(selectedURL)) {
++    [self updateOpenAction];
++    [self postAccessibilityAnnouncement:
++        @"That file is no longer available or is not a supported file. The current session is still playing."
++                                  priority:NSAccessibilityPriorityMedium];
++    [self restoreGameViewFocus];
++    return;
++  }
++#endif
+ #if defined(LF_MACOS_HOST_TESTING)
+   if (self.testNESInteraction && _testNESInitialCancelCompleted) {
+     if (_testNESReplacementCancelCompleted &&
+@@ -13479,6 +13347,18 @@
+                     MAX(frameSize.height, minimumFrameRect.size.height));
+ }
+ - (void)beginOpenContentAtPath:(NSString *)path {
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  [self beginOpenContentAtPath:path
++       duoSpoolRestartBytes:nil
++              pcEngineMode:NO];
++}
++- (void)beginOpenContentAtPath:(NSString *)path
++          duoSpoolRestartBytes:(NSData *)restartBytes
++                 pcEngineMode:(BOOL)restartPCEngineMode {
++  NSData *restartContent = [restartBytes copy];
++  const BOOL openPCEngineMode = restartContent != nil
++      ? restartPCEngineMode : _duoSpoolUsePCEngine;
++#endif
+   if (_opening || _videoReplacementFinalizePending || _closeRequested ||
+       path.length == 0U) {
+     return;
+@@ -13501,7 +13381,13 @@
+       strongSelf->_videoReplacementFinalizePending = NO;
+       strongSelf->_videoReplacementFinalizeError =
+           strongSelf->_videoLastTerminalError;
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++      [strongSelf beginOpenContentAtPath:path
++                    duoSpoolRestartBytes:restartContent
++                           pcEngineMode:openPCEngineMode];
++#else
+       [strongSelf beginOpenContentAtPath:path];
++#endif
+     }];
+     return;
+   }
+@@ -14608,10 +14494,10 @@
+     strongSelf->_session = session;
+ #if defined(LF_HOST_DUOSPOOL_CANDIDATE)
+     if ([path.pathExtension caseInsensitiveCompare:@"pce"] == NSOrderedSame &&
+-        ![session setDuoSpoolPCEngineModeBeforeOpen:
+-            strongSelf->_duoSpoolUsePCEngine]) {
+-      [strongSelf finishDuoSpoolInstalledVerificationWithError:
+-          @"console-mode-capture"];
++        ![session setDuoSpoolPCEngineModeBeforeOpen:openPCEngineMode]) {
++      [strongSelf showOpenError:[NSError errorWithDomain:LFHostSessionErrorDomain
++                                                      code:LFHostSessionErrorInvalidRequest
++                                                  userInfo:nil]];
+       return;
+     }
+ #endif
+@@ -14760,13 +14646,6 @@
+ #endif
+         return;
+       }
+-#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
+-      if (completedSelf.duoSpoolVerificationMode.length > 0U) {
+-        [completedSelf finishDuoSpoolInstalledVerificationWithError:
+-            @"content-open-failed"];
+-        return;
+-      }
+-#endif
+       if ([error.domain isEqualToString:LFHostSessionErrorDomain] &&
+           error.code == LFHostSessionErrorPlaybackStopped) {
+         [completedSelf handlePlaybackEnd:error
+@@ -14823,7 +14702,17 @@
+       [completedSelf showOpenError:error];
+     };
+ #if defined(LF_HOST_DUAL_PROFILE) && !defined(LF_HOST_PROFILE_PAL)
+-    [session openSelectedContentAtPath:path completion:openCompletion];
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++    if (restartContent != nil) {
++      [session openDuoSpoolContentForRestart:restartContent
++                                  sourceName:path.lastPathComponent
++                                pcEngineMode:openPCEngineMode
++                                  completion:openCompletion];
++    } else
++#endif
++    {
++      [session openSelectedContentAtPath:path completion:openCompletion];
++    }
+ #else
+     [session openContentAtPath:path completion:openCompletion];
+ #endif
+@@ -17705,33 +17594,11 @@
+ }
+ #elif defined(LF_MACOS_HOST_PRODUCT_ENTRY)
+ int main(int argc, const char *argv[]) {
+-#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
+-  NSString *duoSpoolMode = nil;
+-  NSString *duoSpoolPath = nil;
+-  if (argc == 4 && strcmp(argv[1], "--verify-duospool-console") == 0) {
+-    duoSpoolMode = [NSString stringWithUTF8String:argv[2]];
+-    duoSpoolPath = [NSString stringWithUTF8String:argv[3]];
+-    if ((![duoSpoolMode isEqualToString:@"tg16"] &&
+-         ![duoSpoolMode isEqualToString:@"pce"]) ||
+-        !duoSpoolPath.isAbsolutePath ||
+-        [duoSpoolPath.pathExtension caseInsensitiveCompare:@"pce"] !=
+-            NSOrderedSame) {
+-      (void)fputs("usage: Player --verify-duospool-console tg16|pce <absolute .pce fixture>\n",
+-                  stderr);
+-      return EXIT_FAILURE;
+-    }
+-  } else if (argc != 1) {
+-    (void)fputs("usage: Player [--verify-duospool-console tg16|pce <absolute .pce fixture>]\n",
+-                stderr);
+-    return EXIT_FAILURE;
+-  }
+-#else
+   (void)argv;
+   if (argc != 1) {
+     (void)fputs("Application-specific arguments are not supported.\n", stderr);
+     return EXIT_FAILURE;
+   }
+-#endif
+   @autoreleasepool {
+     if (!NSApplicationLoad()) {
+       (void)fprintf(stderr,
+@@ -17746,18 +17613,10 @@
+     }
+     LFHostApplicationDelegate *delegate =
+         [[LFHostApplicationDelegate alloc] init];
+-#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
+-    delegate.duoSpoolVerificationMode = duoSpoolMode;
+-    delegate.duoSpoolVerificationPath = duoSpoolPath;
+-#endif
+     [application setDelegate:delegate];
+     [delegate startHost];
+     [application run];
+-#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
+-    return delegate.exitCode;
+-#else
+     return EXIT_SUCCESS;
+-#endif
+   }
+ }
+ #else
+diff --git a/src/macos-host/LFHost.h b/src/macos-host/LFHost.h
+--- a/src/macos-host/LFHost.h
++++ b/src/macos-host/LFHost.h
+@@ -151,6 +151,18 @@
+ #if defined(LF_HOST_DUOSPOOL_CANDIDATE)
+ /* Capture the checked Console menu selection before the next .pce open. */
+ - (BOOL)setDuoSpoolPCEngineModeBeforeOpen:(BOOL)pcEngine;
++/* Successful DuoSpool opens retain their bounded immutable input only for
++   the lifetime of the active host session. The copy carries the effective
++   Console configuration selected for that open, not the next-open menu state. */
++@property(nonatomic, readonly) BOOL canRestartDuoSpool;
++- (nullable NSData *)copyDuoSpoolContentForRestartWithPCEngineMode:
++    (BOOL *_Nullable)pcEngineMode;
++/* Host-private full-machine restart: create a fresh core from the same
++   in-memory bytes, preserving the current effective Console configuration. */
++- (void)openDuoSpoolContentForRestart:(NSData *)content
++                           sourceName:(NSString *)sourceName
++                         pcEngineMode:(BOOL)pcEngineMode
++                           completion:(LFHostCompletion)completion;
+ #endif
+ /* Pause or resume the steady guest scheduler and native audio as one action. */
+ - (void)setSteadyUpdatesPaused:(BOOL)paused
+diff --git a/src/macos-host/LFHostSession.m b/src/macos-host/LFHostSession.m
+--- a/src/macos-host/LFHostSession.m
++++ b/src/macos-host/LFHostSession.m
+@@ -412,6 +412,13 @@
+ }
+ #endif
+ 
++@interface LFHostSession ()
++- (void)openContentAtPath:(NSString *)path
++   selectProfileFromContent:(BOOL)selectProfileFromContent
++          preloadedContent:(nullable NSData *)preloadedContent
++                completion:(LFHostCompletion)completion;
++@end
++
+ @implementation LFHostSession {
+   dispatch_queue_t _queue;
+   dispatch_queue_t _callbackQueue;
+@@ -437,6 +444,7 @@
+   LFHostProfileKind _selectedProfileKind;
+ #if defined(LF_HOST_DUOSPOOL_CANDIDATE)
+   BOOL _duoSpoolPCEngineMode;
++  NSData *_duoSpoolRestartContent;
+ #endif
+   dispatch_source_t _timer;
+   lf_instance *_instance;
+@@ -1090,6 +1098,59 @@
+     return YES;
+   }
+ }
++
++- (BOOL)canRestartDuoSpool {
++  @synchronized(self) {
++    return _opened && !_stopping &&
++           _selectedProfileKind == LFHostProfileKindDuoSpool &&
++           _duoSpoolRestartContent.length > 0U &&
++           _duoSpoolRestartContent.length <= (NSUInteger)1048576U;
++  }
++}
++
++- (NSData *)copyDuoSpoolContentForRestartWithPCEngineMode:(BOOL *)pcEngineMode {
++  @synchronized(self) {
++    if (!_opened || _stopping ||
++        _selectedProfileKind != LFHostProfileKindDuoSpool ||
++        _duoSpoolRestartContent.length == 0U ||
++        _duoSpoolRestartContent.length > (NSUInteger)1048576U) {
++      return nil;
++    }
++    if (pcEngineMode != NULL) {
++      *pcEngineMode = _duoSpoolPCEngineMode;
++    }
++    return [_duoSpoolRestartContent copy];
++  }
++}
++
++- (void)openDuoSpoolContentForRestart:(NSData *)content
++                           sourceName:(NSString *)sourceName
++                         pcEngineMode:(BOOL)pcEngineMode
++                           completion:(LFHostCompletion)completion {
++  BOOL accepted = NO;
++  @synchronized(self) {
++    accepted = content.length > 0U && content.length <= (NSUInteger)1048576U &&
++               sourceName.length > 0U &&
++               [sourceName.pathExtension caseInsensitiveCompare:@"pce"] ==
++                   NSOrderedSame && !_stopping && !_opening && !_opened &&
++               _instance == NULL;
++    if (accepted) {
++      _duoSpoolPCEngineMode = pcEngineMode;
++    }
++  }
++  if (!accepted) {
++    [self deliverOpenCompletion:completion success:NO
++                          error:lf_session_error(
++                                    LFHostSessionErrorInvalidRequest,
++                                    @"The selected content could not be opened.",
++                                    nil, nil)];
++    return;
++  }
++  [self openContentAtPath:sourceName
++      selectProfileFromContent:YES
++               preloadedContent:[content copy]
++                       completion:completion];
++}
+ #endif
+ 
+ - (void)setInputButtons:(uint32_t)buttons {
+@@ -1916,9 +1977,21 @@
+ - (void)openContentAtPath:(NSString *)path
+    selectProfileFromContent:(BOOL)selectProfileFromContent
+                 completion:(LFHostCompletion)completion {
++  [self openContentAtPath:path
++      selectProfileFromContent:selectProfileFromContent
++               preloadedContent:nil
++                       completion:completion];
++}
++
++- (void)openContentAtPath:(NSString *)path
++   selectProfileFromContent:(BOOL)selectProfileFromContent
++          preloadedContent:(NSData *)preloadedContent
++                completion:(LFHostCompletion)completion {
++  NSData *preparedContent = [preloadedContent copy];
+   BOOL canOpen = NO;
+   @synchronized(self) {
+-    canOpen = path.length > 0U && !_stopping && !_opening && !_opened;
++    canOpen = path.length > 0U && !_stopping && !_opening && !_opened &&
++              (preparedContent == nil || selectProfileFromContent);
+     if (canOpen) {
+       _opening = YES;
+       _batterySaveStore = nil;
+@@ -1996,10 +2069,21 @@
+       const size_t maximumContentBytes = 1048704U;
+ #endif
+ #endif
+-      contentBytes = [self->_contentReader
+-          readAtPath:path
+-        maximumBytes:maximumContentBytes
+-               error:&readerError];
++      if (preparedContent != nil) {
++        contentBytes = preparedContent;
++        if (contentBytes.length > maximumContentBytes) {
++          readerError = [NSError errorWithDomain:LFHostSessionErrorDomain
++                                             code:LFHostSessionErrorContentTooLarge
++                                         userInfo:@{NSLocalizedDescriptionKey :
++                                                        @"The selected content exceeds its configured size limit."}];
++          contentBytes = nil;
++        }
++      } else {
++        contentBytes = [self->_contentReader
++            readAtPath:path
++          maximumBytes:maximumContentBytes
++                 error:&readerError];
++      }
+       if (contentBytes == nil) {
+ #if defined(LF_HOST_EXPERIMENTAL_NES)
+         const BOOL experimentalNES = nesExtension;
+@@ -2320,6 +2404,14 @@
+         loaded.content_size_bytes == load.content_size_bytes;
+     if (loadAccepted) {
+       [self prepareBatterySaveForLoadedContent:contentBytes];
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++      if (self->_selectedProfileKind == LFHostProfileKindDuoSpool &&
++          contentBytes.length <= (NSUInteger)1048576U) {
++        @synchronized(self) {
++          self->_duoSpoolRestartContent = [contentBytes copy];
++        }
++      }
++#endif
+     }
+     contentBytes = nil;
+     LF_HOST_SESSION_OBSERVE(self, LFHostSessionEventContentReleased, nil, nil,
+@@ -2594,6 +2686,9 @@
+     NSArray<LFHostStopCompletion> *completions = nil;
+     @synchronized(self) {
+       self->_opened = NO;
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++      self->_duoSpoolRestartContent = nil;
++#endif
+       self->_stopFinished = YES;
+       completions = [self->_stopCompletions copy];
+       [self->_stopCompletions removeAllObjects];
+diff --git a/src/macos-host/LFInputState.m b/src/macos-host/LFInputState.m
+--- a/src/macos-host/LFInputState.m
++++ b/src/macos-host/LFInputState.m
+@@ -111,6 +111,24 @@
+   }
+ }
+ 
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++/* DuoSpool's two-button mask orders directions Up, Right, Down, Left. */
++static uint32_t lf_duospool_buttons_for_key_code(unsigned short keyCode) {
++  switch (keyCode) {
++    case 49U: /* Space: Button I */
++      return UINT32_C(0x01);
++    case 124U: /* Right */
++      return UINT32_C(0x20);
++    case 125U: /* Down */
++      return UINT32_C(0x40);
++    case 123U: /* Left */
++      return UINT32_C(0x80);
++    default:
++      return lf_dmg_buttons_for_key_code(keyCode);
++  }
++}
++#endif
++
+ - (instancetype)initWithButtonsHandler:(LFInputButtonsHandler)handler {
+   return [self initWithButtonsHandler:handler
+                  supportedButtonsMask:UINT32_C(0x0001F3F3)];
+@@ -140,9 +158,7 @@
+     return NO;
+   }
+   uint32_t bit = 0U;
+-  if (_profileKind == LFInputProfileKindDuoSpool && event.keyCode == 36U) {
+-    bit = UINT32_C(0x0008); /* Return: port 0 Run */
+-  } else if (_profileKind == LFInputProfileKindDMG ||
++  if (_profileKind == LFInputProfileKindDMG ||
+       _profileKind == LFInputProfileKindNES) {
+     const NSEventModifierFlags ignoredModifiers =
+         NSEventModifierFlagCommand | NSEventModifierFlagControl |
+@@ -153,6 +169,18 @@
+         bit = lf_dmg_buttons_for_key_code(event.keyCode);
+       }
+     }
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++  } else if (_profileKind == LFInputProfileKindDuoSpool) {
++    const NSEventModifierFlags ignoredModifiers =
++        NSEventModifierFlagCommand | NSEventModifierFlagControl |
++        NSEventModifierFlagOption;
++    if (!pressed || (event.modifierFlags & ignoredModifiers) == 0U) {
++      bit = lf_dmg_buttons_for_characters(event.charactersIgnoringModifiers);
++      if (bit == 0U) {
++        bit = lf_duospool_buttons_for_key_code(event.keyCode);
++      }
++    }
++#endif
+   } else {
+     bit = lf_buttons_for_characters(event.charactersIgnoringModifiers);
+     if (bit == 0U) {
+@@ -175,6 +203,20 @@
+     for (NSNumber *pressedBit in _pressedKeys.allValues) {
+       updated |= pressedBit.unsignedIntValue;
+     }
++#if defined(LF_HOST_DUOSPOOL_CANDIDATE)
++    if (_profileKind == LFInputProfileKindDuoSpool) {
++      const uint32_t vertical = UINT32_C(0x50);
++      const uint32_t horizontal = UINT32_C(0xA0);
++      /* The core refuses opposite directions. Keep both held keys so a
++         release restores the remaining direction. */
++      if ((updated & vertical) == vertical) {
++        updated &= ~vertical;
++      }
++      if ((updated & horizontal) == horizontal) {
++        updated &= ~horizontal;
++      }
++    }
++#endif
+     changed = updated != previous;
+     _buttons = updated;
+   }
+diff --git a/tests/installed-macos-host/check-product-boundary.py b/tests/installed-macos-host/check-product-boundary.py
+--- a/tests/installed-macos-host/check-product-boundary.py
++++ b/tests/installed-macos-host/check-product-boundary.py
+@@ -780,7 +780,8 @@
+ 
+ def inspect_bundle(bundle: Path, profile: str = "api7",
+                    binary_strings_override: bytes | None = None, *,
+-                   path_strings_override: bytes | None = None) -> None:
++                   path_strings_override: bytes | None = None,
++                   verify_signature: bool = True) -> None:
+     expected = PRODUCT_PROFILES[profile]
+     contents = bundle / "Contents"
+     plist_path = contents / "Info.plist"
+@@ -895,18 +896,19 @@
+                              experimental_nes, literal_bytes,
+                              symbols_result.stdout)
+ 
+-    signature_result = subprocess.run(
+-        ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(bundle)],
+-        capture_output=True,
+-        text=True,
+-        check=False,
+-    )
+-    signature_detail = (signature_result.stderr or signature_result.stdout).strip()
+-    if signature_detail:
+-        signature_detail = f": {signature_detail}"
+-    require(signature_result.returncode == 0, "bundle-signature",
+-            "product bundle signature does not cover its final resources" +
+-            signature_detail)
++    if verify_signature:
++        signature_result = subprocess.run(
++            ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(bundle)],
++            capture_output=True,
++            text=True,
++            check=False,
++        )
++        signature_detail = (signature_result.stderr or signature_result.stdout).strip()
++        if signature_detail:
++            signature_detail = f": {signature_detail}"
++        require(signature_result.returncode == 0, "bundle-signature",
++                "product bundle signature does not cover its final resources" +
++                signature_detail)
+ 
+     linked = subprocess.run(
+         ["/usr/bin/otool", "-L", str(executable)],
