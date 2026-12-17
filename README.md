@@ -231,9 +231,11 @@ layer: it does no file I/O, never blocks, and spawns no thread.
 
 Both adapters run the owned 0BSD `consumer_io` fixture for the fixed 60-frame
 integration path, and the deterministic synthetic `plain-128k` and `plain-512k`
-images for a two-load size-class repeatability check. That check covers the five
-plain HuCard size classes: 128 KiB, 256 KiB, 384 KiB, 512 KiB and 1 MiB, under
-the plain mapper only. The synthetic images are determinism-only; they are not
+images for a two-load size-class repeatability check of those two sizes. The
+plain mapper accepts six HuCard sizes: 128 KiB, 256 KiB, 384 KiB, 512 KiB,
+768 KiB and 1 MiB. The 768 KiB mapping is a modelling assumption (ledger entry
+LED-LOAD-0008, assumed, E0), exercised by synthetic conformance images only.
+The synthetic images are determinism-only; they are not
 required to draw a meaningful picture. Every adapter result is E0 repeatability
 and integration evidence only. A matching digest, a complete frame or a gate
 PASS does not establish accuracy, compatibility or a support claim. Adapter

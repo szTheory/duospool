@@ -5,8 +5,8 @@
  * duospool_refusal_name): the host owns the machine memory, so the poison checks below work, and the harness cannot widen the surface. Evidence tier E0: it can only crash or break an invariant.
  *
  * The input is a 12-byte header followed by the code (the tail). A short input reads its missing header bytes as 0, so every byte string is an input. The header chooses (a table index is taken modulo the table):
- *   byte 0   size class: an index into SIZE_TAB, the boundary lengths of fixtures/manifest/len_*.toml (0 1 54 55 56 57 63 64 65 119 120 121 127 128 129 8191 8192 8193 262144 393216 1048576), modulo 21
- *            so 18 is 256 KiB, 19 is 384 KiB and 20 is 1 MiB, the three accepted sizes
+ *   byte 0   size class: an index into SIZE_TAB, the boundary lengths of fixtures/manifest/len_*.toml (0 1 54 55 56 57 63 64 65 119 120 121 127 128 129 8191 8192 8193 262144 393216 1048576, then 786432 appended), modulo 22
+ *            so 18 is 256 KiB, 19 is 384 KiB, 20 is 1 MiB and 21 is 768 KiB, the accepted sizes in the table
  *   byte 1   bit 0 adds 512 bytes of copier prefix to the image; bits 1-2 the mapper: 0 "plain", 1 undeclared (NULL), 2 "sf2" (unsupported), 3 "" (unsupported);
  *            bit 3 passes a NULL content pointer with the real length; bit 4 gives the machine block one byte too few; bit 5 gives a block misaligned by one byte; bits 6-7 are ignored
  *   byte 2   byte order declaration: 0 undeclared, 1 pce, 2 tg16, anything else is that number
@@ -33,7 +33,7 @@
 #include "fuzz.h"
 
 #define HDR_BYTES 12u
-#define SIZE_CLASSES 21u
+#define SIZE_CLASSES 22u
 #define CODE_OFFSET 0x1000u
 #define VECTOR_OFFSET 0x1FFEu
 #define COPIER_BYTES 512u
@@ -49,7 +49,7 @@
 #define MAX_BINDINGS 9u
 
 static const size_t size_tab[SIZE_CLASSES] = {
-    0u, 1u, 54u, 55u, 56u, 57u, 63u, 64u, 65u, 119u, 120u, 121u, 127u, 128u, 129u, 8191u, 8192u, 8193u, 262144u, 393216u, 1048576u,
+    0u, 1u, 54u, 55u, 56u, 57u, 63u, 64u, 65u, 119u, 120u, 121u, 127u, 128u, 129u, 8191u, 8192u, 8193u, 262144u, 393216u, 1048576u, 786432u,
 };
 
 static const char *const policy_tab[8] = {"zero", "seeded-prng-v1", "seeded-prng-v2", "seeded-prng-v3", "seeded-prng-v4", "bogus", "zero", ""};

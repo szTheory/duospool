@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Toy control (D-85): a library whose 768K mirror is wrong, made from the live src/core/mapper.c by scripts/control-mutate. The
+# anchor is the one live line of the 768K rule; the replacement is b mod 96, the reading LED-LOAD-0008 records as the
+# disagreement and does not follow. The case in EXPECT must come out guest_failure on the toy.
+tag=rule-wrong-mirror-768k
+file=src/core/mapper.c
+anchor=return b < 0x40u ? b : (0x40u + (b & 0x1Fu));
+replace=return b % 96u;

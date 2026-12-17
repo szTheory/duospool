@@ -32,6 +32,7 @@ enum ds_size {
     DS_SIZE_1M = 3,
     DS_SIZE_128K = 4,
     DS_SIZE_512K = 5,
+    DS_SIZE_768K = 6,
     DS_SIZE_COUNT
 };
 
