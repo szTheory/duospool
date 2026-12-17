@@ -46,7 +46,7 @@
 # that is neither schedule nor workflow_dispatch (the pull request and push triggers among them) or the scalar form of on, a key under workflow_dispatch (inputs), and a
 # strategy or matrix key anywhere in the file are each one violation. A list item directly under on is outside the shape of the file and is WF_UNPARSABLE.
 # WF_PLATFORMS (platforms=1 only, a file named platforms.yml; quick task 261217-0fv): the macOS and Windows workflow that scripts/platform-gate reads. Its jobs are
-# both present: platform-macos on macos-26 and platform-windows on windows-2025, named as their id (the only runners other than ubuntu-24.04 allowed anywhere, and the only file whose
+# both present, triggered by schedule and workflow_dispatch only (no dispatch input): platform-macos on macos-26 and platform-windows on windows-2025, named as their id (the only runners other than ubuntu-24.04 allowed anywhere, and the only file whose
 # timeout may reach 60). No job-level if, needs, strategy or matrix. Each job has a step named Change check whose run is exactly the platform-changed line, and a step named
 # Platform test with if exactly env.PLATFORM_RUN != 'false' whose run is exactly the allowed lines of that job (nothing more: no exit 0, no set +e). No other line may
 # mention GITHUB_ENV or PLATFORM_RUN.
@@ -379,7 +379,7 @@ BEGIN {
     if (inperm) viol("WF_EXCESS_PERMISSION", ln, "a list item inside a permissions block")  # rule-perm-scope
     if (top == "jobs" && jobid == "gate" && ind == 6 && ((ind - 2) in par) && par[ind - 2] == "needs") aneed[val] = 1
     if (top == "on" && (val == "pull_request_target" || val == "workflow_run")) viol("WF_FORBIDDEN_TRIGGER", ln, val " is a forbidden trigger")  # rule-trigger
-    if (staged && top == "on" && ind == 2) bad(ln, "a list directly under on is outside the shape of the staged workflow")
+    if ((staged || platforms) && top == "on" && ind == 2) bad(ln, "a list directly under on is outside the shape of a workflow with restricted triggers")
     next
   }
 
@@ -442,6 +442,10 @@ BEGIN {
   if (staged && ((top == "on" && ki == 2 && key != "schedule" && key != "workflow_dispatch") || (ki == 0 && key == "on" && val != ""))) viol("WF_STAGED", ln, "the staged workflow may only be triggered by schedule and workflow_dispatch")  # rule-staged-trigger
   if (staged && top == "on" && ki == 4 && ((ki - 2) in par) && par[ki - 2] == "workflow_dispatch") viol("WF_STAGED", ln, "a dispatch input is not allowed in the staged workflow")  # rule-staged-inputs
   if (staged && (key == "strategy" || key == "matrix")) viol("WF_STAGED", ln, "a strategy or matrix is not allowed in the staged workflow")  # rule-staged-matrix
+
+  # the platform workflow: a schedule and a manual dispatch only, no dispatch input, so that no pull request or push starts a macOS or Windows runner (quick task 261217-0fv)
+  if (platforms && ((top == "on" && ki == 2 && key != "schedule" && key != "workflow_dispatch") || (ki == 0 && key == "on" && val != ""))) viol("WF_PLATFORMS", ln, "the platform workflow may only be triggered by schedule and workflow_dispatch")  # rule-platforms-triggers
+  if (platforms && top == "on" && ki == 4 && ((ki - 2) in par) && par[ki - 2] == "workflow_dispatch") viol("WF_PLATFORMS", ln, "a dispatch input is not allowed in the platform workflow")  # rule-platforms-inputs
 
   # forbidden keys
   if (key == "secrets" || key == "continue-on-error") viol("WF_FORBIDDEN_KEY", ln, key " is a forbidden key")  # rule-forbidden-key
