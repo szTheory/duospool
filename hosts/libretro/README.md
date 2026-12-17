@@ -86,6 +86,13 @@ Add `--check-contract` to run the load-refusal, save-state refusal, and region
 checks instead of the frame run. Exit 0 is a pass, 1 a failed check, 2 a usage
 or missing-artifact error.
 
+`--state-save` and `--state-resume` check a save state across two processes,
+through public entry points only. Both take `--core`, `--rom`, `--state FILE`
+and `--ref FILE`, and optionally `--option duospool_console=MODE`. The first
+writes the state and the digests of what follows it. The second starts fresh,
+loads the state and requires equal video and audio, also after later input.
+`--no-load` skips the load and must fail.
+
 ### Fixture input delay
 
 After building the gate artifacts, run the fixture check from the repo root.

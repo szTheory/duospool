@@ -166,7 +166,7 @@ done
 # manual review. A note is checked whenever it exists; only the mini-roots that test these rules carry one. A 64-hex audio-stream hash is
 # allowed only in audio-triage.md, which these rules do not scan. Each rule is one tagged shell line, so the mutation selftest can delete
 # it alone.
-for note_rel in docs/evidence/v1.7/bounded-sweep.md docs/evidence/v1.8/preview-speed.md docs/evidence/v1.8/preview-release.md; do
+for note_rel in docs/evidence/v1.7/bounded-sweep.md docs/evidence/v1.8/preview-speed.md docs/evidence/v1.8/preview-release.md docs/evidence/v1.19/preview-release.md; do
   note="$root/$note_rel"
   { [ -f "$note" ] && [ -r "$note" ]; } || continue
   awk -v re="$claim_re" -v rel="$note_rel" 'tolower($0) ~ re { printf "%s\tDOCS_EVIDENCE_CLAIM_WORD\t%d\t%s\n", rel, NR, "a withheld claim word" }' "$note" >> "$viol0" # rule-evidence-claim

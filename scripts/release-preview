@@ -205,7 +205,13 @@ sums() {
 }
 sums
 tarball="duospool-$version-linux-x86_64.tar.gz"
-( cd "$tmp/out" && tar -czf "$tmp/$tarball" . )
+# numeric zero owner and group, no local user name and no macOS metadata in the public tarball, with either tar flavour
+COPYFILE_DISABLE=1; export COPYFILE_DISABLE
+case $(tar --version 2>/dev/null) in
+  *"GNU tar"*) tar_owner="--owner=0 --group=0 --numeric-owner --no-xattrs" ;;
+  *) tar_owner="--uid 0 --gid 0 --uname= --gname= --no-xattrs" ;;
+esac
+( cd "$tmp/out" && tar $tar_owner -czf "$tmp/$tarball" . )
 cp "$tmp/$tarball" "$tmp/out/$tarball"
 sums
 
