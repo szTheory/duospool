@@ -31,7 +31,7 @@ directory as an argument to reuse the RetroArch build. It is not a CI job.
 
 | Input or artifact | Identity |
 | --- | --- |
-| DuoSpool source of the module | `7c8363004d377b6d0faca1da2319aa948cfc5154` |
+| DuoSpool source of the module | `4820e71cccd02ca96c41ec0593afd1c0466ee7a5` |
 | Optimized libretro module | `duospool-build id=preview opt=1 test=0`, SHA-256 `c7d0cf7cbd259e8ddb89388430b9613f83f627239525fa4e4fbb408c4eb36c15` |
 | Shipped [duospool_libretro.info](../../../hosts/libretro/duospool_libretro.info) | SHA-256 `6a6f790a9d34fcd69a24323e8edacb4826c0e42f0d3817d4b8e79d4c174a6bfb` |
 | RetroArch source | v1.22.2, `69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576` |
@@ -47,7 +47,7 @@ runs, and with it the binary digests.
 ## Observations
 
 ```text
-RETROARCH_STATE_SOURCE revision=7c8363004d377b6d0faca1da2319aa948cfc5154
+RETROARCH_STATE_SOURCE revision=4820e71cccd02ca96c41ec0593afd1c0466ee7a5
 RETROARCH_STATE_BINARY retroarch_sha256=a5e896f73c165975caa208fddf3074b06f003e1791a8b1f4545082d51387a814 core_sha256=c7d0cf7cbd259e8ddb89388430b9613f83f627239525fa4e4fbb408c4eb36c15 info_sha256=6a6f790a9d34fcd69a24323e8edacb4826c0e42f0d3817d4b8e79d4c174a6bfb
 RETROARCH_RECEIPT fixture=consumer-io.pce bytes=262144 sha256=76abddfa1fef24c07df054c846b931eeccd2d71c65bb76f2e56e951c83fe69bb
 RETROARCH_RECEIPT fixture=io-probe.pce bytes=262144 sha256=6bd914fafd978d4077cef0eb0d179aa6d767f3774a7f8c1b5023a676b96d7f3b

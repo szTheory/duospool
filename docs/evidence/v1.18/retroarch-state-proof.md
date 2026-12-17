@@ -76,7 +76,7 @@ content. The results are E0 software integration and repeatability evidence.
 
 ## Reproduce
 
-This recipe applies to commit `b54eb35`. Later revisions removed the
+This recipe applies to commit `1d1258b`. Later revisions removed the
 `DUOSPOOL_LIBRETRO_STATE_PROOF` option and its targets, and the shipped module
 now has save states.
 

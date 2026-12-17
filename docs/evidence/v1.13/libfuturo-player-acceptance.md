@@ -4,7 +4,7 @@ The opt-in macOS arm64 Player passed both console probes and four acceptance
 journeys, two fresh processes per console mode. The run used macOS 26.6.2
 (25G83), Apple Clang 21.0.0, pinned LibFuturo source
 `2ccbab43f35119ed3d374e9c799a386bf0401d56`, and DuoSpool source
-`a180253ef307930374438dcb0005f98b41ad9d30`. The acceptance patch is layered
+`abdc0decc9d6b6761a8ebe153790d050c293db1b`. The acceptance patch is layered
 over the same SDK and Player patches as the original console proof. The SDK
 and app were installed in fresh scratch, and their original source, build
 and SDK paths were unavailable at launch. [Original package and source

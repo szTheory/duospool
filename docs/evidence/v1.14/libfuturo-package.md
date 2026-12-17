@@ -68,7 +68,7 @@ remain part of its distribution path. This evidence covers local staging.
 ## Observed staging
 
 The macOS 26.6.2 arm64 run used Apple Clang 21.0.0 and DuoSpool source
-`74b589db184294c3477a3187f2a6851c91ed14c3`. Both staging variants passed the
+`e9f37ad7cdc52aa92ab098524c4d832764e30fd7`. Both staging variants passed the
 product and compile checks and reached the ordinary picker in a background
 process after the original paths were withheld. The package checker rejected
 the actual acceptance executable when presented as production. Adding a

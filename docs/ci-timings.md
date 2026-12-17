@@ -17,7 +17,7 @@ phase branch and opening a pull request for the first CI run. It is not `authori
 ruleset was created. The scope was one branch, `gsd/phase-02-deterministic-machine-shell-hucard-boundary-and-fail-closed`, and one pull request into
 `main`; `main` was not pushed to, no tag was created, no force-push was used.
 
-Success criterion 5 is verified by one real run: the `gate` job of run 42939483070 (pull request 1, head `b063518`) concluded success on a GitHub-hosted
+Success criterion 5 is verified by one real run: the `gate` job of run 42939483070 (pull request 1, head `f273fed`) concluded success on a GitHub-hosted
 `ubuntu-24.04` runner. The evidence tier is E0, repeatability: the run shows that the gate command passes on a second machine class with a second awk
 and two compilers, not that any profile is accurate. It is the first GitHub-hosted run of the gate, so it is distinct evidence from the local runs and
 from the one-off container run below.
@@ -313,11 +313,11 @@ Nothing was weakened: no stage, control or selftest was skipped, merged or short
 ## Local baseline after W8 (a local run, not a CI run)
 
 CI for Phase 3: unverified, pending owner push authorisation (D-64). Nothing of Phase 3 has run on a GitHub runner: the only CI run on record is the
-Phase 2 run above (pull request 1, head `b063518`), and about 180 commits have been made since that head (the Phase 2 review fixes and Phase 3). Nothing was
+Phase 2 run above (pull request 1, head `f273fed`), and about 180 commits have been made since that head (the Phase 2 review fixes and Phase 3). Nothing was
 pushed, no pull request was opened and no repository setting changed in plan 03-33. This file holds no CI row for Phase 3 and makes no CI claim for it.
 
 Measured on 2026-11-11 on the owner's development machine (Apple M5 Pro, 18 cores, macOS 26.6.2, BWK awk 20200816, Apple clang 21, cmake 4.4.3), commit
-`bf1bef0`, warm tree (`build/` present), with `sh scripts/check --timing`. The machine is shared with unrelated jobs and the load was never quiet, so two
+`5221619`, warm tree (`build/` present), with `sh scripts/check --timing`. The machine is shared with unrelated jobs and the load was never quiet, so two
 runs are recorded. Run A: 193 s wall (`time -l`: 129 s user, 56 s system), load average 14.9 16.8 23.3 at the start and 15.3 15.3 21.4 at the end.
 Run B: 295 s wall (155 s user, 88 s system), load average 49.8 65.4 50.7 at the start and 14.0 36.3 41.8 at the end. All 56 stages passed in both. Single
 stage runs at load 12 to 16: `conformance` 37 s (33 s user), `sanitizers` 71 s (62 s user), `determinism` 36 s (32 s user). User time close to wall
@@ -397,8 +397,8 @@ and shared with another project's container). They are local runs, never CI clai
 
 - **Two earlier runs (both stopped, part `gawk`, gawk 5.2.1, gcc 13.3.0, cmake 3.28.3):** together they found two defects that macOS never showed, both
   fixed in plan 03-33. The first run: gcc 13 reported `-Werror=format-truncation` in five places of the conformance runner and the `build` stage failed
-  (fixed in commit `b578443`, then checked with part `gate-gcc`, 79 s, passed). The second run: UBSan reported `memcpy` of zero bytes through a null
-  pointer at `obskinds.c:854` and the `sanitizers` stage failed (fixed in commit `bf1bef0`). Each was stopped during its selftest, the tree was fixed
+  (fixed in commit `249860b`, then checked with part `gate-gcc`, 79 s, passed). The second run: UBSan reported `memcpy` of zero bytes through a null
+  pointer at `obskinds.c:854` and the `sanitizers` stage failed (fixed in commit `5221619`). Each was stopped during its selftest, the tree was fixed
   and the run repeated.
 - **Final run, part `gawk` (real script):** gate exit 0, 56 stages PASS in 856 s (sum of stage seconds 854), selftest exit 0 (113 SELFTEST lines, no FAIL),
   the part about 1250 s with the install. Slowest stages: `conformance` 136 s, `sanitizers` 147 s, `determinism` 54 s, `inventory` 53 s,
@@ -462,7 +462,7 @@ A local cross-check gives the same order: the local gate took 193 to 295 s, and 
 
 WLA-DX 10.7 from the Homebrew core bottle was installed locally (reversible, outside the repository), `sh scripts/xasm-check --rows 234` was run with
 `wla-huc6280` and `wlalink` on PATH, and the tool was then uninstalled. The WLA path had never run. First run: `XASM_WLA_FAILED` (the generated text
-wrote the accumulator `inc a`, which WLA reads as an operand named `a`). After spelling accumulator INC and DEC as `ina` and `dea` (commit `7c7e065`) it
+wrote the accumulator `inc a`, which WLA reads as an operand named `a`). After spelling accumulator INC and DEC as `ina` and `dea` (commit `f845a1c`) it
 assembled all 234 rows and printed one mismatch: **233 rows equal the table, 1 differs**, `BRK` (expected `00` and padding, WLA emitted `00 00`, two
 bytes). So `wla=equal` was never printed. This is an observation about one external tool, not a verdict on the table or on ca65, and the reason (a
 second signature byte for `BRK`) is a guess that was not checked against the WLA documentation. **No cross-assembler identity claim is made.** Nothing
@@ -475,15 +475,15 @@ Authorised by the owner on 2026-11-11 (answer: "Push as a new branch and PR (Rec
 and one pull request into `main`, with fix-forward commits to the same branch. No repository setting was changed, `main` and the Phase 2 branch were not touched, no tag
 was pushed, nothing was force-pushed. The evidence tier is E0, repeatability: the run shows that the Phase 3 gate command passes on a second machine class with a second
 awk and two compilers, not that any profile is accurate. This section supersedes the "unverified, pending owner push authorisation" statements above for the Phase 3 gate
-as of head `cb2eb55`. The last head of the branch (the commit that adds this section) has its own run, which is not recorded here.
+as of head `52a3558`. The last head of the branch (the commit that adds this section) has its own run, which is not recorded here.
 
 Three runs, because the first two failed on the first hosted run of the Phase 3 code. Both failures were found only on a GitHub runner (gcc 13 on glibc, `-std=c11 -pedantic -Werror`):
 
 | Run | Head | Job s | Conclusion | Cause |
 |-----|------|-------|------------|-------|
 | 43122131107 | `2b8a7e6` | 42 | failure | `tests/conformance/reviewkinds.c` called `strtok_r`, which is POSIX and not declared in strict ISO C11 mode (implicit declaration, `-Werror`); the `build` stage failed and the stages that need the runner binary failed after it |
-| 43122733150 | `6b313f7` | 36 | failure | the same file, `-Werror=format-truncation` on a `%s` into an 8-byte buffer (the length was checked, but not where the compiler could see it) |
-| 43122980214 | `cb2eb55` | 342 | success | both fixed forward: a by-hand comma split (an empty field is now refused, which is stricter) and a `%.2s` conversion |
+| 43122733150 | `306bae3` | 36 | failure | the same file, `-Werror=format-truncation` on a `%s` into an 8-byte buffer (the length was checked, but not where the compiler could see it) |
+| 43122980214 | `52a3558` | 342 | success | both fixed forward: a by-hand comma split (an empty field is now refused, which is stricter) and a `%.2s` conversion |
 
 Both fixes are in `tests/conformance/reviewkinds.c` only, no check was weakened, and the macOS gate passes with them. The apt `cc65` step and the fixture hash pins were not the problem in any run.
 
@@ -569,7 +569,7 @@ Slowest stages inside the gate, from the gaps between the `CHECK` lines (whole s
 - **`timeout-minutes: 20` is now too tight.** 1200 s against an 856 s critical path is a margin of 1.4 times, where the Phase 2 and Phase 3 reviews asked for about 3 times and the Phase 3 run had 3.5 times. The limit only bounds a hung job,
   but a runner that is 40 percent slower than this one would kill a healthy run and report a failure that is not a defect. Not changed here (it is a recorded decision, D-61, and this review changed no workflow file); the recommendation for the owner
   is 30 minutes, or the parallel-job lever below, which would bring the critical path under 9 minutes and make 20 minutes safe again.
-- **The D-176 job trigger fired.** The trigger "the CI job over 600 s with lever (1) not recovering it" is met: 853 s, with lever (1) (toy executables linked against shared object libraries, commit `d831680`) applied. The `conformance` stage is also still over its 60 s
+- **The D-176 job trigger fired.** The trigger "the CI job over 600 s with lever (1) not recovering it" is met: 853 s, with lever (1) (toy executables linked against shared object libraries, commit `3a974b4`) applied. The `conformance` stage is also still over its 60 s
   trigger (72.5 s). The A/B effect of lever (1) on a cold runner cannot be separated from this single run (no run exists without it, and `build` itself is 1.5 s cold, so cold compilation is not what is slow); no further lever was applied.
 - **The second awk run is 39 percent of the job and found nothing mawk-specific again.** The levers that keep the failure class and cut the critical path, in order of value: (a) run the second awk gate as a parallel second job instead of a later step: runner minutes stay
   the same (plus about 13 s of repeated set-up) and the critical path drops from 856 s to about 520 s (the Gate, range audit, gcc and clang steps are 521 s with set-up) while the second job takes about 343 s; (b) pair the second awk run with clang (as `scripts/linux-repro` does) at the price that
@@ -587,7 +587,7 @@ Slowest stages inside the gate, from the gaps between the `CHECK` lines (whole s
 Automated and not to be re-asked: every stage, case family, control and selftest added in Phase 3 (56 stages, 113 selftest lines on Linux, the
 README claim-word rules and their controls). What only the owner can do or confirm:
 
-1. **Push and pull request authorisation (D-64).** The Phase 2 review-fix commits and every Phase 3 commit (about 180 commits after `b063518` at the time of
+1. **Push and pull request authorisation (D-64).** The Phase 2 review-fix commits and every Phase 3 commit (about 180 commits after `f273fed` at the time of
    writing) are local only. CI evidence for them is pending: it needs an authorised push, and the first Phase 3 run then needs the review above.
 2. **Three remote settings** (see the pending hand-offs above, unchanged): Actions default workflow permissions read-only, Actions not allowed to
    approve pull requests, and a branch ruleset on `main` requiring the `gate` check.
@@ -604,7 +604,7 @@ README claim-word rules and their controls). What only the owner can do or confi
 CI for Phase 4: unverified, pending owner push authorisation (D-64). Nothing of Phase 4 has run on a GitHub runner and this section makes no CI claim. It is the one measurement D-176 asks plan 04-05 for: the cost of the gate after the first video slice (plans 04-01 to 04-04, 04-18 and 04-19, and the tasks of 04-05), the quiet measure that research F-8 defines for the cut-line trigger, and the
 comparison with the D-176 estimates.
 
-Measured on 2026-11-12 on the owner's development machine (Apple M5 Pro, 18 cores, macOS 26.6.2, BWK awk 20200816, Apple clang 21, cmake 4.4.3), on commit `33bb17e` plus the uncommitted files of plan 04-05 Task 3 (the two toys, the `--video-out` rule and its case, the ledger pin), warm tree (`build/` present), with `/usr/bin/time -l sh scripts/check --timing`, once.
+Measured on 2026-11-12 on the owner's development machine (Apple M5 Pro, 18 cores, macOS 26.6.2, BWK awk 20200816, Apple clang 21, cmake 4.4.3), on commit `bf53edc` plus the uncommitted files of plan 04-05 Task 3 (the two toys, the `--video-out` rule and its case, the ledger pin), warm tree (`build/` present), with `/usr/bin/time -l sh scripts/check --timing`, once.
 The machine is shared with unrelated jobs and was not quiet: load average 11.2 9.0 8.1 at the start and 14.4 10.4 8.8 at the end. All 56 stages passed.
 
 | Measure | This run | Phase 3 run A (W8 section) | D-176 estimate |
@@ -706,11 +706,11 @@ insensitive (the same gate read 262 s, 301 s, 374 s and 467 s of user CPU in fou
 
 | Run | What | Wall s | User CPU s | System s | Load average (1 min) at start and end |
 |-----|------|--------|------------|----------|---------------------------------------|
-| A | `/usr/bin/time -p sh scripts/check --timing`, warm tree, at `2872067` (task 1 of this plan); the F-8 quiet measure | 397.3 | 301.3 | 79.1 | 21.3 and 14.7 |
-| B | the same at `d831680` (lever 1 applied; its first build of the new object libraries is inside this run) | 469.9 | 374.4 | 60.1 | 11.0 and 13.5 |
-| D | the final run: `/usr/bin/time -p sh scripts/check --timing` at `8f2ac96`, the last commit of this plan before the close-out; the quietest of the runs (load 7.4 at start), so the F-8 figure to read | 321.2 | 262.4 | 45.3 | 7.4 and 9.5 |
-| dash | `/usr/bin/time -p dash scripts/check` at `2872067` | 388.7 | 291.0 | 67.2 | not recorded |
-| C | a gate run at `a9f690d` that overlapped the Linux container run; contended, not used for any trigger | 1016.9 | 467.5 | 123.6 | high (container emulation) |
+| A | `/usr/bin/time -p sh scripts/check --timing`, warm tree, at `5b71676` (task 1 of this plan); the F-8 quiet measure | 397.3 | 301.3 | 79.1 | 21.3 and 14.7 |
+| B | the same at `3a974b4` (lever 1 applied; its first build of the new object libraries is inside this run) | 469.9 | 374.4 | 60.1 | 11.0 and 13.5 |
+| D | the final run: `/usr/bin/time -p sh scripts/check --timing` at `4620936`, the last commit of this plan before the close-out; the quietest of the runs (load 7.4 at start), so the F-8 figure to read | 321.2 | 262.4 | 45.3 | 7.4 and 9.5 |
+| dash | `/usr/bin/time -p dash scripts/check` at `5b71676` | 388.7 | 291.0 | 67.2 | not recorded |
+| C | a gate run at `9c6b565` that overlapped the Linux container run; contended, not used for any trigger | 1016.9 | 467.5 | 123.6 | high (container emulation) |
 
 All 57 stages passed in every run (`video-check` is the 57th stage, added in Phase 4). Seconds per stage (whole seconds from the gate's own clock; run A and run B above; the 04-05 spike section above has the same stage names with 56 stages and, at that time, a gate of 224 s wall and 178.6 s user CPU):
 
@@ -790,7 +790,7 @@ The `conformance` trigger fired: the stage read about 67 s after plan 04-12 (orc
 
 | Lever | Trigger | Status | Before and after |
 |-------|---------|--------|------------------|
-| (1) link the toys against shared object libraries (CMake only) | fired (`conformance` over 60 s) | **applied** in `d831680` | cold build of the 25 `ds_toy_*` targets in a fresh directory (1,200 compile steps before, 73 after): 8.4 s wall and 47.1 s user CPU before, 0.8 s and 3.3 s after; all 25 controls stay RED_OK with the identical listing in `build/gate/controls.txt` |
+| (1) link the toys against shared object libraries (CMake only) | fired (`conformance` over 60 s) | **applied** in `3a974b4` | cold build of the 25 `ds_toy_*` targets in a fresh directory (1,200 compile steps before, 73 after): 8.4 s wall and 47.1 s user CPU before, 0.8 s and 3.3 s after; all 25 controls stay RED_OK with the identical listing in `build/gate/controls.txt` |
 | (2) video fixtures under two policies instead of three | fired, not applied | recorded | drops the third policy from the restore, non-interference and observer runs of video fixtures: about 4 to 5 s of the stage by the timings above, not enough alone for a 67 to 84 s stage to reach 60 s, and it removes seed 2 runs from evidence; `vdc_poweron_policy_diff` would cover the power-on dimension |
 | (3) drop one chunk schedule from the video cases | fired, not applied | recorded | each video chunk case costs under 1 s except the restore cases; the saving is smaller than (2). |
 | (4) move the Linux container run and `vdc_random_regs` to a scheduled job | not reached | recorded | `vdc_random_regs` costs 0.3 s plain and about 1 s sanitized; the container run is already a local one-off outside the CI job. |
@@ -819,9 +819,9 @@ Each result below is a local one-off on the development machine, not a CI claim;
 | Check | Result | Detail |
 |-------|--------|--------|
 | `sh scripts/check` (the runs A and B above) | PASS, 57 stages | warm; see the tables |
-| `dash scripts/check` | PASS | 388.7 s wall and 291.0 s user at `2872067`, and again 478.9 s wall and 335.6 s user on the tree after the ledger and README promotions (load 15 to 20) |
+| `dash scripts/check` | PASS | 388.7 s wall and 291.0 s user at `5b71676`, and again 478.9 s wall and 335.6 s user on the tree after the ledger and README promotions (load 15 to 20) |
 | `sh scripts/check --selftest` | PASS | 145 mutations PASS, no FAIL; 60 s wall |
-| `sh scripts/audit-history --range 925662a..HEAD` | clean | 59 commits, 606 blobs, 2,252 blob-path pairs, at `2872067`; the commits after it are re-audited in the plan SUMMARY |
+| `sh scripts/audit-history --range 925662a..HEAD` | clean | 59 commits, 606 blobs, 2,252 blob-path pairs, at `5b71676`; the commits after it are re-audited in the plan SUMMARY |
 | `sh scripts/linux-repro`, part `default-awk` (stock mawk 1.3.4, gcc 13) | PASS | the whole gate (57 stages) in 1,489 s and `--selftest` (145) in the container |
 | part `mawk` (mawk 1.3.4, clang 18) | PASS | gate in 960 s and `--selftest` |
 | part `gawk` (gawk 5.2.1, gcc 13) | PASS | gate in 805 s and `--selftest` |
@@ -920,7 +920,7 @@ figures below (user CPU of one `ds_runner --only ID` run in the gate preset, loa
 
 | Lever | Trigger | Status | Where |
 |-------|---------|--------|-------|
-| (1) toys link shared object libraries | fired | applied at checkpoint A (`d831680`) | CMake only; cold build of 25 toys 47.1 s to 3.3 s user CPU |
+| (1) toys link shared object libraries | fired | applied at checkpoint A (`3a974b4`) | CMake only; cold build of 25 toys 47.1 s to 3.3 s user CPU |
 | (2) video fixtures under two policies | fired (`conformance` 86 s over 60 s) | **applied** in this plan | see lever (2) below |
 | (3) drop one chunk schedule from the video chunk cases | fired (`conformance` 86 s after lever (2)) | **applied** in this plan, **reverted** by the Phase 4.1 review fix I-06 | see lever (3) below |
 | (4) move `vdc_random_regs` and the Linux container run to a scheduled job | fired (`conformance` still 86 s after lever (3)) | **recorded, not applied** | see lever (4) below |
@@ -954,7 +954,7 @@ figures below (user CPU of one `ds_runner --only ID` run in the gate preset, loa
   period that is neither a divisor nor a neighbour of the 1365-clock line and added no phase that 7, 1364 and 1366 do not reach. A record stream compared across
   schedules, the restore cases and `chunk_equiv_random32` (which keeps all its CPU schedules) are unchanged. This is recorded as an applied lever whose measured value is
   about 0.1 s, so that the efficiency review after the first Phase 4.1 CI run can restore the schedule at no real cost.
-- **Reverted (Phase 4.1 review fix I-06).** The code review found the saving inside the noise and the schedule a real loss of coverage, so the three cases run 3072 again (`git show 3c45af7` reversed for the case files); see
+- **Reverted (Phase 4.1 review fix I-06).** The code review found the saving inside the noise and the schedule a real loss of coverage, so the three cases run 3072 again (`git show 3cdd6da` reversed for the case files); see
   "Phase 4.1 review fixes" below.
 
 ### Lever (4): `vdc_random_regs` and the Linux container run to a scheduled job (recorded, not applied)
@@ -1009,7 +1009,7 @@ triggers were already over at 04.1-01, so this plan only adds to a recorded exce
 ## Phase 4.1 close-out (plan 04.1-03; local runs, not CI runs)
 
 CI for Phase 4.1: unverified: no push is authorised (D-64). Phase 4 (pull request 3, run 43275379025) has its CI record above; nothing of Phase 4.1 and nothing of the parallel second awk job (quick task 261112-ci-parallel-awk) has run on a GitHub runner, and this section makes no CI claim.
-Every figure below is a local run on the owner's development machine (Apple M5 Pro, 18 cores, macOS, BWK awk, Apple clang, cmake) on 2026-11-12 at the tree of `e353d8e`, whose code equals the close of plan 04.1-02. No time here is a pass or fail criterion; the evidence tier of every run is E0, repeatability.
+Every figure below is a local run on the owner's development machine (Apple M5 Pro, 18 cores, macOS, BWK awk, Apple clang, cmake) on 2026-11-12 at the tree of `0dc6fa1`, whose code equals the close of plan 04.1-02. No time here is a pass or fail criterion; the evidence tier of every run is E0, repeatability.
 **The machine was shared and never quiet: the one-minute load average read 25.3 at the start of the gate run and 33.1 after it** (the highest of the three phases that were measured), so the user CPU and the stage seconds below are upper figures and are not comparable with a quiet run.
 
 | Run | What | Result | Wall s | User CPU s | System s | Load average (1 min) |
@@ -1020,7 +1020,7 @@ Every figure below is a local run on the owner's development machine (Apple M5 P
 | 4 | `sh scripts/audit-history --range f9d9d69..HEAD` (`f9d9d69` is the commit before the first commit of plan 04.1-01) | clean | | | | 12 commits, 101 blobs, 2,075 blob-path pairs |
 | 5 | `sh scripts/linux-repro`, all six default parts, one-off container run (linux/amd64 under emulation), see the table below | PASS, `LINUX_REPRO RESULT PASS` | 4,867 | | | host load about 20 |
 
-Run 5 in detail (Ubuntu 24.04.5, cmake 3.28.3; one-off local runs, not CI claims; the working tree at `e353d8e` was copied into the container at the start, so every part judged the README and ledger texts of this plan; only this section, `04.1-VALIDATION.md` and the SUMMARY were written afterwards):
+Run 5 in detail (Ubuntu 24.04.5, cmake 3.28.3; one-off local runs, not CI claims; the working tree at `0dc6fa1` was copied into the container at the start, so every part judged the README and ledger texts of this plan; only this section, `04.1-VALIDATION.md` and the SUMMARY were written afterwards):
 
 | Part | Awk, compiler | Result | Detail |
 |------|---------------|--------|--------|
@@ -1133,10 +1133,10 @@ The `vid-palette-mask` toy runs one more EXPECT case (`video_spr_basic_solid`, r
 ## First Phase 4.1 CI run and first run of the parallel second awk job (run 43352015009, pull request 4)
 
 Authorised by the owner on 2026-11-12 (answer: "Stacked PR on PR 3"): one new branch, `gsd/phase-04.1-vdc-sprites`, and one pull request whose base is the Phase 4 branch (the head of pull request 3).
-The local Phase 4.1 history held the Phase 4 docs commit only as a cherry-pick (6c386c8 of 0ce50ba, the same tree), so the owner chose one `git merge --no-ff` of the Phase 4 head on the new branch (89a3ed8). Its tree equals the Phase 4.1 head's tree.
+The local Phase 4.1 history held the Phase 4 docs commit only as a cherry-pick (f169102 of 505c875, the same tree), so the owner chose one `git merge --no-ff` of the Phase 4 head on the new branch (22cfe3f). Its tree equals the Phase 4.1 head's tree.
 No setting was changed. `main`, the Phase 2, 3 and 4 branches and pull requests 1 to 3 were not touched. No tag was pushed, nothing was force-pushed and nothing was merged.
 The evidence tier is E0, repeatability. The run shows that the Phase 4.1 gate passes on a second machine class under two awk implementations and two compilers. It does not show that any profile is accurate.
-This section supersedes the "unverified on CI" statements in the "Parallel second awk job" and Phase 4.1 sections above, as of head 89a3ed8. The head that adds this section has its own run, which is not recorded here.
+This section supersedes the "unverified on CI" statements in the "Parallel second awk job" and Phase 4.1 sections above, as of head 22cfe3f. The head that adds this section has its own run, which is not recorded here.
 
 One run, one green result, no fix-forward. The three-job shape ran as designed on its first hosted run:
 
@@ -1189,7 +1189,7 @@ Those three stages are 305 s of the 339 s gawk gate and 376 s of the 414 s mawk 
 ## Phase 5 baseline (plan 05-01; local runs, not CI runs)
 
 CI for Phase 5: unverified: no push is authorised (D-64). This section makes no CI claim; the evidence tier of every run is E0, repeatability, and no time here is a pass or fail criterion.
-The run is the local warm gate on the owner's development machine (Apple M5 Pro, 18 cores, macOS, BWK awk, Apple clang, cmake) on 2026-11-13 at the tree of `9619efe` (plan 05-01 after its handbook and lever (a) commits; no C file differs from the Phase 4.1 close).
+The run is the local warm gate on the owner's development machine (Apple M5 Pro, 18 cores, macOS, BWK awk, Apple clang, cmake) on 2026-11-13 at the tree of `3d360ae` (plan 05-01 after its handbook and lever (a) commits; no C file differs from the Phase 4.1 close).
 It is the baseline of cut trigger (3) of D-217: at plan 05-08 the cut is taken if the local warm gate user CPU grew more than 25 percent over this figure on the same machine and a comparable load.
 
 | Run | What | Result | Wall s | User CPU s | System s | Load average (1 min) |
@@ -1199,7 +1199,7 @@ It is the baseline of cut trigger (3) of D-217: at plan 05-08 the cut is taken i
 The machine was quieter than at the Phase 4.1 close-out (load 25 to 33, user CPU 413.2 s there), so the two user CPU figures are not comparable; the 05-08 comparison uses this row. Cut trigger (3) fires above 337.5 s of user CPU (270.0 x 1.25) at a comparable load; a run at a much higher load is recorded beside a quiet re-run, never judged alone.
 Stage seconds over 5 s, from the gate's own clock (sum 328): `sanitizers` 142, `conformance` 67, `determinism` 53, `inventory` 6, `video-check` 6, `fixtures` 5, `named-controls` 5; every other stage is 4 s or less.
 
-CI levers (D-215, D-226): lever (a), `nproc` and the CPU model in the tool-versions step of both work jobs, is the separate revertible commit `9619efe`; the owner says yes or no at publish time. Lever (b), a third parallel clang job, is dropped (it conflicts with `rule-job-gate` and needs cc65 and `fixture-build`), and lever (c) stays rejected.
+CI levers (D-215, D-226): lever (a), `nproc` and the CPU model in the tool-versions step of both work jobs, is the separate revertible commit `3d360ae`; the owner says yes or no at publish time. Lever (b), a third parallel clang job, is dropped (it conflicts with `rule-job-gate` and needs cc65 and `fixture-build`), and lever (c) stays rejected.
 Without lever (b) the CI critical path is the measured two-leg path of the first Phase 4.1 run, 562 s (`gate-mawk` 555 s, the D-176 job trigger is 600 s per job). The Phase 5 estimate of D-214 (+25 to +50 s) puts it at about 587 to 612 s, so the job trigger may fire for `gate-mawk`; this is recorded against the measured run and is re-measured on the first Phase 5 CI run.
 
 ## Phase 5 plan 05-04: fold cost (local runs, not CI runs)
@@ -1210,8 +1210,8 @@ The machine was not quiet: other work held the load average between 11 and 23, s
 
 | Run | What | Result | Wall s | User CPU s | System s | Load average (1 min) |
 |-----|------|--------|--------|------------|----------|----------------------|
-| 05-01 baseline | `sh scripts/check --timing` at `9619efe` | PASS, 57 stages | 328.2 | 270.0 | 48.0 | 5.7 at start, 9.1 at end |
-| 05-03 | `sh scripts/check` at `4515695` (the noise fold in every step) | PASS | 665 | 429.0 | | 22 to 31 |
+| 05-01 baseline | `sh scripts/check --timing` at `3d360ae` | PASS, 57 stages | 328.2 | 270.0 | 48.0 | 5.7 at start, 9.1 at end |
+| 05-03 | `sh scripts/check` at `b24a2e0` (the noise fold in every step) | PASS | 665 | 429.0 | | 22 to 31 |
 | 05-04 | `sh scripts/check --timing` after Task 3 | PASS, 57 stages | 657.5 | 501.2 | 114.4 | 22.5 at start, 11.9 at end |
 
 Stage seconds over 5 s of the 05-04 run, from the gate's own clock (sum 657): `sanitizers` 247, `conformance` 143, `determinism` 94, `video-check` 17, `audit-synthetic` 16, `inventory` 15, `rights-tree` 13, `rights-negatives` 11, `protocol-negatives` 8, `named-controls` 7.
@@ -1247,14 +1247,14 @@ It is the checkpoint A record of D-216 and D-217: the phase-gate set run once ov
 
 Machine: the development machine of the 05-01 baseline (Apple M5 Pro, 18 cores, macOS, BWK awk, Apple clang, cmake), 2026-11-13, at the tree of `29f9016` (the last commit of plan 05-07), after a restart of the machine.
 **The machine was never quiet.** Unrelated jobs (another project's emulated Linux container gate, a container VM, indexing) held the one-minute load average between about 6 and 18 during every run below. A quiet window (load under 4) was waited for, about 9 minutes before the restart and 9 after it, and did not come.
-Every figure is therefore load-confounded and is recorded with its load. To keep the trigger (3) comparison like for like anyway, the 05-01 baseline tree (`9619efe`) was measured again, warm, in a scratch clone outside the repository, between two runs of this tree in the same half hour.
+Every figure is therefore load-confounded and is recorded with its load. To keep the trigger (3) comparison like for like anyway, the 05-01 baseline tree (`3d360ae`) was measured again, warm, in a scratch clone outside the repository, between two runs of this tree in the same half hour.
 
 | Run | Tree | What | Result | Wall s | User CPU s | System s | Load (1 min): start, end; mean of 20 s samples |
 |-----|------|------|--------|--------|------------|----------|------------------------------------------------|
-| 05-01 baseline (recorded) | `9619efe` | `sh scripts/check --timing`, warm | PASS, 57 stages | 328.2 | 270.0 | 48.0 | 5.7, 9.1 |
-| B0 | `9619efe` (scratch clone, cold) | the same, the warm-up of the clone | PASS, 57 stages | 356.3 | 289.1 | 63.8 | 21.7, 13.0 (it overlapped the dash run) |
+| 05-01 baseline (recorded) | `3d360ae` | `sh scripts/check --timing`, warm | PASS, 57 stages | 328.2 | 270.0 | 48.0 | 5.7, 9.1 |
+| B0 | `3d360ae` (scratch clone, cold) | the same, the warm-up of the clone | PASS, 57 stages | 356.3 | 289.1 | 63.8 | 21.7, 13.0 (it overlapped the dash run) |
 | A | `29f9016` | `/usr/bin/time -p sh scripts/check --timing`, warm | PASS, 58 stages | 384.3 | 316.8 | 55.1 | 15.2, 8.2; mean 11.5 (7.4 to 15.1) |
-| B | `9619efe` (scratch clone, warm) | the same, right after run A | PASS, 57 stages | 317.4 | 264.2 | 43.1 | 8.2, 11.1; mean 12.9 (8.2 to 17.8) |
+| B | `3d360ae` (scratch clone, warm) | the same, right after run A | PASS, 57 stages | 317.4 | 264.2 | 43.1 | 8.2, 11.1; mean 12.9 (8.2 to 17.8) |
 | C | `29f9016` | the same, right after run B | PASS, 58 stages | 376.4 | 317.1 | 47.8 | 11.1, 10.4; mean 7.7 (5.8 to 11.1) |
 | dash | `29f9016` | `/usr/bin/time -p dash scripts/check`, the first run after the restart | PASS, 58 stages | 495.9 | 403.5 | 66.5 | 10.3, 9.9; it overlapped run B0 for about 4 minutes |
 | selftest | `29f9016` | `sh scripts/check --selftest` | SELFTEST RESULT PASS, 207 PASS lines (206 rows) | 109.3 | 38.8 | | 10.7, 10.7 |
@@ -1264,8 +1264,8 @@ The earlier Phase 5 plan-end figures, each from its SUMMARY, all at a higher or 
 
 | Plan | Run | Wall s | User CPU s | Load (1 min) |
 |------|-----|--------|------------|--------------|
-| 05-02 | `sh scripts/check` at `4b3e09d` (sinks, no PSG fold yet) | 313.7 | 264.3 | 7.6 to 8.4 |
-| 05-03 | `sh scripts/check` at `4515695` (the noise fold in every step) | 665 | 429.0 | 22 to 31 |
+| 05-02 | `sh scripts/check` at `da22578` (sinks, no PSG fold yet) | 313.7 | 264.3 | 7.6 to 8.4 |
+| 05-03 | `sh scripts/check` at `b24a2e0` (the noise fold in every step) | 665 | 429.0 | 22 to 31 |
 | 05-04 | `--timing` after Task 3 (synthesis, emission, the judge) | 657.5 | 501.2 | 22.5 to 11.9 |
 | 05-05 | `--timing`, plan end | 447.9 | 365.3 | 17.6 to 15.2 |
 | 05-06 | `--timing` before the Task 1 commit, and at plan end | 402.8 and 644.8 | 331.5 and 450.2 | 11.6 to 9.6, and 8.3 to 15.5 |
@@ -1279,7 +1279,7 @@ This is the first of two bracketed pairs: the second pair, taken two hours later
 
 Stage seconds of 5 s or more (the gate's own clock):
 
-| Stage | 05-01 baseline | B (`9619efe`) | A (`29f9016`) | C (`29f9016`) |
+| Stage | 05-01 baseline | B (`3d360ae`) | A (`29f9016`) | C (`29f9016`) |
 |-------|----------------|---------------|---------------|---------------|
 | `sanitizers` | 142 | 135 | 168 | 169 |
 | `conformance` | 67 | 62 | 76 | 76 |
@@ -1313,7 +1313,7 @@ Budget rows of D-214 at this checkpoint (after 05-07; the handbook section 9 car
 **CI critical path estimate (an estimate, not a measurement; unverified until an owner-authorised push, D-64).** Each step of the first Phase 4.1 run (run 43352015009) is scaled by the local growth of the matching stages, run B to runs A and C: the gate by 1.20 (sum of stage seconds 317 to 380.5), a conformance step by 1.23.
 `gate-gawk`: 12 (set-up) + 339 x 1.20 (gate) + 3 (range audit) + 82 x 1.23 (gcc conformance) = about 523 s. `gate-mawk`: 20 + 414 x 1.20 + 120 x 1.23 = about 665 s on a runner draw as slow as that run's mawk leg, or about 528 s on a draw as fast as its gawk leg.
 The critical path (the slower leg plus the 3 s aggregator) is therefore about 525 to 670 s, and the 600 s job trigger of D-176 is crossed only by the slow-draw estimate. The estimate is above the D-214 central figure (+25 to +50 s, about 587 to 612 s) because the local growth is about 20 percent rather than the 5 to 9 percent that figure assumed.
-Lever (a) (`9619efe`, `nproc` and the CPU model in the tool-versions step of both jobs; the owner's yes or no at publish time) is what lets the first Phase 5 CI run tell a slow draw from growth.
+Lever (a) (`3d360ae`, `nproc` and the CPU model in the tool-versions step of both jobs; the owner's yes or no at publish time) is what lets the first Phase 5 CI run tell a slow draw from growth.
 
 Linux container parts (`sh scripts/linux-repro`, all six default parts in one run on the tree of `29f9016`, under emulation, linux/amd64 on an arm64 host, Ubuntu 24.04.5; local one-offs, not CI runs). mawk and gawk are the second awk:
 
@@ -1350,14 +1350,14 @@ The six triggers of D-217 (handbook section 11), each with its evidence. The cut
 
 | Run | Tree | Wall s | User CPU s | System s | Load (1 min): start, end; mean of 20 s samples |
 |-----|------|--------|------------|----------|------------------------------------------------|
-| Task 2 gate | `1e3a6e1` (the LED-AUD-0008 promotion; no C change) | 450.6 | 357.6 | | 10.2, 13.0 |
+| Task 2 gate | `ed11619` (the LED-AUD-0008 promotion; no C change) | 450.6 | 357.6 | | 10.2, 13.0 |
 | D | the same tree with this section's draft (no C change) | 425.0 | 353.4 | 60.3 | 9.5, 8.5; mean 10.6 (8.8 to 14.6) |
-| E | `9619efe` (scratch clone, warm), right after D | 324.1 | 266.9 | 47.7 | 8.5, 8.0; mean 8.8 (7.1 to 11.0) |
+| E | `3d360ae` (scratch clone, warm), right after D | 324.1 | 266.9 | 47.7 | 8.5, 8.0; mean 8.8 (7.1 to 11.0) |
 
 Pair 2 gives +32.4 percent (353.4 against 266.9 s; trigger above 333.6 s), against +20.0 percent for pair 1; the C code is the same in all runs, so the 36 s rise of this tree between the pairs is the machine, not the code (a likely cause, not verified: on Apple silicon a contended job runs partly on the efficiency cores, which costs more user CPU for the same work).
 A load-independent measure: `/usr/bin/time -l` on one `ds_runner` invocation over every case of the runner's own case list (the arguments of the `conformance` and `sanitizers` stages, outside the gate, evidence in a scratch directory):
 
-| Runner | This tree | `9619efe` | Growth |
+| Runner | This tree | `3d360ae` | Growth |
 |--------|-----------|-----------|--------|
 | gate preset, 388 against 334 cases | 1,011,970,546,903 instructions, 53.7 s user | 827,865,831,109 instructions, 45.5 s user | +22.2 percent instructions |
 | sanitize preset, 386 against 332 cases | 4,076,446,474,923 instructions, 194.9 s user | 3,255,998,018,176 instructions, 127.1 s user | +25.2 percent instructions |
@@ -1387,17 +1387,17 @@ Cut order if more must go (D-217): the LFO first, then `audio_noise_repeat` to t
 CI for Phase 5: unverified: no push is authorised (D-64). No Phase 5 commit has run on a GitHub runner, so this section makes no CI claim; every run is E0 repeatability and no time here is a pass or fail criterion (D-214, D-216).
 It closes Phase 5 after the D-217 cut (D-234): the phase-gate set run once over the whole phase (plans 05-01 to 05-08, 05-12 and Task 1 of this plan), trigger (3) re-measured by instruction counts, the D-214 rows with their final values and the inputs of the first Phase 5 CI efficiency review.
 
-Machine: the development machine of the 05-01 baseline (Apple M5 Pro, 18 cores, macOS, BWK awk, Apple clang, cmake), 2026-11-13, at the tree of `a3a2238` (Task 1 of this plan: the RULES limits, the LED-AUD-0005 narrowing, the d_hold and R2 row classes, the two unjudged kinds dropped; no core C change after `29f9016`).
+Machine: the development machine of the 05-01 baseline (Apple M5 Pro, 18 cores, macOS, BWK awk, Apple clang, cmake), 2026-11-13, at the tree of `d279da8` (Task 1 of this plan: the RULES limits, the LED-AUD-0005 narrowing, the d_hold and R2 row classes, the two unjudged kinds dropped; no core C change after `29f9016`).
 The machine was not quiet: another project's sanitizer builds and container jobs held the one-minute load average between about 6 and 48. Every figure carries its load, and none is judged alone.
 
 | Run | Tree | What | Result | Wall s | User CPU s | System s | Load (1 min): start, end; mean of 20 s samples |
 |-----|------|------|--------|--------|------------|----------|------------------------------------------------|
-| gate | `a3a2238` (the same content before its commit) | `/usr/bin/time -p sh scripts/check --timing` | PASS, 58 stages (59 CHECK PASS lines) | 641.6 | 516.5 | 95.5 | 23.3, 8.2; mean 11.7 (6.2 to 23.2) |
-| B | `9619efe` (scratch clone, warm), right after the gate | the same | PASS, 57 stages | 752.7 | 495.2 | 118.6 | 9.8, 15.0; mean 28.9 (9.8 to 47.9) |
-| dash (first) | `a3a2238` | `/usr/bin/time -p dash scripts/check` | harness error, not a check failure: `conformance` ERROR `HARNESS_WALL seconds=300` (the gate preset's wall watchdog of `conformance-run`) at load 116 to 42 (mean 80.2, peak 129); every earlier stage PASS | 1,473.0 | 551.8 | 139.5 | 116.1, 42.3; mean 80.2 |
-| dash (re-run) | `a3a2238` | the same, unchanged tree, after the load fell | PASS, 58 stages (59 CHECK PASS lines) | 726.2 | 514.9 | 130.3 | 40.7, 14.7; mean 19.9 (14.3 to 40.7) |
-| selftest | `a3a2238` | `sh scripts/check --selftest` | SELFTEST RESULT PASS, 207 PASS lines (206 rows) | 281.7 | 76.4 | 138.8 | mean 41.2 (35.6 to 45.1) |
-| audit | `f6afede..a3a2238` | `sh scripts/audit-history --range` (the Phase 5 range) | clean: 45 commits, 408 blobs, 2,456 blob-path pairs | 68.2 | 23.3 | 32.0 | mean 28.3 |
+| gate | `d279da8` (the same content before its commit) | `/usr/bin/time -p sh scripts/check --timing` | PASS, 58 stages (59 CHECK PASS lines) | 641.6 | 516.5 | 95.5 | 23.3, 8.2; mean 11.7 (6.2 to 23.2) |
+| B | `3d360ae` (scratch clone, warm), right after the gate | the same | PASS, 57 stages | 752.7 | 495.2 | 118.6 | 9.8, 15.0; mean 28.9 (9.8 to 47.9) |
+| dash (first) | `d279da8` | `/usr/bin/time -p dash scripts/check` | harness error, not a check failure: `conformance` ERROR `HARNESS_WALL seconds=300` (the gate preset's wall watchdog of `conformance-run`) at load 116 to 42 (mean 80.2, peak 129); every earlier stage PASS | 1,473.0 | 551.8 | 139.5 | 116.1, 42.3; mean 80.2 |
+| dash (re-run) | `d279da8` | the same, unchanged tree, after the load fell | PASS, 58 stages (59 CHECK PASS lines) | 726.2 | 514.9 | 130.3 | 40.7, 14.7; mean 19.9 (14.3 to 40.7) |
+| selftest | `d279da8` | `sh scripts/check --selftest` | SELFTEST RESULT PASS, 207 PASS lines (206 rows) | 281.7 | 76.4 | 138.8 | mean 41.2 (35.6 to 45.1) |
+| audit | `f6afede..d279da8` | `sh scripts/audit-history --range` (the Phase 5 range) | clean: 45 commits, 408 blobs, 2,456 blob-path pairs | 68.2 | 23.3 | 32.0 | mean 28.3 |
 
 The pair gate and B is not like for like: B ran at a mean load of 28.9 against 11.7, and the same baseline tree read 264.2 to 266.9 s at checkpoint A (loads 8.8 to 12.9) against 495.2 s here. Its ratio (+4.3 percent) is recorded and not used. Trigger (3) is read from the instruction counts below.
 
@@ -1405,19 +1405,19 @@ Side by side (user CPU of `sh scripts/check --timing` unless named; each figure 
 
 | Run | Tree | Wall s | User CPU s | Load (1 min) | Note |
 |-----|------|--------|------------|--------------|------|
-| 05-01 baseline | `9619efe` | 328.2 | 270.0 | 5.7 to 9.1 | the trigger (3) baseline |
+| 05-01 baseline | `3d360ae` | 328.2 | 270.0 | 5.7 to 9.1 | the trigger (3) baseline |
 | 05-04 | after Task 3 | 657.5 | 501.2 | 22.5 to 11.9 | the fold in every step and the audio judge |
 | 05-08 run C | `29f9016` | 376.4 | 317.1 | mean 7.7 | pair 1 partner of run B (264.2 s): +20.0 percent |
 | 05-08 run D | `29f9016` + docs | 425.0 | 353.4 | mean 10.6 | pair 2 partner of run E (266.9 s): +32.4 percent |
-| 05-10 gate | `a3a2238` | 641.6 | 516.5 | mean 11.7 | contended by another project's sanitizer builds |
+| 05-10 gate | `d279da8` | 641.6 | 516.5 | mean 11.7 | contended by another project's sanitizer builds |
 
 Stage seconds of 5 s or more of the 05-10 gate (the gate's own clock, sum 642): `sanitizers` 276, `conformance` 131, `determinism` 92, `video-check` 19, `inventory` 11, `audio-check` 10, `protocol-negatives` 9,
 `fixtures` 8, `named-controls` 8, `audit-synthetic` 7, `licences` 6, `rights-negatives` 6. Against 05-08 run C (sum 377) every large stage grew with the load, not with the code: this plan changed no core C and added no case.
 
 **Trigger (3) re-measured by instruction counts (05-08 note; the cut is already taken, so the value is recorded,
-not decided on).** `/usr/bin/time -l` on one `ds_runner` invocation over every case of the stage's own case list (the arguments of the `conformance` and `sanitizers` stages with a fixed marker seed, evidence in a scratch directory outside the repository), this tree against `9619efe` in the scratch clone:
+not decided on).** `/usr/bin/time -l` on one `ds_runner` invocation over every case of the stage's own case list (the arguments of the `conformance` and `sanitizers` stages with a fixed marker seed, evidence in a scratch directory outside the repository), this tree against `3d360ae` in the scratch clone:
 
-| Runner | This tree (`a3a2238`) | `9619efe` | Growth |
+| Runner | This tree (`d279da8`) | `3d360ae` | Growth |
 |--------|-----------------------|-----------|--------|
 | gate preset, 388 against 334 cases, all pass | 1,013,749,079,842 instructions; 87.3 s user (load 14 to 32) | 829,373,426,516 instructions; 74.7 s user (load 32 to 27) | +22.2 percent instructions; [+16.8 percent user] |
 | sanitize preset, 386 against 332 cases, all pass | 4,079,081,082,325 instructions; 299.7 s user (load 27 to 33) | 3,259,187,234,727 instructions; 244.8 s user (load 33 to 41) | +25.2 percent instructions; [+22.4 percent user] |
@@ -1425,7 +1425,7 @@ not decided on).** `/usr/bin/time -l` on one `ds_runner` invocation over every c
 The growth equals the checkpoint A figures (+22.2 and +25.2 percent): the counts of both trees moved by 0.1 to 0.2 percent between the two measurements, which is the repeatability of the method, and this plan's test-code change does not show. The user CPU pair in brackets is the same work at loads of 14 to 41 and is not judged.
 Trigger (3) therefore stays where checkpoint A left it: at the +25 percent line in the sanitize preset and under it in the gate preset, above the D-214 band for the whole phase (+10 to +20 percent). The LFO, cut to Phase 5.1, would add the third audio ROM and its proof set to both counts.
 
-Linux container parts (`sh scripts/linux-repro`, all six default parts in one run on the tree of `a3a2238`, under emulation, linux/amd64 on an arm64 host, Ubuntu 24.04; local one-offs, not CI runs). mawk and gawk are the second awk:
+Linux container parts (`sh scripts/linux-repro`, all six default parts in one run on the tree of `d279da8`, under emulation, linux/amd64 on an arm64 host, Ubuntu 24.04; local one-offs, not CI runs). mawk and gawk are the second awk:
 
 | Part | awk and compiler | Result |
 |------|------------------|--------|
@@ -1438,7 +1438,7 @@ Linux container parts (`sh scripts/linux-repro`, all six default parts in one ru
 
 `LINUX_REPRO RESULT PASS`, 9,119 s in all (20:02 to 22:34), while the instruction counts above ran on the host for its first 13 minutes and another project's jobs held the host load at 12 to 112 (mean 36), which is why it took longer than the 5,142 s of checkpoint A.
 
-Sizes (ROM-SIZE shapes, audit-history): of the 255 files added or modified in `f6afede..a3a2238`, none is 4,096 bytes or more and a multiple of 8,192 or of 8,192 plus 512;
+Sizes (ROM-SIZE shapes, audit-history): of the 255 files added or modified in `f6afede..d279da8`, none is 4,096 bytes or more and a multiple of 8,192 or of 8,192 plus 512;
 the largest are `scripts/check` (247,387 bytes) and `tests/conformance/audiokinds.c` (208,342 bytes). `psg_tone.aexp` is 41,065 bytes and 190 rows, `psg_mod.aexp` 13,858 bytes and 35 rows, under the 49,152-byte and 512-row cap of D-233.
 
 D-214 budget rows, final for Phase 5 (the handbook section 9 carries the same values):
@@ -1463,7 +1463,7 @@ Phase 5 closes with the LFO under DSPE UNMODELLED: an R9 write with CTL not 0 is
 ### Efficiency review inputs for the first Phase 5 CI run (AGENTS.md: review after each CI run; no Phase 5 CI run exists yet)
 
 - **The CI critical path is unverified** until the owner authorises a push (D-64). The checkpoint A estimate (`gate-gawk` about 523 s, `gate-mawk` 528 to 665 s by runner draw, against the 600 s job trigger of D-176) stands: this plan added no case and no core C, only test-code and data edits.
-- **Lever (a)** (`9619efe`: `nproc` and the CPU model in the tool-versions step of both work jobs) prints the runner's core count and CPU model in the first run; read it beside each job's seconds to tell a slow runner draw from growth. The owner says yes or no to keeping it at publish time (D-215, D-226).
+- **Lever (a)** (`3d360ae`: `nproc` and the CPU model in the tool-versions step of both work jobs) prints the runner's core count and CPU model in the first run; read it beside each job's seconds to tell a slow runner draw from growth. The owner says yes or no to keeping it at publish time (D-215, D-226).
 - **The largest stages** are `sanitizers` (every case under ASan and UBSan, +25.2 percent instructions over the phase) and `conformance` (+22.2 percent); the audio cases themselves are a few seconds, and most of the growth is the PSG fold in every guest step since 05-03.
 If the first run crosses 600 s, the D-176 staging order applies before any evidence is dropped; the checkpoint A candidate (two power-on policies for the audio fixtures in the sanitize preset only) is not applied.
 - **Push hazard for Phase 5.1 (R11, 05.1-CONTEXT C-08):** a push of Phase 5 before 05.1-01 runs makes epoch 6 public, so the LFO behaviour change of 05.1-01 would need an epoch bump that no 5.1 plan contains; the push decision should weigh it.
@@ -1484,7 +1484,7 @@ Machine: the development machine of the 05-01 baseline (Apple M5 Pro, 18 cores, 
 | dash | `06498e0` | `/usr/bin/time -p dash scripts/check` | PASS, 58 stages (59 CHECK PASS lines) | 526.7 | 432.7 | 72.9 | 9.8, 10.7; mean 12.7 (9.8 to 16.7) |
 | selftest | `06498e0` | `sh scripts/check --selftest` | SELFTEST RESULT PASS, 208 PASS lines, 0 FAIL | 97.1 | 39.5 | 56.0 | mean 9.5 (8.5 to 10.3) |
 | audit | `a759c01..06498e0` | `sh scripts/audit-history --range` (the Phase 5.1 range) | clean: 9 commits, 62 blobs, 2,295 blob-path pairs | 5.6 | 2.2 | 2.6 | |
-| Task 2 gate | the tree of `49bc6f5` (README, ledger pins and review comments; no C) | `/usr/bin/time -p sh scripts/check`, before its commit | PASS, 58 stages (59 CHECK PASS lines) | 542.6 | 442.6 | 80.4 | mean 12.1 (9.6 to 14.4); the Linux container run below was running |
+| Task 2 gate | the tree of `cd21482` (README, ledger pins and review comments; no C) | `/usr/bin/time -p sh scripts/check`, before its commit | PASS, 58 stages (59 CHECK PASS lines) | 542.6 | 442.6 | 80.4 | mean 12.1 (9.6 to 14.4); the Linux container run below was running |
 
 The same code read 412.2 s of user CPU in the first run and 442.6 s in the Task 2 gate (+7.4 percent) at mean loads of 11.6 and 12.1 with the container job added: the user CPU of one tree moves by that much with the load alone, which is why trigger (3) below is read from instruction counts.
 
@@ -1492,9 +1492,9 @@ Side by side (user CPU of `sh scripts/check --timing` unless named; each figure 
 
 | Run | Tree | Wall s | User CPU s | Load (1 min) | Note |
 |-----|------|--------|------------|--------------|------|
-| 05-01 baseline | `9619efe` | 328.2 | 270.0 | 5.7 to 9.1 | the trigger (3) baseline |
+| 05-01 baseline | `3d360ae` | 328.2 | 270.0 | 5.7 to 9.1 | the trigger (3) baseline |
 | 05-08 run C | `29f9016` | 376.4 | 317.1 | mean 7.7 | Phase 5 before the close-out |
-| 05-10 gate | `a3a2238` | 641.6 | 516.5 | mean 11.7 | Phase 5 close-out; contended by another project's sanitizer builds |
+| 05-10 gate | `d279da8` | 641.6 | 516.5 | mean 11.7 | Phase 5 close-out; contended by another project's sanitizer builds |
 | 05.1-03 gate | `06498e0` | 507.0 | 412.2 | mean 11.6 | Phase 5 and Phase 5.1 |
 
 Stage seconds of 5 s or more of the 05.1-03 gate (the gate's own clock, sum 507): `sanitizers` 221, `conformance` 98, `determinism` 80, `video-check` 11, `audio-check` 11, `inventory` 9, `named-controls` 7, `fixtures` 7, `rights-negatives` 6, `protocol-negatives` 6, `audit-synthetic` 6.
@@ -1504,12 +1504,12 @@ Against the 05-10 gate (sum 642, load 11.7) every large stage reads lower althou
 (the arguments of the `conformance` and `sanitizers` stages with a fixed marker seed, evidence and records in a scratch directory outside the repository, the sanitize list without its two excluded ids), this tree against `a759c01` in a scratch clone outside the repository.
 `a759c01` is the tree right before the first Phase 5.1 code commit: the 05-10 close-out plus the Phase 5 review fixes (WR-01 to WR-07), the LFO-free baseline of this phase. It was built and run in the clone (fixtures, gate run and sanitize run, all passing) before it was counted.
 
-| Runner | This tree (`06498e0`) | `a759c01` | Growth | Recorded for the 05-10 tree (`a3a2238`) | 05-01 baseline (`9619efe`, recorded in the 05-10 section) |
+| Runner | This tree (`06498e0`) | `a759c01` | Growth | Recorded for the 05-10 tree (`d279da8`) | 05-01 baseline (`3d360ae`, recorded in the 05-10 section) |
 |--------|-----------------------|-----------|--------|-----------------------------------------|-----------------------------------------------------------|
 | gate preset, 404 against 388 cases, all pass | 1,066,985,738,947 instructions; 65.7 s user (load 14.0) | 1,011,952,930,656 instructions; 62.6 s user (load 13.6) | +5.44 percent instructions; [+4.9 percent user] | 1,013,749,079,842 (this tree +5.25 percent) | 829,373,426,516 (this tree +28.65 percent) |
 | sanitize preset, 402 against 386 cases, all pass | 4,244,446,689,249 instructions; 218.3 s user (load 13.7) | 4,075,547,468,068 instructions; 225.9 s user (load 13.9) | +4.14 percent instructions; [-3.4 percent user] | 4,079,081,082,325 (this tree +4.05 percent) | 3,259,187,234,727 (this tree +30.23 percent) |
 
-Method check: `a759c01` reads 0.18 percent (gate) and 0.09 percent (sanitize) below the figures recorded for `a3a2238`, inside the 0.1 to 0.2 percent repeatability that the 05-10 section recorded, so the two measurements are comparable. The user CPU pairs in brackets are the same work at loads of 13.6 to 14.0 and are not judged (the sanitize pair moves the wrong way).
+Method check: `a759c01` reads 0.18 percent (gate) and 0.09 percent (sanitize) below the figures recorded for `d279da8`, inside the 0.1 to 0.2 percent repeatability that the 05-10 section recorded, so the two measurements are comparable. The user CPU pairs in brackets are the same work at loads of 13.6 to 14.0 and are not judged (the sanitize pair moves the wrong way).
 
 Where the growth sits (instructions retired, the 16 new cases run alone in this tree):
 
@@ -1596,9 +1596,9 @@ D-214 budget rows, final for Phases 5 and 5.1 (the handbook section 9 carries th
 
 ## First Phase 5 and 5.1 CI run (run 43608553480, pull request 5)
 
-Authorised by the owner on 2026-11-14 (answer: "Yes, push and open the PR"): one new branch, `gsd/phase-05-psg-raw-audio`, and one pull request whose base is the Phase 4.1 branch (the head of pull request 4). A `git merge --no-ff` of the pull request 4 head on the new branch (a516043) changes no file,
+Authorised by the owner on 2026-11-14 (answer: "Yes, push and open the PR"): one new branch, `gsd/phase-05-psg-raw-audio`, and one pull request whose base is the Phase 4.1 branch (the head of pull request 4). A `git merge --no-ff` of the pull request 4 head on the new branch (f0c0c24) changes no file,
 so the pull request shows only Phases 5 and 5.1. No setting was changed. `main`, the Phase 2 to 4.1 branches and pull requests 1 to 4 were not touched. No tag was pushed, nothing was force-pushed and nothing was merged.
-The evidence tier is E0, repeatability. The run shows that the Phase 5 and 5.1 gate (58 stages) passes on a hosted runner under two awk implementations and two compilers. It does not show that any profile is accurate. This section supersedes the "CI for Phase 5: unverified" statements above, as of head a516043.
+The evidence tier is E0, repeatability. The run shows that the Phase 5 and 5.1 gate (58 stages) passes on a hosted runner under two awk implementations and two compilers. It does not show that any profile is accurate. This section supersedes the "CI for Phase 5: unverified" statements above, as of head f0c0c24.
 
 One run, one green result, no fix-forward.
 
@@ -1649,8 +1649,8 @@ Every stage runs in both CI jobs (D-278): there is no stage-skip helper, no skip
 | B0 of plan 06-01 (`docs/ci-timings-b0.tsv`) | `4a8c562` | 591 | 21.5 |
 | B0 re-run 1, scratch clone of the pre-phase tree, same session as below | `4a8c562` | 616 | 18.1 |
 | B0 re-run 2 | `4a8c562` | 546 | 11.3 |
-| final run 1 (`sh scripts/check --timing`) | `353b83f` | 638 | 30.0 |
-| final run 2 (same session as the two B0 re-runs) | `353b83f` | 522 | 8.0 |
+| final run 1 (`sh scripts/check --timing`) | `c330d7f` | 638 | 30.0 |
+| final run 2 (same session as the two B0 re-runs) | `c330d7f` | 522 | 8.0 |
 
 One tree reads 522 s and 638 s, a spread of 116 s, which is wider than the margin to the limit. The projection below therefore uses the stage-wise median (the mean of the two integers, rounded down) of the two final runs, as the plan's load-swing rule asks (the first run alone gives 572 s, the second alone is lower, and neither is a measurement of CI).
 `docs/ci-timings-b0.tsv` stays the committed B0 of plan 06-01; the same-session B0 median (the two re-runs, `@clang-build` 98 and `@gcc-build` 99) gives a projection of 536 s against the 540 s below, so the choice of baseline moves the figure by 4 s. The rows `@clang-build` and `@gcc-build` are the cold wall seconds of `sh scripts/conformance-run run --preset
@@ -1706,7 +1706,7 @@ The pre-phase and pre-fixture readings were both warm, local `consumer-proof` st
 |---------|------|-----------------|----------------------|---------|
 | Pre-phase | `6679e7a2157c1d3a01fe82aca5188fc8ff3f4484` | 5 s | — | Phase 11 plan 11-01 baseline |
 | Pre-fixture | `8e96bab612db99c2ea69d3eb9e87eaee0bd2628d` | 5 s | — | Plan 11-06 task 1, before the authored input fixture |
-| Final focused | Local tree based on `118c6b7`, with plan 11-06 task 3 changes | 5 s | 5 s | `sh scripts/check --stage NAME --timing`; both stages passed |
+| Final focused | Local tree based on `d3d820d`, with plan 11-06 task 3 changes | 5 s | 5 s | `sh scripts/check --stage NAME --timing`; both stages passed |
 | Full gate | Same final tree | 3 s | 3 s | Shared install from `headless`; `CHECK RESULT PASS`, 67 stages, 504 summed stage seconds and 505 s wall |
 
 The final focused `consumer-proof` reading matches both baselines at whole-second resolution. The focused consumer-negatives run is also 5 s. In the full gate, each stage takes 3 s because the package install is reused; the input and video proofs add little to the critical path. The full timed gate passed `conformance` (80 s), `sanitizers` (203 s) and `determinism` (82 s); those three account for 365 of 504 summed stage seconds and emitted the existing timing advisories.
@@ -1719,7 +1719,7 @@ Measurements ran on the shared Darwin arm64 development host: macOS 26.6.2, Appl
 
 CI for Phase 16: unverified. No push is authorised, so no Phase 16 commit has run on a GitHub runner. No hosted CI run includes the `libretro`, `libretro-negatives`, `libfuturo` or `libfuturo-negatives` stages, so this section makes no CI claim and no projection. Every reading is E0 repeatability and integration evidence only.
 
-Measured on 2026-12-10 on the shared Darwin arm64 development host: macOS 26.6.2, Apple clang 21.0.0, CMake 4.4.3, Ninja 1.13.2 and pkgconf 3.0.9. Tree `bdd28f9`, warm (`build/` present), with `sh scripts/check --timing`; the one-minute load average was not recorded for this run. The run ended `CHECK RESULT PASS` with 74 stages and 599 summed stage seconds. Stage seconds are whole seconds from the gate's own clock, so 0 means under one second.
+Measured on 2026-12-10 on the shared Darwin arm64 development host: macOS 26.6.2, Apple clang 21.0.0, CMake 4.4.3, Ninja 1.13.2 and pkgconf 3.0.9. Tree `76da194`, warm (`build/` present), with `sh scripts/check --timing`; the one-minute load average was not recorded for this run. The run ended `CHECK RESULT PASS` with 74 stages and 599 summed stage seconds. Stage seconds are whole seconds from the gate's own clock, so 0 means under one second.
 
 | Stage | Seconds | Note |
 |-------|---------|------|

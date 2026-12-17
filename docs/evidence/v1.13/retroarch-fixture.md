@@ -30,7 +30,7 @@ authored probe confirms the resulting guest I/O choice through the picture.
 
 | Input or artifact | Identity |
 | --- | --- |
-| DuoSpool core source | `f567f97434bf2f701a67ad52178f3cd63e22d529` |
+| DuoSpool core source | `bfc7cd1758a19376739cd198d4b8ef7eb7f27620` |
 | Optimized libretro module | `duospool-build id=preview opt=1 test=0`, SHA-256 `6e94db993ec377deeed9ff0d445c2d0000a6921a522cece22ef2389ebfd803a1` |
 | RetroArch source | v1.22.2, `69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576` |
 | RetroArch executable | SHA-256 `9f09b1344254e90da0c043617fc2bd9fbc1318c12e42b2417d9db41087947b23` |
@@ -64,7 +64,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir "$proof/duospool"
-git archive --output="$proof/duospool.tar" f567f97434bf2f701a67ad52178f3cd63e22d529
+git archive --output="$proof/duospool.tar" bfc7cd1758a19376739cd198d4b8ef7eb7f27620
 tar -xf "$proof/duospool.tar" -C "$proof/duospool"
 rm "$proof/duospool.tar"
 cp scripts/retroarch-fixture.py "$proof/duospool/scripts/"

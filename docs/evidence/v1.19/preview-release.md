@@ -7,7 +7,7 @@ Evidence tier: E0, integration and repeatability only.
 - Tag: `v1.19-preview.1`
 - URL: https://github.com/szTheory/duospool/releases/tag/v1.19-preview.1
 - Kind: GitHub pre-release, not a draft, published by `scripts/release-preview` from an owner-authenticated machine under decision 0010.
-- Source revision (full, from the downloaded REVISION asset): `7e348e366135afc84c48f55d21ad3b9a525e1f70`
+- Source revision (full, from the downloaded REVISION asset): `df2fa0f683e222101e8ea46bff394196cfee584d`
 - Date: 2026-12-17 (UTC)
 - The annotated tag peels to that revision.
 - Assets (seven): `PREVIEW.md`, `REVISION`, `SHA256SUMS`, the owned fixture asset, `duospool-v1.19-preview.1-linux-x86_64.tar.gz`, `duospool_libretro.info`, `duospool_libretro.so`.

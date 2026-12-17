@@ -12,7 +12,7 @@ reopen-if: the owner reconsiders after a measurement at emulator scale (the spik
 
 TOOL-01 asks for a language and build-system choice for the core, the loader and the headless runner, with measured results rather than a preference. Two skeletons, C11 with CMake and Ninja and Rust with Cargo, were built from one workload spec and run on one manifest (spike tree, `spikes/tool-01/`, preserved by the annotated tag `spike-tool-01-evidence`). The protocol was pre-registered before any spike file existed, and `scripts/protocol-order-check` enforces that order.
 
-Protocol commit: 62ad0503cc2efa7110444ac61cf837d07661ddca
+Protocol commit: 7c5936d36cbef7942ccd8459d5629952d1112880
 
 The protocol is `docs/decisions/0001-language-build.protocol.md` (not a record, no front matter). It fixes the workload, the hard gates G1 to G5, the metric register M01 to M15, the criteria and weights, the rubric anchors and the decision rule. This record applies it. No amendment exists (`amendments=0`, `amended_after_spike=no`).
 

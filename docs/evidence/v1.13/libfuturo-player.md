@@ -81,7 +81,7 @@ The SDK used Muhtari API 7 at `d5fd241e3f4d701d73867cc2e465c56a6fe6793d`,
 GabbaBoy at `a3f3390451f9a893aa47475f15a722ada86daaa6` and
 Nesturbator at `2338608ab184f040620a30d17756f5e06a42d4e3`. The
 DuoSpool release core input was built from
-`f1734892a420de8c95138fed36cb999f9b11f5a5`. The candidate built with
+`eac7afc8adc696b4910bca48ef13cc8f31972368`. The candidate built with
 the accompanying adapter source at SHA-256
 `b04ba0f73ac0788c71c3ad8f7bceca97bb6e01f4e72e5ff8db222363f7e47090`.
 The [SDK patch](../../../hosts/libfuturo/player-candidate/sdk.patch) and

@@ -89,7 +89,7 @@ and includes no game content.
 ### Save states
 
 - RetroArch save slots and auto states exist in builds from commit
-  `1c09ba0` on; `v1.8-preview.1` has none.
+  `9147bcd` on; `v1.8-preview.1` has none.
 - A state loads only in a build with the same state format and emulator behaviour,
   with the same console setting and content.
 - There is no rewind, run-ahead or netplay.

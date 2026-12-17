@@ -23,7 +23,7 @@ This file records the external tools that build the authored HuCard fixtures und
 
 - 03-RESEARCH (2026-11-10) assembled one prototype source to one 256 KiB image on the Homebrew bottle, on Ubuntu `cc65` 2.19-1 in a container and on a source build of the V2.19 tag, and got the same SHA-256 from all three. That prototype source is not in this repository, so the measurement is not reproduced here.
 - Plan 03-06 (2026-11-11) measured the committed sources on the Homebrew bottle only: `ds_proto.s` and its four protocol variants gave the same five hashes on two consecutive builds, from a build in the working tree and from a build of the same files
-  extracted to a different directory, and for the sources as they were at commit `2b09d68` (plan 03-05) and at plan 03-06. The pins in the manifest are those hashes. The hashes quoted in the plan 03-05 summary do not reproduce and should be ignored;
+  extracted to a different directory, and for the sources as they were at commit `f320afa` (plan 03-05) and at plan 03-06. The pins in the manifest are those hashes. The hashes quoted in the plan 03-05 summary do not reproduce and should be ignored;
   the manifest is the record.
 - Plan 03-08 (2026-11-11) ran the encoding matrix on the Homebrew bottle (`ca65 V2.18`): all 234 defined rows of the manual transcription assemble to the transcribed bytes (opcode plus fixed placeholder operands), `STATUS xasm ok rows=234 wla=optional-absent`. The matrix covers every defined opcode in every mode the manual lists, so it is a byte-level identity check of the
   assembler against the transcription, not a check of cycles or behaviour. WLA-DX was absent, so no second-assembler claim is made.
