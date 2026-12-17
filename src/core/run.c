@@ -104,7 +104,7 @@ uint32_t ds_run(struct ds_instance *inst, const struct ds_run_request *request, 
     if (request->until_mclk > UINT64_MAX - guard || inst->machine_time > UINT64_MAX - guard) {
         return finish(result, inst, (uint32_t)DS_RUN_REASON_REFUSED, (uint32_t)DS_RUNREF_time_wrap, UINT64_C(0), steps);
     }
-    if (request->insn != NULL || request->dev != NULL || request->vid != NULL || request->psg != NULL || request->pcm != NULL) {
+    if (request->insn != NULL || request->dev != NULL || request->vid != NULL || request->psg != NULL || request->pcm != NULL || request->unmod != NULL) {
         obs = &log;
         ds_obs_begin(obs, request, inst->machine_time);
     }

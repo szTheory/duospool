@@ -81,6 +81,8 @@ struct summary_out {
     int have_first_nonblack_frame;
     uint32_t first_nonblack_window_frame;
     uint64_t nonblack_max;
+    uint64_t all_nonblack;   /* frames of the whole stream with a non-black dot */
+    uint64_t all_nonuniform; /* frames whose display lines hold at least two colours */
 };
 
 /* finish one frame group: keep its per-frame aggregate for the window and fold it into the window statistics */
@@ -115,6 +117,9 @@ static const char *decode_dsvr(const char *dir, struct summary_out *out)
     uint32_t cur_frame = 0u;
     uint32_t cur_active_w_max = 0u;
     int have_cur = 0;
+    uint32_t cur_shade = 0u; /* the first display colour of the frame */
+    int cur_has_shade = 0;
+    int cur_varies = 0;
     int n;
 
     memset(out, 0, sizeof *out);
@@ -196,7 +201,11 @@ static const char *decode_dsvr(const char *dir, struct summary_out *out)
         if (!have_cur || rv.frame != cur_frame) {
             if (have_cur) {
                 flush_frame(out, cur_frame, cur_records, cur_nonblack, cur_active_w_max);
+                out->all_nonblack += cur_nonblack != 0u ? 1u : 0u;
+                out->all_nonuniform += cur_varies ? 1u : 0u;
             }
+            cur_has_shade = 0;
+            cur_varies = 0;
             cur_frame = rv.frame;
             cur_records = 0u;
             cur_nonblack = 0u;
@@ -206,6 +215,18 @@ static const char *decode_dsvr(const char *dir, struct summary_out *out)
         }
         cur_records++;
         cur_nonblack += rn;
+        if (rv.active_k != DSVR_ACTIVE_K_NONE) {
+            for (j = 0u; j < active_w && !cur_varies; j++) {
+                uint32_t colour = (uint32_t)le16(rec + (size_t)(DSVR_REC_HEADER_BYTES + 2u * active_w + 2u * j));
+
+                if (!cur_has_shade) {
+                    cur_has_shade = 1;
+                    cur_shade = colour;
+                } else if (colour != cur_shade) {
+                    cur_varies = 1;
+                }
+            }
+        }
         if (rv.active_w > cur_active_w_max) {
             cur_active_w_max = rv.active_w;
         }
@@ -235,6 +256,8 @@ static const char *decode_dsvr(const char *dir, struct summary_out *out)
     }
     if (have_cur) {
         flush_frame(out, cur_frame, cur_records, cur_nonblack, cur_active_w_max);
+        out->all_nonblack += cur_nonblack != 0u ? 1u : 0u;
+        out->all_nonuniform += cur_varies ? 1u : 0u;
     }
     out->bytes = bytes;
     out->records = records;
@@ -304,6 +327,7 @@ int dsr_summary_main(const char *dir)
         printf("none");
     }
     printf(" nonblack_max=%llu\n", (unsigned long long)out.nonblack_max);
+    printf("VIDEO_ALL frames=%llu frames_nonblack=%llu frames_nonuniform=%llu\n", (unsigned long long)out.frames_total, (unsigned long long)out.all_nonblack, (unsigned long long)out.all_nonuniform);
     printf("SUMMARY complete=yes reason=ok " EVIDENCE "\n");
     return 0;
 }

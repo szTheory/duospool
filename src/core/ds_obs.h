@@ -144,6 +144,8 @@ struct ds_obs_log {
     struct ds_obs_vchan vid;
     struct ds_obs_chan psg; /* the dev shape (plan 05-02) */
     struct ds_obs_chan pcm; /* 8-byte frames: one size, so chan_slot's rule is the sticky full rule (plan 05-02, F-2) */
+    struct ds_unmod *unmod_out; /* the caller's struct, or NULL (261217-swp) */
+    struct ds_unmod unmod;      /* the running counts of this call: caller memory is written at the start and the end only */
 };
 
 /* DS_RUNREF_NONE when the sinks of the request may be used by this call, else the refusal (memory_invalid or sink_unsupported) in the order above; a NULL sink is not carried and is always acceptable */
@@ -162,6 +164,8 @@ void ds_obs_vid(struct ds_obs_log *log, const uint8_t *rec, uint32_t rec_bytes);
 void ds_obs_psg(struct ds_obs_log *log, const uint8_t rec[DS_PSG_RECORD_BYTES]);
 /* one raw-audio frame (plan 05-02; D-197): L then R, u32 little-endian, written byte by byte; stored, or lost when the sink is full (sticky, whole frames only); log NULL or no pcm sink does nothing. The producer is the sample loop of ds_psg_advance (plan 05-04). */
 void ds_obs_pcm(struct ds_obs_log *log, uint32_t l, uint32_t r);
+/* count one access the model ignores (261217-swp): kind is an enum ds_unmod_kind other than NONE; log NULL does nothing */
+void ds_obs_unmod(struct ds_obs_log *log, uint32_t kind, uint32_t phys, uint32_t pc);
 void ds_obs_end(struct ds_obs_log *log); /* overwrite the headers with the final counts; log NULL does nothing */
 
 /* one instruction with the observer hook (cpu.c): ds_cpu_step is ds_cpu_step_obs with no log */
