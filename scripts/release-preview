@@ -14,6 +14,7 @@
 # In the container scripts/preview-digest also compares the module's frames and audio with a gate build on owned fixtures.
 # The container also runs the console check on the shipped module (scripts/console-runs, scripts/console-check); the release stops
 # without its ok line.
+# The container also runs the save-state round trip of the harness on the shipped module; the release stops without its ok line.
 # The release attaches the module, .info, fixture, SHA256SUMS, REVISION and PREVIEW.md.
 # The release is a GitHub pre-release and states E0 evidence only; no game is included.
 # Requires: git, docker, gh (authenticated) when publishing, tar, a SHA-256 tool.
@@ -82,6 +83,8 @@ docker run --rm --platform linux/amd64 -v "$tmp/src:/src" -v "$tmp/out:/out" -w 
   sh scripts/console-runs build/gate/hosts/libretro/libretro_harness /out/duospool_libretro.so build/gate/fixtures/io-probe.pce build/preview/console.runs > build/preview/console.out 2>&1 || { cat build/preview/console.out; exit 1; }
   sh scripts/console-check build/preview/console.runs >> build/preview/console.out 2>&1 || { cat build/preview/console.out; exit 1; }
   cat build/preview/console.out
+  build/gate/hosts/libretro/libretro_harness --state-roundtrip --core /out/duospool_libretro.so --rom build/gate/fixtures/consumer-io.pce > build/preview/state.out 2>&1 || { cat build/preview/state.out; exit 1; }
+  cat build/preview/state.out
   {
     printf "compiler: %s\n" "$(gcc --version | head -n 1)"
     printf "flags: %s %s\n" "$(sed -n "s/^DS_WARNING_FLAGS:[A-Z]*=//p" build/preview/CMakeCache.txt)" "$(sed -n "s/^DS_EXTRA_FLAGS:[A-Z]*=//p" build/preview/CMakeCache.txt)"
@@ -98,6 +101,7 @@ fixture="$tmp/src/build/gate/fixtures/consumer-io.pce"
 grep -q '^CONSOLE_RUNS ok roles=7 ' "$tmp/src/build/preview/console.out" 2>/dev/null && grep -q '^STATUS console-check ok ' "$tmp/src/build/preview/console.out" || { echo "PREVIEW_RELEASE_NO_CONSOLE the shipped module did not pass the console check" >&2; exit 1; } # rule-preview-console
 sh "$root/scripts/preview-guard" --elf-x86-64 "$module" # rule-preview-guard
 grep -q '^PREVIEW_DIGEST ok ' "$tmp/src/build/preview/digest.out" 2>/dev/null || { echo "PREVIEW_RELEASE_NO_DIGEST the shipped module was not compared with a gate build" >&2; exit 1; } # rule-preview-digest
+grep -q '^LIBRETRO_STATE ok bytes=[1-9][0-9]* frames=4$' "$tmp/src/build/preview/state.out" 2>/dev/null || { echo "PREVIEW_RELEASE_NO_STATE the shipped module did not pass the save-state round trip" >&2; exit 1; } # rule-preview-state
 console_check=$(sed -n 's/^STATUS console-check //p' "$tmp/src/build/preview/console.out" | head -n 1)
 stamp=$(grep -a -o 'duospool-build id=[a-z0-9._-]* opt=[01] test=[01]' "$module" | sort -u)
 cp "$root/hosts/libretro/duospool_libretro.info" "$tmp/out/duospool_libretro.info"
