@@ -17,6 +17,8 @@
 # The container also runs the save-state round trip of the harness on the shipped module; the release stops without its ok line.
 # The release attaches the module, .info, fixture, SHA256SUMS, REVISION and PREVIEW.md.
 # The release is a GitHub pre-release and states E0 evidence only; no game is included.
+# Publishing (not --build-only) also requires, before the build: HEAD is an ancestor of a freshly fetched origin/main, and
+# scripts/platform-gate accepts HEAD (macOS and Windows CI passed for exactly that commit). The tag is put on that commit.
 # Requires: git, docker, gh (authenticated) when publishing, tar, a SHA-256 tool.
 set -eu
 LC_ALL=C; export LC_ALL
@@ -58,6 +60,8 @@ if git rev-parse -q --verify "refs/tags/$version" >/dev/null 2>&1; then
   tag_rev=$(git rev-parse "$version^{commit}")
   [ "$tag_rev" = "$rev" ] || { echo "tag $version points at $tag_rev, not HEAD $rev" >&2; exit 2; }
 fi
+[ "$build_only" -eq 1 ] || { git fetch -q --no-tags origin refs/heads/main && git merge-base --is-ancestor "$rev" FETCH_HEAD; } || { echo "PREVIEW_RELEASE_NOT_ON_MAIN HEAD is not on origin/main" >&2; exit 1; } # rule-preview-mainline
+[ "$build_only" -eq 1 ] || sh "$root/scripts/platform-gate" "$rev" # rule-preview-platform
 
 # ubuntu:24.04, linux/amd64 manifest digest; change it only on purpose, and record the change in the commit that does it
 image="ubuntu@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486"
@@ -226,7 +230,7 @@ if [ "$build_only" -eq 1 ]; then
 fi
 
 if ! git rev-parse -q --verify "refs/tags/$version" >/dev/null 2>&1; then
-  git tag -a "$version" -m "DuoSpool $version: Linux x86_64 libretro preview"
+  git tag -a "$version" "$rev" -m "DuoSpool $version: Linux x86_64 libretro preview" # rule-preview-tagrev
 fi
 git push origin "refs/tags/$version"
 

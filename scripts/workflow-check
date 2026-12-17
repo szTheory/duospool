@@ -35,6 +35,10 @@
 #     WF_DEPENDABOT            ROOT/.github/dependabot.yml is missing or lacks version 2, the github-actions ecosystem, monthly, or the group
 #     WF_STAGED                staged.yml only (plan 06-09, D-270): a trigger other than schedule and workflow_dispatch (pull request and push among them), a
 #                              dispatch input, or a strategy or matrix key
+#     WF_PLATFORMS             platforms.yml only (quick task 261217-0fv): a job other than platform-macos (macos-26) and platform-windows (windows-2025) or not named
+#                              as its id; a job-level if, needs, strategy or matrix; a job without the exact Change check line, or without a Platform test step that has
+#                              exactly the guard and exactly the allowed run lines; any other line that mentions GITHUB_ENV or PLATFORM_RUN. There only, a runner
+#                              other than ubuntu-24.04 is allowed and the timeout cap is 60.
 #     WF_UNPARSABLE            YAML outside the accepted subset: printed, then exit 2 (a file the checker cannot read is never a pass,
 #                              and an --expect cannot name it)
 # stdout: sorted violations  FILE<TAB>CODE<TAB>LINE<TAB>DETAIL , then (clean) a line  WORKFLOWS n  and  STATUS workflow ok
@@ -108,8 +112,10 @@ for f in "$wfdir"/*.yml "$wfdir"/*.yaml; do
   if [ "$root" = "$repo_root" ] || grep -q 'change-class' "$f"; then fastpath=1; fi
   staged=0
   [ "$base" = "staged.yml" ] && staged=1
+  platforms=0
+  [ "$base" = "platforms.yml" ] && platforms=1
   # no pipeline: a failing awk must not read as no violations
-  if awk -v needgate="$needgate" -v staged="$staged" -v fastpath="$fastpath" -f "$here/lib/workflow-rules.awk" "$f" > "$tmp/s2" 2> /dev/null; then :; else
+  if awk -v needgate="$needgate" -v staged="$staged" -v platforms="$platforms" -v fastpath="$fastpath" -f "$here/lib/workflow-rules.awk" "$f" > "$tmp/s2" 2> /dev/null; then :; else
     echo "HARNESS_AWK_FAILED $rel" >&2
     exit 2
   fi
