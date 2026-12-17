@@ -1789,3 +1789,27 @@ the full gate (`change-class`: 74 classification cases, four mutants that must t
 fallback or a fast path that prints the full-gate marker turns the gate red. What is not covered: a documentation edit that would only be caught by a skipped stage
 is not caught until the next full run (none is known; if one appears, add its owner stage to `docs_only_stage` in `scripts/check` or remove its file from the
 allowlist in `scripts/change-class`).
+
+## Review: save-state stages (phase 47, 2026-12-16)
+
+Local measurement, not a hosted run: macOS arm64, load average about 13, one `sh scripts/check --stage NAME --timing` per stage with the gate
+build tree already present (`state-fuzz` includes its sanitizer build step).
+
+| Stage | Seconds | What it covers |
+|-------|---------|----------------|
+| `state` | 3 | module save and resume, the field table |
+| `state-negatives` | 7 | 8 controls |
+| `state-crossbuild` | 3 | a second build resumes the first one's files, both ways |
+| `state-fuzz` | 16 | field table and seeded mutation run under ASan and UBSan |
+| `state-golden` | 2 | 14 reference rows and their git history |
+| `state-golden-negatives` | 8 | 14 controls |
+
+Sum: 39 s, each under the 20 s warning when run alone. The full `sh scripts/check --timing` that followed, on the same host while its load average
+was 21 to 30, read `state` 3, `state-negatives` 10, `state-crossbuild` 5, `state-fuzz` 76, `state-golden` 5 and `state-golden-negatives` 13 s:
+`state-fuzz` warned there, as did `change-class`, `console-negatives`, `conformance` (89 s), `sanitizers` (199 s) and `determinism` (139 s).
+`state-fuzz` run alone again right after took 14 s, so the 76 s is read as host load; its earlier full-gate figures were 15 and 17 s. Both gate jobs run them on the pull-request path, so hosted critical path grows by about this order;
+no hosted figure exists yet. `state-fuzz` is the largest part. No change is proposed until a hosted run is measured. The weekly `fuzz-state`
+job is off the pull-request path.
+
+A linux/amd64 container on the same machine (emulated) passed `state`, `state-crossbuild`, `state-golden` and `state-golden-negatives`; that is
+a one-off local run, not a CI claim.

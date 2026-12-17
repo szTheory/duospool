@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Button I is read as Button II: an adapter change. The golden check must report adapter drift alone, which also shows that the
+# output and state rows run no adapter code.
+tag=rule-state-golden-adapter
+file=hosts/libretro/libretro.c
+anchor=mask |= 1u << 0;
+replace=mask |= 1u << 1;

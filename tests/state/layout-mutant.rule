@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Another magic: save and load stay consistent and only the layout moves. The golden check must report layout drift alone.
+tag=rule-state-golden-layout
+file=hosts/libretro/ds_state.c
+anchor=static const uint8_t state_magic[8] = {'D', 'S', 'S', 'T', 'A', 'T', 'E', 0};
+replace=static const uint8_t state_magic[8] = {'D', 'S', 'S', 'T', 'A', 'T', 'X', 0};
