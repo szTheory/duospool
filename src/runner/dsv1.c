@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * dsv1.c - the DSV1 guest-progress block of the headless runner (plan 06-03; D-124, D-250, D-255, D-257). The block is 256 bytes of work RAM at offset 0x1F00 and is data: the runner copies it out and decodes it with no trust in any byte.

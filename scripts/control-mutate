@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # control-mutate - make the source of one toy control library from the live source and one rule (D-85, D-55). A toy control is a

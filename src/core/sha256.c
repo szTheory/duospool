@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * sha256.c - SHA-256 from FIPS 180-4, in-house (D-47). The constants are the first 32 bits of the fractional parts of the square

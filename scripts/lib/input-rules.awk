@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # input-rules.awk - stage 2 of the input script checker: the schema rules of one input script (plan 03-27; D-51, D-117, ER-5; POSIX awk only).

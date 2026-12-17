@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * spinkinds.c - the two case kinds that give the gate live producers of the outcomes timeout and cancelled (plan 18; D-57, D-58, D-77).

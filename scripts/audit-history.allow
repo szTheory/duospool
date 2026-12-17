@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 # Format: path<TAB>CHECK<TAB>reason. A hit is suppressed only when both path and CHECK match; ROM-SIZE allowances also need zero NUL bytes.
 # A text hit takes CHECK TEXT-PATTERN (any kind in the path) or the narrower TEXT-PATTERN:KIND (one kind in the path); prefer the narrow form.

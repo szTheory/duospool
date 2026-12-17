@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * psg_effects.def - the effect bits of one PSG register write (plan 05-03; D-196, PR-7), defined once. ds_psg_write (psg.c) returns them and the DSPE record of plan 05-04 carries them at +14.

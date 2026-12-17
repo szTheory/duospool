@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * script.c - ds_script_parse, the one parser of the .dsin input script (plan 06-02; D-256, D-257, T-06-05 to T-06-07). The format, the limits and the contract are in script.h, the closed error set and its order in script_refusals.def.

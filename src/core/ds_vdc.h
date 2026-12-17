@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * ds_vdc.h - the private entry points of the VCE and the VDC (plan 04-02; D-137, F-9, F-21, F-24, F-28, F-29). Private to the core and its tests like ds_core.h; the only public header is include/duospool/duospool.h, provisional 0.x.

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * videokinds.c - the video case kind (plan 04-04, 04-07; D-137, D-138, D-141, D-161, D-163, D-169, D-171, D-172, ER-10, ER-11, ER-12, ER-13, F-5, F-37, F-38). Test code only.

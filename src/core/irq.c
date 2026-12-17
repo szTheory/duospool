@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * irq.c - the interrupt controller of the HuC6280: the three sources, the two registers, the priority and the declared test stimulus (plans 03-21 and 03-22; D-110, D-111, D-112; H8-12 to H8-16, H8-21, H8-24).

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * stepkinds.c - the case kinds of the run API (plan 03-02; D-93, D-94, D-95). Test code only. Evidence tier E0: repeatability of the run API and

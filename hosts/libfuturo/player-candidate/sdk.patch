@@ -91,7 +91,7 @@ index 1087f4c..156843a 100644
      lf_build_fingerprint_record(_records
        "target/${target_name}/${_property}" "${_joined_value}")
    endforeach()
-@@ -827,6 +859,33 @@ function(lf_compute_build_fingerprint target_name result_var)
+@@ -827,6 +859,32 @@ function(lf_compute_build_fingerprint target_name result_var)
      lf_build_fingerprint_record(_records "selection/gabbaboy" "omitted")
    endif()
  
@@ -105,7 +105,6 @@ index 1087f4c..156843a 100644
 +      "${_duospool_adapter_dir}/ds_libfuturo_limits.h"
 +      "${DUOSPOOL_PREFIX}/include/duospool/duospool.h"
 +      "${_duospool_archive}"
-+      "${_duospool_license_mit}"
 +      "${_duospool_license_apache}")
 +    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 +      ${_duospool_fingerprint_files})
@@ -125,7 +124,7 @@ index 1087f4c..156843a 100644
    foreach(_variable CMAKE_BUILD_TYPE CMAKE_CONFIGURATION_TYPES CMAKE_C_STANDARD
        CMAKE_C_STANDARD_REQUIRED CMAKE_C_EXTENSIONS CMAKE_C_COMPILER_ID
        CMAKE_C_COMPILER_VERSION CMAKE_C_COMPILER_TARGET
-@@ -967,6 +1026,64 @@ add_library(libfuturo STATIC
+@@ -967,6 +1025,61 @@ add_library(libfuturo STATIC
  )
  add_library(libfuturo::libfuturo ALIAS libfuturo)
  target_link_libraries(libfuturo PRIVATE nesturbator::nesturbator)
@@ -163,14 +162,11 @@ index 1087f4c..156843a 100644
 +  endif()
 +  set(_duospool_archive
 +    "${DUOSPOOL_PREFIX}/${_duospool_archive_relative}")
-+  set(_duospool_license_mit
-+    "${DUOSPOOL_PREFIX}/share/doc/duospool/LICENSE-MIT")
 +  set(_duospool_license_apache
 +    "${DUOSPOOL_PREFIX}/share/doc/duospool/LICENSE-APACHE")
 +  foreach(_required_file IN ITEMS
 +      "${DUOSPOOL_PREFIX}/include/duospool/duospool.h"
 +      "${_duospool_archive}"
-+      "${_duospool_license_mit}"
 +      "${_duospool_license_apache}")
 +    if(NOT EXISTS "${_required_file}")
 +      message(FATAL_ERROR
@@ -190,14 +186,14 @@ index 1087f4c..156843a 100644
  if(LIBFUTURO_ENABLE_MUHTARI)
    target_sources(libfuturo PRIVATE src/muhtari_adapter.c)
    target_link_libraries(libfuturo PRIVATE muhtari::muhtari)
-@@ -1090,6 +1207,12 @@ install(FILES
+@@ -1090,6 +1203,12 @@ install(FILES
    DESTINATION "${_libfuturo_cmake_dir}"
  )
  install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/libfuturo")
 +if(LIBFUTURO_ENABLE_DUOSPOOL)
 +  install(FILES "${_duospool_archive}"
 +    DESTINATION "${CMAKE_INSTALL_LIBDIR}")
-+  install(FILES "${_duospool_license_mit}" "${_duospool_license_apache}"
++  install(FILES "${_duospool_license_apache}"
 +    DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/duospool")
 +endif()
  install(FILES

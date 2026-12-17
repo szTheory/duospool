@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # ci-projection - the measured stop rule of Phase 6 (plan 06-10; D-275, D-278): the projected CI critical path, computed from timing files and never typed.

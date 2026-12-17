@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * vdckinds.c - the VDC and VCE C-level kinds (plan 04-05; D-137, D-138, D-162, D-163, D-164, D-175, F-2, F-21, F-29, F-31, ER-7, ER-10). Test code only. Evidence tier E0: the core compared with itself (repeatability, composability, non-interference) plus a few rows whose expected values are written in

@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # public-api-check - the pin and shape checks of the provisional public header include/duospool/duospool.h and its manifest api/duospool.api (D-239 to D-249).

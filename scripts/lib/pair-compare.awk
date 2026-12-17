@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # pair-compare.awk - the fixed first-divergence decision table of scripts/diagnose-black (plan 22-03; D-14, TRACE-01, T-22-02).

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * ds_dl.h - dlopen, dlsym, dlclose and dlerror for the headless harness: <dlfcn.h>, or the same four names over the Windows

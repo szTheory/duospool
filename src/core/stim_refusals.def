@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * stim_refusals.def - the closed refusal set of ds_irq_stim_set (plan 03-22; D-112, T-03-60, F4), defined once.

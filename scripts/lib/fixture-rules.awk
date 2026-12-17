@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # fixture-rules.awk - stage 2: schema rules for ONE fixture manifest entry fixtures/manifest/ID.toml (FIX-02, D-59, D-60).

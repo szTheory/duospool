@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * fixlist.c - the runner's --fixtures list (plan 17, FIX-02, D-59). It prints one line  NAME SIZE  for every synthetic recipe that the

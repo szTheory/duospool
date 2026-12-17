@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * snapshot_refusals.def - the closed refusal set of ds_snapshot and ds_restore (plan 03-30; D-121, T-03-83 to T-03-85, Pitfall 20, F4), defined once.

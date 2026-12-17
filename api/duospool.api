@@ -1,10 +1,10 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 # api/duospool.api - the reviewed list of the public functions and the one pin of include/duospool/duospool.h (D-241, D-246). Provisional, 0.x.
 # The pin line is  abi N sha256 H : H is the sha256 of the header file and N must equal the macro DUOSPOOL_ABI_VERSION. A header edit needs a new pin and a bump of N in
 # the same commit (sh scripts/public-api-check --print-pin prints the line and rewrites nothing). A new pin without a bump is a human review item that no tool checks.
 # Nine functions at most in Phase 6. The function lines are sorted.
-abi 3 sha256 46466d55b89a51aa3ab165b29332d42f9cce93c3ef872d8b11c6cdf276b27101
+abi 3 sha256 1226389e5bd712f00abc4155729c6520fc407505d6bd33cef078879434fbe28b
 function duospool_abi_version
 function duospool_boot
 function duospool_digest

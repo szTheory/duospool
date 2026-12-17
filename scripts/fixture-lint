@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # fixture-lint - the expected-value class linter for authored fixtures (FIX-03, CPU-06; plan 03-37; D-125 with the R-3 wording, ER-1, ER-4, CR-01).

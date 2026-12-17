@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * powkinds.c - the case kinds of power-on state (plan 12; D-50, D-75; the placeholder registers and their domains left in plan 03-36, D-91). Every expected value in a

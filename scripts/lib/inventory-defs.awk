@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # inventory-defs.awk - stage 1 of the constants rule of scripts/inventory-check (plan 03-32; D-113, W7, CR-01). POSIX awk only.

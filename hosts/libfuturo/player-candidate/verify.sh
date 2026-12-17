@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # Build and qualify the pinned local arm64 Player from a task-owned prefix.
@@ -454,7 +454,6 @@ notices="$installed/Contents/Resources/Notices"
 sdk_notices="$work/sdk-relocated/share/licenses"
 cmp "$sdk_notices/libfuturo/LICENSE" "$notices/LibFuturo/LICENSE"
 if [ "$enable_duospool" = ON ]; then
-  cmp "$sdk_notices/duospool/LICENSE-MIT" "$notices/DuoSpool/LICENSE-MIT"
   cmp "$sdk_notices/duospool/LICENSE-APACHE" "$notices/DuoSpool/LICENSE-APACHE"
 fi
 if grep -Fxq libmuhtari.a "$work/linked-archives.txt"; then

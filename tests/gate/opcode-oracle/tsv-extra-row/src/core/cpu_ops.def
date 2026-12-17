@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * cpu_ops.def - the HuC6280 opcode table, one row per opcode 00 to FF in order (plan 03-09; D-96, D-97, D-98, D-99).

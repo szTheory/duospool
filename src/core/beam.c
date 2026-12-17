@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * beam.c - the one fold of the VDC and VCE timeline (plan 04-02 skeleton, plan 04-04 grid; D-136, D-137, D-138, D-166, F-9, F-28, F-29). Machine time is u64 master clocks and the fold is a function of an access stamp, the interrupt sample stamp or the end of a step, never of a host clock.

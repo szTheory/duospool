@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * ds_snapshot.h - the snapshot and restore of a machine (CORE-05; plan 03-30; D-121, D-122, Pitfall 20). Internal to the core and its tests: reached only through the include directory src/core.

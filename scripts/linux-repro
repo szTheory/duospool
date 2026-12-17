@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # linux-repro - reproduce the gate on Linux with a second toolchain and a second awk, in a throwaway container (D-41, D-81, AGENTS.md: reproduce a

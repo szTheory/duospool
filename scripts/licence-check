@@ -1,17 +1,17 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # licence-check - licence-file pin and SPDX-header check (D-01, D-31). This check enforces text identity, not legal advice.
 # usage: licence-check [--expect CODE[,CODE...]] [--root DIR]      (--root defaults to the repository root)
-#   LICENSE-MIT, LICENSE-APACHE and LICENSE-0BSD must exist (LICENSE_FILE_MISSING).
+#   LICENSE-APACHE and LICENSE-0BSD must exist (LICENSE_FILE_MISSING).
 #   LICENSE-APACHE must match the pinned apache.org sha256 (LICENSE_HASH_MISMATCH).
-#   LICENSE-MIT and LICENSE-0BSD must carry the holder line (LICENSE_HOLDER_MISSING) and their permission
+#   LICENSE-0BSD must carry the holder line (LICENSE_HOLDER_MISSING) and its permission
 #   sentence, matched as a fixed string (LICENSE_TEXT_MISSING).
 #   Every regular file under ROOT/scripts/ must carry both SPDX lines in its first five lines (SPDX_HEADER_MISSING). So must every regular file under ROOT/include/,
-#   ROOT/api/, ROOT/consumer/ and ROOT/packaging/ (the public header, its manifest, the consumer and the pkg-config template: plan 06-05, D-238), with the same MIT OR Apache-2.0 id; a root without one of
+#   ROOT/api/, ROOT/consumer/ and ROOT/packaging/ (the public header, its manifest, the consumer and the pkg-config template: plan 06-05, D-238), with the same Apache-2.0 id (record 0013); a root without one of
 #   these directories is unaffected. So must every
-#   .c, .h and .def file under ROOT/src/ and ROOT/tests/ (D-71), with the same MIT OR Apache-2.0 id; the one exclusion is
+#   .c, .h and .def file under ROOT/src/ and ROOT/tests/ (D-71), with the same Apache-2.0 id; the one exclusion is
 #   ROOT/tests/licence/, which holds deliberately headerless controls (a control must be able to lack a header). Every regular
 #   file under ROOT/fixtures/ must carry the holder line and the id 0BSD (fixture sources are 0BSD, D-01). So must every regular file under ROOT/tests/oracle/
 #   (numeric data transcribed from cited manual pages, 0BSD like the fixtures; plan 03-08, D-131). So must every regular file under ROOT/tests/fuzz/seeds, ROOT/tests/fuzz/regress and ROOT/tests/fuzz/plant (the hex corpus,
@@ -30,9 +30,8 @@ usage() {
 
 apache_sha256=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 holder='Copyright (c) 2026 The DuoSpool Authors'
-mit_sentence='Permission is hereby granted, free of charge, to any person obtaining a copy'
 bsd_sentence='Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted.'
-spdx_id='SPDX-License-Identifier: MIT OR Apache-2.0'
+spdx_id='SPDX-License-Identifier: Apache-2.0'
 spdx_fixture_id='SPDX-License-Identifier: 0BSD'
 spdx_holder='SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors'
 
@@ -65,7 +64,7 @@ viol="$tmp/viol"
 : > "$viol0"
 nrec=0
 
-for f in LICENSE-MIT LICENSE-APACHE LICENSE-0BSD; do
+for f in LICENSE-APACHE LICENSE-0BSD; do
   if [ ! -f "$root/$f" ]; then
     printf '%s\tLICENSE_FILE_MISSING\t0\t\n' "$f" >> "$viol0"
   else
@@ -100,11 +99,10 @@ check_permissive() {
     printf '%s\tLICENSE_TEXT_MISSING\t0\tpermission sentence\n' "$1" >> "$viol0"
   fi
 }
-check_permissive LICENSE-MIT "$mit_sentence"
 check_permissive LICENSE-0BSD "$bsd_sentence"
 
 # spdx_scan LISTFILE ID : every file named in LISTFILE (one path per line) must carry ID and the holder line in its first five lines.
-# The expected id is a parameter, so the one rule serves code (MIT OR Apache-2.0) and fixtures (0BSD).
+# The expected id is a parameter, so the one rule serves code (Apache-2.0) and fixtures (0BSD).
 spdx_scan() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
@@ -133,7 +131,7 @@ if [ -d "$root/tests" ]; then
 fi
 spdx_scan "$tmp/code.list" "$spdx_id"
 
-# include/, api/, consumer/ and packaging/: every regular file, the code id MIT OR Apache-2.0 and the holder line (plan 06-05, D-238; no new grant and no new identifier). A root without the directory is unaffected.
+# include/, api/, consumer/ and packaging/: every regular file, the code id Apache-2.0 and the holder line (plan 06-05, D-238; no new grant and no new identifier). A root without the directory is unaffected.
 for lic_dir in include api consumer packaging; do
   if [ -d "$root/$lic_dir" ]; then
     find "$root/$lic_dir" -type f > "$tmp/$lic_dir.list"

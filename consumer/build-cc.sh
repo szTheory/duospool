@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # build-cc.sh - build the independent consumer against an INSTALLED DuoSpool package with the C compiler and pkg-config (plan 06-06; D-259, D-260). A copyable example.

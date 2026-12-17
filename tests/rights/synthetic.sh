@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # synthetic.sh - run-time controls for scripts/rights-check (FIX-05, D-56, D-76; T-02-18: a rights gate that cannot fail proves

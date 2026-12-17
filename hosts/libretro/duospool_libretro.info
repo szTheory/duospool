@@ -1,7 +1,7 @@
 display_name = "NEC - PC Engine / TurboGrafx-16 (DuoSpool)"
 corename = "duospool"
 supported_extensions = "pce"
-license = "MIT OR Apache-2.0"
+license = "Apache-2.0"
 permissions = ""
 authors = "The DuoSpool Authors"
 categories = "Emulator"

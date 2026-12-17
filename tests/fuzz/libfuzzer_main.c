@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * libfuzzer_main.c - the one shim between a libFuzzer engine and the two targets of tests/fuzz (plan 06-07; D-265, D-267). It is compiled only when the option DS_FUZZ is on (the fuzz preset), once per target, with

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * sst_run.c - runs the core CPU (src/core/cpu.c, unchanged) over the SingleStepTests/huc6280 binary vectors on a flat 2 MiB bus, and writes its own planted controls (record 0012).

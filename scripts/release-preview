@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # release-preview - build and publish a Linux x86_64 libretro preview release.
@@ -15,7 +15,7 @@
 # The container also runs the console check on the shipped module (scripts/console-runs, scripts/console-check); the release stops
 # without its ok line.
 # The container also runs the save-state round trip of the harness on the shipped module; the release stops without its ok line.
-# The release attaches exactly: the module, .info, fixture, the three LICENSE files, PROVENANCE.md, THIRD-PARTY-NOTICES.txt,
+# The release attaches exactly: the module, .info, fixture, the two LICENSE files, PROVENANCE.md, THIRD-PARTY-NOTICES.txt,
 # SHA256SUMS, REVISION, PREVIEW.md and a tarball of those files. Any other set stops the release.
 # The module is built with the release id <version>+<short> (library_version and one load log line).
 # The release is a GitHub pre-release and states E0 evidence only; no game is included.
@@ -129,7 +129,7 @@ console_check=$(sed -n 's/^STATUS console-check //p' "$tmp/src/build/preview/con
 stamp=$(grep -a -o 'duospool-build id=[a-z0-9._-]* opt=[01] test=[01]' "$module" | sort -u)
 cp "$tmp/src/hosts/libretro/duospool_libretro.info" "$tmp/out/duospool_libretro.info"
 cp "$fixture" "$tmp/out/consumer-io.pce"
-for notice in LICENSE-0BSD LICENSE-APACHE LICENSE-MIT PROVENANCE.md; do
+for notice in LICENSE-0BSD LICENSE-APACHE PROVENANCE.md; do
   cp "$tmp/src/$notice" "$tmp/out/$notice"
 done
 # libretro.h is MIT code of another author that is compiled into the module (PROV-0001): ship its notice as the header states it
@@ -228,9 +228,9 @@ audio is working.
 
 ## Rights
 
-Code is MIT OR Apache-2.0. The fixture and its source are 0BSD. The module also
+Code is Apache-2.0. The fixture and its source are 0BSD. The module also
 contains the MIT libretro API header. The assets and the tarball include
-\`LICENSE-MIT\`, \`LICENSE-APACHE\`, \`LICENSE-0BSD\`, \`PROVENANCE.md\` and
+\`LICENSE-APACHE\`, \`LICENSE-0BSD\`, \`PROVENANCE.md\` and
 \`THIRD-PARTY-NOTICES.txt\`.
 EOF
 
@@ -251,7 +251,7 @@ cp "$tmp/$tarball" "$tmp/out/$tarball"
 sums
 
 # the exact files of a release: the packed ones, the sums and the tarball
-packed="LICENSE-0BSD LICENSE-APACHE LICENSE-MIT PREVIEW.md PROVENANCE.md REVISION THIRD-PARTY-NOTICES.txt consumer-io.pce duospool_libretro.info duospool_libretro.so"
+packed="LICENSE-0BSD LICENSE-APACHE PREVIEW.md PROVENANCE.md REVISION THIRD-PARTY-NOTICES.txt consumer-io.pce duospool_libretro.info duospool_libretro.so"
 expected="$packed SHA256SUMS $tarball"
 # name_list NAME... : one name per line, sorted
 name_list() { printf '%s\n' "$@" | sort; }

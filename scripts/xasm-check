@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # xasm-check - the assembler encoding oracle (FIX-01, CPU-01, CPU-06; plan 03-08; D-129, D-130, ER-9, CR-01).

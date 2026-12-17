@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * libretro_harness.c - the project-owned headless libretro harness (phase 14; LR-01, LR-02, LR-04, LR-05, LR-06). It dlopens the built core

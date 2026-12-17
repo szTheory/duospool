@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * serial.c - the canonical state stream, the state digest and the profile identity hash (CORE-01, PROF-03; D-52, D-27, D-83, D-121).

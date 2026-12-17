@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /* Positive control (WR-03): integer constants and names that contain an e, a p or a point but are not floating constants. */
 #include <stdint.h>

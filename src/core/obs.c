@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * obs.c - the instruction sink, device-register sink, video sink, PSG sink and PCM sink writers (plans 03-10, 03-19, 04-02, 05-02 and 05-04; D-119, D-131, D-162, D-197, D-198). The layouts, the header rules and the refusal cases are in ds_obs.h. Records and the header are written byte by byte,

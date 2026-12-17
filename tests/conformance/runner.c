@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * runner.c - the conformance runner (D-57, D-60, D-80). ISO C only (fopen, fread, snprintf), so it builds under strict -std=c11.

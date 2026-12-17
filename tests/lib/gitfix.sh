@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # gitfix.sh - throwaway git repository helpers shared by tests/audit/synthetic.sh and tests/rights/synthetic.sh.

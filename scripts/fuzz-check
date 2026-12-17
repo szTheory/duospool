@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # fuzz-check - the corpus and replay-log checker of the fuzz fast path (plan 06-07; D-267, D-268, D-276, T-06-23, T-06-24, T-06-26). It reads the text corpus under ROOT/tests/fuzz (the hand-written seeds, the regression files that a crash was promoted to, the plant triggers and the

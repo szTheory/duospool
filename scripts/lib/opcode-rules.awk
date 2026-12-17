@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # opcode-rules.awk - both awk stages of scripts/opcode-check (plan 03-09; D-96, D-97, CR-01). POSIX awk only. The stage is chosen with -v stage=1 or -v stage=2.

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * io.c - the I/O port of the HuC6280 and the two-button pad behind it, and the input schedule that drives the pad (plan 03-27; D-115, D-116, D-117, R-5, R-7; H8-18, H8-19, CDBIOS-p28).

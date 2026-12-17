@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * target_state.c - ds_fuzz_state, the fuzz target of the save-state load path (SLOT-04). TEST CODE. It drives the adapter's own

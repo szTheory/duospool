@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # hosts/libretro - the libretro host adapter (phase 14; LR-01, LR-02). Built only when DUOSPOOL_BUILD_LIBRETRO is on (the gate and

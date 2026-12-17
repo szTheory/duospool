@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * psg_vol.def - the volume curve of the PSG synthesis (plan 05-04; D-194, D-205, PR-8), ledger LED-AUD-0009 (assumed; the manual gives 1.5 dB per attenuation step, P8-3 and P8-4, but no level table). A separate table, not a constants row (D-205).

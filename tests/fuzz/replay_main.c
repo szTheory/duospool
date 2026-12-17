@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * replay_main.c - ds_fuzz_replay, the engine-free regression driver of the fuzz fast path (plan 06-07; D-267, D-268, D-269). TEST CODE, built in every preset and run in the fast gate under the sanitize preset (ASan and

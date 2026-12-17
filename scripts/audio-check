@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # audio-check - the static checker of the audio literal files (AUD-03; plan 05-05; D-206..D-210, D-224, D-225, D-230, D-232, D-233, ER-15..ER-20, F-51, F-52, F-72, F-73, PR-13, PR-15, PR-18; the video-check contract). It reads every fixtures/src/*.aexp (the hand-written literal rows of an audio scene) and judges the grammar,

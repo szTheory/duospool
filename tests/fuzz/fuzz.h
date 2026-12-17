@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * fuzz.h - the two fuzz targets of the fast path (plan 06-07; D-265 to D-269, D-279, D-281) and what they share. TEST CODE: nothing here is part of the library or of src/core and src/api.

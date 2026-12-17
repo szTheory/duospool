@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * psgkinds.c - the C-level PSG case kinds (plan 05-03; D-185, D-188..D-193, D-204, D-212, D-220, D-223, D-231, PR-2). Every expected value is a literal written in this file from a manual page (MAN:P8-n), an assumed ledger convention (ASSUMED:LED-x) or an

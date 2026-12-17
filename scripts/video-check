@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # video-check - the static checker of the video literal files (VID-06; plan 04-07; D-171, D-172, D-173, ER-10, ER-11, ER-12, F-5, F-6, F-15, F-42, T-04-24 to T-04-27). It reads every fixtures/src/*.vexp (the hand-written literal rows of a video scene) and judges the grammar, the class lint, the role and kill rules and the toy cross-rules; it never judges what a row says about

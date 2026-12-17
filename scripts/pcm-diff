@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # pcm-diff - the owner-local two-run raw-audio differ of the v1.7 audio triage (plan 26-01; AUD-01, AUD-02).

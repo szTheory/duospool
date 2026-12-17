@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # DuoSpool build (D-40, D-41). Internal targets: ds_core, the freestanding machine core (src/core), ds_text, the canonical record
@@ -7,7 +7,7 @@
 # internal include directories src/core and src/text only. The static archive duospool is the core compiled again plus the wrapper of src/api behind the one public header
 # include/duospool/duospool.h, which is provisional 0.x with no stability promise (record 0003, D-239, D-248).
 # What is installed (plan 06-05; D-236, D-258): the archive lib/libduospool.a, the header include/duospool/duospool.h, the hand-written relocatable pkg-config file lib/pkgconfig/duospool.pc,
-# bin/duospool-run and the three LICENSE files under share/doc/duospool. NOTHING else is installed: no fixture or ROM, no ds_runner, ds_canary or toy, no internal header, no shared library, no CMake package
+# bin/duospool-run and the two LICENSE files under share/doc/duospool. NOTHING else is installed: no fixture or ROM, no ds_runner, ds_canary or toy, no internal header, no shared library, no CMake package
 # config, no tarball. The preset release is the only package and benchmark build preset. The scripts install only into a scratch prefix (scripts/pkg-install).
 # Compiler flags come from the presets in CMakePresets.json through two cache variables, so each preset adds to the shared
 # warning set instead of replacing it: DS_WARNING_FLAGS (the warning set, in the hidden base preset) and DS_EXTRA_FLAGS
@@ -127,7 +127,7 @@ install(TARGETS duospool ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(TARGETS ds_headless RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES include/duospool/duospool.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/duospool")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/duospool.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
-install(FILES LICENSE-MIT LICENSE-APACHE LICENSE-0BSD DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/duospool")
+install(FILES LICENSE-APACHE LICENSE-0BSD DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/duospool")
 
 # The fuzz fast path (plan 06-07; D-265 to D-269): two targets, loader and script, written as plain functions in tests/fuzz (test code, never src/core or src/api). The loader target reaches the library through the PUBLIC
 # header only: ds_fuzz_replay links the duospool archive, whose public include directory is include/, and gets neither src/core nor src/api on its include path, so a harness that reached for ds_core.h would not compile.

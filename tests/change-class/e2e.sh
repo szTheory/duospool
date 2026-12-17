@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # e2e.sh - end-to-end controls for sh scripts/check --docs-only (quick task 261215-dfp). It clones the repository (history included, because the protocol-order stage

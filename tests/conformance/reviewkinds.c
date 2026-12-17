@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * reviewkinds.c - the two kinds added after the Phase 3 code review (WR-01 and WR-02 of 03-REVIEW.md). Test code only. Evidence class E0 (repeatability of the core against literals written in the case); nothing here is an accuracy, compatibility,

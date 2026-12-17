@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * profile_fields.def - the 13 fields of profile pce-hucard-2btn rev 1, in the order of profiles/pce-hucard-2btn/r1.toml (D-48).

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # staged - the weekly and manual verification that does not belong in the fast pull request path (plan 06-09; D-267, D-269, D-270, CI-02, PERF-01).

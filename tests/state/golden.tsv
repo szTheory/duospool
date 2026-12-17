@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 # Append-only reference digests (E0 repeatability). A committed row is never changed or removed. See README.md in this directory.
 # kind	fixture	console	identity	envelope	serial	epoch	digest

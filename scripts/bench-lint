@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # bench-lint - structure and hygiene checker for the benchmark record of ds_bench (plan 06-08; D-273, D-274, T-06-27 to T-06-29). A record is the one file build/bench/bench.toml of an invocation: identity, build, host (not in a

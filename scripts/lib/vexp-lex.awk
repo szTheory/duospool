@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # vexp-lex.awk - stage 1 of scripts/video-check: the line reader of one fixtures/src/NAME.vexp file (plan 04-07; D-171, Pitfall 11 of the research; POSIX awk only: no gensub, no asort, no regex intervals).

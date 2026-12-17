@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors -->
 # Preview releases
 
@@ -70,13 +70,16 @@ implementation are E0 repeatability only.
 | `duospool_libretro.so` | Linux x86_64 libretro module |
 | `duospool_libretro.info` | RetroArch core metadata |
 | `consumer-io.pce` | The owned 0BSD HuCard fixture |
-| `LICENSE-MIT`, `LICENSE-APACHE`, `LICENSE-0BSD` | Licence texts of the code and the fixture |
+| `LICENSE-APACHE`, `LICENSE-0BSD` | Licence texts of the code and the fixture |
 | `PROVENANCE.md` | Register of code copied from other projects |
 | `THIRD-PARTY-NOTICES.txt` | The MIT notice of the libretro API header compiled into the module |
 | `SHA256SUMS` | SHA-256 of every other asset (the copy inside the tarball has no tarball line) |
 | `REVISION` | Tag, full commit, build environment, build stamp, compiler, flags, scope, evidence tier |
 | `PREVIEW.md` | Release notes and fixture test card |
 | `duospool-<version>-linux-x86_64.tar.gz` | All of the above in one file |
+
+Releases published before [decision 0013](decisions/0013-apache-only-and-logo-licence.md) also attach
+`LICENSE-MIT` and are offered under MIT or Apache-2.0; they keep that choice.
 
 The script stops if the built set differs from this table. The module is built
 with the release id `<version>+<short commit>`; RetroArch shows it in the core

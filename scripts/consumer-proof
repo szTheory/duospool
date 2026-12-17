@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # consumer-proof - the proof procedure of the independent consumer and its negative controls (plan 11-06; PKG-01, D-259, D-260, D-261, D-276, T-06-19 to T-06-22).

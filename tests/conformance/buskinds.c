@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * buskinds.c - the case kinds of the bus and the memory map (plan 03-20; D-103, D-106, ER-7). Test code only, never installed. Evidence class E0 (the core against one reading of the project's own assumptions).
