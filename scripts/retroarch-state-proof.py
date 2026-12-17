@@ -165,8 +165,9 @@ def require_no_resume(missing, control, label):
     need(state_lines(missing, "restored") == [], f"{missing['name']} restored a state that does not exist")
     need(not video_resumes(missing, control),
          f"{label} control passed the video comparison, so a pass would not show a load")
-    pcm = "same" if pcm_resumes(missing, control) else "differs"
-    print(f"RETROARCH_STATE_CONTROL ok name={label} pcm={pcm}", flush=True)
+    need(not pcm_resumes(missing, control),
+         f"{label} control passed the PCM comparison, so a pass would not show a load")
+    print(f"RETROARCH_STATE_CONTROL ok name={label} pcm=differs", flush=True)
 
 
 def slot_case(proof, mode, content):
