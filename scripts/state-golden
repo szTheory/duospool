@@ -106,6 +106,8 @@ if [ "$mode" = record ]; then
     grep '_DRIFT ' "$work/row-findings" || true
     exit 1
   fi
+  # end an unterminated last line first, or the first new row would be glued to a committed one
+  if [ -s "$work/missing" ] && [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then echo >> "$file"; fi
   cat "$work/missing" >> "$file"
   added=$(awk 'END { print NR }' "$work/missing")
   echo "GOLDEN_RECORDED added=$added rows=$rows"
