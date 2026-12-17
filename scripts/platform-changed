@@ -1,0 +1,31 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# platform-changed - should a run of platforms.yml do its work? The answer is the environment line the workflow appends to GITHUB_ENV.
+# usage: platform-changed [--now EPOCH] EVENT
+# stdout: PLATFORM_RUN=false only when EVENT is schedule and the HEAD commit is more than eight days (691200 s) old; else PLATFORM_RUN=true.
+# A git failure or an unreadable time prints true: a doubtful schedule runs.
+# Limit: a failed run is not retried by a later schedule over an unchanged commit; a manual dispatch covers that.
+# exit  : 0 printed | 2 usage
+set -eu
+LC_ALL=C; export LC_ALL
+
+now=""
+if [ "${1-}" = --now ]; then
+  [ $# -ge 2 ] || { echo "usage: platform-changed [--now EPOCH] EVENT" >&2; exit 2; }
+  now=$2
+  shift 2
+fi
+[ $# -eq 1 ] || { echo "usage: platform-changed [--now EPOCH] EVENT" >&2; exit 2; }
+root=$(cd "$(dirname "$0")/.." && pwd)
+run=true
+if [ "$1" = schedule ]; then
+  ct=$(git -C "$root" log -1 --format=%ct 2>/dev/null) || ct=""
+  [ -n "$now" ] || now=$(date +%s)
+  case "$ct:$now" in
+    :* | *: | *[!0-9:]*) : ;;
+    *) [ $((now - ct)) -le 691200 ] || run=false ;;
+  esac
+fi
+echo "PLATFORM_RUN=$run"

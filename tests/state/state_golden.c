@@ -13,6 +13,10 @@
 
 #include "ds_serial.h"
 #include "ds_snapshot.h"
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #define GOLD_FRAME_MCLK UINT64_C(358995)
 #define GOLD_FRAMES 8u
@@ -131,7 +135,7 @@ static int core_rows(const uint8_t *rom, size_t size, size_t fixture, size_t con
     char id[2u * DS_SHA256_BYTES + 1u];
     size_t align = duospool_machine_align();
     size_t rounded = ((duospool_machine_size() + align - 1u) / align) * align;
-    void *memory = aligned_alloc(align, rounded);
+    void *memory = ds_aligned_alloc(align, rounded);
     uint8_t *video = malloc(GOLD_VIDEO_CAP);
     uint8_t *pcm = malloc((size_t)GOLD_PCM_FRAMES * DUOSPOOL_PCM_FRAME_BYTES);
     uint8_t *snapshot = malloc(ds_snapshot_size());
@@ -222,7 +226,7 @@ done:
     free(snapshot);
     free(pcm);
     free(video);
-    free(memory);
+    ds_aligned_free(memory);
     return ok;
 }
 
@@ -316,6 +320,10 @@ int main(int argc, char **argv)
         (void)fprintf(stderr, "usage: state_golden consumer-io.pce spr-basic.pce\n");
         return 2;
     }
+#ifdef _WIN32
+    /* lines end in LF on every platform: the scripts that read them compare bytes */
+    (void)_setmode(_fileno(stdout), _O_BINARY);
+#endif
     fields_row();
     for (fixture = 0u; fixture < 2u; fixture++) {
         size_t size = 0u;

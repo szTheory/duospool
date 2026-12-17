@@ -1,0 +1,67 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# platform-gate - did macOS and Windows pass for exactly this commit? Fails closed. scripts/release-preview calls it before it builds,
+# tags, pushes or publishes. There is no bypass flag and no environment override.
+# usage: platform-gate REV           read the newest platforms.yml run for REV with gh, and judge it
+#        platform-gate --judge REV   judge the tab-separated lines of a run on stdin
+#        platform-gate --jq          print the filter that turns  gh run view ID --json headSha,jobs  into those lines
+# Lines: sha SHA | job NAME CONCLUSION | step JOB STEPNAME CONCLUSION
+# The run judged is the one with the latest startedAt among the schedule and workflow_dispatch runs of the commit (a re-run resets
+# startedAt), so an earlier pass never hides a later failure or skip. It must hold the commit itself, and for platform-macos and
+# platform-windows exactly one successful job and exactly one successful step named "Platform test" (a skipped step leaves its job green).
+# stdout: STATUS platform-gate ok rev=REV [run=ID] , or one PLATFORM_GATE_ code: NO_RUN, GH, SHA, JOB job=NAME, STEP job=NAME.
+# exit  : 0 passed | 1 refused | 2 usage
+set -eu
+LC_ALL=C; export LC_ALL
+
+jq_filter='(["sha", .headSha] | @tsv), (.jobs[] | . as $j | (["job", $j.name, $j.conclusion] | @tsv), ($j.steps[] | ["step", $j.name, .name, .conclusion] | @tsv))'
+
+usage() { echo "usage: platform-gate REV | --judge REV | --jq" >&2; exit 2; }
+
+refuse() {
+  echo "$1"
+  echo "no release: macOS and Windows must pass for exactly this commit. Run them with: gh workflow run platforms.yml --ref BRANCH_OR_TAG_AT_THAT_COMMIT , wait for both jobs, then retry." >&2
+  exit 1
+}
+
+# judge REV [SUFFIX]: the run lines are on stdin
+judge() {
+  verdict=$(awk -F'\t' -v rev="$1" '
+    $1 == "sha" { shas++; if ($2 == rev) shaok++ }
+    $1 == "job" { jobs[$2]++; if ($3 == "success") jobok[$2]++ }
+    $1 == "step" && $3 == "Platform test" { steps[$2]++; if ($4 == "success") stepok[$2]++ }
+    END {
+      if (shas != 1 || shaok != 1) { print "PLATFORM_GATE_SHA"; exit }
+      n = split("platform-macos platform-windows", want, " ")
+      for (i = 1; i <= n; i++) {
+        j = want[i]
+        if (jobs[j] != 1 || jobok[j] != 1) { print "PLATFORM_GATE_JOB job=" j; exit }
+        if (steps[j] != 1 || stepok[j] != 1) { print "PLATFORM_GATE_STEP job=" j; exit }
+      }
+      print "OK"
+    }') || refuse PLATFORM_GATE_GH
+  [ "$verdict" = OK ] || refuse "${verdict:-PLATFORM_GATE_GH}"
+  echo "STATUS platform-gate ok rev=$1${2-}"
+}
+
+case ${1-} in
+  --jq) [ $# -eq 1 ] || usage; printf '%s\n' "$jq_filter" ;;
+  --judge) [ $# -eq 2 ] && [ -n "$2" ] || usage; judge "$2" ;;
+  '' | -*) usage ;;
+  *)
+    [ $# -eq 1 ] || usage
+    rev=$1
+    runs=$(gh run list --workflow platforms.yml --commit "$rev" --limit 100 --json databaseId,event,startedAt \
+      --jq '.[] | [.databaseId, .event, .startedAt] | @tsv') || refuse PLATFORM_GATE_GH
+    runs=$(printf '%s\n' "$runs" | awk -F'\t' '$2 == "schedule" || $2 == "workflow_dispatch"' | sort -t "$(printf '\t')" -k3,3 -k1,1n)
+    [ -n "$runs" ] || refuse PLATFORM_GATE_NO_RUN
+    # a run with no start time cannot be ordered: refuse rather than pick another
+    printf '%s\n' "$runs" | awk -F'\t' '$1 !~ /^[0-9]+$/ || $3 == "" { bad = 1 } END { exit bad }' || refuse PLATFORM_GATE_GH
+    id=$(printf '%s\n' "$runs" | tail -n 1 | cut -f 1)
+    lines=$(gh run view "$id" --json headSha,jobs --jq "$jq_filter") || refuse PLATFORM_GATE_GH
+    [ -n "$lines" ] || refuse PLATFORM_GATE_GH
+    printf '%s\n' "$lines" | judge "$rev" " run=$id"
+    ;;
+esac

@@ -35,6 +35,10 @@
 #     WF_DEPENDABOT            ROOT/.github/dependabot.yml is missing or lacks version 2, the github-actions ecosystem, monthly, or the group
 #     WF_STAGED                staged.yml only (plan 06-09, D-270): a trigger other than schedule and workflow_dispatch (pull request and push among them), a
 #                              dispatch input, or a strategy or matrix key
+#     WF_PLATFORMS             platforms.yml only (quick task 261217-0fv), which the repository itself must hold: a trigger other than schedule and workflow_dispatch or a dispatch input; either job missing; a job other than platform-macos (macos-26) and platform-windows (windows-2025) or not named
+#                              as its id; a job-level if, needs, strategy or matrix; a job without the exact Change check line, or without a Platform test step that has
+#                              exactly the guard and exactly the allowed run lines; any other line that mentions GITHUB_ENV or PLATFORM_RUN. There only, a runner
+#                              other than ubuntu-24.04 is allowed and the timeout cap is 60.
 #     WF_UNPARSABLE            YAML outside the accepted subset: printed, then exit 2 (a file the checker cannot read is never a pass,
 #                              and an --expect cannot name it)
 # stdout: sorted violations  FILE<TAB>CODE<TAB>LINE<TAB>DETAIL , then (clean) a line  WORKFLOWS n  and  STATUS workflow ok
@@ -108,8 +112,10 @@ for f in "$wfdir"/*.yml "$wfdir"/*.yaml; do
   if [ "$root" = "$repo_root" ] || grep -q 'change-class' "$f"; then fastpath=1; fi
   staged=0
   [ "$base" = "staged.yml" ] && staged=1
+  platforms=0
+  [ "$base" = "platforms.yml" ] && platforms=1
   # no pipeline: a failing awk must not read as no violations
-  if awk -v needgate="$needgate" -v staged="$staged" -v fastpath="$fastpath" -f "$here/lib/workflow-rules.awk" "$f" > "$tmp/s2" 2> /dev/null; then :; else
+  if awk -v needgate="$needgate" -v staged="$staged" -v platforms="$platforms" -v fastpath="$fastpath" -f "$here/lib/workflow-rules.awk" "$f" > "$tmp/s2" 2> /dev/null; then :; else
     echo "HARNESS_AWK_FAILED $rel" >&2
     exit 2
   fi
@@ -123,6 +129,8 @@ for f in "$wfdir"/*.yml "$wfdir"/*.yaml; do
     $1 == "V" { printf "%s\t%s\t%s\t%s\n", rel, $2, $3, $4 >> vf }' "$tmp/s2" || { echo "HARNESS_AWK failed (records of $rel)" >&2; exit 2; }
 done
 [ -f "$wfdir/gate.yml" ] || addv ".github/workflows/gate.yml" WF_NO_GATE_STEP 0 "gate.yml is missing"
+# the release check reads platforms.yml, so the repository itself must hold it
+[ "$root" != "$repo_root" ] || [ -f "$wfdir/platforms.yml" ] || addv ".github/workflows/platforms.yml" WF_PLATFORMS 0 "platforms.yml is missing"
 
 # ---- the pull-request template carries the record 0007 line, as a whole line (D-62) ----
 tpl="$root/.github/pull_request_template.md"

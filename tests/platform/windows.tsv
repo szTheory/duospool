@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# What the Windows job (scripts/platform-windows, MinGW gcc) runs, and what it does not, by name. Tab-separated rows:
+#   run target NAME | skip target NAME REASON | skip case ID REASON | skip check NAME REASON
+# scripts/platform-verdict requires every declared executable and module to be a run or a skip target row, and the conformance cases
+# that do not pass on Windows to be exactly the skip case rows. The skip rows are also pinned in scripts/check (stage platform), so
+# that a new exclusion is a reviewed change in two places. Add a skip only for a true platform limit, with its reason.
+run	target	duospool
+run	target	ds_api_test
+run	target	ds_runner
+run	target	duospool_libretro
+run	target	libretro_harness
+run	target	state_golden
+skip	target	ds_headless	artifact.c relies on lstat symlink refusal and POSIX mkdir, so the headless runner is not claimed on Windows
+skip	target	ds_fuzz_replay	the fuzz corpus replay and its controls belong to the full gate, which does not run on Windows
+skip	target	ds_fuzz_${fuzz_target}	needs the clang libFuzzer runtime; built only by the fuzz preset
+skip	target	ds_fuzz_state	needs the clang libFuzzer runtime; built only by the fuzz preset
+skip	target	ds_fuzz_state_seed	seed writer of the fuzz preset
+skip	target	ds_bench	benchmark, not a platform check
+skip	target	ds_toy_${name}	deliberately wrong cores; the liveness controls are judged by the full gate
+skip	target	ds_toy_bench_${name}	deliberately wrong benchmark builds of the full gate
+skip	target	ds_canary	sanitizer canaries; no sanitizer run on Windows
+skip	target	libfuturo_fitcheck	the libfuturo adapter is off in the gate-windows preset
+skip	target	libretro_state_proof_harness	loads modules with dlfcn.h for the Linux RetroArch state qualification
+skip	target	state_fields	the field table test belongs to the full gate
+skip	target	state_fuzz	the bounded state fuzz belongs to the full gate
+skip	case	alloc_shim_selfcheck	no allocation interposer on MinGW, so the preset builds with DS_ALLOC_SHIM=OFF
+skip	case	alloc_zero_matrix	no allocation interposer on MinGW, so the preset builds with DS_ALLOC_SHIM=OFF
+skip	check	scripts/check	the full gate assumes ELF or Mach-O nm and objdump, POSIX signals and symlinks
+skip	check	conformance-trace-video-audio-and-toy-controls	gate-mode steps of scripts/conformance-run

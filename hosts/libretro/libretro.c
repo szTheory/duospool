@@ -12,6 +12,7 @@
  */
 #include "libretro.h"
 #include "ds_libretro_limits.h"
+#include "ds_aligned.h"
 
 #include <duospool/duospool.h>
 
@@ -24,7 +25,9 @@
 /* The module hides every symbol except its public surface: the 25 retro_* entry points (RETRO_API sets default visibility) and the
  * nine duospool_* public API functions (DUOSPOOL_API sets default visibility). The harness-only input diagnostic below is compiled
  * only in the test build (DS_LIBRETRO_TEST, set by the gate and sanitize presets), so a product module exports no diagnostic. */
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(_WIN32)
+#define DS_LIBRETRO_EXPORT extern __declspec(dllexport)
+#elif defined(__GNUC__) || defined(__clang__)
 #define DS_LIBRETRO_EXPORT extern __attribute__((visibility("default")))
 #else
 #define DS_LIBRETRO_EXPORT extern
@@ -204,11 +207,11 @@ static int16_t ds_pcm_s16(uint32_t sample)
 /* release every buffer the singleton owns and clear it; idempotent, used by unload, deinit and every load refusal */
 static void ds_release(void)
 {
-    free(g.scratch_mem);
-    free(g.machine_mem);
+    ds_aligned_free(g.scratch_mem);
+    ds_aligned_free(g.machine_mem);
     free(g.content);
-    free(g.video_sink);
-    free(g.pcm_sink);
+    ds_aligned_free(g.video_sink);
+    ds_aligned_free(g.pcm_sink);
     memset(&g, 0, sizeof g);
 }
 
@@ -292,7 +295,7 @@ static void *ds_alloc_instance(size_t *block_size)
         return NULL;
     }
     rounded = ((size + align - 1u) / align) * align;
-    block = aligned_alloc(align, rounded);
+    block = ds_aligned_alloc(align, rounded);
     if (block != NULL) {
         memset(block, 0, rounded);
         *block_size = rounded;
@@ -881,13 +884,13 @@ bool retro_load_game(const struct retro_game_info *game)
         ds_release();
         return false;
     }
-    g.video_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, (size_t)DS_LIBRETRO_VIDEO_CAP);
+    g.video_sink = (uint8_t *)ds_aligned_alloc(DUOSPOOL_SINK_ALIGN, (size_t)DS_LIBRETRO_VIDEO_CAP);
     if (g.video_sink == NULL) {
         ds_logf(RETRO_LOG_ERROR, "duospool: load refused reason=video_alloc");
         ds_release();
         return false;
     }
-    g.pcm_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, DS_LIBRETRO_PCM_BYTES);
+    g.pcm_sink = (uint8_t *)ds_aligned_alloc(DUOSPOOL_SINK_ALIGN, DS_LIBRETRO_PCM_BYTES);
     if (g.pcm_sink == NULL) {
         ds_logf(RETRO_LOG_ERROR, "duospool: load refused reason=pcm_alloc");
         ds_release();
