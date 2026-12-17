@@ -4895,6 +4895,12 @@ stage_libretro_negatives() {
     lr_bad=1
     echo "CONTROL BROKEN libretro-readme-refused-features"
   fi
+  # the save-state limit control (phase 49; REL-04): dropping the in-game-save line must fail the helper
+  sed '/not in-game saves/d' "$lr_neg/README.md" > "$lr_neg/README-nosavelimit.md"
+  if libretro_readme_ok "$lr_neg/README-nosavelimit.md" > "$lr_neg/readme-nosavelimit.out" 2>&1; then
+    lr_bad=1
+    echo "CONTROL BROKEN libretro-readme-save-limits"
+  fi
   # the .info pin (phase 48; SAVE-08): the live file passes, and each fault turns it red for its own stated reason
   lr_info=hosts/libretro/duospool_libretro.info
   if ! libretro_info_ok "$lr_info" > "$lr_neg/info-ok.out" 2>&1; then
@@ -5516,6 +5522,7 @@ stage_console_negatives() {
     cg_src=${cg_pair#*:}
     case "$cg_kind" in
       rootreadme) cg_phrases='applies after a restart|not detected or converted' ;;
+      preview) cg_phrases='applies when content loads or resets|not detected or converted|PC Engine byte order|(the default)|same state format and emulator behaviour|no rewind, run-ahead or netplay|No cross-platform claim|not in-game saves|Install the module and the|core_info.cache|refused auto state|not in RetroArch' ;;
       *) cg_phrases='applies when content loads or resets|not detected or converted|PC Engine byte order|(the default)' ;;
     esac
     cg_i=0
@@ -5662,6 +5669,12 @@ libretro_readme_ok() {
       'rewind' \
       'run-ahead' \
       'core options' \
+      'same state format and emulator behaviour' \
+      'No cross-platform claim' \
+      'not in-game saves' \
+      'Install the module and the' \
+      'core_info.cache' \
+      'refused auto state' \
       'sh scripts/check --stage libretro' \
       'headless harness is the gate' \
       'E0 repeatability and integration evidence only'; do
@@ -5679,8 +5692,8 @@ libretro_readme_ok() {
 }
 
 # console_text_ok KIND FILE (phase 29; EVID-03; T-29-12, T-29-15): the user text about the console option holds no withheld claim word
-# and states its limits. KIND info and option: claim scan only (option scans the string literals of the declaration array of
-# hosts/libretro/libretro.c). readme and preview: claim scan plus the four limit phrases; preview reads only the PREVIEW.md
+# and states its limits. preview also requires the save-state limit lines (REL-04). KIND info and option: claim scan only (option scans the string literals of the declaration array of
+# hosts/libretro/libretro.c). readme and preview: claim scan plus the four console limit phrases; preview reads only the PREVIEW.md
 # here-document of scripts/release-preview and also refuses an unescaped backtick or a command substitution in it, because that
 # here-document is unquoted and would run at release time. rootreadme: the two limit phrases only (docs-check scans the root README,
 # which quotes the claim words in its policy line). A missing file or a failed extraction is a harness error (2), never a pass.
@@ -5710,7 +5723,10 @@ console_text_ok() {
     fi
   fi
   case "$ct_kind" in
-    readme | preview) set -- 'applies when content loads or resets' 'not detected or converted' 'PC Engine byte order' '(the default)' ;;
+    readme) set -- 'applies when content loads or resets' 'not detected or converted' 'PC Engine byte order' '(the default)' ;;
+    preview) set -- 'applies when content loads or resets' 'not detected or converted' 'PC Engine byte order' '(the default)' \
+      'same state format and emulator behaviour' 'no rewind, run-ahead or netplay' 'No cross-platform claim' 'not in-game saves' \
+      'Install the module and the' 'core_info.cache' 'refused auto state' 'not in RetroArch' ;;
     rootreadme) set -- 'applies after a restart' 'not detected or converted' ;;
     *) set -- ;;
   esac
