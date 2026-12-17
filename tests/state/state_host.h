@@ -8,7 +8,6 @@
 #ifndef DS_STATE_HOST_H
 #define DS_STATE_HOST_H
 
-#define DS_LIBRETRO_STATE_PROOF
 #include "libretro.c"
 
 #include "ds_core.h"

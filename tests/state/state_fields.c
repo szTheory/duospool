@@ -43,14 +43,14 @@ static struct ds_instance *instance_copy(void)
     if (copy == NULL) {
         harness_stop("out of memory");
     }
-    memcpy(copy, ds_proof_instance(), ds_instance_size());
+    memcpy(copy, ds_live_instance(), ds_instance_size());
     return copy;
 }
 
 /* put the running machine back by copy, not by the load under test, so a wrongly accepted case cannot spoil the next one */
 static void reset_live(void)
 {
-    memcpy(ds_proof_instance(), pristine, ds_instance_size());
+    memcpy(ds_live_instance(), pristine, ds_instance_size());
     memcpy(g.carry, pristine_adapter.carry, sizeof g.carry);
     g.carry_len = pristine_adapter.carry_len;
     g.frame_index = pristine_adapter.frame_index;
@@ -83,7 +83,7 @@ static void run_case(const char *name, size_t len, const char *want)
         }
         return;
     }
-    (void)snprintf(expected, sizeof expected, "duospool proof: restore refused %s", want);
+    (void)snprintf(expected, sizeof expected, "duospool: state load refused %s", want);
     if (strcmp(host_last_log, expected) != 0) {
         case_fail(name, host_last_log, want);
     } else if (!retro_serialize(after, state_size) || memcmp(after, baseline, state_size) != 0) {
@@ -614,7 +614,7 @@ static void save_case(const char *name, const char *detail)
     if (retro_serialize(after, state_size)) {
         case_fail(name, "saved", detail);
     } else {
-        (void)snprintf(expected, sizeof expected, "duospool proof: save refused reason=invalid detail=%s", detail);
+        (void)snprintf(expected, sizeof expected, "duospool: state save refused reason=invalid detail=%s", detail);
         if (strcmp(host_last_log, expected) != 0) {
             case_fail(name, host_last_log, detail);
         }
@@ -683,7 +683,7 @@ int main(int argc, char **argv)
         harness_stop("could not take the baseline state");
     }
     pristine = instance_copy();
-    ds_proof_adapter(&pristine_adapter);
+    ds_live_adapter(&pristine_adapter);
     if (pristine->blk_active != 0u) {
         harness_stop("the block transfer cases need an idle baseline");
     }

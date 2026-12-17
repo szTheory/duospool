@@ -744,13 +744,13 @@ stage_rights_negatives() {
   return "$r"
 }
 
-# state (phase 47; SLOT-01, SLOT-04): the save-state file of the opt-in proof module. state_prepare builds it in the gate tree and
+# state (phase 47; SLOT-01, SLOT-04): the save-state file of the libretro module. state_prepare builds it in the gate tree and
 # sets $st_mod and $st_h; state_run runs the harness with an empty environment and scratch HOME and TMPDIR.
 state_prepare() {
   fixture_build_run || return $?
   stage_build || return $?
   st_mod=""
-  for st_cand in build/gate/hosts/libretro/duospool_libretro_state_proof.dylib build/gate/hosts/libretro/duospool_libretro_state_proof.so; do
+  for st_cand in build/gate/hosts/libretro/duospool_libretro.dylib build/gate/hosts/libretro/duospool_libretro.so; do
     if [ -f "$st_cand" ]; then st_mod=$st_cand; break; fi
   done
   st_h=build/gate/hosts/libretro/libretro_state_proof_harness
@@ -758,7 +758,7 @@ state_prepare() {
   st_probe=build/gate/fixtures/io-probe.pce
   st_fields=build/gate/hosts/libretro/state_fields
   if [ -z "$st_mod" ] || [ ! -x "$st_h" ] || [ ! -f "$st_rom" ] || [ ! -f "$st_probe" ] || [ ! -x "$st_fields" ]; then
-    echo "HARNESS_ERROR the state proof module, harness, field table or fixtures are missing after the build"
+    echo "HARNESS_ERROR the libretro module, state harness, field table or fixtures are missing after the build"
     return 2
   fi
   mkdir -p "$tmp/state-home" "$tmp/state-tmp" || { echo "HARNESS_ERROR cannot create the state scratch"; return 2; }
@@ -862,7 +862,7 @@ stage_state_negatives() {
     echo "CONTROL BROKEN state-no-epoch-mutate"
     return 1
   fi
-  if ! "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv -fPIC -shared -DDS_LIBRETRO_STATE_PROOF \
+  if ! "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv -fPIC -shared -DDS_LIBRETRO_TEST \
       -I "$root/include" -I "$root/hosts/libretro" -I "$root/src/core" \
       hosts/libretro/libretro.c "$st_mut/ds_state.c" build/gate/libduospool.a -o "$st_mut/module.so" > "$st_mut/build.out" 2>&1; then
     cat "$st_mut/build.out"
@@ -909,17 +909,17 @@ stage_state_negatives() {
 # the stamp. The claim is same-platform repeatability only.
 stage_state_crossbuild() {
   state_prepare || return $?
-  if ! { cmake --preset preview -B build/state-crossbuild -DDUOSPOOL_LIBRETRO_STATE_PROOF=ON -DDS_BUILD_ID=state-b &&
-         cmake --build build/state-crossbuild --target duospool_libretro_state_proof; } > "$tmp/state-build.out" 2>&1; then
+  if ! { cmake --preset preview -B build/state-crossbuild -DDUOSPOOL_LIBRETRO_TEST=ON -DDS_BUILD_ID=state-b &&
+         cmake --build build/state-crossbuild --target duospool_libretro; } > "$tmp/state-build.out" 2>&1; then
     cat "$tmp/state-build.out"
     return 1
   fi
   st_other=""
-  for st_cand in build/state-crossbuild/hosts/libretro/duospool_libretro_state_proof.dylib build/state-crossbuild/hosts/libretro/duospool_libretro_state_proof.so; do
+  for st_cand in build/state-crossbuild/hosts/libretro/duospool_libretro.dylib build/state-crossbuild/hosts/libretro/duospool_libretro.so; do
     if [ -f "$st_cand" ]; then st_other=$st_cand; break; fi
   done
   if [ -z "$st_other" ]; then
-    echo "HARNESS_ERROR the second state proof module is missing after the build"
+    echo "HARNESS_ERROR the second libretro module is missing after the build"
     return 2
   fi
   state_cross "$st_mod" "$st_other" || return $?
@@ -4499,6 +4499,25 @@ legacy_native_host_negatives() {
 # smoke, never a result). The adapter README and the vendored notice are checked
 # as well. A missing artifact, a path leak, or a missing .info contract line is
 # a harness error (2); a harness or checker violation is a failure (1).
+# libretro_info_ok FILE (phase 48; SAVE-08): every required .info line present exactly, and exactly one line per savestate key. A
+# frontend that reads a missing or mistyped savestate_features line offers rewind, run-ahead and netplay.
+libretro_info_ok() {
+  for lr_info_line in 'savestate = "true"' 'savestate_features = "basic"' 'libretro_saves = "false"' 'memory_descriptors = "false"' \
+      'core_options = "true"' 'needs_fullpath = "false"' 'input_descriptors = "true"'; do
+    if ! grep -qxF "$lr_info_line" "$1"; then
+      echo "HARNESS_ERROR $1 lacks: $lr_info_line"
+      return 2
+    fi
+  done
+  for lr_info_key in savestate savestate_features; do
+    if [ "$(grep -c "^[[:space:]]*$lr_info_key[[:space:]]*=" "$1")" -ne 1 ]; then
+      echo "HARNESS_ERROR $1 repeats key: $lr_info_key"
+      return 2
+    fi
+  done
+  return 0
+}
+
 stage_libretro() {
   fixture_build_run || return $?
   stage_build || return $?
@@ -4655,13 +4674,7 @@ stage_libretro() {
     echo "HARNESS_ERROR libretro output contains a repository or scratch path"
     return 2
   fi
-  for lr_info_line in 'savestate = "false"' 'libretro_saves = "false"' 'memory_descriptors = "false"' 'core_options = "true"' \
-      'needs_fullpath = "false"' 'input_descriptors = "true"'; do
-    if ! grep -qxF "$lr_info_line" hosts/libretro/duospool_libretro.info; then
-      echo "HARNESS_ERROR hosts/libretro/duospool_libretro.info lacks: $lr_info_line"
-      return 2
-    fi
-  done
+  libretro_info_ok hosts/libretro/duospool_libretro.info || return 2
   libretro_readme_ok hosts/libretro/README.md || return 2
   libretro_notice_ok hosts/libretro/libretro.h || return 2
   echo "LIBRETRO_STAGE ok frames=60 evidence=E0-repeatability-only"
@@ -4781,7 +4794,7 @@ stage_libretro_negatives() {
     lr_mut_core="$lr_neg/duospool_libretro.mutated.dylib"
     if "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv -fPIC -shared -DDS_LIBRETRO_TEST \
         -I "$root/include" -I "$root/hosts/libretro" -I "$root/src/core" \
-        "$lr_mut_src" build/gate/libduospool.a -o "$lr_mut_core" > "$lr_neg/mutate-build.out" 2>&1; then lr_mb=0; else lr_mb=$?; fi
+        "$lr_mut_src" hosts/libretro/ds_state.c build/gate/libduospool.a -o "$lr_mut_core" > "$lr_neg/mutate-build.out" 2>&1; then lr_mb=0; else lr_mb=$?; fi
     if [ "$lr_mb" -ne 0 ]; then
       cat "$lr_neg/mutate-build.out"
       lr_bad=1
@@ -4837,15 +4850,35 @@ stage_libretro_negatives() {
     lr_bad=1
     echo "CONTROL BROKEN libretro-readme-claim"
   fi
-  # the refused-feature control (phase 16 audit WARNING 3): dropping the save-state/rewind line must fail the helper, so the
+  # the refused-feature control (phase 16 audit WARNING 3): dropping the rewind/run-ahead line must fail the helper, so the
   # README's "not provided" list is load-bearing rather than decorative.
-  sed '/Not provided: save states/d' "$lr_neg/README.md" > "$lr_neg/README-norewind.md"
+  sed '/Not provided: rewind/d' "$lr_neg/README.md" > "$lr_neg/README-norewind.md"
   if libretro_readme_ok "$lr_neg/README-norewind.md" > "$lr_neg/readme-norewind.out" 2>&1; then
     lr_bad=1
     echo "CONTROL BROKEN libretro-readme-refused-features"
   fi
+  # the .info pin (phase 48; SAVE-08): the live file passes, and each fault turns it red for its own stated reason
+  lr_info=hosts/libretro/duospool_libretro.info
+  if ! libretro_info_ok "$lr_info" > "$lr_neg/info-ok.out" 2>&1; then
+    cat "$lr_neg/info-ok.out"
+    lr_bad=1
+    echo "CONTROL BROKEN libretro-info-baseline"
+  fi
+  sed 's/^savestate = "true"$/savestate = "false"/' "$lr_info" > "$lr_neg/info-false.info"
+  sed '/^savestate_features /d' "$lr_info" > "$lr_neg/info-missing.info"
+  sed 's/^savestate_features /savestate_feature /' "$lr_info" > "$lr_neg/info-misspelled.info"
+  { cat "$lr_info"; echo 'savestate_features = "deterministic"'; } > "$lr_neg/info-repeated.info"
+  for lr_ctl in 'false|lacks: savestate = "true"' 'missing|lacks: savestate_features' 'misspelled|lacks: savestate_features' \
+      'repeated|repeats key: savestate_features'; do
+    lr_text=${lr_ctl#*|}
+    lr_ctl=${lr_ctl%%|*}
+    if libretro_info_ok "$lr_neg/info-$lr_ctl.info" > "$lr_neg/info-$lr_ctl.out" 2>&1 || ! grep -qF -e "$lr_text" "$lr_neg/info-$lr_ctl.out"; then
+      lr_bad=1
+      echo "CONTROL BROKEN libretro-info-$lr_ctl"
+    fi
+  done
   [ "$lr_bad" -eq 0 ] || return 1
-  echo "LIBRETRO_NEG_RESULT ok controls=14 evidence=E0-repeatability-only"
+  echo "LIBRETRO_NEG_RESULT ok controls=18 evidence=E0-repeatability-only"
   return 0
 }
 
@@ -4895,11 +4928,34 @@ stage_preview() {
     echo "HARNESS_ERROR scripts/preview-digest exited 0 without its marker"
     return 2
   fi
-  echo "PREVIEW_STAGE ok guard=accepted fixtures=3 evidence=E0-repeatability-only"
+  # the preview module carries no diagnostics, so its save states are judged through the public entry points alone
+  if build/gate/hosts/libretro/libretro_harness --state-roundtrip --core "$pg_core" --rom build/gate/fixtures/consumer-io.pce \
+      > "$tmp/preview-state.out" 2> "$tmp/preview-state.err"; then r=0; else r=$?; fi
+  if [ "$r" -ne 0 ]; then cat "$tmp/preview-state.err" "$tmp/preview-state.out"; return "$r"; fi
+  cat "$tmp/preview-state.out"
+  if ! grep -q '^LIBRETRO_STATE ok bytes=[1-9][0-9]* frames=4$' "$tmp/preview-state.out"; then
+    echo "HARNESS_ERROR libretro_harness --state-roundtrip exited 0 without its marker"
+    return 2
+  fi
+  echo "PREVIEW_STAGE ok guard=accepted fixtures=3 state=roundtrip evidence=E0-repeatability-only"
   return 0
 }
 
 pg_stamp_good='duospool-build id=preview opt=1 test=0'
+
+# pg_rt_case OUT ADAPTER_SRC CODEC_SRC: compile a scratch module and run the harness state round trip on it. Writes OUT.module and
+# OUT.out and sets $pg_rc to the harness exit status; a failed compile is a harness error.
+pg_rt_case() {
+  if ! "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv -fPIC -shared \
+      -I "$root/include" -I "$root/hosts/libretro" -I "$root/src/core" "$2" "$3" build/gate/libduospool.a -o "$1.module" > "$1.build" 2>&1; then
+    cat "$1.build"
+    echo "HARNESS_ERROR a state round-trip scratch module did not compile"
+    return 2
+  fi
+  if build/gate/hosts/libretro/libretro_harness --state-roundtrip --core "$1.module" --rom build/gate/fixtures/consumer-io.pce \
+      > "$1.out" 2> "$1.err"; then pg_rc=0; else pg_rc=$?; fi
+  return 0
+}
 
 # pg_elf FILE x86-64|aarch64 STAMP : a 20-byte ELF header with that e_machine, followed by the stamp (generated, never committed)
 pg_elf() {
@@ -5140,15 +5196,44 @@ stage_preview_negatives() {
   if cmp -s hosts/libretro/libretro.c "$pg_ogsrc"; then
     pg_bad=1; echo "CONTROL BROKEN preview-og-mutation (the stamp rule line was not found)"
   elif ! "${CC:-cc}" -std=c11 -Og -fwrapv -fPIC -shared -DDS_BUILD_ID='"preview"' -I "$root/include" -I "$root/hosts/libretro" -I "$root/src/core" \
-      "$pg_ogsrc" build/gate/libduospool.a -o "$pg_scratch/og-mutant.module" > "$pg_scratch/og-mutant.out" 2>&1; then
+      "$pg_ogsrc" hosts/libretro/ds_state.c build/gate/libduospool.a -o "$pg_scratch/og-mutant.module" > "$pg_scratch/og-mutant.out" 2>&1; then
     cat "$pg_scratch/og-mutant.out"
     echo "HARNESS_ERROR the -Og stamp mutant did not compile"
     return 2
   elif ! checker sh "$here/preview-guard" "$pg_scratch/og-mutant.module" > "$tmp/case.out"; then
     cat "$tmp/case.out"; pg_bad=1; echo "CONTROL BROKEN preview-og-mutant-accepted"
   fi
+  # (h) phase 48: the preview round trip can fail. The unmutated scratch compile passes first; then a module that offers no state size
+  # and one that reports a load as done without committing it each fail for their own reason.
+  pg_rt="$pg_scratch/roundtrip"
+  mkdir -p "$pg_rt/size" || return 2
+  cp hosts/libretro/libretro.c hosts/libretro/state.inc "$pg_rt/size/" || return 2
+  pg_rt_case "$pg_rt/size/base" "$pg_rt/size/libretro.c" hosts/libretro/ds_state.c || return 2
+  if [ "$pg_rc" -ne 0 ] || ! grep -q '^LIBRETRO_STATE ok ' "$pg_rt/size/base.out"; then
+    cat "$pg_rt/size/base.out"
+    echo "HARNESS_ERROR the unmutated scratch module does not pass the state round trip"
+    return 2
+  fi
+  for pg_pair in "no-serialize-size:$pg_rt/size/state.inc:size" "no-load-commit:$pg_rt/commit/ds_state.c:continuation"; do
+    pg_rule=${pg_pair%%:*}
+    pg_reason=${pg_pair##*:}
+    pg_out=${pg_pair#*:}
+    pg_out=${pg_out%:*}
+    if ! sh "$here/control-mutate" "tests/state/$pg_rule.rule" "$pg_out" > "$pg_rt/mutate.out" 2>&1; then
+      cat "$pg_rt/mutate.out"; pg_bad=1; echo "CONTROL BROKEN preview-state-$pg_rule-mutate"
+      continue
+    fi
+    if [ "$pg_rule" = no-serialize-size ]; then
+      pg_rt_case "$pg_rt/$pg_rule" "$pg_rt/size/libretro.c" hosts/libretro/ds_state.c || return 2
+    else
+      pg_rt_case "$pg_rt/$pg_rule" hosts/libretro/libretro.c "$pg_out" || return 2
+    fi
+    if [ "$pg_rc" -ne 1 ] || ! grep -qx "LIBRETRO_STATE FAIL reason=$pg_reason" "$pg_rt/$pg_rule.out"; then
+      cat "$pg_rt/$pg_rule.out"; pg_bad=1; echo "CONTROL BROKEN preview-state-$pg_rule (exit $pg_rc, wanted 1 with reason=$pg_reason)"
+    fi
+  done
   [ "$pg_bad" -eq 0 ] || return 1
-  echo "PREVIEW_NEG_RESULT ok controls=$((pg_text + 11 + pg_cmp + 2 + 2)) evidence=E0-repeatability-only"
+  echo "PREVIEW_NEG_RESULT ok controls=$((pg_text + 11 + pg_cmp + 2 + 2 + 2)) evidence=E0-repeatability-only"
   return 0
 }
 
@@ -5252,7 +5337,7 @@ cg_run_fault() {
 # cg_compile SRC OUT: the compile line of the libretro source mutation, so the baseline and the mutant differ only in the source
 cg_compile() {
   "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv -fPIC -shared -DDS_LIBRETRO_TEST \
-    -I "$root/include" -I "$root/hosts/libretro" -I "$root/src/core" "$1" build/gate/libduospool.a -o "$2"
+    -I "$root/include" -I "$root/hosts/libretro" -I "$root/src/core" "$1" hosts/libretro/ds_state.c build/gate/libduospool.a -o "$2"
 }
 
 # console-negatives (phase 29; CONS-04; T-29-06, T-29-07, T-29-09): the console check and the default guard are shown able to fail

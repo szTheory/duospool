@@ -8,9 +8,10 @@
 # is on, so a product module exports no harness-only symbol. The inherited gate flags (warnings as errors) apply to both targets;
 # nothing here restates them.
 
-add_library(duospool_libretro MODULE libretro.c)
+# ds_state.c is the save-state codec; it and state.inc (included by libretro.c) reach private src/core headers
+add_library(duospool_libretro MODULE libretro.c ds_state.c)
 target_link_libraries(duospool_libretro PRIVATE duospool)
-target_include_directories(duospool_libretro PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(duospool_libretro PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
 set_target_properties(duospool_libretro PROPERTIES
   PREFIX ""
   C_VISIBILITY_PRESET hidden)
@@ -26,19 +27,6 @@ if(DUOSPOOL_LIBRETRO_TEST)
   add_executable(libretro_harness libretro_harness.c ${PROJECT_SOURCE_DIR}/src/core/sha256.c)
   target_include_directories(libretro_harness PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
   target_link_libraries(libretro_harness PRIVATE ${CMAKE_DL_LIBS})
-endif()
-
-option(DUOSPOOL_LIBRETRO_STATE_PROOF "Build the local save-state feasibility module and harness" OFF)
-if(DUOSPOOL_LIBRETRO_STATE_PROOF)
-  add_library(duospool_libretro_state_proof MODULE libretro.c ds_state.c)
-  target_link_libraries(duospool_libretro_state_proof PRIVATE duospool)
-  target_include_directories(duospool_libretro_state_proof PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
-  target_compile_definitions(duospool_libretro_state_proof PRIVATE
-    DS_LIBRETRO_STATE_PROOF "DS_BUILD_ID=\"${DS_BUILD_ID}\"" DS_STAMP_OPTIMIZED=${DS_BENCH_OPTIMIZED})
-  set_target_properties(duospool_libretro_state_proof PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
-  if(APPLE)
-    set_target_properties(duospool_libretro_state_proof PROPERTIES SUFFIX ".dylib")
-  endif()
 
   add_executable(libretro_state_proof_harness state_proof_harness.c ${PROJECT_SOURCE_DIR}/src/core/sha256.c)
   target_include_directories(libretro_state_proof_harness PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
