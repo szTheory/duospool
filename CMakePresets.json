@@ -60,6 +60,21 @@
       }
     },
     {
+      "name": "gate-windows",
+      "inherits": "gate-base",
+      "binaryDir": "${sourceDir}/build/gate-windows",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "gcc",
+        "DS_EXTRA_FLAGS": "-fwrapv",
+        "CMAKE_EXE_LINKER_FLAGS": "-static",
+        "CMAKE_MODULE_LINKER_FLAGS": "-static",
+        "DS_ALLOC_SHIM": "OFF",
+        "DUOSPOOL_BUILD_LIBRETRO": "ON",
+        "DUOSPOOL_LIBRETRO_TEST": "ON",
+        "DUOSPOOL_BUILD_LIBFUTURO": "OFF"
+      }
+    },
+    {
       "name": "fuzz",
       "inherits": "gate-base",
       "binaryDir": "${sourceDir}/build/fuzz",
@@ -120,6 +135,10 @@
       "name": "preview",
       "configurePreset": "preview",
       "targets": ["duospool_libretro"]
+    },
+    {
+      "name": "gate-windows",
+      "configurePreset": "gate-windows"
     },
     {
       "name": "fuzz",

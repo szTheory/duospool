@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# platform-digest - the frame and audio digests of three owned fixtures must be the committed ones (tests/platform/digests.tsv).
+# usage: platform-digest HARNESS MODULE FIXTURE_DIR [TABLE]
+# The table must hold exactly one row for each of consumer-io, spr-basic and psg-tone, each with a non-empty 64-digit digest.
+# stdout: PLATFORM_DIGEST ok rows=3 frames=60 evidence=E0-repeatability-only , or PLATFORM_DIGEST_ codes: TABLE, HARNESS, MISMATCH
+# exit  : 0 equal | 1 the table or a digest differs | 2 usage or a harness failure
+set -eu
+LC_ALL=C; export LC_ALL
+
+{ [ $# -eq 3 ] || [ $# -eq 4 ]; } || { echo "usage: platform-digest HARNESS MODULE FIXTURE_DIR [TABLE]" >&2; exit 2; }
+harness=$1
+module=$2
+fixtures=$3
+table=${4:-$(cd "$(dirname "$0")/.." && pwd)/tests/platform/digests.tsv}
+[ -f "$table" ] || { echo "PLATFORM_DIGEST_TABLE missing"; exit 1; }
+
+awk -F'\t' '
+  /^#/ || $0 == "" { next }
+  NF != 4 || $2 != "60" || length($3) != 64 || $3 ~ /[^0-9a-f]/ || length($4) != 64 || $4 ~ /[^0-9a-f]/ { bad = 1 }
+  $1 != "consumer-io" && $1 != "spr-basic" && $1 != "psg-tone" { bad = 1 }
+  { seen[$1]++; n++ }
+  END { exit (bad || n != 3 || seen["consumer-io"] != 1 || seen["spr-basic"] != 1 || seen["psg-tone"] != 1) }
+' "$table" || { echo "PLATFORM_DIGEST_TABLE the table needs one complete row for each of the three fixtures"; exit 1; }
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/duospool-platform.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+rc=0
+for name in consumer-io spr-basic psg-tone; do
+  if ! "$harness" --digest --core "$module" --rom "$fixtures/$name.pce" --frames 60 > "$work/out" 2>/dev/null; then
+    grep '^LIBRETRO_' "$work/out" || :
+    echo "PLATFORM_DIGEST_HARNESS fixture=$name"
+    exit 2
+  fi
+  got=$(tr -d '\r' < "$work/out" | sed -n 's/^LIBRETRO_DIGEST ok .* frame_digest=\([0-9a-f]*\) audio_digest=\([0-9a-f]*\).*/\1 \2/p')
+  want=$(awk -F'\t' -v n="$name" '$1 == n { print $3 " " $4 }' "$table")
+  if [ "$got" != "$want" ]; then
+    echo "PLATFORM_DIGEST_MISMATCH fixture=$name got=$got want=$want"
+    rc=1
+  fi
+done
+[ "$rc" -eq 0 ] || exit 1
+echo "PLATFORM_DIGEST ok rows=3 frames=60 evidence=E0-repeatability-only"

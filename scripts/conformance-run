@@ -6,6 +6,8 @@
 # cancelled producer) and run (the whole conformance step). Later plans add modes, and an unknown mode exits 2 with the usage
 # line so that they can do so without changing this contract.
 # usage: conformance-run run [--preset NAME]
+#        conformance-run platform --preset NAME    (the run mode steps up to the hash sweeps with only ds_runner built, judged by
+#                                                  scripts/platform-verdict against tests/platform/windows.tsv; STATUS platform ok n=COUNT)
 #        conformance-run sanitize
 #        conformance-run fixtures [--only NAME]
 #        conformance-run control DIR
@@ -82,7 +84,7 @@ LC_ALL=C; export LC_ALL
 here=$(cd "$(dirname "$0")" && pwd)
 
 usage() {
-  echo "usage: conformance-run run [--preset NAME] | sanitize | fixtures [--only NAME] | control DIR | control-signal DIR SIG | filter-cases CASES_TSV IDS_FILE OUT_TSV | toy-expect EXPECT OUT_BASE [REQUIRED] | toy-verdict RESULTS RED_IDS PASS_IDS | snapshot-host-hash EVIDENCE_DIR | trace-out-check BD | video-out-check BD |\
+  echo "usage: conformance-run run [--preset NAME] | platform --preset NAME | sanitize | fixtures [--only NAME] | control DIR | control-signal DIR SIG | filter-cases CASES_TSV IDS_FILE OUT_TSV | toy-expect EXPECT OUT_BASE [REQUIRED] | toy-verdict RESULTS RED_IDS PASS_IDS | snapshot-host-hash EVIDENCE_DIR | trace-out-check BD | video-out-check BD |\
  audio-out-check BD | supervise --ids FILE --out FILE [--wall N] -- CMD ARGS..." >&2
   exit 2
 }
@@ -162,7 +164,8 @@ filter_cases() {
 build_preset() {
   bp_preset=$1
   bp_bd=$2
-  if cmake --preset "$bp_preset" > "$bp_bd/build.log" 2>&1 && cmake --build --preset "$bp_preset" >> "$bp_bd/build.log" 2>&1; then :; else
+  bp_target=${3-}
+  if cmake --preset "$bp_preset" > "$bp_bd/build.log" 2>&1 && cmake --build --preset "$bp_preset" ${bp_target:+--target "$bp_target"} >> "$bp_bd/build.log" 2>&1; then :; else
     cat "$bp_bd/build.log"
     echo "BUILD_FAILED preset $bp_preset"
     exit 1
@@ -186,6 +189,12 @@ run_mode() {
     shift
     [ $# -eq 0 ] || usage
   fi
+  if [ "${1-}" = --platform ]; then
+    # quick task 261217-0fv: the run of a platform that does not run the whole gate; --preset is required
+    mode=platform
+    preset=""
+    shift
+  fi
   while [ $# -gt 0 ]; do
     case $1 in
       --preset) [ $# -ge 2 ] || usage; preset=$2; shift 2 ;;
@@ -208,7 +217,7 @@ run_mode() {
   mkdir -p "$bd" || { echo "HARNESS_ERROR cannot create $bd" >&2; exit 2; }
   rm -rf "$bd/exclude-ids.txt" "$bd/cases.tsv" "$bd/ids.txt" "$bd/results.txt" "$bd/evidence" "$bd/records" "$bd/r1.tsv" "$bd/rules-fields.txt" "$bd/oracle.tsv" "$bd/oracle.err" "$bd/bankclass.tsv" "$bd/bankclass.err" "$bd/inputs.tsv" "$bd/inputs.err"
   # the traces of an earlier explicit --trace-out run (plan 03-19; D-120): the cases write none, and trace_out_check below requires the directory to be absent until it makes it itself (the gate mode only: the sanitize mode makes none)
-  if [ "$mode" != sanitize ]; then rm -rf build/gate/traces build/gate/video build/gate/audio; fi # the video dir of an earlier explicit --video-out run is removed the same way (plan 04-05), and the audio dir of --audio-out (plan 05-04)
+  if [ "$mode" = gate ]; then rm -rf build/gate/traces build/gate/video build/gate/audio; fi # the video dir of an earlier explicit --video-out run is removed the same way (plan 04-05), and the audio dir of --audio-out (plan 05-04)
 
   flatten_cases "$bd"
   flatten_inputs "$bd"
@@ -274,7 +283,9 @@ run_mode() {
   if [ "$mode" = sanitize ]; then
     sanitize_compiler "$bd"
   fi
-  build_preset "$preset" "$bd"
+  bp_only=""
+  [ "$mode" != platform ] || bp_only=ds_runner
+  build_preset "$preset" "$bd" "$bp_only"
   if [ "$mode" = sanitize ]; then
     canary_check "$bd"
   fi
@@ -295,6 +306,16 @@ run_mode() {
   while IFS= read -r ex_id; do
     echo "EXCLUDED_IN_MODE $mode $ex_id"
   done < "$bd/exclude-ids.txt"
+  # platform mode: the listed cases, and no other, may be non-pass (scripts/platform-verdict); the runner then exits 1, which the verdict
+  # accounts for. The trace, video, audio and toy-control steps are the gate mode's only.
+  if [ "$mode" = platform ]; then
+    sh "$here/platform-verdict" cases --results "$bd/results.txt" || exit $?
+    hash_sweep "$bd/ds_runner"
+    snapshot_host_hash "$bd/evidence"
+    n=$(grep -c '^RESULT ' "$bd/results.txt" || true)
+    echo "STATUS platform ok n=$n"
+    exit 0
+  fi
   if [ "$mode" = sanitize ]; then
     ing_mode="--mode sanitize --gate-results build/gate/results.txt"
   else
@@ -1035,6 +1056,7 @@ snapshot_host_hash() {
 case $1 in
   run) shift; run_mode "$@" ;;
   sanitize) shift; run_mode --sanitize "$@" ;;
+  platform) shift; [ $# -eq 2 ] && [ "$1" = --preset ] || usage; run_mode --platform "$@" ;;
   fixtures) shift; fixtures_mode "$@" ;;
   control) shift; [ $# -eq 1 ] || usage; control_mode "$1" ;;
   control-signal) shift; [ $# -eq 2 ] || usage; control_mode "$1" "$2" ;;

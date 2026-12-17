@@ -46,7 +46,7 @@
 # that is neither schedule nor workflow_dispatch (the pull request and push triggers among them) or the scalar form of on, a key under workflow_dispatch (inputs), and a
 # strategy or matrix key anywhere in the file are each one violation. A list item directly under on is outside the shape of the file and is WF_UNPARSABLE.
 # WF_PLATFORMS (platforms=1 only, a file named platforms.yml; quick task 261217-0fv): the macOS and Windows workflow that scripts/platform-gate reads. Its jobs are
-# platform-macos on macos-26 and platform-windows on windows-2025, named as their id (the only runners other than ubuntu-24.04 allowed anywhere, and the only file whose
+# both present: platform-macos on macos-26 and platform-windows on windows-2025, named as their id (the only runners other than ubuntu-24.04 allowed anywhere, and the only file whose
 # timeout may reach 60). No job-level if, needs, strategy or matrix. Each job has a step named Change check whose run is exactly the platform-changed line, and a step named
 # Platform test with if exactly env.PLATFORM_RUN != 'false' whose run is exactly the allowed lines of that job (nothing more: no exit 0, no set +e). No other line may
 # mention GITHUB_ENV or PLATFORM_RUN.
@@ -487,6 +487,7 @@ END {
   }
   step_end()
   job_end()
+  if (platforms && !(("platform-macos" in jid) && ("platform-windows" in jid))) viol("WF_PLATFORMS", 0, "both platform-macos and platform-windows must be present")  # rule-platforms-both
   if (!haveperm) viol("WF_NO_PERMISSIONS", 0, "no top-level permissions block")  # rule-perm-missing
   if (!shellok) viol("WF_SHELL", 0, "defaults.run.shell: sh -eu {0} is not set")  # rule-shell-missing
   if (!cgroup || !ccancel) viol("WF_CONCURRENCY", 0, "concurrency needs group gate-${{ github.workflow }}-${{ github.ref }} and cancel-in-progress ${{ github.event_name == 'pull_request' }}")  # rule-concurrency

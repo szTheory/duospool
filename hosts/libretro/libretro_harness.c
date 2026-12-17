@@ -49,7 +49,6 @@
 #include "ds_libretro_limits.h"
 #include "ds_sha256.h"
 
-#include <dlfcn.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -57,6 +56,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+#include "ds_dl.h"
 
 /* IN-04: the adapter's cap (shared header) and the harness's cap must equal the core's structural limit, so a core change cannot
  * silently make the adapter accept content the core refuses or refuse content it accepts. */
@@ -1731,6 +1735,10 @@ int main(int argc, char **argv)
     int code = 2;
     int i;
 
+#ifdef _WIN32
+    /* lines end in LF on every platform: the scripts that read them compare bytes */
+    (void)_setmode(_fileno(stdout), _O_BINARY);
+#endif
     memset(&api, 0, sizeof api);
     memset(&h, 0, sizeof h);
     memset(&opt, 0, sizeof opt);

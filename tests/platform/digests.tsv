@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Frame and audio digests of three owned fixtures over 60 frames of libretro_harness --digest, compared on Linux, macOS and Windows by
+# scripts/platform-digest. Evidence tier E0: the same outputs on each platform is repeatability only, never a statement that they are
+# right. Change a row only with the change that moves the output, and record why in that commit.
+# fixture	frames	frame_digest	audio_digest
+consumer-io	60	e632626b14345e6328c2d2422abb794cc9778e20bca1dcf5572ec60ddfe5cbc2	3f2a6739121be09bc1a29ed76bd4944c11f8dabbb46fa971f2f6004b9c5351a8
+spr-basic	60	7089a7f9a823f7f9bb07a58bd404a084f55b9a6ec43c6bee8ff91e5804b45b2d	b81b2405b1c71fe5c61b4c50b157c9e73c00210744bbd80a6c0a365aeaa0278a
+psg-tone	60	defe5059e4a7b5c797a007fa8428d93cf7586359b5d78c6c9c1a4a8586ea7a2a	edc550d543ef006823c9169eca18de44e2140b6664b96acaaf08bba5e2dfa072

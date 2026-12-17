@@ -43,6 +43,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #include "ds_core.h"
 #include "ds_mapper.h"
@@ -1219,6 +1223,11 @@ int main(int argc, char **argv)
     int a;
     int list_fx = 0;
 
+#ifdef _WIN32
+    /* stdout and every file opened without a mode letter are binary: LF only, and the emitted images are exact */
+    (void)_setmode(_fileno(stdout), _O_BINARY);
+    _fmode = _O_BINARY;
+#endif
     if (argc == 2 && strcmp(argv[1], "--outcomes") == 0) {
         /* the outcome names compiled into this binary from outcomes.def, one per line: scripts/outcome-sync compares them with the
          * def file itself, so a binary built from another list is caught (D-57) */

@@ -1,0 +1,105 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# platform-verdict - hold the Windows exclusions to tests/platform/windows.tsv, so that the excluded set cannot change silently.
+# usage: platform-verdict targets [--manifest FILE] [--cmake FILE]
+#          every add_executable and add_library MODULE name in the tracked CMakeLists.txt files (and in --cmake FILE) is one run or
+#          skip target row; every target row names a declared target; no row is repeated; every skip row has a reason; every skip case
+#          id is in tests/conformance/REQUIRED.
+#        platform-verdict cases --results FILE [--manifest FILE]
+#          the violations of scripts/conformance-ingest (without exclusions) on the results must be exactly one OUTCOME_ line for each
+#          skip case id and nothing else: an extra failure, a skipped case that now passes, a missing result or an ING_ code is red.
+#          The results file is only read.
+# stdout: PLATFORM_VERDICT targets|cases ok ... , or PLATFORM_VERDICT_ codes
+# exit  : 0 ok | 1 refused | 2 usage or harness error
+set -eu
+LC_ALL=C; export LC_ALL
+
+usage() { echo "usage: platform-verdict targets [--manifest FILE] [--cmake FILE] | cases --results FILE [--manifest FILE]" >&2; exit 2; }
+root=$(cd "$(dirname "$0")/.." && pwd)
+[ $# -ge 1 ] || usage
+mode=$1
+shift
+manifest="$root/tests/platform/windows.tsv"
+extra=""
+results=""
+while [ $# -gt 0 ]; do
+  [ $# -ge 2 ] || usage
+  case $1 in
+    --manifest) manifest=$2 ;;
+    --cmake) extra=$2 ;;
+    --results) results=$2 ;;
+    *) usage ;;
+  esac
+  shift 2
+done
+[ -f "$manifest" ] || { echo "HARNESS_NO_FILE manifest" >&2; exit 2; }
+work=$(mktemp -d "${TMPDIR:-/tmp}/duospool-verdict.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+# the shape of the manifest, for both modes
+awk -F'\t' '
+  { sub(/\r$/, "") }
+  /^#/ || $0 == "" { next }
+  !(($1 == "run" && $2 == "target" && NF == 3) || ($1 == "skip" && ($2 == "target" || $2 == "case" || $2 == "check") && NF == 4)) { print "PLATFORM_VERDICT_ROW line=" NR; bad = 1; next }
+  $3 == "" { print "PLATFORM_VERDICT_ROW line=" NR; bad = 1 }
+  $1 == "skip" && $4 !~ /[^ ]/ { print "PLATFORM_VERDICT_NO_REASON " $3; bad = 1 }
+  (($2, $3) in seen) { print "PLATFORM_VERDICT_DUPLICATE " $3; bad = 1 }
+  { seen[$2, $3] = 1; print $1 "\t" $2 "\t" $3 > rows }
+  END { exit bad }
+' rows="$work/rows" "$manifest" || exit 1
+: >> "$work/rows"
+
+case $mode in
+  targets)
+    [ -z "$results" ] || usage
+    git -C "$root" ls-files -- 'CMakeLists.txt' '*/CMakeLists.txt' > "$work/files" || { echo "HARNESS_ERROR git ls-files failed" >&2; exit 2; }
+    : > "$work/cmake"
+    while IFS= read -r f; do cat "$root/$f" >> "$work/cmake"; done < "$work/files"
+    [ -z "$extra" ] || cat "$extra" >> "$work/cmake"
+    # need: executables and modules (a row is required); any: every declared target (a row may name it)
+    awk '
+      /^[ \t]*add_(executable|library)[ \t]*\(/ {
+        line = $0
+        sub(/^[ \t]*add_/, "", line)
+        kind = line; sub(/[ \t]*\(.*$/, "", kind)
+        sub(/^[a-z]*[ \t]*\([ \t]*/, "", line)
+        n = split(line, f, /[ \t)]+/)
+        if (n == 0 || f[1] == "") { print "BAD " NR; next }
+        print "any " f[1]
+        if (kind == "executable" || f[2] == "MODULE") print "need " f[1]
+      }' "$work/cmake" > "$work/decl" || exit 2
+    [ -s "$work/decl" ] || { echo "HARNESS_ERROR no target declared" >&2; exit 2; }
+    awk '
+      FNR == NR { if ($1 == "BAD") { print "PLATFORM_VERDICT_UNREADABLE a target command without its name on the line"; bad = 1 } else if ($1 == "any") any[$2] = 1; else need[$2] = 1; next }
+      $2 == "target" { have[$3] = 1; if (!($3 in any)) { print "PLATFORM_VERDICT_STALE " $3; bad = 1 } }
+      END { for (t in need) if (!(t in have)) { print "PLATFORM_VERDICT_UNDECLARED " t; bad = 1 }; exit bad }
+    ' "$work/decl" FS='\t' "$work/rows" || exit 1
+    missing=$(awk -F'\t' '$1 == "skip" && $2 == "case" { print $3 }' "$work/rows" |
+      awk 'FNR == NR { if ($0 !~ /^[ \t]*(#|$)/) req[$1] = 1; next } !($0 in req)' "$root/tests/conformance/REQUIRED" -)
+    [ -z "$missing" ] || { echo "PLATFORM_VERDICT_UNKNOWN_CASE $missing"; exit 1; }
+    echo "PLATFORM_VERDICT targets ok run=$(grep -c '^run' "$work/rows") skip=$(grep -c '^skip	target' "$work/rows")"
+    ;;
+  cases)
+    [ -n "$results" ] && [ -f "$results" ] && [ -z "$extra" ] || usage
+    if sh "$root/scripts/conformance-ingest" --root "$root" --results "$results" > "$work/ingest" 2>&1; then r=0; else r=$?; fi
+    [ "$r" -le 1 ] || { cat "$work/ingest"; exit 2; }
+    awk -F'\t' '$1 == "skip" && $2 == "case" { print $3 }' "$work/rows" > "$work/skip"
+    : > "$work/lines"
+    [ "$r" -eq 0 ] || cp "$work/ingest" "$work/lines"
+    [ "$r" -eq 0 ] || [ -s "$work/lines" ] || { echo "HARNESS_ERROR the ingest failed without a line" >&2; exit 2; }
+    awk -F'\t' '
+      FNR == NR && FILENAME == ARGV[1] { skip[$0] = 1; next }
+      {
+        id = $3
+        if ($1 ~ /^OUTCOME_[A-Z_]+$/ && $1 != "OUTCOME_MISSING_ARTIFACT" && sub(/^id /, "", id) && (id in skip) && !(id in got)) { got[id] = 1; next }
+        print "PLATFORM_VERDICT_UNEXPECTED " $0; bad = 1
+      }
+      END { for (s in skip) if (!(s in got)) { print "PLATFORM_VERDICT_EXCLUDED_DID_NOT_FAIL " s; bad = 1 }; exit bad }
+    ' "$work/skip" "$work/lines" || exit 1
+    n=$(grep -c '^RESULT ' "$results" || true)
+    echo "PLATFORM_VERDICT cases ok results=$n excluded=$(tr '\n' ',' < "$work/skip" | sed 's/,$//')"
+    ;;
+  *) usage ;;
+esac
