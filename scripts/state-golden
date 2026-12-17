@@ -1,0 +1,117 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# state-golden - compare the reference digests of tests/state/state_golden.c with the append-only table tests/state/golden.tsv
+# (SLOT-02; what each digest covers and when to record: tests/state/README.md).
+# usage: state-golden check|record --tool BIN --rom ROM [--rom ROM] [--file F] [--root DIR]
+#   check   every computed row must be in the table with the same digest, and every row of every committed copy of the table
+#           must still be in the file, unchanged
+#   record  appends the rows whose key is missing; it never rewrites a line and does nothing when check would fail for another reason
+#   --file F    the table (default DIR/tests/state/golden.tsv)
+#   --root DIR  the git repository whose history protects the table (default: the root of this script)
+# A row is eight tab-separated columns: kind fixture console identity envelope serial epoch digest. All but the digest are its key.
+# stdout: one line per violation: GOLDEN_LAYOUT_DRIFT, GOLDEN_OUTPUT_DRIFT, GOLDEN_STATE_DRIFT, GOLDEN_ADAPTER_DRIFT,
+#         GOLDEN_ROW_MISSING, GOLDEN_DUP_KEY, GOLDEN_BAD_ROW or GOLDEN_ROW_REWRITTEN
+# exit  : 0 pass | 1 violation | 2 harness error (a git failure and a shallow repository are errors, never a pass)
+set -eu
+LC_ALL=C; export LC_ALL
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+here=$(cd "$(dirname "$0")" && pwd)
+table=tests/state/golden.tsv
+
+usage() {
+  echo "usage: state-golden check|record --tool BIN --rom ROM [--rom ROM] [--file F] [--root DIR]" >&2
+  exit 2
+}
+harness() {
+  echo "HARNESS_ERROR $*" >&2
+  exit 2
+}
+
+[ $# -ge 1 ] || usage
+mode=$1
+shift
+case $mode in check | record) ;; *) usage ;; esac
+tool=""
+rom_a=""
+rom_b=""
+file=""
+root=$(cd "$here/.." && pwd)
+while [ $# -gt 0 ]; do
+  [ $# -ge 2 ] || usage
+  case $1 in
+    --tool) tool=$2 ;;
+    --rom) if [ -z "$rom_a" ]; then rom_a=$2; elif [ -z "$rom_b" ]; then rom_b=$2; else usage; fi ;;
+    --file) file=$2 ;;
+    --root) root=$2 ;;
+    *) usage ;;
+  esac
+  shift 2
+done
+[ -n "$tool" ] && [ -n "$rom_a" ] || usage
+[ -x "$tool" ] || harness "the tool is missing"
+[ -d "$root" ] || harness "the root is not a directory"
+[ -n "$file" ] || file="$root/$table"
+[ -f "$file" ] || harness "the table is missing"
+
+work=$(mktemp -d) || harness "no scratch directory"
+trap 'rm -rf "$work"' EXIT
+
+"$tool" "$rom_a" ${rom_b:+"$rom_b"} > "$work/rows" || harness "the tool failed"
+[ -s "$work/rows" ] || harness "the tool printed no row"
+
+# the shape and the keys of the table, then every computed row against it
+awk -F '\t' -v table="$work/table-findings" -v missing="$work/missing" '
+  function bad(text) { print text > table }
+  function key() { return $1 " " $2 " " $3 " " $4 " " $5 " " $6 " " $7 }
+  function name() { return $1 " " $2 " " $3 " envelope=" $5 " serial=" $6 " epoch=" $7 }
+  FNR == NR {
+    if ($0 == "" || /^#/) next
+    if (NF != 8 || $1 !~ /^(layout|output|state|adapter)$/ || length($8) != 64 || $8 ~ /[^0-9a-f]/) { bad("GOLDEN_BAD_ROW line=" FNR); next }
+    if (key() in have) bad("GOLDEN_DUP_KEY line=" FNR " " name())
+    have[key()] = $8
+    next
+  }
+  !(key() in have) { print "GOLDEN_ROW_MISSING " name(); print $0 > missing; next }
+  have[key()] != $8 { print "GOLDEN_" toupper($1) "_DRIFT " name() }
+' "$file" "$work/rows" > "$work/row-findings" || harness "awk failed"
+: >> "$work/table-findings"
+: >> "$work/missing"
+
+# history: the root must be the top of a complete repository
+top=$(git -C "$root" rev-parse --show-cdup 2> "$work/git.err") || harness "not a git repository"
+[ -z "$top" ] || harness "the root is not the top of a repository"
+shallow=$(git -C "$root" rev-parse --is-shallow-repository 2> "$work/git.err") || harness "git failed"
+[ "$shallow" = false ] || harness "a shallow repository hides committed rows"
+git -C "$root" log --full-history --format=%H -- "$table" > "$work/commits" 2> "$work/git.err" || harness "git log failed"
+: > "$work/history"
+while IFS= read -r commit; do
+  listed=$(git -C "$root" ls-tree --name-only "$commit" -- "$table" 2> "$work/git.err") || harness "git ls-tree failed"
+  [ -n "$listed" ] || continue
+  git -C "$root" show "$commit:$table" > "$work/old" 2> "$work/git.err" || harness "git show failed"
+  awk '$0 != "" && !/^#/' "$work/old" >> "$work/history" || harness "awk failed"
+done < "$work/commits"
+awk -F '\t' '
+  FNR == NR { now[$0] = 1; next }
+  !($0 in now) && !($0 in seen) { seen[$0] = 1; print "GOLDEN_ROW_REWRITTEN " $1 " " $2 " " $3 " envelope=" $5 " serial=" $6 " epoch=" $7 }
+' "$file" "$work/history" >> "$work/table-findings" || harness "awk failed"
+
+rows=$(awk 'END { print NR }' "$work/rows")
+if [ "$mode" = record ]; then
+  # only missing keys may be added; anything else wrong with the table refuses the whole record
+  if [ -s "$work/table-findings" ] || grep -q '_DRIFT ' "$work/row-findings"; then
+    cat "$work/table-findings"
+    grep '_DRIFT ' "$work/row-findings" || true
+    exit 1
+  fi
+  cat "$work/missing" >> "$file"
+  added=$(awk 'END { print NR }' "$work/missing")
+  echo "GOLDEN_RECORDED added=$added rows=$rows"
+  exit 0
+fi
+if [ -s "$work/table-findings" ] || [ -s "$work/row-findings" ]; then
+  cat "$work/table-findings" "$work/row-findings"
+  exit 1
+fi
+echo "GOLDEN_OK rows=$rows"

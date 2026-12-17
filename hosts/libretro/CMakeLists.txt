@@ -52,4 +52,9 @@ if(DUOSPOOL_LIBRETRO_STATE_PROOF)
   add_executable(state_fuzz ${PROJECT_SOURCE_DIR}/tests/state/state_fuzz.c ${PROJECT_SOURCE_DIR}/tests/fuzz/target_state.c ds_state.c)
   target_include_directories(state_fuzz PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core ${PROJECT_SOURCE_DIR}/tests/state ${PROJECT_SOURCE_DIR}/tests/fuzz)
   target_link_libraries(state_fuzz PRIVATE duospool)
+
+  # the golden rows (tests/state/golden.tsv): the same in-process adapter, plus a core instance the tool drives itself
+  add_executable(state_golden ${PROJECT_SOURCE_DIR}/tests/state/state_golden.c ds_state.c)
+  target_include_directories(state_golden PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core ${PROJECT_SOURCE_DIR}/tests/state)
+  target_link_libraries(state_golden PRIVATE duospool)
 endif()

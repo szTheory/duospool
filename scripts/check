@@ -957,6 +957,167 @@ stage_state_fuzz() {
   echo "STATE_FUZZ_STAGE ok $sf_counts sanitized_cases=$sf_cases"
 }
 
+# state-golden (SLOT-02): the reference rows of tests/state/golden.tsv. scripts/state-golden compares them with the file and with
+# every committed copy of it.
+state_golden_prepare() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  sg_tool=build/gate/hosts/libretro/state_golden
+  sg_rom_a=build/gate/fixtures/consumer-io.pce
+  sg_rom_b=build/gate/fixtures/spr-basic.pce
+  if [ ! -x "$sg_tool" ] || [ ! -f "$sg_rom_a" ] || [ ! -f "$sg_rom_b" ]; then
+    echo "HARNESS_ERROR the golden tool or its fixtures are missing after the build"
+    return 2
+  fi
+}
+
+# state_golden_run MODE TOOL [ARG...]
+state_golden_run() {
+  sg_mode=$1
+  sg_bin=$2
+  shift 2
+  state_alarm 60 sh "$here/state-golden" "$sg_mode" --tool "$sg_bin" --rom "$sg_rom_a" --rom "$sg_rom_b" "$@"
+}
+
+stage_state_golden() {
+  state_golden_prepare || return $?
+  if state_golden_run check "$sg_tool" > "$tmp/golden.out" 2>&1; then sg_r=0; else sg_r=$?; fi
+  if [ "$sg_r" -ne 0 ]; then
+    cat "$tmp/golden.out"
+    [ "$sg_r" -eq 1 ] && return 1
+    return 2
+  fi
+  sg_rows=$(sed -n 's/^GOLDEN_OK rows=\([0-9][0-9]*\)$/\1/p' "$tmp/golden.out")
+  if [ "$sg_rows" != 14 ]; then
+    echo "HARNESS_ERROR the golden check did not judge 14 rows (rows=$sg_rows)"
+    return 2
+  fi
+  echo "STATE_GOLDEN_STAGE ok rows=$sg_rows fixtures=2"
+}
+
+# golden_expect NAME STATUS ONLY|WITH|FINDS CODE CMD...: CMD must exit STATUS. ONLY: CODE is the one GOLDEN_ code printed. WITH: CODE is
+# printed and neither layout drift nor a missing row is. FINDS: CODE is printed. A CODE of - asks for the status alone.
+golden_expect() {
+  ge_name=$1
+  ge_status=$2
+  ge_how=$3
+  ge_code=$4
+  shift 4
+  sg_controls=$((sg_controls + 1))
+  if "$@" > "$sg_dir/control.out" 2>&1; then ge_r=0; else ge_r=$?; fi
+  ge_ok=1
+  [ "$ge_r" -eq "$ge_status" ] || ge_ok=0
+  if [ "$ge_code" != - ]; then grep -q "^$ge_code" "$sg_dir/control.out" || ge_ok=0; fi
+  if [ "$ge_how" = ONLY ] && grep '^GOLDEN_' "$sg_dir/control.out" | grep -qv "^$ge_code"; then ge_ok=0; fi
+  if [ "$ge_how" = WITH ] && grep -qE '^GOLDEN_(LAYOUT_DRIFT|ROW_MISSING)' "$sg_dir/control.out"; then ge_ok=0; fi
+  if [ "$ge_ok" -ne 1 ]; then
+    echo "CONTROL BROKEN state-golden-$ge_name (exit $ge_r, wanted $ge_status with $ge_how $ge_code)"
+    sed 's/^/  /' "$sg_dir/control.out"
+    sg_bad=1
+  fi
+}
+
+# golden_build OUT CORE_DIR ADAPTER_DIR CODEC [EXTRA_SOURCE]: one golden tool variant with the gate flags
+golden_build() {
+  gb_out=$1
+  gb_core=$2
+  gb_adapter=$3
+  gb_codec=$4
+  shift 4
+  if ! "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv \
+      -I "$gb_adapter" -I "$root/include" -I "$root/hosts/libretro" -I "$gb_core" -I "$root/tests/state" \
+      tests/state/state_golden.c "$gb_codec" "$@" build/gate/libduospool.a -o "$gb_out" > "$sg_dir/build.out" 2>&1; then
+    cat "$sg_dir/build.out"
+    echo "CONTROL BROKEN state-golden-compile $gb_out"
+    return 1
+  fi
+}
+
+golden_mutate() {
+  if ! sh "$here/control-mutate" "tests/state/$1.rule" "$2" > "$sg_dir/mutate.out" 2>&1; then
+    cat "$sg_dir/mutate.out"
+    echo "CONTROL BROKEN state-golden-$1-mutate"
+    return 1
+  fi
+}
+
+# golden_repo DIR TABLE: a throwaway repository whose one commit holds TABLE as tests/state/golden.tsv; no user or system config
+golden_repo() {
+  mkdir -p "$1/tests/state" && cp "$2" "$1/tests/state/golden.tsv" &&
+    env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 sh -eu -c '
+      cd "$1"
+      git init -q
+      git config user.name control
+      git config user.email control@localhost
+      git config core.hooksPath /dev/null
+      git config commit.gpgsign false
+      git add tests/state/golden.tsv
+      git commit -qm table' sh "$1" > "$sg_dir/git.out" 2>&1 || { cat "$sg_dir/git.out"; echo "HARNESS_ERROR cannot make a scratch repository"; return 2; }
+}
+
+stage_state_golden_negatives() {
+  state_golden_prepare || return $?
+  sg_dir="$tmp/golden-neg"
+  rm -rf "$sg_dir"
+  mkdir -p "$sg_dir/behaviour" "$sg_dir/layout" "$sg_dir/adapter" "$sg_dir/epoch" "$sg_dir/same" "$sg_dir/plain" || return 2
+  sg_bad=0
+  sg_controls=0
+  sg_codec="$root/hosts/libretro/ds_state.c"
+  sg_adapter="$root/hosts/libretro"
+  sg_core="$root/src/core"
+
+  golden_mutate behaviour-mutant "$sg_dir/behaviour/vce.c" || return 1
+  golden_build "$sg_dir/behaviour/tool" "$sg_core" "$sg_adapter" "$sg_codec" "$sg_dir/behaviour/vce.c" || return 1
+  golden_expect behaviour 1 WITH 'GOLDEN_OUTPUT_DRIFT ' state_golden_run check "$sg_dir/behaviour/tool"
+
+  golden_mutate layout-mutant "$sg_dir/layout/ds_state.c" || return 1
+  golden_build "$sg_dir/layout/tool" "$sg_core" "$sg_adapter" "$sg_dir/layout/ds_state.c" || return 1
+  golden_expect layout 1 ONLY 'GOLDEN_LAYOUT_DRIFT ' state_golden_run check "$sg_dir/layout/tool"
+
+  golden_mutate adapter-mutant "$sg_dir/adapter/libretro.c" || return 1
+  golden_build "$sg_dir/adapter/tool" "$sg_core" "$sg_dir/adapter" "$sg_codec" || return 1
+  golden_expect adapter 1 ONLY 'GOLDEN_ADAPTER_DRIFT ' state_golden_run check "$sg_dir/adapter/tool"
+
+  # quoted includes resolve beside the including header, so every core header and table is copied
+  cp src/core/*.h src/core/*.def "$sg_dir/same/" && cp src/core/*.h src/core/*.def "$sg_dir/epoch/" || return 2
+  golden_mutate epoch-bump "$sg_dir/epoch/ds_core.h" || return 1
+  golden_build "$sg_dir/same/tool" "$sg_dir/same" "$sg_adapter" "$sg_codec" || return 1
+  golden_build "$sg_dir/epoch/tool" "$sg_dir/epoch" "$sg_adapter" "$sg_codec" || return 1
+  golden_expect unmutated-copy 0 FINDS 'GOLDEN_OK rows=14' state_golden_run check "$sg_dir/same/tool"
+  golden_expect epoch 1 ONLY 'GOLDEN_ROW_MISSING ' state_golden_run check "$sg_dir/epoch/tool"
+
+  # history controls: the real tool against tables committed in throwaway repositories
+  sg_table="$root/tests/state/golden.tsv"
+  awk 'BEGIN { FS = OFS = "\t" } !done && $1 == "state" { c = substr($8, 1, 1) == "0" ? "1" : "0"; $8 = c substr($8, 2); done = 1 } { print }' \
+    "$sg_table" > "$sg_dir/changed.tsv" || return 2
+  awk '!done && /^state\t/ { done = 1; next } { print }' "$sg_table" > "$sg_dir/short.tsv" || return 2
+  golden_repo "$sg_dir/history" "$sg_table" || return 2
+  golden_expect history-baseline 0 FINDS 'GOLDEN_OK rows=14' state_golden_run check "$sg_tool" --root "$sg_dir/history"
+  cp "$sg_dir/changed.tsv" "$sg_dir/history/tests/state/golden.tsv" || return 2
+  golden_expect row-changed 1 FINDS 'GOLDEN_ROW_REWRITTEN ' state_golden_run check "$sg_tool" --root "$sg_dir/history"
+  cp "$sg_dir/short.tsv" "$sg_dir/history/tests/state/golden.tsv" || return 2
+  golden_expect row-removed 1 FINDS 'GOLDEN_ROW_REWRITTEN ' state_golden_run check "$sg_tool" --root "$sg_dir/history"
+
+  cp "$sg_table" "$sg_dir/plain/golden.tsv" || return 2
+  golden_expect no-repository 2 FINDS - state_golden_run check "$sg_tool" --root "$sg_dir/plain" --file "$sg_dir/plain/golden.tsv"
+  git clone -q --depth 1 "file://$sg_dir/history" "$sg_dir/shallow" > "$sg_dir/git.out" 2>&1 || { cat "$sg_dir/git.out"; return 2; }
+  golden_expect shallow 2 FINDS 'HARNESS_ERROR a shallow repository' state_golden_run check "$sg_tool" --root "$sg_dir/shallow"
+
+  golden_repo "$sg_dir/conflict" "$sg_dir/changed.tsv" || return 2
+  golden_expect record-conflict 1 ONLY 'GOLDEN_STATE_DRIFT ' state_golden_run record "$sg_tool" --root "$sg_dir/conflict"
+  sg_controls=$((sg_controls + 1))
+  if ! cmp -s "$sg_dir/changed.tsv" "$sg_dir/conflict/tests/state/golden.tsv"; then
+    echo "CONTROL BROKEN state-golden-record-conflict rewrote the table"
+    sg_bad=1
+  fi
+  golden_repo "$sg_dir/append" "$sg_dir/short.tsv" || return 2
+  golden_expect missing-row 1 ONLY 'GOLDEN_ROW_MISSING ' state_golden_run check "$sg_tool" --root "$sg_dir/append"
+  golden_expect record-append 0 FINDS 'GOLDEN_RECORDED added=1 rows=14' state_golden_run record "$sg_tool" --root "$sg_dir/append"
+
+  [ "$sg_bad" -eq 0 ] || return 1
+  echo "STATE_GOLDEN_NEG_RESULT ok controls=$sg_controls"
+}
+
 # fixture-build (D-123, D-85, Pitfall 15): the authored fixtures are assembled by ca65 and ld65 in this run and never committed. fixture_build_run is the
 # build alone: the conformance and sanitizers stages call it first, so they never read a stale or absent ROM (stage inputs are produced in the same run).
 # stage_fixture_build adds the fail-closed control: with PATH set to an empty scratch directory the script must exit 2 and print PREFLIGHT_MISSING for
@@ -8754,6 +8915,8 @@ run_stage state stage_state
 run_stage state-negatives stage_state_negatives
 run_stage state-crossbuild stage_state_crossbuild
 run_stage state-fuzz stage_state_fuzz
+run_stage state-golden stage_state_golden
+run_stage state-golden-negatives stage_state_golden_negatives
 run_stage preview stage_preview
 run_stage preview-negatives stage_preview_negatives
 run_stage console stage_console
