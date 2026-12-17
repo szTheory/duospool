@@ -77,8 +77,8 @@ covering the five plain size classes: 128 KiB, 256 KiB, 384 KiB, 512 KiB and
 1 MiB. Video is 256x240 XRGB8888 at 59.826 fps, audio is s16 stereo at
 111,862 Hz, and input is a 2-button pad. Rewind, run-ahead, netplay,
 CD-ROM², SuperGrafx, firmware and persistent media are not supported. RetroArch
-save slots and auto states exist in builds from this change on;
-`v1.8-preview.1` has none. A state loads only in a build with the same state
+save slots and auto states exist in builds from commit
+`1c09ba0` on; `v1.8-preview.1` has none. A state loads only in a build with the same state
 format and emulator behaviour, with the same console setting and content. The one
 core option is Console, with TurboGrafx-16 (the default) and PC Engine. It is
 read when content loads or resets and sets what a guest reads from bit 6 of the
