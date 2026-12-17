@@ -25,6 +25,8 @@ fi
 container=
 cleanup() {
     if [ -n "$container" ]; then
+        # the setup step writes as root; on a Linux host the bind mounts would stay root-owned and block reuse or removal
+        docker exec "$container" chown -R "$(id -u):$(id -g)" /proof >/dev/null 2>&1 || true
         docker stop "$container" >/dev/null 2>&1 || true
         container=
     fi
