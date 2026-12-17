@@ -845,6 +845,13 @@ state_control() {
   fi
 }
 
+# state_fields_build DIR: the field table over the libretro.c and state.inc copies in DIR, found before the live ones
+state_fields_build() {
+  "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv \
+    -I "$1" -I "$root/include" -I "$root/hosts/libretro" -I "$root/src/core" -I "$root/tests/state" \
+    tests/state/state_fields.c hosts/libretro/ds_state.c build/gate/libduospool.a -o "$1/fields"
+}
+
 stage_state_negatives() {
   state_prepare || return $?
   if ! state_run "$st_mod" "$st_rom" "$st_probe" > "$tmp/state-base.out" 2>&1; then
@@ -901,8 +908,39 @@ stage_state_negatives() {
   done
   state_control omit 'STATE_FIELD_UNCOVERED member=vdc_reg' state_alarm 60 "$st_fields" "$st_rom" --omit vdc_reg
 
+  # phase 48: the player messages and the logger. The field table includes a scratch copy of the adapter; the unmutated copy passes first
+  mkdir -p "$st_mut/base" || return 2
+  cp hosts/libretro/libretro.c hosts/libretro/state.inc "$st_mut/base/" || return 2
+  if ! state_fields_build "$st_mut/base" > "$st_mut/build.out" 2>&1 ||
+      ! state_alarm 60 "$st_mut/base/fields" "$st_rom" > "$st_mut/base.out" 2>&1; then
+    cat "$st_mut/build.out"
+    [ -f "$st_mut/base.out" ] && cat "$st_mut/base.out"
+    echo "HARNESS_ERROR the unmutated scratch field table does not pass"
+    return 2
+  fi
+  for st_rule in 'no-refusal-message:state.inc:got=no-message' 'wrong-refusal-message:state.inc:got=wrong-message' \
+      'logger-reset:libretro.c:STATE_FIELDS_CASE_FAIL case=second-set-environment'; do
+    st_text=${st_rule#*:*:}
+    st_file=${st_rule#*:}
+    st_file=${st_file%%:*}
+    st_rule=${st_rule%%:*}
+    mkdir -p "$st_mut/$st_rule" || return 2
+    cp hosts/libretro/libretro.c hosts/libretro/state.inc "$st_mut/$st_rule/" || return 2
+    if ! sh "$here/control-mutate" "tests/state/$st_rule.rule" "$st_mut/$st_rule/$st_file" > "$st_mut/mutate.out" 2>&1; then
+      cat "$st_mut/mutate.out"
+      echo "CONTROL BROKEN state-$st_rule-mutate"
+      return 1
+    fi
+    if ! state_fields_build "$st_mut/$st_rule" > "$st_mut/build.out" 2>&1; then
+      cat "$st_mut/build.out"
+      echo "CONTROL BROKEN state-$st_rule-compile"
+      return 1
+    fi
+    state_control "$st_rule" "$st_text" state_alarm 60 "$st_mut/$st_rule/fields" "$st_rom"
+  done
+
   [ "$st_bad" -eq 0 ] || return 1
-  echo "STATE_NEG_RESULT ok controls=8"
+  echo "STATE_NEG_RESULT ok controls=11"
 }
 
 # state-crossbuild: the second tree is the optimised preview preset with another build id, so the two modules differ in more than

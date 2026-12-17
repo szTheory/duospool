@@ -22,6 +22,15 @@ static int host_video_frames;
 static int host_button_b;
 static const char *host_console = DS_CONSOLE_LABEL_TG16;
 static char host_last_log[256];
+/* what the adapter asked the player to be told, and how this frontend answers */
+static int host_ignored; /* every environment call is refused, as RetroArch does on its second retro_set_environment */
+static unsigned host_message_version = 1u;
+static int host_message_ext_refused;
+static unsigned host_ext_messages;
+static unsigned host_basic_messages;
+static struct retro_message_ext host_message; /* msg points at host_message_text; a basic message sets msg and duration only */
+static unsigned host_message_frames;
+static char host_message_text[256];
 
 static inline void host_log(enum retro_log_level level, const char *format, ...)
 {
@@ -35,6 +44,9 @@ static inline void host_log(enum retro_log_level level, const char *format, ...)
 
 static inline bool host_environment(unsigned command, void *data)
 {
+    if (host_ignored) {
+        return false;
+    }
     switch (command) {
         case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
             ((struct retro_log_callback *)data)->log = host_log;
@@ -45,6 +57,22 @@ static inline bool host_environment(unsigned command, void *data)
         case RETRO_ENVIRONMENT_SET_VARIABLES:
         case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
         case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
+            return true;
+        case RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION:
+            *(unsigned *)data = host_message_version;
+            return true;
+        case RETRO_ENVIRONMENT_SET_MESSAGE_EXT:
+            if (host_message_ext_refused) {
+                return false;
+            }
+            host_ext_messages++;
+            host_message = *(const struct retro_message_ext *)data;
+            (void)snprintf(host_message_text, sizeof host_message_text, "%s", host_message.msg);
+            return true;
+        case RETRO_ENVIRONMENT_SET_MESSAGE:
+            host_basic_messages++;
+            host_message_frames = ((const struct retro_message *)data)->frames;
+            (void)snprintf(host_message_text, sizeof host_message_text, "%s", ((const struct retro_message *)data)->msg);
             return true;
         default:
             return false;

@@ -112,7 +112,7 @@ build: ubuntu-24.04 linux/amd64, CMake/Ninja, preview preset
 image: $image
 build_stamp: $stamp
 $(cat "$build_info")
-scope: plain HuCard only (128 KiB, 256 KiB, 384 KiB, 512 KiB, 1 MiB); 256x240 XRGB8888; 59.826 fps; 111862 Hz s16 stereo; 2-button pad; console option (TurboGrafx-16 default, PC Engine) read at load and reset; no save states
+scope: plain HuCard only (128 KiB, 256 KiB, 384 KiB, 512 KiB, 1 MiB); 256x240 XRGB8888; 59.826 fps; 111862 Hz s16 stereo; 2-button pad; console option (TurboGrafx-16 default, PC Engine) read at load and reset; save slots and auto states (same state format and emulator behaviour only); no rewind, run-ahead or netplay
 console_check: $console_check
 evidence: E0 integration/repeatability only; no accuracy, compatibility or support claim
 EOF
@@ -135,7 +135,7 @@ At load, the RetroArch log shows a \`duospool-build id=preview opt=1 test=0\` li
 - Fixed 256x240 XRGB8888 video, 59.826 fps.
 - s16 interleaved stereo audio at 111,862 Hz; the frontend resamples.
 - 2-button pad: D-pad, I, II, RUN, SELECT.
-- Reset restarts the content from the saved copy and re-reads the console option. No save states, rewind, or run-ahead.
+- Reset restarts the content from the saved copy and re-reads the console option. RetroArch save slots and auto states work. A state loads only in a build with the same state format and emulator behaviour, with the same console setting and the same content. There is no rewind, run-ahead or netplay.
 - Console option: one core option, Console, with TurboGrafx-16 (the default) and PC Engine. It sets what a guest reads from bit 6 of the input-port read, 0 for TurboGrafx-16 and 1 for PC Engine. It is read only when content loads or resets, so the choice applies when content loads or resets and never changes a running guest. The values are a modelling assumption, not a statement about hardware, and no region or compatibility claim is made. Images must be in PC Engine byte order; bit-reversed dumps are not detected or converted.
 - Not supported: CD-ROM², SuperGrafx, firmware, multitap, turbo, persistent media.
 

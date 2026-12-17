@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A refused load tells the player nothing. state_fields must fail with got=no-message.
+tag=rule-state-no-refusal-message
+file=hosts/libretro/state.inc
+anchor=ds_refusal_message(result);
+replace=(void)ds_refusal_message;

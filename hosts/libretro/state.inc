@@ -8,11 +8,17 @@
 
 _Static_assert(DS_STATE_CARRY_BYTES == DS_LIBRETRO_CARRY_MAX, "the state file carries the adapter's one pending record");
 
-static const struct ds_state_env ds_live_env = {DS_LIBRETRO_FRAME_MCLK, ds_record_valid};
-
 static struct ds_instance *ds_live_instance(void)
 {
     return (struct ds_instance *)(void *)g.machine;
+}
+
+/* the codec's frame length, record validator and the scratch instance made at content load */
+static struct ds_state_env ds_live_env(void)
+{
+    struct ds_state_env env = {DS_LIBRETRO_FRAME_MCLK, ds_record_valid, (struct ds_instance *)(void *)g.scratch_mem};
+
+    return env;
 }
 
 static void ds_live_adapter(struct ds_state_adapter *adapter)
@@ -31,6 +37,68 @@ static bool ds_state_refuse(const char *action, enum ds_state_result result, con
     return false;
 }
 
+/* what the player is told. Fixed literals only: nothing from a state file or a path enters a message */
+static const char *ds_refusal_text(enum ds_state_result result)
+{
+    switch (result) {
+        case DS_STATE_OK:
+            break;
+        case DS_STATE_NOT_READY:
+            return "DuoSpool: state not loaded. It cannot be loaded right now. Nothing changed.";
+        case DS_STATE_NOT_STATE:
+            return "DuoSpool: state not loaded: not a DuoSpool state. Nothing changed.";
+        case DS_STATE_FORMAT:
+        case DS_STATE_EMULATOR:
+            return "DuoSpool: state not loaded: made by an incompatible DuoSpool version. Nothing changed. Use the version that saved it.";
+        case DS_STATE_LENGTH:
+        case DS_STATE_DAMAGED:
+        case DS_STATE_INVALID:
+            return "DuoSpool: state not loaded: the file is damaged or invalid. Nothing changed.";
+        case DS_STATE_PROFILE:
+            return "DuoSpool: state not loaded: made with a different Console setting. Nothing changed. Set Console back and restart the content.";
+        case DS_STATE_CONTENT:
+            return "DuoSpool: state not loaded: made with a different game. Nothing changed. Load that game first.";
+    }
+    return NULL;
+}
+
+/* RetroArch reports a slot as loaded before the core can refuse it, so the core says that it was not. The extended message is
+ * preferred; a frontend without it, or one that refuses it, gets the basic one */
+static void ds_refusal_message(enum ds_state_result result)
+{
+    const char *text = ds_refusal_text(result);
+    struct retro_message_ext extended;
+    struct retro_message basic;
+    unsigned version = 0u;
+
+    if (ds_environ == NULL || text == NULL) {
+        return;
+    }
+    if (ds_environ(RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION, &version) && version >= 1u) {
+        memset(&extended, 0, sizeof extended);
+        extended.msg = text;
+        extended.duration = 4000u;
+        extended.priority = 2u;
+        extended.level = RETRO_LOG_WARN;
+        extended.target = RETRO_MESSAGE_TARGET_ALL;
+        extended.type = RETRO_MESSAGE_TYPE_NOTIFICATION;
+        extended.progress = -1;
+        if (ds_environ(RETRO_ENVIRONMENT_SET_MESSAGE_EXT, &extended)) {
+            return;
+        }
+    }
+    basic.msg = text;
+    basic.frames = 240u;
+    (void)ds_environ(RETRO_ENVIRONMENT_SET_MESSAGE, &basic);
+}
+
+static bool ds_load_refuse(enum ds_state_result result, const char *detail)
+{
+    (void)ds_state_refuse("load", result, detail);
+    ds_refusal_message(result);
+    return false;
+}
+
 size_t retro_serialize_size(void)
 {
     return g.loaded ? ds_state_size() : 0u;
@@ -38,6 +106,7 @@ size_t retro_serialize_size(void)
 
 bool retro_serialize(void *data, size_t len)
 {
+    const struct ds_state_env env = ds_live_env();
     struct ds_state_adapter adapter;
     const char *detail = "-";
     enum ds_state_result result;
@@ -46,7 +115,7 @@ bool retro_serialize(void *data, size_t len)
         return ds_state_refuse("save", DS_STATE_NOT_READY, detail);
     }
     ds_live_adapter(&adapter);
-    result = ds_state_save(ds_live_instance(), &adapter, &ds_live_env, data, len, &detail);
+    result = ds_state_save(ds_live_instance(), &adapter, &env, data, len, &detail);
     if (result != DS_STATE_OK) {
         return ds_state_refuse("save", result, detail);
     }
@@ -57,17 +126,18 @@ bool retro_serialize(void *data, size_t len)
 
 bool retro_unserialize(const void *data, size_t len)
 {
+    const struct ds_state_env env = ds_live_env();
     struct ds_state_adapter adapter;
     const char *detail = "-";
     enum ds_state_result result;
 
     if (!g.loaded || data == NULL) {
-        return ds_state_refuse("load", DS_STATE_NOT_READY, detail);
+        return ds_load_refuse(DS_STATE_NOT_READY, detail);
     }
     ds_live_adapter(&adapter);
-    result = ds_state_load(ds_live_instance(), &adapter, &ds_live_env, data, len, &detail);
+    result = ds_state_load(ds_live_instance(), &adapter, &env, data, len, &detail);
     if (result != DS_STATE_OK) {
-        return ds_state_refuse("load", result, detail);
+        return ds_load_refuse(result, detail);
     }
     memcpy(g.carry, adapter.carry, sizeof g.carry);
     g.carry_len = adapter.carry_len;
