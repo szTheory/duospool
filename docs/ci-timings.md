@@ -1813,3 +1813,9 @@ job is off the pull-request path.
 
 A linux/amd64 container on the same machine (emulated) passed `state`, `state-crossbuild`, `state-golden` and `state-golden-negatives`; that is
 a one-off local run, not a CI claim.
+
+## Review: save-state field-list row (phase 47, 2026-12-16)
+
+Local measurement, not a hosted run: macOS arm64, load average about 5 to 12, `--timing` on the single stage with the gate build tree already
+present. `state-golden-negatives` read 10 s with 18 controls (10 s with 17 controls before the header-swap control). `state-golden` judges 15
+rows and read 2 s.

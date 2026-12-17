@@ -11,7 +11,7 @@
 #   --file F    the table (default DIR/tests/state/golden.tsv)
 #   --root DIR  the git repository whose history protects the table (default: the root of this script)
 # A row is eight tab-separated columns: kind fixture console identity envelope serial epoch digest. All but the digest are its key.
-# stdout: one line per violation: GOLDEN_LAYOUT_DRIFT, GOLDEN_OUTPUT_DRIFT, GOLDEN_STATE_DRIFT, GOLDEN_ADAPTER_DRIFT,
+# stdout: one line per violation: GOLDEN_FIELDS_DRIFT, GOLDEN_LAYOUT_DRIFT, GOLDEN_OUTPUT_DRIFT, GOLDEN_STATE_DRIFT, GOLDEN_ADAPTER_DRIFT,
 #         GOLDEN_ROW_MISSING, GOLDEN_DUP_KEY, GOLDEN_BAD_ROW or GOLDEN_ROW_REWRITTEN
 # exit  : 0 pass | 1 violation | 2 harness error (a git failure and a shallow repository are errors, never a pass)
 set -eu
@@ -69,7 +69,7 @@ awk -F '\t' -v table="$work/table-findings" -v missing="$work/missing" '
   # by file name, not FNR == NR: an empty table has no line, and FNR == NR would then read the next file as the table
   FILENAME == ARGV[1] {
     if ($0 == "" || /^#/) next
-    if (NF != 8 || $1 !~ /^(layout|output|state|adapter)$/ || length($8) != 64 || $8 ~ /[^0-9a-f]/) { bad("GOLDEN_BAD_ROW line=" FNR); next }
+    if (NF != 8 || $1 !~ /^(fields|layout|output|state|adapter)$/ || length($8) != 64 || $8 ~ /[^0-9a-f]/) { bad("GOLDEN_BAD_ROW line=" FNR); next }
     if (key() in have) bad("GOLDEN_DUP_KEY line=" FNR " " name())
     have[key()] = $8
     next

@@ -989,8 +989,8 @@ stage_state_golden() {
     return 2
   fi
   sg_rows=$(sed -n 's/^GOLDEN_OK rows=\([0-9][0-9]*\)$/\1/p' "$tmp/golden.out")
-  if [ "$sg_rows" != 14 ]; then
-    echo "HARNESS_ERROR the golden check did not judge 14 rows (rows=$sg_rows)"
+  if [ "$sg_rows" != 15 ]; then
+    echo "HARNESS_ERROR the golden check did not judge 15 rows (rows=$sg_rows)"
     return 2
   fi
   echo "STATE_GOLDEN_STAGE ok rows=$sg_rows fixtures=2"
@@ -1060,7 +1060,7 @@ stage_state_golden_negatives() {
   state_golden_prepare || return $?
   sg_dir="$tmp/golden-neg"
   rm -rf "$sg_dir"
-  mkdir -p "$sg_dir/behaviour" "$sg_dir/layout" "$sg_dir/adapter" "$sg_dir/epoch" "$sg_dir/same" "$sg_dir/plain" || return 2
+  mkdir -p "$sg_dir/behaviour" "$sg_dir/layout" "$sg_dir/adapter" "$sg_dir/epoch" "$sg_dir/same" "$sg_dir/plain" "$sg_dir/swap" || return 2
   sg_bad=0
   sg_controls=0
   sg_codec="$root/hosts/libretro/ds_state.c"
@@ -1079,12 +1079,27 @@ stage_state_golden_negatives() {
   golden_build "$sg_dir/adapter/tool" "$sg_core" "$sg_dir/adapter" "$sg_codec" || return 1
   golden_expect adapter 1 ONLY 'GOLDEN_ADAPTER_DRIFT ' state_golden_run check "$sg_dir/adapter/tool"
 
+  # two header offsets trade places in the codec's macros and their static asserts; the field lists are left alone, so this fails if
+  # they stop taking their offsets from the macros. Inline, not a .rule file: control-mutate replaces one anchor, this spans five lines
+  cp "$sg_adapter"/*.c "$sg_adapter"/*.h "$sg_adapter"/*.inc "$sg_dir/swap/" || return 2
+  sed -e '/^#define DS_STATE_OFF_/{s/DS_STATE_OFF_PROFILE/DS_SWAP_TMP/g;s/DS_STATE_OFF_CONTENT/DS_STATE_OFF_PROFILE/g;s/DS_SWAP_TMP/DS_STATE_OFF_CONTENT/g;}' \
+    -e '/^_Static_assert/{s/DS_STATE_OFF_PROFILE/DS_SWAP_TMP/g;s/DS_STATE_OFF_CONTENT/DS_STATE_OFF_PROFILE/g;s/DS_SWAP_TMP/DS_STATE_OFF_CONTENT/g;}' \
+    "$sg_adapter/ds_state.h" > "$sg_dir/swap/ds_state.h" || return 2
+  sg_changed=$(awk 'FILENAME == ARGV[1] { live[FNR] = $0; next } $0 != live[FNR] { n++ } END { print n + 0 }' \
+    "$sg_adapter/ds_state.h" "$sg_dir/swap/ds_state.h") || return 2
+  if [ "$sg_changed" != 5 ]; then
+    echo "CONTROL BROKEN state-golden-header-swap-mutate (changed $sg_changed lines, wanted 5)"
+    return 1
+  fi
+  golden_build "$sg_dir/swap/tool" "$sg_core" "$sg_dir/swap" "$sg_dir/swap/ds_state.c" || return 1
+  golden_expect header-swap 1 ONLY 'GOLDEN_FIELDS_DRIFT ' state_golden_run check "$sg_dir/swap/tool"
+
   # quoted includes resolve beside the including header, so every core header and table is copied
   cp src/core/*.h src/core/*.def "$sg_dir/same/" && cp src/core/*.h src/core/*.def "$sg_dir/epoch/" || return 2
   golden_mutate epoch-bump "$sg_dir/epoch/ds_core.h" || return 1
   golden_build "$sg_dir/same/tool" "$sg_dir/same" "$sg_adapter" "$sg_codec" || return 1
   golden_build "$sg_dir/epoch/tool" "$sg_dir/epoch" "$sg_adapter" "$sg_codec" || return 1
-  golden_expect unmutated-copy 0 FINDS 'GOLDEN_OK rows=14' state_golden_run check "$sg_dir/same/tool"
+  golden_expect unmutated-copy 0 FINDS 'GOLDEN_OK rows=15' state_golden_run check "$sg_dir/same/tool"
   golden_expect epoch 1 ONLY 'GOLDEN_ROW_MISSING ' state_golden_run check "$sg_dir/epoch/tool"
 
   # history controls: the real tool against tables committed in throwaway repositories
@@ -1093,7 +1108,7 @@ stage_state_golden_negatives() {
     "$sg_table" > "$sg_dir/changed.tsv" || return 2
   awk '!done && /^state\t/ { done = 1; next } { print }' "$sg_table" > "$sg_dir/short.tsv" || return 2
   golden_repo "$sg_dir/history" "$sg_table" || return 2
-  golden_expect history-baseline 0 FINDS 'GOLDEN_OK rows=14' state_golden_run check "$sg_tool" --root "$sg_dir/history"
+  golden_expect history-baseline 0 FINDS 'GOLDEN_OK rows=15' state_golden_run check "$sg_tool" --root "$sg_dir/history"
   cp "$sg_dir/changed.tsv" "$sg_dir/history/tests/state/golden.tsv" || return 2
   golden_expect row-changed 1 FINDS 'GOLDEN_ROW_REWRITTEN ' state_golden_run check "$sg_tool" --root "$sg_dir/history"
   cp "$sg_dir/short.tsv" "$sg_dir/history/tests/state/golden.tsv" || return 2
@@ -1115,12 +1130,12 @@ stage_state_golden_negatives() {
   fi
   golden_repo "$sg_dir/append" "$sg_dir/short.tsv" || return 2
   golden_expect missing-row 1 ONLY 'GOLDEN_ROW_MISSING ' state_golden_run check "$sg_tool" --root "$sg_dir/append"
-  golden_expect record-append 0 FINDS 'GOLDEN_RECORDED added=1 rows=14' state_golden_run record "$sg_tool" --root "$sg_dir/append"
+  golden_expect record-append 0 FINDS 'GOLDEN_RECORDED added=1 rows=15' state_golden_run record "$sg_tool" --root "$sg_dir/append"
   # a table whose last line has no newline: record must not glue its first row to a committed one
   golden_repo "$sg_dir/noeol" "$sg_dir/short.tsv" || return 2
   printf '%s' "$(cat "$sg_dir/short.tsv")" > "$sg_dir/noeol/tests/state/golden.tsv" || return 2
-  golden_expect record-no-newline 0 FINDS 'GOLDEN_RECORDED added=1 rows=14' state_golden_run record "$sg_tool" --root "$sg_dir/noeol"
-  golden_expect after-no-newline 0 FINDS 'GOLDEN_OK rows=14' state_golden_run check "$sg_tool" --root "$sg_dir/noeol"
+  golden_expect record-no-newline 0 FINDS 'GOLDEN_RECORDED added=1 rows=15' state_golden_run record "$sg_tool" --root "$sg_dir/noeol"
+  golden_expect after-no-newline 0 FINDS 'GOLDEN_OK rows=15' state_golden_run check "$sg_tool" --root "$sg_dir/noeol"
 
   [ "$sg_bad" -eq 0 ] || return 1
   echo "STATE_GOLDEN_NEG_RESULT ok controls=$sg_controls"
