@@ -71,6 +71,9 @@ start, which is the critical path), and the run conclusion.
 | 2026-11-14 | 43608553480 | 0 | gate-gawk=474, gate-mawk=478, gate=2 | 483 | success |
 | 2026-12-15 | 49566700942 | 0 | gate-gawk=536, gate-mawk=653, gate=3 | 661 | success; Phase 28 tip |
 | 2026-12-15 | 49594317378 | 0 | gate-gawk=556, gate-mawk=746, gate=5 | 757 | success; Phase 29 tip |
+| 2026-12-15 | 49609287446 | 0 | gate-gawk=684, gate-mawk=680, gate=3 | 693 | success; the `v1.8-preview.1` revision |
+| 2026-12-15 | 49640591989 | 0 | gate-gawk=543, gate-mawk=861, gate=3 | 871 | success; last full run before v1.19 |
+| 2026-12-17 | 49979368339 | 0 | gate-gawk=611, gate-mawk=935, gate=4 | 944 | success; the `v1.19-preview.1` revision |
 
 ## Failure classes the job owns
 
@@ -1819,3 +1822,31 @@ a one-off local run, not a CI claim.
 Local measurement, not a hosted run: macOS arm64, load average about 5 to 12, `--timing` on the single stage with the gate build tree already
 present. `state-golden-negatives` read 10 s with 18 controls (10 s with 17 controls before the header-swap control). `state-golden` judges 15
 rows and read 2 s.
+
+## Review: hosted save-state stages and the v1.19 preview release (phase 49, 2026-12-17)
+
+Hosted run 49979368339, the first with the save-state stages. Stage seconds are derived from the job log as the time between consecutive `CHECK`
+lines; one run, one reading each.
+
+| Stage | gate-gawk job s | gate-mawk job s |
+|-------|-----------------|-----------------|
+| `state` | 2 | 4 |
+| `state-negatives` | 11 | 18 |
+| `state-crossbuild` | 2 | 3 |
+| `state-fuzz` | 14 | 20 |
+| `state-golden` | 1 | 2 |
+| `state-golden-negatives` | 9 | 16 |
+| the six | 39 | 63 |
+| `preview` (now with the two-process save and resume) | 4 | 7 |
+| `sanitizers` | 194 | 284 |
+
+- The critical path was 944 s, against 871 s for run 49640591989. The six state stages took 63 s of the slower job. The two runs also differ in runner
+  and in other changes, so the 73 s difference is not attributed to the state stages alone.
+- In the gate-mawk job the steps were: gate 752 s, then the clang build and conformance 161 s. In gate-gawk: gate 491 s, then the gcc build and
+  conformance 79 s. The install of cc65 and pkgconf took 23 s and 12 s.
+- The mawk job was slower in every stage read above, including stages that do not depend on awk. The cause was not determined.
+- Opportunity, not made here: moving the clang build step to the shorter job would, on this one reading, bring both jobs near 775 s. It changes which
+  job owns a failure class and needs its own scope.
+- Release step, local on an arm64 host with the build emulated: the `--build-only` package took 205 s and the publish run 166 s. Both build the module
+  in the pinned image; no change is proposed.
+- No workflow was changed.
