@@ -6,6 +6,7 @@
  * usage: state_fuzz [--rom FILE] [--iterations N] [--no-reseal]
  * exit : 0 pass | 1 a broken invariant or a vacuous run | 2 harness error
  */
+#include "ds_serial.h"
 #include "ds_state.h"
 #include "fuzz.h"
 #include "target_state.h"
@@ -29,7 +30,75 @@ static size_t below(size_t n)
     return (size_t)(next() % n);
 }
 
-/* an offset before the hash, with the header, the carry and the core equally likely */
+/*
+ * The core bytes the validator judges. RAM, VRAM and SATB take any value and an input slot is only compared with zero; together
+ * they are about 98% of the snapshot, so a uniform offset would almost never reach a field check.
+ */
+static struct {
+    size_t at;
+    size_t len;
+} judged[DS_REGION_COUNT];
+static size_t judged_count;
+static unsigned long core_picks;
+static unsigned long core_judged_picks;
+
+/* fill judged[] from the region table; 0 when the walk does not end at the hash */
+static int find_judged(size_t size)
+{
+    uint32_t prefix = 0u;
+    size_t at;
+    uint32_t i;
+
+    (void)ds_stream_prefix(&prefix);
+    at = (size_t)DS_STATE_OFF_CORE + prefix + 4u; /* the prefix and the serial version */
+    for (i = 0u; i < DS_REGION_COUNT; i++) {
+        const char *tag = NULL;
+        uint32_t len = 0u;
+
+        if (ds_region_frame(i, &tag, &len) == 0u) {
+            return 0;
+        }
+        at += 8u; /* the tag and the length */
+        if (strcmp(tag, "SCHD") == 0) { /* after the slots: the count, the reserved word and the held levels */
+            judged[judged_count].at = at + len - 16u;
+            judged[judged_count++].len = 16u;
+        } else if (strcmp(tag, "RAM8") != 0 && strcmp(tag, "VRAM") != 0 && strcmp(tag, "SATB") != 0) {
+            judged[judged_count].at = at;
+            judged[judged_count++].len = len;
+        }
+        at += len;
+    }
+    return at + DS_STATE_HASH_BYTES == size;
+}
+
+static int is_judged(size_t at)
+{
+    size_t i;
+
+    for (i = 0u; i < judged_count; i++) {
+        if (at >= judged[i].at && at - judged[i].at < judged[i].len) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int changes_judged(const uint8_t *buf, const uint8_t *baseline)
+{
+    size_t i;
+
+    for (i = 0u; i < judged_count; i++) {
+        if (memcmp(buf + judged[i].at, baseline + judged[i].at, judged[i].len) != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * An offset before the hash, with the header, the carry and the core equally likely. Three core offsets in four pick a judged
+ * region first, each equally, so a short region such as CPU0 is not lost beside the palette; the fourth is uniform over the core.
+ */
 static size_t offset(size_t size)
 {
     size_t area = below(3u);
@@ -40,7 +109,18 @@ static size_t offset(size_t size)
     if (area == 1u) {
         return DS_STATE_OFF_CARRY + below(DS_STATE_CARRY_BYTES);
     }
-    return DS_STATE_OFF_CORE + below(size - DS_STATE_HASH_BYTES - DS_STATE_OFF_CORE);
+    size_t at;
+
+    if (below(4u) != 0u) {
+        size_t i = below(judged_count);
+
+        at = judged[i].at + below(judged[i].len);
+    } else {
+        at = DS_STATE_OFF_CORE + below(size - DS_STATE_HASH_BYTES - DS_STATE_OFF_CORE);
+    }
+    core_picks++;
+    core_judged_picks += is_judged(at) ? 1u : 0u;
+    return at;
 }
 
 /* apply one operator to buf, a copy of the size-byte baseline, and return the new length */
@@ -102,6 +182,7 @@ int main(int argc, char **argv)
     size_t size = 0u;
     unsigned long iterations = 512u;
     unsigned long i;
+    unsigned long judged_accepted = 0u;
     int a;
 
     for (a = 1; a < argc; a++) {
@@ -118,11 +199,13 @@ int main(int argc, char **argv)
     }
     baseline = ds_fuzz_state_seed(&size);
     buf = baseline != NULL ? malloc(size + 1u) : NULL;
-    if (buf == NULL) {
-        fprintf(stderr, "HARNESS_ERROR state_fuzz: no baseline state\n");
+    if (buf == NULL || !find_judged(size)) {
+        fprintf(stderr, "HARNESS_ERROR state_fuzz: no baseline state or no region walk\n");
+        free(buf);
         return 2;
     }
     for (i = 0u; i < iterations; i++) {
+        unsigned long accepted = ds_fuzz_state_counts.accepted;
         size_t len;
 
         memcpy(buf, baseline, size);
@@ -132,11 +215,15 @@ int main(int argc, char **argv)
             free(buf);
             return 1;
         }
+        if (ds_fuzz_state_counts.accepted != accepted && len == size && changes_judged(buf, baseline)) {
+            judged_accepted++;
+        }
     }
     free(buf);
-    printf("STATE_FUZZ iterations=%lu accepted=%lu refused=%lu unsealed=%lu identical=%lu\n", iterations,
-           ds_fuzz_state_counts.accepted, ds_fuzz_state_counts.refused, ds_fuzz_state_counts.unsealed,
-           ds_fuzz_state_counts.identical);
+    printf("STATE_FUZZ iterations=%lu accepted=%lu refused=%lu unsealed=%lu identical=%lu judged_offsets=%lu/%lu "
+           "judged_accepted=%lu\n",
+           iterations, ds_fuzz_state_counts.accepted, ds_fuzz_state_counts.refused, ds_fuzz_state_counts.unsealed,
+           ds_fuzz_state_counts.identical, core_judged_picks, core_picks, judged_accepted);
     if (ds_fuzz_state_counts.accepted == 0u) {
         printf("STATE_FUZZ_VACUOUS accepted=0\n");
         return 1;
@@ -144,6 +231,10 @@ int main(int argc, char **argv)
     if (ds_fuzz_state_counts.refused == 0u || ds_fuzz_state_counts.unsealed == 0u || ds_fuzz_state_counts.identical != 0u) {
         printf("STATE_FUZZ_VACUOUS refused=%lu unsealed=%lu identical=%lu\n", ds_fuzz_state_counts.refused,
                ds_fuzz_state_counts.unsealed, ds_fuzz_state_counts.identical);
+        return 1;
+    }
+    if (judged_accepted == 0u) {
+        printf("STATE_FUZZ_VACUOUS judged_accepted=0\n");
         return 1;
     }
     return 0;
