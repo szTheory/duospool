@@ -76,6 +76,10 @@ content. The results are E0 software integration and repeatability evidence.
 
 ## Reproduce
 
+This recipe applies to commit `b54eb35`. Later revisions removed the
+`DUOSPOOL_LIBRETRO_STATE_PROOF` option and its targets, and the shipped module
+now has save states.
+
 Build the pinned Linux frontend using the
 [v1.13 headless recipe](../v1.13/retroarch-fixture.md#reproduce) through its
 frontend build and network disconnect. Use this DuoSpool revision as
