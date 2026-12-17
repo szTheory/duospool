@@ -2,9 +2,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # staged - the weekly and manual verification that does not belong in the fast pull request path (plan 06-09; D-267, D-269, D-270, CI-02, PERF-01).
-# Three jobs, each on its own runner: fuzz-loader and fuzz-script run sh scripts/fuzz ci TARGET (the liveness proof of the fuzz pipeline first, then a
-# libFuzzer run of 300 seconds seeded from the hand-written corpus and the saved crash inputs), and bench runs sh scripts/bench (the named-workload
-# benchmark on the release build). Every result is evidence tier E0: repeatability and a search for crashes, never a claim of accuracy, speed or security.
+# Four jobs, each on its own runner: fuzz-loader, fuzz-script and fuzz-state run sh scripts/fuzz ci TARGET (the liveness proof of the fuzz pipeline first,
+# then a libFuzzer run of 300 seconds, seeded from the hand-written corpus and the saved crash inputs, or for state from a state made at run time), and
+# bench runs sh scripts/bench (the named-workload benchmark on the release build). Every result is evidence tier E0: repeatability and a search for crashes, never a claim of accuracy, speed or security.
 # A crash input found here is promoted by hand (sh scripts/fuzz promote) into the fast gate as a regression case; nothing here is read by the gate.
 # These jobs are never needed by the gate aggregator and are not a required check: a red staged run informs, it does not block a merge.
 # Triggers: a weekly schedule and a manual dispatch, nothing else (no pull request, no push, no dispatch input, no matrix; scripts/workflow-check enforces it).
@@ -93,6 +93,37 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Fuzz the input script parser
         run: sh scripts/fuzz ci script
+  fuzz-state:
+    name: fuzz-state
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install clang, the libFuzzer runtime, cmake and ninja
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang cmake ninja-build
+          major=$(clang --version | sed -n 's/.*version \([0-9][0-9]*\)\..*/\1/p' | sed -n 1p)
+          test -n "$major"
+          sudo apt-get install -y -qq "libclang-rt-${major}-dev"
+      - name: Tool versions
+        run: |
+          {
+            echo "image: ${ImageVersion:-unknown}"
+            cmake --version | sed -n 1p
+            ninja --version
+            clang --version | sed -n 1p
+            echo "nproc: $(nproc)"
+            sed -n '/^model name/{p;q;}' /proc/cpuinfo
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Fuzz the save-state load path
+        run: sh scripts/fuzz ci state
   bench:
     name: bench
     permissions:
