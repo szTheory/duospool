@@ -1159,7 +1159,7 @@ static int run_state_roundtrip(struct retro_api *api, const struct retro_game_in
     ds_sha256_init(&h.cycle_frame_hasher);
     ds_sha256_init(&h.cycle_audio_hasher);
     if (api->load_game(game) != true) {
-        printf("LIBRETRO_STATE FAIL reason=size\n");
+        printf("LIBRETRO_STATE FAIL reason=load\n");
         return 1;
     }
     size = api->serialize_size();
