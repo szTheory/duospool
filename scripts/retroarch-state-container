@@ -1,0 +1,82 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Run the save-slot proof (scripts/retroarch-state-proof.py) in the pinned headless RetroArch, in a throwaway container.
+# Usage: sh scripts/retroarch-state-container [SCRATCH]
+# DuoSpool is built from HEAD; the two proof scripts come from the working tree. A SCRATCH that already holds a built
+# retroarch/retroarch reuses that build. Needs docker (linux/arm64), git and network access. Not a CI job.
+set -eu
+
+commit=69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+if [ "$#" -gt 1 ]; then
+    echo "usage: sh scripts/retroarch-state-container [SCRATCH]" >&2
+    exit 2
+fi
+if [ "$#" -eq 1 ]; then
+    mkdir -p -- "$1"
+    proof=$(CDPATH='' cd -- "$1" && pwd -P)
+else
+    proof=$(mktemp -d)
+    proof=$(CDPATH='' cd -- "$proof" && pwd -P)
+fi
+
+container=
+cleanup() {
+    if [ -n "$container" ]; then
+        docker stop "$container" >/dev/null 2>&1 || true
+        container=
+    fi
+    printf 'RetroArch proof scratch: %s\n' "$proof" >&2
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+revision=$(git -C "$root" rev-parse HEAD)
+printf 'RETROARCH_STATE_SOURCE revision=%s\n' "$revision"
+rm -rf -- "$proof/duospool" "$proof/fixtures"
+mkdir "$proof/duospool"
+git -C "$root" archive --output="$proof/duospool.tar" "$revision"
+tar -xf "$proof/duospool.tar" -C "$proof/duospool"
+rm -- "$proof/duospool.tar"
+cp "$root/scripts/retroarch-fixture.py" "$root/scripts/retroarch-state-proof.py" "$proof/duospool/scripts/"
+if [ ! -d "$proof/retroarch" ]; then
+    git clone --single-branch --depth 1 --branch v1.22.2 https://github.com/libretro/RetroArch.git "$proof/retroarch"
+fi
+if [ "$(git -C "$proof/retroarch" rev-parse HEAD)" != "$commit" ]; then
+    echo "retroarch-state-container: RetroArch checkout is not at $commit" >&2
+    exit 1
+fi
+out=$(mktemp -d "$proof/run.XXXXXX")
+
+container=$(docker run -d --rm --platform linux/arm64 \
+    --mount "type=bind,source=$proof,target=/proof" ubuntu:24.04 sleep infinity)
+
+docker exec "$container" sh -ec '
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq
+    apt-get install -qy build-essential cmake ninja-build pkg-config cc65 git python3 \
+        libsdl2-dev ffmpeg libavcodec-dev libavformat-dev libavdevice-dev libswscale-dev \
+        libswresample-dev libavutil-dev zlib1g-dev
+    git config --global --add safe.directory /proof/retroarch
+    cd /proof/duospool
+    cmake --preset preview
+    cmake --build --preset preview --target duospool_libretro --parallel 4
+    sh scripts/fixture-build --out /proof/fixtures
+    sh scripts/fixture-check --partial --root /proof/duospool --used /proof/fixtures/fixtures-authored.used
+    if [ ! -x /proof/retroarch/retroarch ]; then
+        cd /proof/retroarch
+        ./configure --enable-ffmpeg --enable-command --enable-test_drivers \
+            --enable-sdl2 --enable-rgui --disable-x11 --disable-wayland --disable-vulkan \
+            --disable-opengl --disable-alsa --disable-pulse --disable-qt --disable-udev
+        make -j 6
+    fi
+'
+docker network disconnect bridge "$container"
+docker exec --user "$(id -u):$(id -g)" -w /proof "$container" \
+    python3 -B /proof/duospool/scripts/retroarch-state-proof.py \
+    --retroarch /proof/retroarch/retroarch \
+    --core /proof/duospool/build/preview/hosts/libretro/duospool_libretro.so \
+    --info /proof/duospool/hosts/libretro/duospool_libretro.info \
+    --fixtures /proof/fixtures/fixtures --out "/proof/${out##*/}/observations"
