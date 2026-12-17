@@ -3,7 +3,7 @@
 ;
 ; probe.s - the planted controls of scripts/sweep-library (quick task 261217-swp): one source, one image per rung of the ladder. It is assembled by ca65 in the gate and never committed as a binary.
 ; No define paints nothing and makes no sound (rung admitted). PAINT writes a non-black backdrop (video), TWOCOL alternates two backdrop colours inside the frame (non-uniform), SOUND keys on one PSG channel (audio),
-; INPUT reads the pad and changes the backdrop while a button is held (responds). UNMOD does 3 reads and 2 writes of the empty hardware windows, 5 reads and 4 writes of an unmapped bank and 1 write to the HuCard.
+; INPUT reads the pad and changes the backdrop while a button is held (responds). WAKE (with INPUT) keys the channel on only at the first held button: silent without input, audio under the press script. UNMOD does 3 reads and 2 writes of the empty hardware windows, 5 reads and 4 writes of an unmapped bank and 1 write to the HuCard.
 ; The project writes every byte: no HuC, PCEAS, emulator or cc65 library code. The register use is that of the fixtures (psg.inc, vce.inc, pad_2btn.s); nothing here is a statement about hardware.
         .setcpu "huc6280"
 
@@ -13,6 +13,7 @@
 PAD = $1000                     ; the I/O window with MPR0 = $FF
 COLOUR_A = $01FF
 COLOUR_B = $0038
+KEYED = $2200                   ; work RAM, WAKE only
 
 ; BACKDROP v: entry $100, the colour the display shows while the VDC is off
         .macro BACKDROP v
@@ -52,7 +53,9 @@ reset:
         sta a:$E000             ; MPR7 = bank 0 of the HuCard
 .endif
 
-.ifdef SOUND
+; KEYON: channel 0 with a ramp wave
+        .macro KEYON
+        .local wave
         PSG_SELECT 0
         PSG_WRITE PSG_R1, $FF
         PSG_WRITE PSG_R5, $FF
@@ -67,6 +70,13 @@ wave:   txa
         PSG_WRITE PSG_R2, $00
         PSG_WRITE PSG_R3, $01
         PSG_WRITE PSG_R4, $9F
+        .endmacro
+
+.ifdef SOUND
+        KEYON
+.endif
+.ifdef WAKE
+        stz a:KEYED
 .endif
 
 main:
@@ -83,6 +93,13 @@ main:
         cmp #$0F
         beq idle
         BACKDROP $0007
+.ifdef WAKE
+        lda a:KEYED
+        bne keyed
+        inc a:KEYED
+        KEYON
+keyed:
+.endif
         bra painted
 idle:
 .endif

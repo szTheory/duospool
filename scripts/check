@@ -3722,7 +3722,8 @@ PT_WRAP
 }
 
 # sweep-library (quick task 261217-swp): the compatibility ladder of scripts/sweep-library over the owned 0BSD probe tests/sweep/probe.s, one image per rung. Controls: every rung is reached by its image and no higher; the exact counts of the ignored accesses and an all-zero
-# twin; the comparison is red on one planted misclassification; a directory with no image is refused. Only the probe is read: never a commercial image. Evidence tier E0.
+# twin; the comparison is red on one planted misclassification; a directory with no image is refused. Quick task 261217-swp2: audio from the pressed run counts and silent_without_input is flagged, the default bound is
+# thirty seconds, and the press script sends RUN three times early and then only I; each of the three is red on a mutated copy of the script. Only the probe is read: never a commercial image. Evidence tier E0.
 stage_sweep_library() {
   stage_build || return $?
   for sl_tool in ca65 ld65; do
@@ -3731,7 +3732,7 @@ stage_sweep_library() {
   sl_root="$tmp/sweep-library"
   mkdir -p "$sl_root/content" "$sl_root/empty" "$sl_root/obj"
   # NAME:DEFINES
-  for sl_case in a-admitted: b-video:PAINT c-nonuniform:PAINT,TWOCOL d-audio:PAINT,TWOCOL,SOUND e-responds:PAINT,TWOCOL,SOUND,INPUT f-mute-screen:SOUND g-counts:UNMOD; do
+  for sl_case in a-admitted: b-video:PAINT c-nonuniform:PAINT,TWOCOL d-audio:PAINT,TWOCOL,SOUND e-responds:PAINT,TWOCOL,SOUND,INPUT f-mute-screen:SOUND g-counts:UNMOD i-wake:PAINT,TWOCOL,INPUT,WAKE; do
     sl_name=${sl_case%%:*}
     sl_defs=""
     for sl_d in $(printf '%s\n' "${sl_case#*:}" | tr ',' ' '); do sl_defs="$sl_defs -D $sl_d"; done
@@ -3748,13 +3749,14 @@ stage_sweep_library() {
   sl_bad=0
   # file, rung, reason, flags, counts
   printf '%s\t%s\t%s\n' \
-    a-admitted.pce admitted 'video=0 nonuniform=0 audio=0 responds=0' \
-    b-video.pce video 'video=1 nonuniform=0 audio=0 responds=0' \
-    c-nonuniform.pce non-uniform 'video=1 nonuniform=1 audio=0 responds=0' \
-    d-audio.pce audio 'video=1 nonuniform=1 audio=1 responds=0' \
-    e-responds.pce responds 'video=1 nonuniform=1 audio=1 responds=1' \
-    f-mute-screen.pce admitted 'video=0 nonuniform=0 audio=1 responds=0' \
-    g-counts.pce admitted 'video=0 nonuniform=0 audio=0 responds=0' > "$sl_root/want"
+    a-admitted.pce admitted 'video=0 nonuniform=0 audio=0 responds=0 silent_without_input=1' \
+    b-video.pce video 'video=1 nonuniform=0 audio=0 responds=0 silent_without_input=1' \
+    c-nonuniform.pce non-uniform 'video=1 nonuniform=1 audio=0 responds=0 silent_without_input=1' \
+    d-audio.pce audio 'video=1 nonuniform=1 audio=1 responds=0 silent_without_input=0' \
+    e-responds.pce responds 'video=1 nonuniform=1 audio=1 responds=1 silent_without_input=0' \
+    f-mute-screen.pce admitted 'video=0 nonuniform=0 audio=1 responds=0 silent_without_input=0' \
+    g-counts.pce admitted 'video=0 nonuniform=0 audio=0 responds=0 silent_without_input=1' \
+    i-wake.pce responds 'video=1 nonuniform=1 audio=1 responds=1 silent_without_input=1' > "$sl_root/want"
   awk -F '\t' 'NR > 1 && $7 != "h-refused.pce" { printf "%s\t%s\t%s\n", $7, $1, $5 }' "$sl_root/report.tsv" > "$sl_root/got"
   sl_same() { cmp -s "$1" "$sl_root/got"; }
   sl_same "$sl_root/want" || { echo "CONTROL BROKEN sweep-library (rungs differ from the expected table)"; diff "$sl_root/want" "$sl_root/got"; sl_bad=1; }
@@ -3764,14 +3766,45 @@ stage_sweep_library() {
   grep -q '^refused(load\.[a-z_]*)	load\.[a-z_]*	.*	h-refused\.pce$' "$sl_root/report.tsv" || { echo "CONTROL BROKEN sweep-library (the short image was not refused with a load reason)"; sl_bad=1; }
   grep -q '	io_r=3 io_w=2 bank_r=5 bank_w=4 rom_w=1 first=bank_r first_bank=0x80 first_offset=0x0000 first_pc=0x[0-9a-f]*	g-counts\.pce$' "$sl_root/report.tsv" || { echo "CONTROL BROKEN sweep-library (the probe counts are not 3 2 5 4 1)"; sl_bad=1; }
   grep -q '	io_r=0 io_w=0 bank_r=0 bank_w=0 rom_w=0 first=none .*	a-admitted\.pce$' "$sl_root/report.tsv" || { echo "CONTROL BROKEN sweep-library (the twin with no ignored access does not report zeros)"; sl_bad=1; }
-  grep -qxF 'SWEEP_LADDER_COMPLETE titles=8 skipped_files=0 evidence=none' "$sl_root/out" || { echo "CONTROL BROKEN sweep-library (no completion line for 8 titles)"; sl_bad=1; }
+  grep -qxF 'SWEEP_LADDER_COMPLETE titles=9 skipped_files=0 evidence=none' "$sl_root/out" || { echo "CONTROL BROKEN sweep-library (no completion line for 9 titles)"; sl_bad=1; }
   if grep -v 'evidence=none$' "$sl_root/out" || grep -q -e '\.pce' -e / "$sl_root/out"; then echo "CONTROL BROKEN sweep-library (stdout names a file or lacks evidence=none)"; sl_bad=1; fi
   if sh "$here/sweep-library" "$sl_root/empty" > "$sl_root/empty.out" 2>&1; then sl_rc=0; else sl_rc=$?; fi
   { [ "$sl_rc" -eq 2 ] && grep -qxF 'SWEEP_LADDER_REFUSED reason=no_input evidence=none' "$sl_root/empty.out"; } || { echo "CONTROL BROKEN sweep-library (zero inputs was not an error: exit $sl_rc)"; sl_bad=1; }
   if sh "$here/sweep-library" --report "$here/sweep-report.tsv" "$sl_root/content" > "$sl_root/tracked.out" 2>&1; then sl_rc=0; else sl_rc=$?; fi
   { [ "$sl_rc" -eq 2 ] && grep -qxF 'SWEEP_LADDER_REFUSED reason=report_would_be_tracked evidence=none' "$sl_root/tracked.out"; } || { echo "CONTROL BROKEN sweep-library (a report on a tracked path was not refused: exit $sl_rc)"; sl_bad=1; }
+  grep -qxF 'FLAG name=silent_without_input titles=5 evidence=none' "$sl_root/out" || { echo "CONTROL BROKEN sweep-library (the silent_without_input count is not 5)"; sl_bad=1; }
+  # red controls: each fix is taken out of a copy of the script, and its check must then fail on the copy and pass on the script. The sed program must change the copy.
+  sl_mutant() {
+    sed "$1" "$here/sweep-library" > "$sl_root/mutant"
+    ! cmp -s "$here/sweep-library" "$sl_root/mutant" || { echo "CONTROL BROKEN sweep-library (nothing was mutated: $1)"; return 1; }
+  }
+  mkdir -p "$sl_root/wake" "$sl_root/short"
+  cp "$sl_root/content/i-wake.pce" "$sl_root/wake/"
+  cp "$sl_root/content/h-refused.pce" "$sl_root/short/"
+  # audio from either run: without the pressed count the wake image must not reach audio
+  if sl_mutant '/# audio from the pressed run$/d'; then
+    sh "$sl_root/mutant" --runner "$root/build/gate/duospool-run" --until-mclk 30000000 "$sl_root/wake" > "$sl_root/mutant.out" 2>&1 || true
+    grep -qxF 'RUNG name=non-uniform titles=1 evidence=none' "$sl_root/mutant.out" || { echo "CONTROL BROKEN sweep-library (audio is counted without the pressed run's count)"; sl_bad=1; }
+  else sl_bad=1; fi
+  # the default bound, read from the header of a run over the refused image only (no machine time is spent)
+  sl_default() {
+    sh "$1" --runner "$root/build/gate/duospool-run" "$sl_root/short" > "$sl_root/default.out" 2>&1 || return 1
+    grep -qxF 'SWEEP_LADDER format=1 until_mclk=644318100 evidence=none' "$sl_root/default.out"
+  }
+  sl_default "$here/sweep-library" || { echo "CONTROL BROKEN sweep-library (the default bound is not thirty seconds)"; sl_bad=1; }
+  if sl_mutant 's/^until=644318100 /until=214772700 /'; then
+    if sl_default "$sl_root/mutant"; then echo "CONTROL BROKEN sweep-library (a ten second default was accepted)"; sl_bad=1; fi
+  else sl_bad=1; fi
+  # the press script: exactly three RUN, all in the first 12 of 30 parts, and I alone after the last of them
+  sl_press() {
+    sh "$1" --print-press --until-mclk 30000 2>/dev/null | awk '$3 == "run" { r++; if ($1 >= 12000) late = 1; after = 0 } $3 == "i" { after++ } END { exit !(r == 3 && !late && after >= 10) }'
+  }
+  sl_press "$here/sweep-library" || { echo "CONTROL BROKEN sweep-library (the press script is not three early RUN, then I)"; sl_bad=1; }
+  if sl_mutant 's/? "run" : "i"$/? "run" : "run"/'; then
+    if sl_press "$sl_root/mutant"; then echo "CONTROL BROKEN sweep-library (a press script that keeps sending RUN was accepted)"; sl_bad=1; fi
+  else sl_bad=1; fi
   [ "$sl_bad" -eq 0 ] || return 1
-  echo "SWEEP_LIBRARY_STAGE ok rungs=8"
+  echo "SWEEP_LIBRARY_STAGE ok rungs=8 mutants=3"
   return 0
 }
 
