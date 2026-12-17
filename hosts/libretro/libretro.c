@@ -138,6 +138,16 @@ static retro_input_state_t ds_input_state;
 #endif
 static const char ds_build_stamp[] = "duospool-build id=" DS_BUILD_ID " opt=" DS_STAMP_OPT " test=" DS_STAMP_TEST;
 
+/* scripts/release-preview passes DS_RELEASE_ID (tag and short commit) so that a frontend log names the build. It is text only:
+ * no save state holds it, and a build without it is unchanged. */
+#define DS_CORE_VERSION "0.3.0"
+#ifdef DS_RELEASE_ID
+#define DS_LIBRARY_VERSION DS_CORE_VERSION " " DS_RELEASE_ID
+static const char ds_release_line[] = "duospool-release id=" DS_RELEASE_ID ";";
+#else
+#define DS_LIBRARY_VERSION DS_CORE_VERSION
+#endif
+
 /* format one diagnostic into a fixed buffer and forward it to the frontend log callback when one was provided; the text never
  * carries a file path, the repository root, HOME or TMPDIR (T-261210-01), and a NULL callback is a no-op at every call site */
 static void ds_logf(enum retro_log_level level, const char *fmt, ...)
@@ -573,7 +583,7 @@ void retro_get_system_info(struct retro_system_info *info)
     }
     memset(info, 0, sizeof *info);
     info->library_name = "duospool";
-    info->library_version = "0.3.0";
+    info->library_version = DS_LIBRARY_VERSION;
     info->valid_extensions = "pce";
     info->need_fullpath = false;
 }
@@ -848,6 +858,9 @@ bool retro_load_game(const struct retro_game_info *game)
     enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
 
     ds_logf(RETRO_LOG_INFO, "duospool: %s", ds_build_stamp);
+#ifdef DS_RELEASE_ID
+    ds_logf(RETRO_LOG_INFO, "duospool: %s", ds_release_line);
+#endif
 
     /* every refusal that can be decided before the first allocation is: a NULL game or data pointer, a zero length and content above
      * the loader cap all return false here and leave no allocated state behind; each carries its own reason token */
