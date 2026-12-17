@@ -4,7 +4,8 @@
  * state_golden.c - print the reference rows that tests/state/golden.tsv records (SLOT-02); scripts/state-golden compares them.
  * Each digest depends only on what its key names (tests/state/README.md). The "output" and "state" rows come from an instance this
  * tool boots and runs itself, with its own binding table, mapper and frame length (deliberately not the ones of libretro.c) and no
- * adapter function or constant, so an adapter or envelope change cannot strand them. E0: repeatability, not accuracy.
+ * adapter function or constant, so an adapter or envelope change cannot strand them. The "fields" row covers the names, offsets
+ * and widths of the header and carry field lists of ds_state.h. E0: repeatability, not accuracy.
  * usage: state_golden consumer-io.pce spr-basic.pce
  * exit : 0 rows printed | 2 harness error
  */
@@ -80,6 +81,39 @@ static void row(const char *kind, const char *fixture, const char *console, cons
         (void)snprintf(columns[2], sizeof columns[2], "%u", (unsigned)(DS_BEHAVIOUR_EPOCH));
     }
     (void)printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", kind, fixture, console, id, columns[0], columns[1], columns[2], text);
+}
+
+struct field {
+    const char *name;
+    uint64_t offset;
+    uint64_t width;
+};
+
+static void hash_fields(struct ds_sha256 *s, const char *list, const struct field *fields, size_t count)
+{
+    size_t i;
+
+    ds_sha256_update(s, (const uint8_t *)list, strlen(list) + 1u);
+    for (i = 0u; i < count; i++) {
+        ds_sha256_update(s, (const uint8_t *)fields[i].name, strlen(fields[i].name) + 1u);
+        hash_u64(s, fields[i].offset);
+        hash_u64(s, fields[i].width);
+    }
+}
+
+/* the "fields" row: both field lists, by name, so two entries of equal width cannot trade places unseen */
+static void fields_row(void)
+{
+#define FIELD(name, offset, width) {#name, (offset), (width)},
+    static const struct field header[] = {DS_STATE_HEADER_FIELDS(FIELD)};
+    static const struct field carry[] = {DS_STATE_CARRY_FIELDS(FIELD)};
+#undef FIELD
+    struct ds_sha256 s;
+
+    ds_sha256_init(&s);
+    hash_fields(&s, "header", header, sizeof header / sizeof header[0]);
+    hash_fields(&s, "carry", carry, sizeof carry / sizeof carry[0]);
+    row("fields", "-", "-", "-", 1, 0, 0, &s);
 }
 
 /* the "output" and "state" rows: boot, run over successive frame boundaries, hash what left the core */
@@ -282,6 +316,7 @@ int main(int argc, char **argv)
         (void)fprintf(stderr, "usage: state_golden consumer-io.pce spr-basic.pce\n");
         return 2;
     }
+    fields_row();
     for (fixture = 0u; fixture < 2u; fixture++) {
         size_t size = 0u;
         uint8_t *rom = host_read_file(argv[fixture + 1u], &size);

@@ -48,8 +48,9 @@ _Static_assert(DS_STATE_OFF_CORE == DS_STATE_HEADER_BYTES + DS_STATE_CARRY_BYTES
 
 /* named ranges as (name, offset, width); each list tiles its area with no gap, so a mutation test can walk every byte by name */
 #define DS_STATE_HEADER_FIELDS(X) \
-    X(magic, 0u, 8u) X(envelope, 8u, 4u) X(serial, 12u, 4u) X(epoch, 16u, 4u) X(total, 20u, 4u) X(profile, 24u, 32u) \
-    X(content, 56u, 32u) X(carry_len, 88u, 4u) X(reserved, 92u, 4u)
+    X(magic, DS_STATE_OFF_MAGIC, 8u) X(envelope, DS_STATE_OFF_ENVELOPE, 4u) X(serial, DS_STATE_OFF_SERIAL, 4u) \
+    X(epoch, DS_STATE_OFF_EPOCH, 4u) X(total, DS_STATE_OFF_TOTAL, 4u) X(profile, DS_STATE_OFF_PROFILE, 32u) \
+    X(content, DS_STATE_OFF_CONTENT, 32u) X(carry_len, DS_STATE_OFF_CARRY_LEN, 4u) X(reserved, DS_STATE_OFF_RESERVED, 4u)
 /* offsets within the carry region: the adapter's one pending DSVR v1 line record */
 #define DS_STATE_CARRY_FIELDS(X) \
     X(rec_other_0, 0u, 8u) X(rec_frame, 8u, 4u) X(rec_line, 12u, 2u) X(rec_other_14, 14u, 2u) X(rec_bytes, 16u, 2u) \
