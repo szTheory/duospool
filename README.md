@@ -6,7 +6,7 @@
 <br>
 
 DuoSpool is an open-source emulator for the PC Engine, sold in North America as the TurboGrafx-16.
-It is an early preview, still spooling up. You can try it as a RetroArch core on Linux, including the Steam Deck.
+It is an early preview. You can try it as a RetroArch core on Linux, including the Steam Deck.
 
 [Try it](#try-it), [build it](#build-it) or [read how it is checked](#status).
 
@@ -20,24 +20,25 @@ It is an early preview, still spooling up. You can try it as a RetroArch core on
 
 No particular game is promised to run well.
 
-768 KiB cards load if you [build from source](#build-it), but not in the current download. How they are mapped
-is an assumption, tested only with test images made for this project.
-
 ## What does not work yet
 
+- **Saving inside a game.** DuoSpool has no save memory, so what you save from a game's own menu is lost.
+  Before you quit, [make a save state](#keep-your-progress).
 - CD games (CD-ROM² and Super CD-ROM²) and system cards
 - SuperGrafx games
+- 768 KiB cards, which are not in the current download
 - Other card sizes and cards with special mapping hardware
 - Six-button pads, multitap and turbo switches
-- Keeping the saves a game makes itself. Save states work, but they do not replace those.
 - Rewind, run-ahead and netplay
-- Pictures wider than 256 pixels, which are cut off on the right
-- Downloads for Windows and macOS
+- The full width of wider screen modes. In games that use them, the right side of the picture is missing.
 
 ## Try it
 
+The download is for Linux, and there is no ready-made one for Windows or macOS yet.
+DuoSpool is not in RetroArch's Online Updater, so you copy it in by hand.
+
 These steps are for RetroArch installed as a Flatpak, which is how the Steam Deck's Discover store installs it.
-On a Steam Deck, do them in Desktop Mode.
+On a Steam Deck, do them in Desktop Mode. Playing in Game Mode has not been tested.
 
 1. Download `duospool-v1.19-preview.2-linux-x86_64.tar.gz` from
    [preview v1.19-preview.2](https://github.com/szTheory/duospool/releases/tag/v1.19-preview.2) and extract it.
@@ -45,21 +46,32 @@ On a Steam Deck, do them in Desktop Mode.
    `.var/app/org.libretro.RetroArch/config/retroarch/`.
 3. Copy `duospool_libretro.so` into the `cores` folder.
 4. Copy `duospool_libretro.info` into the `info` folder.
-5. If you are replacing a DuoSpool build that had no save states, delete `core_info.cache` from the `info` folder.
-6. In RetroArch, choose **Load Core**, then **NEC - PC Engine / TurboGrafx-16 (DuoSpool)**.
-7. Choose **Load Content** and open `consumer-io.pce` from the download. It is a small test card, not a game.
-8. You should see a lavender screen and hear a steady low tone. Holding Button I (RetroPad B) turns the screen red.
-9. Now use **Load Content** to open your own `.pce` file. DuoSpool includes no games.
+5. In RetroArch, choose **Load Core**, then **NEC - PC Engine / TurboGrafx-16 (DuoSpool)**.
+6. Choose **Load Content** and open `consumer-io.pce` from the download. It is a small test card, not a game.
+7. You should see a lavender screen and hear a steady low tone. Holding Button I (RetroPad B) turns the screen red.
+8. Now use **Load Content** to open your own `.pce` file. DuoSpool includes no games.
+
+A black screen with no sound can mean that your file is bit-reversed, as some dumps of US (TurboGrafx-16)
+cards are. Reversed files are not detected or converted, and changing the Console setting does not fix them.
+Use a copy of the game in PC Engine bit order.
 
 If you use RetroArch from Steam instead, choose **Manage**, then **Browse local files** on RetroArch in your
 library. Its `cores` and `info` folders are there.
 
-### Good to know
+### Keep your progress
 
-- The Console setting applies after a restart of the content.
-- Files must be in PC Engine byte order. Bit-reversed dumps are not detected or converted.
-- A save state loads only with the same content, the same Console setting and a build that behaves the same.
-- [More about save states](hosts/libretro/README.md#save-states). Read it before you upgrade with auto save on.
+Before you quit, open the RetroArch Quick Menu and choose **Save State**. Next time, load the same game and
+choose **Load State**. A state may not load after you update DuoSpool or change the Console setting.
+Read [more about save states](hosts/libretro/README.md#save-states) before you rely on auto save.
+
+### Console setting
+
+Some games check which console they are running on. To change it, open **Quick Menu**, then **Core Options**,
+then **Console**. The new choice applies after a restart of the game.
+
+### Upgrading
+
+If your old DuoSpool build had no save states, delete `core_info.cache` from the `info` folder.
 
 ## Build it
 
@@ -96,9 +108,7 @@ It makes no accuracy or compatibility claim today.
 Scope profile: `pce-hucard-2btn@r1`.
 [Full claim inventory](docs/claim-inventory/pce-hucard-2btn-r1.md)
 
-Evidence comes in tiers. E0 means a run repeats with the same result. E1 means the behaviour equals what a cited
-manual page says. E2 is a verdict from a test program written for this project, E3 a measurement on real hardware,
-and E4 a comparison with another emulator.
+Evidence is graded from E0 to E4. [What the grades mean](docs/status.md#evidence-tiers).
 
 Supported entries (bounded evidence): LED-CPU-0001, LED-CPU-0002, LED-CPU-0005, LED-CPU-0014, LED-CPU-0016,
 LED-IRQ-0002, LED-IRQ-0004 (part a only), LED-VID-0006, LED-VID-0008, LED-VID-0009, LED-VID-0014, LED-VID-0016,
@@ -120,7 +130,8 @@ sh scripts/check
 
 A change that touches only documentation can run `sh scripts/check --docs-only` instead.
 
-Other flags:
+<details>
+<summary>Other flags, exit codes and tools</summary>
 
 - `--stage NAME` runs one stage.
 - `--selftest [NAME]` proves that removing a rule turns the gate red.
@@ -131,6 +142,9 @@ Exit code 0 means every stage passed, 1 means a check failed, and 2 means the ga
 
 The gate needs `cmake`, `ninja`, a C11 compiler as `cc`, `nm`, `perl`, `iconv`, `awk`, `git`,
 `sha256sum` or `shasum`, `pkgconf` or `pkg-config`, and `ca65` and `ld65` from cc65.
+
+</details>
+
 [Development](docs/development.md) has the details.
 
 Changes reach `main` through a pull request. Do not add commercial ROMs, firmware, system cards, disc images
@@ -145,7 +159,5 @@ Unless you explicitly state otherwise, any contribution intentionally submitted 
 defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
 
 Authored fixture directories are 0BSD ([LICENSE-0BSD](LICENSE-0BSD)), declared per directory.
-Fixture manifests under `fixtures/manifest/` declare 0BSD per entry; no ROM-like binary is committed, and each
-later fixture directory declares 0BSD in its own directory.
 
 DuoSpool is a working name and is not trademark-cleared.

@@ -59,6 +59,11 @@ one, run `gh workflow run platforms.yml --ref` with a branch or tag at that comm
 
 See [Preview releases](releases.md) for how a download is built.
 
+## Fixture licences
+
+Fixture manifests under `fixtures/manifest/` declare 0BSD per entry; no ROM-like binary is committed, and each
+later fixture directory declares 0BSD in its own directory.
+
 ## Where things are
 
 - `docs/decisions/` holds the decision records and their index.

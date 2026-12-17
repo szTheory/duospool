@@ -6,6 +6,12 @@
 This page records what each part of DuoSpool has been tested against, and what each result does not show.
 For the list of supported entries and the evidence tiers, see [Status in the README](../README.md#status).
 
+## Evidence tiers
+
+E0 means a run repeats with the same result. E1 means the behaviour equals what a cited manual page says.
+E2 is a verdict from a test program written for this project, E3 a measurement on real hardware,
+and E4 a comparison with another emulator.
+
 ## Core and fixtures (phases 1 to 3)
 
 Phases 1 to 3 are complete locally. The core is a deterministic machine shell that accepts or refuses plain HuCard bytes under a named
