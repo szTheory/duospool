@@ -1097,6 +1097,8 @@ stage_state_golden_negatives() {
   golden_expect row-changed 1 FINDS 'GOLDEN_ROW_REWRITTEN ' state_golden_run check "$sg_tool" --root "$sg_dir/history"
   cp "$sg_dir/short.tsv" "$sg_dir/history/tests/state/golden.tsv" || return 2
   golden_expect row-removed 1 FINDS 'GOLDEN_ROW_REWRITTEN ' state_golden_run check "$sg_tool" --root "$sg_dir/history"
+  : > "$sg_dir/history/tests/state/golden.tsv" || return 2
+  golden_expect empty-table 1 FINDS 'GOLDEN_ROW_REWRITTEN ' state_golden_run check "$sg_tool" --root "$sg_dir/history"
 
   cp "$sg_table" "$sg_dir/plain/golden.tsv" || return 2
   golden_expect no-repository 2 FINDS - state_golden_run check "$sg_tool" --root "$sg_dir/plain" --file "$sg_dir/plain/golden.tsv"
