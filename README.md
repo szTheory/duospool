@@ -160,4 +160,6 @@ defined in the Apache-2.0 license, shall be dual licensed as above, without any 
 
 Authored fixture directories are 0BSD ([LICENSE-0BSD](LICENSE-0BSD)), declared per directory.
 
+The DuoSpool logo files in [docs/brand](docs/brand/) are not covered by the Apache-2.0 or MIT license.
+
 DuoSpool is a working name and is not trademark-cleared.
