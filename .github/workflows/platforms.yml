@@ -8,6 +8,10 @@
 # release check, because the step it reads is then skipped. No run block holds an expression.
 name: platforms
 on:
+  push:
+    # temporary: proof runs before merge, removed before merge
+    branches:
+      - ci/platform-release-gate
   schedule:
     - cron: '41 5 * * 3'
   workflow_dispatch:
