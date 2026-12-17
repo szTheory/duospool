@@ -66,7 +66,8 @@ awk -F '\t' -v table="$work/table-findings" -v missing="$work/missing" '
   function bad(text) { print text > table }
   function key() { return $1 " " $2 " " $3 " " $4 " " $5 " " $6 " " $7 }
   function name() { return $1 " " $2 " " $3 " envelope=" $5 " serial=" $6 " epoch=" $7 }
-  FNR == NR {
+  # by file name, not FNR == NR: an empty table has no line, and FNR == NR would then read the next file as the table
+  FILENAME == ARGV[1] {
     if ($0 == "" || /^#/) next
     if (NF != 8 || $1 !~ /^(layout|output|state|adapter)$/ || length($8) != 64 || $8 ~ /[^0-9a-f]/) { bad("GOLDEN_BAD_ROW line=" FNR); next }
     if (key() in have) bad("GOLDEN_DUP_KEY line=" FNR " " name())
@@ -93,7 +94,7 @@ while IFS= read -r commit; do
   awk '$0 != "" && !/^#/' "$work/old" >> "$work/history" || harness "awk failed"
 done < "$work/commits"
 awk -F '\t' '
-  FNR == NR { now[$0] = 1; next }
+  FILENAME == ARGV[1] { now[$0] = 1; next }
   !($0 in now) && !($0 in seen) { seen[$0] = 1; print "GOLDEN_ROW_REWRITTEN " $1 " " $2 " " $3 " envelope=" $5 " serial=" $6 " epoch=" $7 }
 ' "$file" "$work/history" >> "$work/table-findings" || harness "awk failed"
 
