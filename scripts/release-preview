@@ -140,6 +140,8 @@ At load, the RetroArch log shows a \`duospool-build id=preview opt=1 test=0\` li
 - s16 interleaved stereo audio at 111,862 Hz; the frontend resamples.
 - 2-button pad: D-pad, I, II, RUN, SELECT.
 - Reset restarts the content from the saved copy and re-reads the console option. RetroArch save slots and auto states work. A state loads only in a build with the same state format and emulator behaviour, with the same console setting and the same content. There is no rewind, run-ahead or netplay.
+- With auto save and auto load both on, a refused auto state (for example after changing Console) is replaced when RetroArch quits, and the earlier auto state is lost. Manual slots are not touched.
+- Save states were qualified in a pinned, headless RetroArch on linux/arm64 with an earlier build (E0). This x86_64 module is checked by a headless save-and-load round trip, not in RetroArch, and Steam Deck behaviour was not observed.
 - Console option: one core option, Console, with TurboGrafx-16 (the default) and PC Engine. It sets what a guest reads from bit 6 of the input-port read, 0 for TurboGrafx-16 and 1 for PC Engine. It is read only when content loads or resets, so the choice applies when content loads or resets and never changes a running guest. The values are a modelling assumption, not a statement about hardware, and no region or compatibility claim is made. Images must be in PC Engine byte order; bit-reversed dumps are not detected or converted.
 - Not supported: CD-ROM², SuperGrafx, firmware, multitap, turbo, persistent media.
 
@@ -152,6 +154,10 @@ Copy \`duospool_libretro.so\` into RetroArch's \`cores/\` directory and
     ~/.var/app/org.libretro.RetroArch/config/retroarch/info/
 
 Steam RetroArch uses its own \`cores/\` and \`info/\` directories.
+
+Install the module and the \`.info\` file together. When upgrading over a build
+without save states, delete \`core_info.cache\` in the info directory, or
+RetroArch keeps the old capability.
 
 ## Fixture test card
 
