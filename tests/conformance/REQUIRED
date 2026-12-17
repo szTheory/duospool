@@ -23,6 +23,7 @@ accept_128k_banksig
 accept_256k_banksig
 accept_384k_banksig
 accept_512k_banksig
+accept_768k_banksig
 accept_1m_banksig
 accept_unmapped_banks
 ref_size_8192
@@ -70,6 +71,7 @@ ref_not_bank_24576p512
 ref_size_128k
 ref_size_192k
 ref_size_768k
+ref_size_896k
 ref_size_2m_too_large
 ref_too_large_1m_plus_8k
 ref_too_large_2_5m_plain

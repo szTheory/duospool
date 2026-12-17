@@ -4,4 +4,4 @@
 # Case ids that must come out guest_failure on the toy, one per line.
 ref_size_8192
 ref_size_192k
-ref_size_768k
+ref_size_896k

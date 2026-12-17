@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# The 768K plain mapper rule (quick task 261217-768). A modelling assumption: no primary source states the card-side decode. The independent oracle tests/conformance/mirror-oracle.awk guards the clause literally.
+id = "LED-LOAD-0008"
+statement = "DuoSpool models the 768K plain mapper window of banks 0 to 127 as: 768K file bank = b when b below 0x40, 0x40 + (b and 0x1F) when b is 0x40 or above."
+profile = "pce-hucard-2btn"
+status = "assumed"
+sources = ["REPORT|na6ko|6 Mbit: ROM #0 512K low, ROM #1 256K high, each mirrored", "CODE|MAME|generic fill gives 128K blocks 0,1,2,3,4,5,4,5", "CODE|Geargrafx|768K case, same map", "CODE|Mesen2|768K case, same map", "CODE|MiSTer|768K address rewrite, same map", "CODE|Beetle PCE|no 768K case: b mod 96", "FACT|H8-7|MPR byte supplies physical A13 to A20"]
+evidence = []
+disagreement = "768K: the named sources give banks 0x60 to 0x7F the last 256K again; Beetle PCE gives them file banks 0 to 31 (b mod 96); no primary Hudson document states the card-side decode"
+pinning_test = "TEST:accept_768k_banksig"
+updated = "2026-12-17"
+assumption = "A 768K card is modelled as a 512K part followed by a 256K part, the file laid out in that order. No primary source states the decode and nothing was measured. It is fixed behaviour of the mapper named plain (plain-v1)."
+revisit_phase = 19
+withheld = ["any claim that the rule matches hardware"]
+origin = "quick 261217-768"

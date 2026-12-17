@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Refusal row: 896 KiB, within the 1 MiB cap and a multiple of the bank size but not one of the six supported sizes (128 KiB, 256 KiB, 384 KiB, 512 KiB, 768 KiB and 1 MiB; LED-LOAD-0004). Evidence tier E0 (repeatability and a literal), claims nothing about hardware.
+id = "ref_size_896k"
+kind = "refuse"
+fixture = "plain-256k"
+request = "len=917504"
+expect = "load.size_unsupported"
+meaning = "A fully declared request of 917504 bytes is refused as load.size_unsupported by the exact six-size rule (128 KiB, 256 KiB, 384 KiB, 512 KiB, 768 KiB and 1 MiB) and no instance is created; no claim is made about a 896 KiB card"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
