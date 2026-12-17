@@ -18,6 +18,10 @@ set_target_properties(duospool_libretro PROPERTIES
 # DS_BENCH_OPTIMIZED is computed in the top-level CMakeLists.txt from the effective flags (-Og and -O0 are not optimised); the build stamp
 # that scripts/preview-guard reads uses it, because the compiler macro __OPTIMIZE__ is also set by -Og and -O1.
 target_compile_definitions(duospool_libretro PRIVATE "DS_BUILD_ID=\"${DS_BUILD_ID}\"" DS_STAMP_OPTIMIZED=${DS_BENCH_OPTIMIZED})
+# set only by scripts/release-preview; unset everywhere else
+if(DS_RELEASE_ID)
+  target_compile_definitions(duospool_libretro PRIVATE "DS_RELEASE_ID=\"${DS_RELEASE_ID}\"")
+endif()
 if(APPLE)
   set_target_properties(duospool_libretro PROPERTIES SUFFIX ".dylib")
 endif()

@@ -4643,7 +4643,8 @@ legacy_native_host_negatives() {
 # frontend that reads a missing or mistyped savestate_features line offers rewind, run-ahead and netplay.
 libretro_info_ok() {
   for lr_info_line in 'savestate = "true"' 'savestate_features = "basic"' 'libretro_saves = "false"' 'memory_descriptors = "false"' \
-      'core_options = "true"' 'needs_fullpath = "false"' 'input_descriptors = "true"'; do
+      'core_options = "true"' 'needs_fullpath = "false"' 'input_descriptors = "true"' \
+      'description = "Experimental PC Engine / TurboGrafx-16 core for plain HuCard images of 128, 256, 384 or 512 KiB or 1 MiB, with a 2-button pad, sound, save states and one core option, Console (default TurboGrafx-16). E0 integration and repeatability evidence only. No accuracy, compatibility or support claim."'; do
     if ! grep -qxF "$lr_info_line" "$1"; then
       echo "HARNESS_ERROR $1 lacks: $lr_info_line"
       return 2
@@ -5014,8 +5015,9 @@ stage_libretro_negatives() {
   sed '/^savestate_features /d' "$lr_info" > "$lr_neg/info-missing.info"
   sed 's/^savestate_features /savestate_feature /' "$lr_info" > "$lr_neg/info-misspelled.info"
   { cat "$lr_info"; echo 'savestate_features = "deterministic"'; } > "$lr_neg/info-repeated.info"
+  sed 's/^description = .*/description = "Runs the owned consumer_io fixture only."/' "$lr_info" > "$lr_neg/info-stale.info"
   for lr_ctl in 'false|lacks: savestate = "true"' 'missing|lacks: savestate_features' 'misspelled|lacks: savestate_features' \
-      'repeated|repeats key: savestate_features'; do
+      'repeated|repeats key: savestate_features' 'stale|lacks: description'; do
     lr_text=${lr_ctl#*|}
     lr_ctl=${lr_ctl%%|*}
     if libretro_info_ok "$lr_neg/info-$lr_ctl.info" > "$lr_neg/info-$lr_ctl.out" 2>&1 || ! grep -qF -e "$lr_text" "$lr_neg/info-$lr_ctl.out"; then
@@ -5024,7 +5026,7 @@ stage_libretro_negatives() {
     fi
   done
   [ "$lr_bad" -eq 0 ] || return 1
-  echo "LIBRETRO_NEG_RESULT ok controls=18 evidence=E0-repeatability-only"
+  echo "LIBRETRO_NEG_RESULT ok controls=19 evidence=E0-repeatability-only"
   return 0
 }
 
@@ -5162,7 +5164,8 @@ pg_clean_env() {
 # pg_wiring DIR RELEASE_SCRIPT MODULE_STAMP : run a copy of release-preview in a fresh scratch repository whose origin is a local
 # bare repository, with stub docker and gh first on PATH. The stub docker "builds" an x86-64 module carrying MODULE_STAMP and
 # reports a passed digest comparison, console check and state round trip, unless a fourth argument  no-digest  (no digest line),
-# no-console  (no console result) or  no-state  (no round-trip result) is given.
+# no-console  (no console result) or  no-state  (no round-trip result) is given. The pg_* knobs below the function choose the
+# gate runs, the existing releases, the downloaded assets and the faults of the scratch repository and the build.
 # Leaves DIR/out (output), DIR/gh.log and the two repositories; sets $pg_rc to the script's exit status. Returns 2 if the
 # scratch setup fails or the stubs are not what PATH resolves, so the real gh, docker and remote are never reached.
 pg_wiring() {
@@ -5172,7 +5175,13 @@ pg_wiring() {
   cp "$2" "$pg_d/repo/scripts/release-preview" || return 2
   cp "$here/preview-guard" "$pg_d/repo/scripts/preview-guard" || return 2
   cp "$here/platform-gate" "$pg_d/repo/scripts/platform-gate" || return 2
-  cp "$root/hosts/libretro/duospool_libretro.info" "$pg_d/repo/hosts/libretro/" || return 2
+  cp "$here/linux-gate" "$pg_d/repo/scripts/linux-gate" || return 2
+  cp "$root/hosts/libretro/duospool_libretro.info" "$root/hosts/libretro/libretro.h" "$pg_d/repo/hosts/libretro/" || return 2
+  mkdir -p "$pg_d/uploaded" || return 2
+  for pg_file in LICENSE-0BSD LICENSE-APACHE LICENSE-MIT PROVENANCE.md; do
+    [ "$pg_file" = "$pg_drop" ] || cp "$root/$pg_file" "$pg_d/repo/$pg_file" || return 2
+  done
+  [ "$pg_drop" != notice ] || sed '/Permission is hereby granted/d' "$root/hosts/libretro/libretro.h" > "$pg_d/repo/hosts/libretro/libretro.h" || return 2
   pg_elf "$pg_d/fake-module" x86-64 "$3" || return 2
   : > "$pg_d/gh.log"
   cat > "$pg_d/stub/docker" <<'PG_DOCKER'
@@ -5182,8 +5191,13 @@ echo "docker $1" >> "$PG_GH_LOG"
 [ -z "${PG_MOVE_HEAD:-}" ] || git commit -q --allow-empty -m moved
 src=""
 out=""
+release_id=""
 while [ $# -gt 0 ]; do
   case $1 in
+    -e)
+      release_id=${2#DS_RELEASE_ID=}
+      shift 2
+      ;;
     -v)
       case $2 in
         *:/src) src=${2%:/src} ;;
@@ -5196,6 +5210,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$src" ] && [ -n "$out" ] || exit 9
 cp "$PG_FAKE" "$out/duospool_libretro.so"
+[ -n "${PG_NO_ID:-}" ] || printf 'duospool-release id=%s;\n' "$release_id" >> "$out/duospool_libretro.so"
+[ -z "${PG_EXTRA:-}" ] || echo extra > "$out/build.log"
 mkdir -p "$src/build/gate/fixtures" "$src/build/preview"
 echo dummy > "$src/build/gate/fixtures/consumer-io.pce"
 printf 'compiler: stub\nflags: -O2\n' > "$src/build/preview/build-info.txt"
@@ -5208,6 +5224,45 @@ PG_DOCKER
 [ "$1 $2" != "auth status" ] || exit 0
 printf '%s\n' "$*" >> "$PG_GH_LOG"
 # the platform run of the scratch commit: the lines gh would print after its --jq filter, in the chosen scenario
+if [ "$1" = api ]; then
+  case $PG_EXISTING in
+    error) exit 1 ;;
+    yes) echo v0.0-preview.1 ;;
+    *) echo v0.0-preview.0 ;;
+  esac
+  exit 0
+fi
+# the Linux gate runs have ids from 900
+if [ "$1 $2" = "run list" ] && [ "$4" = gate.yml ]; then
+  [ "$6" = "$(git rev-parse HEAD)" ] || exit 0
+  row() { printf '%s\t%s\t2026-01-0%sT00:00:00Z\n' "$1" "$2" "$3"; }
+  case $PG_LINUX in
+    gh-error) exit 1 ;;
+    no-run) : ;;
+    only-pr-run) row 900 pull_request 1 ;;
+    newer-failed-after-older-success) row 901 workflow_dispatch 2; row 900 push 1 ;;
+    *) row 900 push 1 ;;
+  esac
+  exit 0
+fi
+if [ "$1 $2" = "run view" ] && [ "$3" -ge 900 ]; then
+  sha=$(git rev-parse HEAD)
+  [ "$PG_LINUX" != wrong-sha ] || sha=0000000000000000000000000000000000000000
+  printf 'sha\t%s\n' "$sha"
+  for job in gate-gawk gate-mawk gate; do
+    result=success
+    case "$PG_LINUX:$job:$3" in
+      mawk-failed:gate-mawk:* | aggregator-failed:gate:* | newer-failed-after-older-success:gate-gawk:901) result=failure ;;
+    esac
+    printf 'job\t%s\t%s\n' "$job" "$result"
+  done
+  case $PG_LINUX in
+    docs-only) printf 'step\tgate-gawk\tGate\tskipped\nstep\tgate-gawk\tDocs-only gate\tsuccess\n' ;;
+    step-missing) : ;;
+    *) printf 'step\tgate-gawk\tGate\tsuccess\n' ;;
+  esac
+  exit 0
+fi
 if [ "$1 $2" = "run list" ]; then
   rev=$(git rev-parse HEAD)
   case " $* " in *" --workflow platforms.yml --commit $rev "*) : ;; *) exit 0 ;; esac
@@ -5241,9 +5296,31 @@ if [ "$1 $2" = "run view" ]; then
   done
   exit 0
 fi
+if [ "$1 $2" = "release create" ]; then
+  shift 3
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --title | --notes-file) shift 2 ;;
+      --*) shift ;;
+      *) cp "$1" "$PG_UP/" || exit 1; shift ;;
+    esac
+  done
+  exit 0
+fi
+if [ "$1 $2" = "release download" ]; then
+  mkdir -p "$5" && cp "$PG_UP"/* "$5/" || exit 1
+  case $PG_DOWNLOAD in
+    corrupt) echo x >> "$5/duospool_libretro.so" ;;
+    missing) mv "$5/LICENSE-MIT" "$PG_UP/../removed" ;;
+    extra) echo x > "$5/extra" ;;
+  esac
+  exit 0
+fi
 if [ "$1 $2" = "release view" ]; then
-  grep -q '^release create ' "$PG_GH_LOG" || exit 1
-  echo https://example.invalid/stub
+  case " $* " in
+    *" isDraft "*) if [ -z "$PG_STILL_DRAFT" ]; then echo false; else echo true; fi ;;
+    *) echo https://example.invalid/stub ;;
+  esac
 fi
 exit 0
 PG_GH
@@ -5254,7 +5331,7 @@ PG_GH
     cd "$pg_d/repo" &&
     pg_clean_env "$pg_d/home" git config user.name gate &&
     pg_clean_env "$pg_d/home" git config user.email gate@example.invalid &&
-    pg_clean_env "$pg_d/home" git add scripts hosts &&
+    pg_clean_env "$pg_d/home" git add -A &&
     pg_clean_env "$pg_d/home" git commit -q -m scratch &&
     pg_clean_env "$pg_d/home" git remote add origin "$pg_d/origin.git" &&
     pg_clean_env "$pg_d/home" git push -q origin HEAD:refs/heads/main &&
@@ -5269,7 +5346,8 @@ PG_GH
   done
   if env -i PATH="$pg_d/stub:$PATH" HOME="$pg_d/home" TMPDIR="$pg_d/tmp" GIT_CONFIG_NOSYSTEM=1 \
       PG_FAKE="$pg_d/fake-module" PG_GH_LOG="$pg_d/gh.log" PG_NO_DIGEST="$([ "${4:-}" != no-digest ] || echo 1)" PG_NO_CONSOLE="$([ "${4:-}" != no-console ] || echo 1)" PG_NO_STATE="$([ "${4:-}" != no-state ] || echo 1)" \
-      PG_PLATFORM="$pg_platform" PG_MOVE_HEAD="$pg_movehead" \
+      PG_PLATFORM="$pg_platform" PG_MOVE_HEAD="$pg_movehead" PG_LINUX="$pg_linux" PG_EXISTING="$pg_existing" PG_DOWNLOAD="$pg_download" \
+      PG_STILL_DRAFT="$pg_stilldraft" PG_EXTRA="$pg_extra" PG_NO_ID="$pg_noid" PG_UP="$pg_d/uploaded" \
       sh "$pg_d/repo/scripts/release-preview" v0.0-preview.1 $pg_args > "$pg_d/out" 2>&1; then pg_rc=0; else pg_rc=$?; fi
   return 0
 }
@@ -5280,6 +5358,98 @@ pg_platform=good
 pg_args=""
 pg_offmain=""
 pg_movehead=""
+pg_linux=good
+pg_existing=""
+pg_download=""
+pg_stilldraft=""
+pg_extra=""
+pg_noid=""
+pg_drop=""
+
+# pg_unpublished DIR CODE: the last pg_wiring run stopped with CODE and never made a release public
+pg_unpublished() {
+  [ "$pg_rc" -ne 0 ] && grep -q "^$2" "$1/out" && ! grep -q '^release edit ' "$1/gh.log"
+}
+
+# pg_red RULE NAME: a copy of release-preview without the line tagged rule-preview-RULE reaches the publish step under the current knobs
+pg_red() {
+  sed "/# rule-preview-$1\$/d" "$here/release-preview" > "$pg_scratch/release-preview.no-$1"
+  pg_before=$(grep -c "# rule-preview-$1\$" "$here/release-preview" || true)
+  pg_wiring "$pg_scratch/red-$2" "$pg_scratch/release-preview.no-$1" "$pg_stamp_good" || return 2
+  if [ "$pg_before" -ne 1 ] || [ "$pg_rc" -ne 0 ] || ! grep -q '^release edit .*--draft=false' "$pg_scratch/red-$2/gh.log"; then
+    cat "$pg_scratch/red-$2/out"; pg_bad=1; echo "CONTROL BROKEN preview-wiring-red-$2 (exit $pg_rc, tagged lines $pg_before)"
+  fi
+}
+
+# pg_release_negatives: the Linux gate, the no-replace rule, the exact asset set, the download check and the release id (261217-rel)
+pg_release_negatives() {
+  # the passing release uploads exactly these names (this list is the gate's own, not read from the script), then publishes
+  pg_want='LICENSE-0BSD LICENSE-APACHE LICENSE-MIT PREVIEW.md PROVENANCE.md REVISION SHA256SUMS THIRD-PARTY-NOTICES.txt consumer-io.pce duospool-v0.0-preview.1-linux-x86_64.tar.gz duospool_libretro.info duospool_libretro.so'
+  pg_wiring "$pg_scratch/assets" "$here/release-preview" "$pg_stamp_good" || return 2
+  if [ "$pg_rc" -ne 0 ] || [ "$(ls -A "$pg_scratch/assets/uploaded" | sort | tr '\n' ' ')" != "$pg_want " ] ||
+      ! grep -q '^release create .*--draft ' "$pg_scratch/assets/gh.log" || ! grep -q '^release edit .*--draft=false' "$pg_scratch/assets/gh.log" ||
+      grep -q -e '--clobber' -e '^release upload ' "$pg_scratch/assets/gh.log"; then
+    cat "$pg_scratch/assets/out"; pg_bad=1; echo "CONTROL BROKEN preview-assets-accept (exit $pg_rc)"
+  fi
+  for pg_case in docs-only:'LINUX_GATE_STEP job=gate-gawk' step-missing:'LINUX_GATE_STEP job=gate-gawk' no-run:LINUX_GATE_NO_RUN \
+      only-pr-run:LINUX_GATE_NO_RUN mawk-failed:'LINUX_GATE_JOB job=gate-mawk' aggregator-failed:'LINUX_GATE_JOB job=gate' \
+      newer-failed-after-older-success:'LINUX_GATE_JOB job=gate-gawk' wrong-sha:LINUX_GATE_SHA gh-error:LINUX_GATE_GH; do
+    pg_linux=${pg_case%%:*}
+    pg_wiring "$pg_scratch/linux-$pg_linux" "$here/release-preview" "$pg_stamp_good" || return 2
+    if ! pg_refused "$pg_scratch/linux-$pg_linux" "${pg_case#*:}"; then
+      cat "$pg_scratch/linux-$pg_linux/out"; pg_bad=1; echo "CONTROL BROKEN preview-linux-$pg_linux (exit $pg_rc)"
+    fi
+  done
+  pg_linux=docs-only; pg_red linux linux || return 2
+  pg_linux=good
+  for pg_case in yes:PREVIEW_RELEASE_EXISTS error:PREVIEW_RELEASE_LIST_FAILED; do
+    pg_existing=${pg_case%%:*}
+    pg_wiring "$pg_scratch/existing-$pg_existing" "$here/release-preview" "$pg_stamp_good" || return 2
+    if ! pg_refused "$pg_scratch/existing-$pg_existing" "${pg_case#*:}"; then
+      cat "$pg_scratch/existing-$pg_existing/out"; pg_bad=1; echo "CONTROL BROKEN preview-existing-$pg_existing (exit $pg_rc)"
+    fi
+  done
+  pg_existing=yes; pg_red exists exists || return 2
+  pg_existing=""
+  for pg_drop in LICENSE-0BSD LICENSE-APACHE LICENSE-MIT PROVENANCE.md notice; do
+    pg_wiring "$pg_scratch/drop-$pg_drop" "$here/release-preview" "$pg_stamp_good" || return 2
+    if [ "$pg_rc" -eq 0 ] || grep -Eq '^release (create|edit) ' "$pg_scratch/drop-$pg_drop/gh.log" ||
+        [ -n "$(pg_tags "$pg_scratch/drop-$pg_drop/origin.git" "$pg_scratch/drop-$pg_drop/home")" ]; then
+      cat "$pg_scratch/drop-$pg_drop/out"; pg_bad=1; echo "CONTROL BROKEN preview-without-$pg_drop (exit $pg_rc)"
+    fi
+  done
+  pg_drop=notice; pg_red notice notice || return 2
+  pg_drop=""
+  pg_extra=1
+  pg_wiring "$pg_scratch/extra" "$here/release-preview" "$pg_stamp_good" || return 2
+  if ! pg_unpublished "$pg_scratch/extra" PREVIEW_RELEASE_ASSET_SET || grep -q '^release create ' "$pg_scratch/extra/gh.log"; then
+    cat "$pg_scratch/extra/out"; pg_bad=1; echo "CONTROL BROKEN preview-extra-asset (exit $pg_rc)"
+  fi
+  pg_red assets assets || return 2
+  pg_extra=""
+  pg_noid=1
+  pg_wiring "$pg_scratch/noid" "$here/release-preview" "$pg_stamp_good" || return 2
+  if ! pg_unpublished "$pg_scratch/noid" PREVIEW_RELEASE_NO_ID; then
+    cat "$pg_scratch/noid/out"; pg_bad=1; echo "CONTROL BROKEN preview-no-release-id (exit $pg_rc)"
+  fi
+  pg_red id id || return 2
+  pg_noid=""
+  for pg_download in corrupt missing extra; do
+    pg_wiring "$pg_scratch/down-$pg_download" "$here/release-preview" "$pg_stamp_good" || return 2
+    if ! pg_unpublished "$pg_scratch/down-$pg_download" PREVIEW_RELEASE_DOWNLOAD_MISMATCH; then
+      cat "$pg_scratch/down-$pg_download/out"; pg_bad=1; echo "CONTROL BROKEN preview-download-$pg_download (exit $pg_rc)"
+    fi
+  done
+  pg_download=corrupt; pg_red verify verify || return 2
+  pg_download=""
+  pg_stilldraft=1
+  pg_wiring "$pg_scratch/draft" "$here/release-preview" "$pg_stamp_good" || return 2
+  if [ "$pg_rc" -eq 0 ] || ! grep -q '^PREVIEW_RELEASE_STILL_DRAFT ' "$pg_scratch/draft/out"; then
+    cat "$pg_scratch/draft/out"; pg_bad=1; echo "CONTROL BROKEN preview-still-draft (exit $pg_rc)"
+  fi
+  pg_red draft draft || return 2
+  pg_stilldraft=""
+}
 
 # pg_refused DIR CODE: the last pg_wiring run stopped with CODE and built, tagged, pushed and published nothing
 pg_refused() {
@@ -5471,6 +5641,7 @@ stage_preview_negatives() {
     fi
   done
   pg_movehead=""
+  pg_release_negatives || return 2
   # (d7) the committed platform digests: one altered digit and one removed row each turn the comparison red
   awk -F'\t' 'BEGIN { OFS = FS } $1 == "consumer-io" { $3 = (substr($3, 1, 1) == "0" ? "1" : "0") substr($3, 2) } { print }' tests/platform/digests.tsv > "$pg_scratch/digests.altered"
   grep -v '^psg-tone' tests/platform/digests.tsv > "$pg_scratch/digests.short"
@@ -5567,7 +5738,7 @@ stage_preview_negatives() {
     fi
   done
   [ "$pg_bad" -eq 0 ] || return 1
-  echo "PREVIEW_NEG_RESULT ok controls=$((pg_text + 13 + pg_plat + 6 + 2 + pg_cmp + 2 + 2 + 2)) evidence=E0-repeatability-only"
+  echo "PREVIEW_NEG_RESULT ok controls=$((pg_text + 13 + pg_plat + 6 + 2 + pg_cmp + 2 + 2 + 2 + 30)) evidence=E0-repeatability-only"
   return 0
 }
 

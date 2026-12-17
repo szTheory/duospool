@@ -15,10 +15,14 @@
 # The container also runs the console check on the shipped module (scripts/console-runs, scripts/console-check); the release stops
 # without its ok line.
 # The container also runs the save-state round trip of the harness on the shipped module; the release stops without its ok line.
-# The release attaches the module, .info, fixture, SHA256SUMS, REVISION and PREVIEW.md.
+# The release attaches exactly: the module, .info, fixture, the three LICENSE files, PROVENANCE.md, THIRD-PARTY-NOTICES.txt,
+# SHA256SUMS, REVISION, PREVIEW.md and a tarball of those files. Any other set stops the release.
+# The module is built with the release id <version>+<short> (library_version and one load log line).
 # The release is a GitHub pre-release and states E0 evidence only; no game is included.
-# Publishing (not --build-only) also requires, before the build: HEAD is an ancestor of a freshly fetched origin/main, and
-# scripts/platform-gate accepts HEAD (macOS and Windows CI passed for exactly that commit). The tag is put on that commit.
+# Publishing (not --build-only) also requires, before the build: HEAD is an ancestor of a freshly fetched origin/main,
+# scripts/platform-gate accepts HEAD (macOS and Windows CI passed for exactly that commit), scripts/linux-gate accepts HEAD (the full
+# Linux gate passed for it) and no release, published or draft, exists for the tag. Assets are never replaced. The tag is put on that
+# commit. The release is created as a draft, downloaded again and compared, and only then published.
 # Requires: git, docker, gh (authenticated) when publishing, tar, a SHA-256 tool.
 set -eu
 LC_ALL=C; export LC_ALL
@@ -36,6 +40,9 @@ done
 case $version in
   v[0-9]*-preview.[0-9]*) ;;
   *) echo "version must look like vX.Y-preview.N: $version" >&2; exit 2 ;;
+esac
+case $version in
+  *[!A-Za-z0-9.-]*) echo "version must look like vX.Y-preview.N: $version" >&2; exit 2 ;;
 esac
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -62,6 +69,16 @@ if git rev-parse -q --verify "refs/tags/$version" >/dev/null 2>&1; then
 fi
 [ "$build_only" -eq 1 ] || { git fetch -q --no-tags origin refs/heads/main && git merge-base --is-ancestor "$rev" FETCH_HEAD; } || { echo "PREVIEW_RELEASE_NOT_ON_MAIN HEAD is not on origin/main" >&2; exit 1; } # rule-preview-mainline
 [ "$build_only" -eq 1 ] || sh "$root/scripts/platform-gate" "$rev" # rule-preview-platform
+[ "$build_only" -eq 1 ] || sh "$root/scripts/linux-gate" "$rev" # rule-preview-linux
+# the list includes drafts; a failed listing refuses rather than guesses
+release_absent() {
+  released=$(gh api --paginate 'repos/{owner}/{repo}/releases' --jq '.[].tag_name') || { echo "PREVIEW_RELEASE_LIST_FAILED cannot list the releases" >&2; exit 1; }
+  if printf '%s\n' "$released" | grep -qxF "$version"; then
+    echo "PREVIEW_RELEASE_EXISTS $version already has a release; assets are never replaced, use the next -preview.N" >&2
+    exit 1
+  fi
+}
+[ "$build_only" -eq 1 ] || release_absent # rule-preview-exists
 
 # ubuntu:24.04, linux/amd64 manifest digest; change it only on purpose, and record the change in the commit that does it
 image="ubuntu@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486"
@@ -71,13 +88,14 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/src" "$tmp/out"
 git archive "$rev" | tar -x -C "$tmp/src"
 
+release_id="$version+$short"
 echo "building $version at $short in $image (ubuntu:24.04, linux/amd64) ..."
-docker run --rm --platform linux/amd64 -v "$tmp/src:/src" -v "$tmp/out:/out" -w /src "$image" sh -eu -c '
+docker run --rm --platform linux/amd64 -e DS_RELEASE_ID="$release_id" -v "$tmp/src:/src" -v "$tmp/out:/out" -w /src "$image" sh -eu -c '
   apt-get update -qq
   apt-get install -y -qq build-essential cmake ninja-build cc65 pkgconf >/dev/null
   cmake --preset gate >/dev/null
   sh scripts/fixture-build >/dev/null
-  cmake --preset preview >/dev/null
+  cmake --preset preview -DDS_RELEASE_ID="$DS_RELEASE_ID" >/dev/null
   cmake --build --preset preview >/dev/null
   cp build/preview/hosts/libretro/duospool_libretro.so /out/
   # the gate module is the reference of the comparison only and is never copied to /out
@@ -106,10 +124,20 @@ grep -q '^CONSOLE_RUNS ok roles=7 ' "$tmp/src/build/preview/console.out" 2>/dev/
 sh "$root/scripts/preview-guard" --elf-x86-64 "$module" # rule-preview-guard
 grep -q '^PREVIEW_DIGEST ok ' "$tmp/src/build/preview/digest.out" 2>/dev/null || { echo "PREVIEW_RELEASE_NO_DIGEST the shipped module was not compared with a gate build" >&2; exit 1; } # rule-preview-digest
 grep -q '^LIBRETRO_STATE ok bytes=[1-9][0-9]* frames=4$' "$tmp/src/build/preview/state.out" 2>/dev/null || { echo "PREVIEW_RELEASE_NO_STATE the shipped module did not pass the save-state round trip" >&2; exit 1; } # rule-preview-state
+grep -a -q -F "duospool-release id=$release_id;" "$module" || { echo "PREVIEW_RELEASE_NO_ID the shipped module does not name $release_id" >&2; exit 1; } # rule-preview-id
 console_check=$(sed -n 's/^STATUS console-check //p' "$tmp/src/build/preview/console.out" | head -n 1)
 stamp=$(grep -a -o 'duospool-build id=[a-z0-9._-]* opt=[01] test=[01]' "$module" | sort -u)
-cp "$root/hosts/libretro/duospool_libretro.info" "$tmp/out/duospool_libretro.info"
+cp "$tmp/src/hosts/libretro/duospool_libretro.info" "$tmp/out/duospool_libretro.info"
 cp "$fixture" "$tmp/out/consumer-io.pce"
+for notice in LICENSE-0BSD LICENSE-APACHE LICENSE-MIT PROVENANCE.md; do
+  cp "$tmp/src/$notice" "$tmp/out/$notice"
+done
+# libretro.h is MIT code of another author that is compiled into the module (PROV-0001): ship its notice as the header states it
+{
+  printf 'libretro API header (hosts/libretro/libretro.h, PROV-0001), compiled into duospool_libretro.so:\n\n'
+  awk '/^\/\*!/ { on = 1 } on { print } on && /^ \*\/$/ { exit }' "$tmp/src/hosts/libretro/libretro.h"
+} > "$tmp/out/THIRD-PARTY-NOTICES.txt"
+grep -q 'Permission is hereby granted' "$tmp/out/THIRD-PARTY-NOTICES.txt" || { echo "PREVIEW_RELEASE_NO_NOTICE the libretro.h licence text was not found" >&2; exit 1; } # rule-preview-notice
 
 cat > "$tmp/out/REVISION" <<EOF
 tag: $version
@@ -134,7 +162,7 @@ accuracy, compatibility, or support claim, and no game is included.
 
 **Source revision:** \`$rev\` (\`$short\`)
 
-At load, the RetroArch log shows a \`duospool-build id=preview opt=1 test=0\` line and a \`duospool: console=\` line naming the console choice and the bit 6 value.
+At load, the RetroArch log shows a \`duospool-release id=$release_id;\` line, a \`duospool-build id=preview opt=1 test=0\` line and a \`duospool: console=\` line naming the console choice and the bit 6 value.
 
 ## Scope
 
@@ -199,8 +227,10 @@ audio is working.
 
 ## Rights
 
-Code is MIT OR Apache-2.0. The fixture and its source are 0BSD. See the repository
-licence files and \`PROVENANCE.md\`.
+Code is MIT OR Apache-2.0. The fixture and its source are 0BSD. The module also
+contains the MIT libretro API header. The assets and the tarball include
+\`LICENSE-MIT\`, \`LICENSE-APACHE\`, \`LICENSE-0BSD\`, \`PROVENANCE.md\` and
+\`THIRD-PARTY-NOTICES.txt\`.
 EOF
 
 if command -v sha256sum >/dev/null 2>&1; then hash_cmd="sha256sum"; else hash_cmd="shasum -a 256"; fi
@@ -219,6 +249,18 @@ esac
 cp "$tmp/$tarball" "$tmp/out/$tarball"
 sums
 
+# the exact files of a release: the packed ones, the sums and the tarball
+packed="LICENSE-0BSD LICENSE-APACHE LICENSE-MIT PREVIEW.md PROVENANCE.md REVISION THIRD-PARTY-NOTICES.txt consumer-io.pce duospool_libretro.info duospool_libretro.so"
+expected="$packed SHA256SUMS $tarball"
+# name_list NAME... : one name per line, sorted
+name_list() { printf '%s\n' "$@" | sort; }
+exact_assets() {
+  [ "$(ls -A "$tmp/out" | sort)" = "$(name_list $expected)" ] &&
+    [ "$(tar -tzf "$tmp/out/$tarball" | sed 's#^\./##' | sed '/^$/d' | sort)" = "$(name_list $packed SHA256SUMS)" ] ||
+    { echo "PREVIEW_RELEASE_ASSET_SET the built files are not the expected release assets" >&2; ls -A "$tmp/out" >&2; exit 1; }
+}
+exact_assets # rule-preview-assets
+
 echo "artifacts: $tmp/out"
 if [ "$build_only" -eq 1 ]; then
   out_dir="$root/build/release-preview/$version"
@@ -234,11 +276,18 @@ if ! git rev-parse -q --verify "refs/tags/$version" >/dev/null 2>&1; then
 fi
 git push origin "refs/tags/$version"
 
-assets="$tmp/out/duospool_libretro.so $tmp/out/duospool_libretro.info $tmp/out/consumer-io.pce $tmp/out/SHA256SUMS $tmp/out/REVISION $tmp/out/PREVIEW.md $tmp/out/$tarball"
-if gh release view "$version" >/dev/null 2>&1; then
-  gh release upload "$version" $assets --clobber
-  gh release edit "$version" --prerelease --title "DuoSpool $version — libretro preview (Linux x86_64)" --notes-file "$tmp/out/PREVIEW.md"
-else
-  gh release create "$version" $assets --prerelease --title "DuoSpool $version — libretro preview (Linux x86_64)" --notes-file "$tmp/out/PREVIEW.md"
-fi
-echo "published: $(gh release view "$version" --json url --jq .url)"
+set --
+for name in $expected; do set -- "$@" "$tmp/out/$name"; done
+gh release create "$version" "$@" --draft --prerelease --title "DuoSpool $version — libretro preview (Linux x86_64)" --notes-file "$tmp/out/PREVIEW.md"
+mkdir "$tmp/down"
+gh release download "$version" --dir "$tmp/down"
+verify_download() {
+  bad=0
+  [ "$(ls -A "$tmp/down" | sort)" = "$(name_list $expected)" ] || bad=1
+  for name in $expected; do cmp -s "$tmp/out/$name" "$tmp/down/$name" || bad=1; done
+  [ "$bad" -eq 0 ] || { echo "PREVIEW_RELEASE_DOWNLOAD_MISMATCH the uploaded assets differ from the built ones; $version stays a draft" >&2; exit 1; }
+}
+verify_download # rule-preview-verify
+gh release edit "$version" --draft=false --prerelease
+[ "$(gh release view "$version" --json isDraft --jq .isDraft)" = false ] || { echo "PREVIEW_RELEASE_STILL_DRAFT $version was not published" >&2; exit 1; } # rule-preview-draft
+echo "published and verified: $(gh release view "$version" --json url --jq .url)"

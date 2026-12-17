@@ -1,0 +1,63 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# linux-gate - did the full Linux gate pass for exactly this commit? Fails closed. scripts/release-preview calls it before it builds,
+# tags or publishes. There is no bypass flag and no environment override.
+# usage: linux-gate REV           read the newest gate.yml run for REV with gh, and judge it
+#        linux-gate --judge REV   judge the tab-separated lines of a run on stdin (the format of  scripts/platform-gate --jq )
+# The run judged is the one with the latest startedAt among the push and workflow_dispatch runs of the commit (a pull_request run
+# builds a merge ref, not this commit). It must hold the commit itself, exactly one successful job each of gate-gawk, gate-mawk and
+# gate, and exactly one successful step named "Gate" in gate-gawk: a documentation-only run skips that step and leaves the job green.
+# stdout: STATUS linux-gate ok rev=REV [run=ID] , or one LINUX_GATE_ code: NO_RUN, GH, SHA, JOB job=NAME, STEP job=gate-gawk.
+# exit  : 0 passed | 1 refused | 2 usage
+set -eu
+LC_ALL=C; export LC_ALL
+
+usage() { echo "usage: linux-gate REV | --judge REV" >&2; exit 2; }
+
+refuse() {
+  echo "$1"
+  echo "no release: the full gate must pass for exactly this commit. A documentation-only run does not count. Run it with: gh workflow run gate.yml --ref BRANCH_OR_TAG_AT_THAT_COMMIT , wait, then retry." >&2
+  exit 1
+}
+
+# judge REV [SUFFIX]: the run lines are on stdin
+judge() {
+  verdict=$(awk -F'\t' -v rev="$1" '
+    $1 == "sha" { shas++; if ($2 == rev) shaok++ }
+    $1 == "job" { jobs[$2]++; if ($3 == "success") jobok[$2]++ }
+    $1 == "step" && $2 == "gate-gawk" && $3 == "Gate" { steps++; if ($4 == "success") stepok++ }
+    END {
+      if (shas != 1 || shaok != 1) { print "LINUX_GATE_SHA"; exit }
+      n = split("gate-gawk gate-mawk gate", want, " ")
+      for (i = 1; i <= n; i++) {
+        j = want[i]
+        if (jobs[j] != 1 || jobok[j] != 1) { print "LINUX_GATE_JOB job=" j; exit }
+      }
+      if (steps != 1 || stepok != 1) { print "LINUX_GATE_STEP job=gate-gawk"; exit }
+      print "OK"
+    }') || refuse LINUX_GATE_GH
+  [ "$verdict" = OK ] || refuse "${verdict:-LINUX_GATE_GH}"
+  echo "STATUS linux-gate ok rev=$1${2-}"
+}
+
+case ${1-} in
+  --judge) [ $# -eq 2 ] && [ -n "$2" ] || usage; judge "$2" ;;
+  '' | -*) usage ;;
+  *)
+    [ $# -eq 1 ] || usage
+    rev=$1
+    here=$(cd "$(dirname "$0")" && pwd)
+    runs=$(gh run list --workflow gate.yml --commit "$rev" --limit 100 --json databaseId,event,startedAt \
+      --jq '.[] | [.databaseId, .event, .startedAt] | @tsv') || refuse LINUX_GATE_GH
+    runs=$(printf '%s\n' "$runs" | awk -F'\t' '$2 == "push" || $2 == "workflow_dispatch"' | sort -t "$(printf '\t')" -k3,3 -k1,1n)
+    [ -n "$runs" ] || refuse LINUX_GATE_NO_RUN
+    # a run with no start time cannot be ordered: refuse rather than pick another
+    printf '%s\n' "$runs" | awk -F'\t' '$1 !~ /^[0-9]+$/ || $3 == "" { bad = 1 } END { exit bad }' || refuse LINUX_GATE_GH
+    id=$(printf '%s\n' "$runs" | tail -n 1 | cut -f 1)
+    lines=$(gh run view "$id" --json headSha,jobs --jq "$(sh "$here/platform-gate" --jq)") || refuse LINUX_GATE_GH
+    [ -n "$lines" ] || refuse LINUX_GATE_GH
+    printf '%s\n' "$lines" | judge "$rev" " run=$id"
+    ;;
+esac
