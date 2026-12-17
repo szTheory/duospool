@@ -6,7 +6,7 @@
 # usage: preview-guard [--expect CODE[,CODE...]] [--elf-x86-64] FILE
 #   FILE must hold exactly one distinct build stamp  duospool-build id=ID opt=0|1 test=0|1  (PREVIEW_GUARD_NO_STAMP; the three
 #   stamp rules are then skipped) with id preview (PREVIEW_GUARD_BUILD_ID), opt 1 (PREVIEW_GUARD_UNOPTIMIZED) and test 0
-#   (PREVIEW_GUARD_TEST_ENABLED), and must not hold the harness diagnostic symbol (PREVIEW_GUARD_DIAGNOSTIC). The stamp is what
+#   (PREVIEW_GUARD_TEST_ENABLED), and must not hold a harness or state test diagnostic symbol (PREVIEW_GUARD_DIAGNOSTIC). The stamp is what
 #   the compiler declared; the symbol search does not depend on it.
 #   --elf-x86-64 also requires the ELF magic and e_machine 0x3e (PREVIEW_GUARD_ARCH).
 # stdout: one CODE line per violation, or on success  STATUS preview-guard ok id=preview opt=1 test=0
@@ -59,7 +59,7 @@ else
   case $stamps in *" opt=1 "*) ;; *) add PREVIEW_GUARD_UNOPTIMIZED ;; esac # rule-guard-unoptimized
   case $stamps in *" test=0") ;; *) add PREVIEW_GUARD_TEST_ENABLED ;; esac # rule-guard-test-enabled
 fi
-if grep -a -q -F 'duospool_libretro_last_input_mask' "$file"; then r=0; else r=$?; fi
+if grep -a -q -F -e 'duospool_libretro_last_input_mask' -e 'duospool_state_proof_' "$file"; then r=0; else r=$?; fi
 [ "$r" -le 1 ] || { echo "HARNESS_ERROR cannot read $file" >&2; exit 2; }
 [ "$r" -ne 0 ] || add PREVIEW_GUARD_DIAGNOSTIC # rule-guard-diagnostic
 if [ "$elf" -eq 1 ]; then

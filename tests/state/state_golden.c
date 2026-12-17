@@ -233,7 +233,7 @@ done:
  */
 static int layout_row(size_t console)
 {
-    const struct ds_instance *inst = ds_proof_instance();
+    const struct ds_instance *inst = ds_live_instance();
     size_t size = retro_serialize_size();
     uint8_t *file = malloc(size);
     uint8_t header[DS_STATE_HEADER_BYTES];
@@ -293,7 +293,7 @@ static int adapter_rows(const uint8_t *rom, size_t size, size_t fixture, size_t 
         return 0;
     }
     if (host_warm_up()) {
-        identity(ds_proof_instance(), id);
+        identity(ds_live_instance(), id);
         ds_sha256_init(&s);
         hash_u64(&s, g.carry_len);
         ds_sha256_update(&s, g.carry, g.carry_len);

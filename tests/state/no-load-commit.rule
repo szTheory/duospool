@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A source mutation of the preview negatives stage (phase 48; SAVE-06): a load that is admitted and reported as done but commits
+# neither the instance nor the adapter. The harness round trip must fail with reason=continuation.
+tag=rule-state-no-load-commit
+file=hosts/libretro/ds_state.c
+anchor=/* the single commit point */
+replace=/* the single commit point */ return result;

@@ -15,6 +15,7 @@
  * usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | --core PATH --check-sizes ROM_A ROM_B
  *        | --digest --core PATH --rom PATH [--frames N] [--option K=V] [--option-null K] [--late-option K=V [--late-reset]]
  *        | --time --core PATH --rom PATH --frames N --repeats R
+ *        | --state-roundtrip --core PATH --rom PATH
  *        | --latency CALL none|I|II --core PATH --rom PATH [--frames N] [--option duospool_console=MODE]
  *   --dump-audio PATH writes the exact adapter-delivered s16 batches to PATH (main path only; refused in the check modes)
  *   --check-contract  runs the save-state/region/load-refusal contract checks instead of the run
@@ -25,6 +26,8 @@
  *                     It also prints one LIBRETRO_CONSOLE line per console log line of the module and one LIBRETRO_CONSOLE_STATE line
  *                     (whether the option was declared and how often it was queried during load, runs and reset); scripts/console-check
  *                     judges seven such runs
+ *   --state-roundtrip saves a state, goes on, loads it and requires the same video and audio again; public retro_* entry points and
+ *                     the digest-mode hashers only, so it runs on a product module
  *   --option K=V      (digest mode, at most 4 with --option-null) answers the frontend option query for key K with value V
  *   --option-null K   (digest mode) answers the query for key K as handled with a NULL value, like a frontend that refuses text
  *   --late-option K=V (digest mode, frames of at least 2) from frame N/2 on answers K with V instead; --late-reset also resets the
@@ -1121,6 +1124,90 @@ static int run_digest(struct retro_api *api, const struct retro_game_info *game,
     return 0;
 }
 
+#define DS_STATE_FRAMES 4u
+
+/* hash the video and audio of exactly DS_STATE_FRAMES frames with no button held; 0 when a frame was not hashed */
+static int state_window(struct retro_api *api, uint8_t video[32], uint8_t audio[32])
+{
+    unsigned i;
+
+    memset(h.key, 0, sizeof h.key);
+    ds_sha256_init(&h.cycle_frame_hasher);
+    ds_sha256_init(&h.cycle_audio_hasher);
+    h.digest_frames = 0u;
+    h.digest_audio_frames = 0u;
+    for (i = 0u; i < DS_STATE_FRAMES; i++) {
+        api->run();
+    }
+    ds_sha256_final(&h.cycle_frame_hasher, video);
+    ds_sha256_final(&h.cycle_audio_hasher, audio);
+    return h.digest_frames == DS_STATE_FRAMES && h.digest_audio_frames != 0u;
+}
+
+/* the save-state round trip through the public entry points: save, play the reference window, play something else, load, and require
+ * the reference window again. The changed window must differ in picture, or the comparison would pass with a load that did nothing. */
+static int run_state_roundtrip(struct retro_api *api, const struct retro_game_info *game)
+{
+    uint8_t video[3][32];
+    uint8_t audio[3][32];
+    const char *fail = NULL;
+    void *state = NULL;
+    size_t size;
+    unsigned i;
+
+    h.digest = 1;
+    ds_sha256_init(&h.cycle_frame_hasher);
+    ds_sha256_init(&h.cycle_audio_hasher);
+    if (api->load_game(game) != true) {
+        printf("LIBRETRO_STATE FAIL reason=size\n");
+        return 1;
+    }
+    size = api->serialize_size();
+    if (size == 0u) {
+        fail = "size";
+    } else if ((state = malloc(size)) == NULL) {
+        fail = "serialize";
+    }
+    if (fail == NULL) {
+        for (i = 0u; i < 5u; i++) {
+            api->run();
+        }
+        if (!api->serialize(state, size)) {
+            fail = "serialize";
+        }
+    }
+    if (fail == NULL && !state_window(api, video[0], audio[0])) {
+        fail = "continuation";
+    }
+    if (fail == NULL) {
+        h.key[RETRO_DEVICE_ID_JOYPAD_B] = 1;
+        for (i = 0u; i < 3u; i++) {
+            api->run();
+        }
+        if (!state_window(api, video[1], audio[1]) || memcmp(video[1], video[0], 32u) == 0) {
+            fail = "vacuous";
+        }
+    }
+    if (fail == NULL && !api->unserialize(state, size)) {
+        fail = "unserialize";
+    }
+    if (fail == NULL && (!state_window(api, video[2], audio[2]) || memcmp(video[2], video[0], 32u) != 0 ||
+                         memcmp(audio[2], audio[0], 32u) != 0)) {
+        fail = "continuation";
+    }
+    api->unload_game();
+    if (fail == NULL && api->serialize_size() != 0u) {
+        fail = "size_after_unload";
+    }
+    free(state);
+    if (fail != NULL) {
+        printf("LIBRETRO_STATE FAIL reason=%s\n", fail);
+        return 1;
+    }
+    printf("LIBRETRO_STATE ok bytes=%zu frames=%u\n", size, DS_STATE_FRAMES);
+    return 0;
+}
+
 static int latency_timeline(struct retro_api *api, const struct retro_game_info *game, unsigned frames, unsigned push,
                             unsigned button, char digest_hex[65])
 {
@@ -1412,7 +1499,7 @@ static int check_contract(struct retro_api *api)
 static void usage(void)
 {
     fprintf(stderr, "usage: libretro_harness --core PATH --rom PATH [--frames N] [--cycles N] [--dump-audio PATH] [--check-contract] | "
-                    "--core PATH --check-sizes ROM_A ROM_B | --digest --core PATH --rom PATH [--frames N] [--option K=V] [--option-null K] "
+                    "--core PATH --check-sizes ROM_A ROM_B | --state-roundtrip --core PATH --rom PATH | --digest --core PATH --rom PATH [--frames N] [--option K=V] [--option-null K] "
                     "[--late-option K=V [--late-reset]] | "
                     "--time --core PATH --rom PATH --frames N --repeats R | "
                     "--latency CALL none|I|II --core PATH --rom PATH [--frames N] [--option K=V]\n");
@@ -1447,6 +1534,7 @@ int main(int argc, char **argv)
     int check_sizes = 0;
     int digest_mode = 0;
     int time_mode = 0;
+    int state_mode = 0;
     unsigned latency_call = 0u;
     unsigned latency_button = DS_HARNESS_KEYS;
     unsigned repeats = 0u;
@@ -1511,6 +1599,8 @@ int main(int argc, char **argv)
             digest_mode = 1;
         } else if (strcmp(arg, "--time") == 0) {
             time_mode = 1;
+        } else if (strcmp(arg, "--state-roundtrip") == 0) {
+            state_mode = 1;
         } else if (strcmp(arg, "--latency") == 0 && i + 2 < argc) {
             unsigned call = parse_positive_count(next, DS_LATENCY_FRAMES_MAX);
             const char *button = argv[i + 2];
@@ -1559,6 +1649,10 @@ int main(int argc, char **argv)
         usage();
         return 2;
     }
+    if (state_mode && (check || check_sizes || digest_mode || time_mode || latency_call != 0u || dump_path != NULL)) {
+        usage();
+        return 2;
+    }
     if (latency_call != 0u && (check || check_sizes || digest_mode || time_mode || frames < latency_call ||
                                frames > DS_LATENCY_FRAMES_MAX || opt.have_late || opt.late_reset)) {
         usage();
@@ -1593,7 +1687,7 @@ int main(int argc, char **argv)
     }
     *(void **)(&ds_last_input_mask) = dlsym(handle, "duospool_libretro_last_input_mask");
     /* The input check needs the diagnostic. The measurement modes run on a product module. */
-    if (ds_last_input_mask == NULL && !digest_mode && !time_mode && latency_call == 0u) {
+    if (ds_last_input_mask == NULL && !digest_mode && !time_mode && !state_mode && latency_call == 0u) {
         fprintf(stderr, "missing symbol duospool_libretro_last_input_mask\n");
         dlclose(handle);
         return 2;
@@ -1609,9 +1703,9 @@ int main(int argc, char **argv)
         code = check_sizes_run(&api, size_a, size_b);
         goto done;
     }
-    if (digest_mode || time_mode || latency_call != 0u) {
+    if (digest_mode || time_mode || state_mode || latency_call != 0u) {
         if (!read_rom(rom_path, &rom, &rom_size)) {
-            const char *mode = latency_call != 0u ? "LIBRETRO_LATENCY" : time_mode ? "LIBRETRO_TIME" : "LIBRETRO_DIGEST";
+            const char *mode = latency_call != 0u ? "LIBRETRO_LATENCY" : state_mode ? "LIBRETRO_STATE" : time_mode ? "LIBRETRO_TIME" : "LIBRETRO_DIGEST";
 
             printf("%s FAIL reason=rom_read\n", mode);
             code = 1;
@@ -1621,7 +1715,9 @@ int main(int argc, char **argv)
         game.path = rom_path;
         game.data = rom;
         game.size = rom_size;
-        if (latency_call != 0u) {
+        if (state_mode) {
+            code = run_state_roundtrip(&api, &game);
+        } else if (latency_call != 0u) {
             code = run_latency(&api, &game, frames, latency_call, latency_button);
         } else {
             code = time_mode ? run_time(&api, &game, frames, repeats) : run_digest(&api, &game, frames);

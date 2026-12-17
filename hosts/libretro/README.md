@@ -18,8 +18,11 @@ API only; it does no file I/O, never blocks, and spawns no thread.
   pad is polled once per run and an absolute mask is pushed only when it
   changes, releasing to a zero mask.
 - Reset: re-starts from the saved content copy and re-reads the console option.
-- Not provided: save states (`retro_serialize_size` returns 0), rewind,
-  and run-ahead. Serialize and unserialize refuse.
+- Save slots and auto states in RetroArch. `retro_serialize_size` returns a
+  fixed size while content is loaded and 0 otherwise. A state loads only in a
+  build with the same state format and emulator behaviour, with the same console
+  setting and the same content.
+- Not provided: rewind, run-ahead and netplay. The `.info` declares `savestate_features = "basic"`, so install the module and the `.info` together.
 - Supported core options: one, `duospool_console`, described below.
 
 ## Console option

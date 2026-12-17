@@ -3,8 +3,8 @@
 /*
  * libretro.c - the libretro host adapter of DuoSpool (phase 14; LR-01, LR-02). One process-wide core: a libretro frontend dlopens the
  * module, resolves the 25 retro_* entry points by name, and drives it with one retro_run per video frame. The adapter is a host layer
- * over the public C API only (include/duospool/duospool.h); it includes no private src/core header, does no file or network I/O, never
- * blocks, and keeps machine behaviour integer-only. All evidence is E0 repeatability/integration, never an accuracy or support claim.
+ * over the public C API (include/duospool/duospool.h), except for save states: state.inc and ds_state.c reach private src/core headers.
+ * It does no file or network I/O, never blocks, and keeps machine behaviour integer-only. All evidence is E0 repeatability/integration, never an accuracy or support claim.
  *
  * The frame contract: one retro_run advances to the next complete video-frame boundary with a carry-over of the next frame's line-0
  * record. The core binds the pce-hucard-2btn r1 profile with lines_per_frame 263 (59.826 fps) and presents a fixed 256x240 XRGB8888
@@ -523,9 +523,7 @@ void retro_set_input_state(retro_input_state_t cb)
     ds_input_state = cb;
 }
 
-#ifdef DS_LIBRETRO_STATE_PROOF
-#include "state_proof.inc"
-#endif
+#include "state.inc"
 
 /* ---- lifecycle ---- */
 
@@ -559,11 +557,7 @@ void retro_get_system_info(struct retro_system_info *info)
         return;
     }
     memset(info, 0, sizeof *info);
-#ifdef DS_LIBRETRO_STATE_PROOF
-    info->library_name = "duospool (state proof)";
-#else
     info->library_name = "duospool";
-#endif
     info->library_version = "0.3.0";
     info->valid_extensions = "pce";
     info->need_fullpath = false;
@@ -822,27 +816,6 @@ void retro_run(void)
         g.black_warned = 1;
     }
 }
-
-#ifndef DS_LIBRETRO_STATE_PROOF
-size_t retro_serialize_size(void)
-{
-    return 0u;
-}
-
-bool retro_serialize(void *data, size_t len)
-{
-    (void)data;
-    (void)len;
-    return false;
-}
-
-bool retro_unserialize(const void *data, size_t len)
-{
-    (void)data;
-    (void)len;
-    return false;
-}
-#endif
 
 void retro_cheat_reset(void)
 {

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A source mutation of the preview negatives stage (phase 48; SAVE-06): a module that offers no state size. The harness round trip
+# must fail with reason=size.
+tag=rule-state-no-serialize-size
+file=hosts/libretro/state.inc
+anchor=return g.loaded ? ds_state_size() : 0u;
+replace=return 0u;
