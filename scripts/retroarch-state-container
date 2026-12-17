@@ -4,8 +4,8 @@
 #
 # Run the save-slot proof (scripts/retroarch-state-proof.py) in the pinned headless RetroArch, in a throwaway container.
 # Usage: sh scripts/retroarch-state-container [SCRATCH]
-# DuoSpool is built from HEAD; the two proof scripts come from the working tree. A SCRATCH that already holds a built
-# retroarch/retroarch reuses that build. Needs docker (linux/arm64), git and network access. Not a CI job.
+# DuoSpool is built from HEAD; the two proof scripts come from the working tree. Each run writes into a new SCRATCH/run.XXXXXX
+# and removes nothing that SCRATCH already held. A SCRATCH that already holds a built retroarch/retroarch reuses that build. Needs docker (linux/arm64), git and network access. Not a CI job.
 set -eu
 
 commit=69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576
@@ -35,12 +35,14 @@ trap 'exit 130' INT TERM
 
 revision=$(git -C "$root" rev-parse HEAD)
 printf 'RETROARCH_STATE_SOURCE revision=%s\n' "$revision"
-rm -rf -- "$proof/duospool" "$proof/fixtures"
-mkdir "$proof/duospool"
-git -C "$root" archive --output="$proof/duospool.tar" "$revision"
-tar -xf "$proof/duospool.tar" -C "$proof/duospool"
-rm -- "$proof/duospool.tar"
-cp "$root/scripts/retroarch-fixture.py" "$root/scripts/retroarch-state-proof.py" "$proof/duospool/scripts/"
+# SCRATCH is a user-supplied directory: everything this run builds goes into its own new directory, so nothing is ever removed
+# to make room. The empty retroarch directory is the mount point of the shared checkout.
+out=$(mktemp -d "$proof/run.XXXXXX")
+mkdir "$out/duospool" "$out/retroarch"
+git -C "$root" archive --output="$out/duospool.tar" "$revision"
+tar -xf "$out/duospool.tar" -C "$out/duospool"
+rm -- "$out/duospool.tar"
+cp "$root/scripts/retroarch-fixture.py" "$root/scripts/retroarch-state-proof.py" "$out/duospool/scripts/"
 if [ ! -d "$proof/retroarch" ]; then
     git clone --single-branch --depth 1 --branch v1.22.2 https://github.com/libretro/RetroArch.git "$proof/retroarch"
 fi
@@ -48,10 +50,10 @@ if [ "$(git -C "$proof/retroarch" rev-parse HEAD)" != "$commit" ]; then
     echo "retroarch-state-container: RetroArch checkout is not at $commit" >&2
     exit 1
 fi
-out=$(mktemp -d "$proof/run.XXXXXX")
 
 container=$(docker run -d --rm --platform linux/arm64 \
-    --mount "type=bind,source=$proof,target=/proof" ubuntu:24.04 sleep infinity)
+    --mount "type=bind,source=$out,target=/proof" \
+    --mount "type=bind,source=$proof/retroarch,target=/proof/retroarch" ubuntu:24.04 sleep infinity)
 
 docker exec "$container" sh -ec '
     export DEBIAN_FRONTEND=noninteractive
@@ -79,4 +81,4 @@ docker exec --user "$(id -u):$(id -g)" -w /proof "$container" \
     --retroarch /proof/retroarch/retroarch \
     --core /proof/duospool/build/preview/hosts/libretro/duospool_libretro.so \
     --info /proof/duospool/hosts/libretro/duospool_libretro.info \
-    --fixtures /proof/fixtures/fixtures --out "/proof/${out##*/}/observations"
+    --fixtures /proof/fixtures/fixtures --out /proof/observations
