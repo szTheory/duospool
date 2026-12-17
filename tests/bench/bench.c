@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * bench.c - ds_bench, the named-workload benchmark (plan 06-08; D-271 to D-274, T-06-27 to T-06-30). See bench.h for the contract. A workload is one authored fixture, one run bound and a sink set; every iteration boots fresh outside the timer,

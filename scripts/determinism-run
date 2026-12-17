@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # determinism-run - the fresh-process half of CORE-01 (D-55, D-86): the same inputs in a new process give byte-identical run records, even when the

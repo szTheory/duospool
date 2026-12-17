@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * randprog.c - the in-process random program generator (plan 03-26; D-93, D-119, D-127, ER-7, T-03-71, T-03-72): a 256 KiB HuCard-shaped image built from a seed with a splitmix64 stream, in memory only

@@ -2,13 +2,11 @@ diff --git a/src/macos-host/CMakeLists.txt b/src/macos-host/CMakeLists.txt
 index 48edf5f..a07a593 100644
 --- a/src/macos-host/CMakeLists.txt
 +++ b/src/macos-host/CMakeLists.txt
-@@ -215,6 +215,31 @@ function(lf_macos_host_add_notice_resources target package_prefix)
+@@ -215,6 +215,27 @@ function(lf_macos_host_add_notice_resources target package_prefix)
        "${_lf_notice_nesturbator_third_party}"
        "${_lf_notice_nesturbator_dabg}")
    endif()
 +  if(LF_HOST_DUOSPOOL_CANDIDATE)
-+    set(_lf_notice_duospool_mit
-+      "${_lf_install_prefix}/share/licenses/duospool/LICENSE-MIT")
 +    set(_lf_notice_duospool_apache
 +      "${_lf_install_prefix}/share/licenses/duospool/LICENSE-APACHE")
 +    set(_lf_notice_nesturbator_license
@@ -16,7 +14,6 @@ index 48edf5f..a07a593 100644
 +    set(_lf_notice_nesturbator_third_party
 +      "${_lf_install_prefix}/share/licenses/nesturbator/THIRD-PARTY-NOTICES.md")
 +    foreach(_lf_required_notice IN ITEMS
-+        "${_lf_notice_duospool_mit}"
 +        "${_lf_notice_duospool_apache}"
 +        "${_lf_notice_nesturbator_license}"
 +        "${_lf_notice_nesturbator_third_party}")
@@ -26,7 +23,6 @@ index 48edf5f..a07a593 100644
 +      endif()
 +    endforeach()
 +    list(APPEND _lf_notice_resources
-+      "${_lf_notice_duospool_mit}"
 +      "${_lf_notice_duospool_apache}"
 +      "${_lf_notice_nesturbator_license}"
 +      "${_lf_notice_nesturbator_third_party}")
@@ -34,13 +30,12 @@ index 48edf5f..a07a593 100644
    foreach(_lf_notice IN LISTS _lf_notice_resources)
      if(NOT EXISTS "${_lf_notice}")
        message(FATAL_ERROR "required product notice is missing: ${_lf_notice}")
-@@ -243,19 +268,45 @@ function(lf_macos_host_add_notice_resources target package_prefix)
+@@ -243,19 +264,44 @@ function(lf_macos_host_add_notice_resources target package_prefix)
          MACOSX_PACKAGE_LOCATION Resources/Notices/Nesturbator)
      endforeach()
    endif()
 +  if(LF_HOST_DUOSPOOL_CANDIDATE)
 +    foreach(_lf_candidate_notice
-+        "${_lf_notice_duospool_mit}"
 +        "${_lf_notice_duospool_apache}")
 +      set_source_files_properties("${_lf_candidate_notice}" PROPERTIES
 +        MACOSX_PACKAGE_LOCATION Resources/Notices/DuoSpool)
@@ -81,7 +76,7 @@ index 48edf5f..a07a593 100644
    include(CTest)
  
    set(CMAKE_C_STANDARD 17)
-@@ -342,8 +393,13 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_LIST_DIR)
+@@ -342,8 +388,13 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_LIST_DIR)
    find_library(AUDIOTOOLBOX_FRAMEWORK AudioToolbox REQUIRED)
    find_program(CODESIGN_EXECUTABLE codesign REQUIRED)
  
@@ -97,7 +92,7 @@ index 48edf5f..a07a593 100644
    lf_macos_host_add_notice_resources(
      ${LF_MACOS_HOST_PRODUCT_TARGET} "${_lf_install_prefix}")
    set_target_properties(${LF_MACOS_HOST_PRODUCT_TARGET} PROPERTIES
-@@ -355,8 +411,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_LIST_DIR)
+@@ -355,8 +406,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_LIST_DIR)
      set_target_properties(${LF_MACOS_HOST_PRODUCT_TARGET} PROPERTIES
        OUTPUT_NAME "${LF_MACOS_HOST_PRODUCT_BUNDLE_NAME}")
    endif()
@@ -110,7 +105,7 @@ index 48edf5f..a07a593 100644
    target_link_libraries(${LF_MACOS_HOST_PRODUCT_TARGET} PRIVATE
      libfuturo::libfuturo
      "${APPKIT_FRAMEWORK}"
-@@ -381,6 +439,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_LIST_DIR)
+@@ -381,6 +434,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_LIST_DIR)
      target_compile_definitions(${LF_MACOS_HOST_PRODUCT_TARGET} PRIVATE
        LF_HOST_DUAL_PROFILE=1)
    endif()

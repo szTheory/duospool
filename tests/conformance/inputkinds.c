@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * inputkinds.c - the input schedule of a case and the refusal rows of ds_input_push (plan 03-27; D-51, D-116, D-117, ER-5, T-03-74 to T-03-76, F4, F5). Test code only. The pad is a test input declared by the case: E2 self-consistency, never evidence about any pad.

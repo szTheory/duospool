@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * script_refusals.def - the closed error set of ds_script_parse, the one parser of the .dsin input script (plan 06-02; D-256, D-257, T-06-05, T-06-07), defined once.

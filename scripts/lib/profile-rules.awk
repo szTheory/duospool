@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # profile-rules.awk - stage 2: schema rules for ONE profile record rN.toml (PROF-01, D-27, D-28).

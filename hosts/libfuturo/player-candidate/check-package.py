@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 """Apply the pinned LibFuturo product checks to an unsigned local staging."""
 
@@ -13,7 +13,6 @@ from pathlib import Path
 
 
 DUOSPOOL_NOTICES = (
-    "Resources/Notices/DuoSpool/LICENSE-MIT",
     "Resources/Notices/DuoSpool/LICENSE-APACHE",
 )
 NESTURBATOR_NOTICES = (

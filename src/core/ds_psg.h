@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * ds_psg.h - the private entry points of the PSG (plans 05-02, 05-03, 05-04; D-186, D-202, D-203, D-222, PR-1). Private to the core and its tests like ds_core.h; the only public header is include/duospool/duospool.h, provisional 0.x.

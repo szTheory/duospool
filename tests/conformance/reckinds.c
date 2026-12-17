@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * reckinds.c - the case kinds of the run record as a byte-comparable artifact (plan 14; D-53, D-69, D-80, D-86). Evidence tier E0: a

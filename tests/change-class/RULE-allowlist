@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # Mutant (quick task 261215): the docs allowlist also takes scripts/*, so a script change classifies docs-only. The force control for a changed script must turn red on it.

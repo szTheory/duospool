@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # input-check - the input script checker (INP-02, INP-04; plan 03-28; D-51, D-117, D-131, ER-5, CR-01). It enforces the shape of the input scripts under tests/conformance/inputs, not the meaning of any script: a script is a test input declared

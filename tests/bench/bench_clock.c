@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * bench_clock.c - the one place of ds_bench that reads a clock (plan 06-08; D-271). The monotonic clock is clock_gettime(CLOCK_MONOTONIC), which needs _POSIX_C_SOURCE 200809L under strict C11; the define is here and in no other file of the

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * artifact.c - the artifact writers of the headless runner (plan 06-03; D-253, D-254, D-255, D-257, T-06-09, T-06-13). The runner is a user binary, so POSIX directory calls are allowed here (_POSIX_C_SOURCE below); everything else is strict C11.

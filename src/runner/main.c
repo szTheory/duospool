@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * main.c - duospool-run, the headless runner (plan 06-03; D-250 to D-257, D-277). Content, a profile, an input script and a machine-time bound go in; guest-progress markers, machine time with its stop reason, raw video, the PSG register log, raw audio and (opt in) the instruction and device

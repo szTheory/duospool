@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # run-cli.sh - a second-language check over the INSTALLED headless runner bin/duospool-run (plan 06-06; D-259, D-261). It is a cheap POSIX sh script, not the independent consumer:

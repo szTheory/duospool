@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # hosts/libfuturo - the LibFuturo host adapter (phase 15; LF-01, LF-03). Built only when DUOSPOOL_BUILD_LIBFUTURO is on (the gate

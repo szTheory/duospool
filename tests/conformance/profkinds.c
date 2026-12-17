@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * profkinds.c - the case kinds that compare the built-in r1 profile of the core with the frozen profiles/pce-hucard-2btn/r1.toml:

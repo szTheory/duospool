@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # sweep-library - the owner-local compatibility sweep (quick task 261217-swp). It runs every *.pce file under DIR, one duospool-run process per run, each in a fresh temporary directory under a watchdog, and places it on the closed ladder

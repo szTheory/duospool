@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # pcm-compare.awk - the closed first-difference and weak/garbled decision table of scripts/pcm-diff (plan 26-01, grown by 26-02; AUD-01, AUD-02).

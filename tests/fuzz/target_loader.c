@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * target_loader.c - ds_fuzz_loader, the structure-aware fuzz target of the HuCard loader (plan 06-07; D-265, D-266, D-257). TEST CODE. It uses the PUBLIC header only (duospool_boot, duospool_run, duospool_digest,

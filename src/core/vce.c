@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * vce.c - the HuC6260 colour encoder as the CPU sees it (plan 04-04; D-141, D-152, D-153, D-154, F-25). The window is the hardware page from $1FE400 to $1FE7FF; the register is selected by the offset & 7 (the address pins A2 to A0, MAN H6-2) and the access arrives

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * main.c - the independent consumer of the installed DuoSpool package (plan 06-06; D-249, D-259, D-260, D-261; T-06-19 to T-06-22). A copyable example of a host.

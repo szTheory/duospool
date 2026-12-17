@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # xasm-matrix.awk - both awk stages of scripts/xasm-check (plan 03-08; D-129, CR-01). POSIX awk only. The stage is chosen with -v stage=1 or -v stage=2.

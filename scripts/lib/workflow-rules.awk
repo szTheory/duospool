@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # workflow-rules.awk - the restricted YAML line checker and the structural rules of scripts/workflow-check (CI-01, D-62).

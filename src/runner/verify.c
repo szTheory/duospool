@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * verify.c - the verify path of the headless runner (plan 06-04; D-252, D-254, D-255, T-06-10, T-06-11). One reader of run.manifest, used by `duospool-run --verify DIR` and by the run itself after it has written its manifest, so the final outcome and exit code of a run come

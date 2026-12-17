@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /* Positive control: the memory builtins and a 20 KB stack array are allowed, and nothing here is writable data. */
 #include <stddef.h>

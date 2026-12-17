@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * cpukinds.c - the CPU table kinds (plan 03-15; D-97, D-98, ER-2, ER-7, T-03-41, T-03-43). Test code only. Evidence class E0 for what the runner measures: the expected values come from

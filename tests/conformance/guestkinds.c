@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * guestkinds.c - the guest case kind and the shared authored-ROM loader (plan 03-04; D-57, D-58, D-79 amended, D-95, D-123, D-124; F1, F3, F11).

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * scriptkinds.c - the case kinds of the .dsin input script parser (plan 06-02; D-256, D-257, D-276, T-06-05 to T-06-07). Test code only, never installed. The parser is src/runner/script.c; its closed error set is src/runner/script_refusals.def.

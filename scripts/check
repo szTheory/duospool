@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # check - the Phase 1 gate entry point (D-30). Phase 2 extends this script; it does not add a second one.
@@ -5265,7 +5265,7 @@ pg_wiring() {
   cp "$here/linux-gate" "$pg_d/repo/scripts/linux-gate" || return 2
   cp "$root/hosts/libretro/duospool_libretro.info" "$root/hosts/libretro/libretro.h" "$pg_d/repo/hosts/libretro/" || return 2
   mkdir -p "$pg_d/uploaded" || return 2
-  for pg_file in LICENSE-0BSD LICENSE-APACHE LICENSE-MIT PROVENANCE.md; do
+  for pg_file in LICENSE-0BSD LICENSE-APACHE PROVENANCE.md; do
     [ "$pg_file" = "$pg_drop" ] || cp "$root/$pg_file" "$pg_d/repo/$pg_file" || return 2
   done
   [ "$pg_drop" != notice ] || sed '/Permission is hereby granted/d' "$root/hosts/libretro/libretro.h" > "$pg_d/repo/hosts/libretro/libretro.h" || return 2
@@ -5398,7 +5398,7 @@ if [ "$1 $2" = "release download" ]; then
   mkdir -p "$5" && cp "$PG_UP"/* "$5/" || exit 1
   case $PG_DOWNLOAD in
     corrupt) echo x >> "$5/duospool_libretro.so" ;;
-    missing) mv "$5/LICENSE-MIT" "$PG_UP/../removed" ;;
+    missing) mv "$5/LICENSE-APACHE" "$PG_UP/../removed" ;;
     extra) echo x > "$5/extra" ;;
   esac
   exit 0
@@ -5471,7 +5471,7 @@ pg_red() {
 # pg_release_negatives: the Linux gate, the no-replace rule, the exact asset set, the download check and the release id (261217-rel)
 pg_release_negatives() {
   # the passing release uploads exactly these names (this list is the gate's own, not read from the script), then publishes
-  pg_want='LICENSE-0BSD LICENSE-APACHE LICENSE-MIT PREVIEW.md PROVENANCE.md REVISION SHA256SUMS THIRD-PARTY-NOTICES.txt consumer-io.pce duospool-v0.0-preview.1-linux-x86_64.tar.gz duospool_libretro.info duospool_libretro.so'
+  pg_want='LICENSE-0BSD LICENSE-APACHE PREVIEW.md PROVENANCE.md REVISION SHA256SUMS THIRD-PARTY-NOTICES.txt consumer-io.pce duospool-v0.0-preview.1-linux-x86_64.tar.gz duospool_libretro.info duospool_libretro.so'
   pg_wiring "$pg_scratch/assets" "$here/release-preview" "$pg_stamp_good" || return 2
   if [ "$pg_rc" -ne 0 ] || [ "$(ls -A "$pg_scratch/assets/uploaded" | sort | tr '\n' ' ')" != "$pg_want " ] ||
       ! grep -q '^release create .*--draft ' "$pg_scratch/assets/gh.log" || ! grep -q '^release edit .*--draft=false' "$pg_scratch/assets/gh.log" ||
@@ -5498,7 +5498,7 @@ pg_release_negatives() {
   done
   pg_existing=yes; pg_red exists exists || return 2
   pg_existing=""
-  for pg_drop in LICENSE-0BSD LICENSE-APACHE LICENSE-MIT PROVENANCE.md notice; do
+  for pg_drop in LICENSE-0BSD LICENSE-APACHE PROVENANCE.md notice; do
     pg_wiring "$pg_scratch/drop-$pg_drop" "$here/release-preview" "$pg_stamp_good" || return 2
     if [ "$pg_rc" -eq 0 ] || grep -Eq '^release (create|edit) ' "$pg_scratch/drop-$pg_drop/gh.log" ||
         [ -n "$(pg_tags "$pg_scratch/drop-$pg_drop/origin.git" "$pg_scratch/drop-$pg_drop/home")" ]; then
@@ -6140,7 +6140,7 @@ libfuturo_readme_ok() {
     return 2
   fi
   for lf_req in \
-      'SPDX-License-Identifier: MIT OR Apache-2.0' \
+      'SPDX-License-Identifier: Apache-2.0' \
       'consumer_io' \
       'frame-boundary' \
       'HuCard' \
@@ -6187,7 +6187,7 @@ libretro_readme_ok() {
     return 2
   fi
   for lr_req in \
-      'SPDX-License-Identifier: MIT OR Apache-2.0' \
+      'SPDX-License-Identifier: Apache-2.0' \
       'consumer_io' \
       '256x240, XRGB8888' \
       '59.826' \

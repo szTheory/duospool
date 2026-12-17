@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # equiv.sh - transcript equivalence of two versions of scripts/check (D-58 prerequisite refactor, T-02-01).
@@ -87,10 +87,10 @@ mut_provenance_wrong_expect() { test -f tests/provenance/bad-id/EXPECT && printf
 mut_provenance_ok_fails() { rm tests/provenance/ok-one-entry/src/copied.c; }
 
 mut_licence_no_cases() { rm -rf tests/licence/*/ && test -d tests/licence; }
-mut_licence_no_expect() { rm tests/licence/mit-no-holder/EXPECT; }
-mut_licence_empty_expect() { test -f tests/licence/mit-no-holder/EXPECT && : > tests/licence/mit-no-holder/EXPECT; }
-mut_licence_wrong_expect() { test -f tests/licence/mit-no-holder/EXPECT && printf 'WRONG_CODE\n' > tests/licence/mit-no-holder/EXPECT; }
-mut_licence_ok_fails() { rm tests/licence/ok-minimal/LICENSE-MIT; }
+mut_licence_no_expect() { rm tests/licence/zero-bsd-no-holder/EXPECT; }
+mut_licence_empty_expect() { test -f tests/licence/zero-bsd-no-holder/EXPECT && : > tests/licence/zero-bsd-no-holder/EXPECT; }
+mut_licence_wrong_expect() { test -f tests/licence/zero-bsd-no-holder/EXPECT && printf 'WRONG_CODE\n' > tests/licence/zero-bsd-no-holder/EXPECT; }
+mut_licence_ok_fails() { rm tests/licence/ok-minimal/LICENSE-0BSD; }
 
 mut_results_no_protocol() { rm tests/results/empty-value/protocol.md; }
 mut_results_no_record() { rm tests/results/empty-value/record.md; }

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * ilvkinds.c - the interleave case kinds (plan 16, migrated to ds_run by plan 03-02; D-55, D-91, D-93, CORE-01): several instances live in one process,

@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # diagnose-black - the owner-local two-run differ of the v1.7 pair-trace harness (plans 22-01 and 22-03; TRACE-01, TRACE-02, D-14).

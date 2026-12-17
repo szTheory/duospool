@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * libfuturo_adapter.c - the LibFuturo host adapter of DuoSpool (phase 15; LF-01, LF-03). It implements the pinned LibFuturo basic

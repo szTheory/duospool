@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * digkinds.c - the case kinds of the canonical state digest and the profile identity hash (plan 13; D-52, D-43, D-55, D-27). Evidence tier E0:

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # pcm-dspa.awk - the DSPA v1 reader of scripts/pcm-diff (plan 26-01; AUD-01, AUD-02, T-26-01).

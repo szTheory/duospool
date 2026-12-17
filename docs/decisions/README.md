@@ -20,3 +20,4 @@ Every record has exactly one row in this index, and the row's status matches the
 | [0010](0010-release-policy.md) | Release policy | owner-recorded |
 | [0011](0011-console-default.md) | Default console | owner-recorded |
 | [0012](0012-third-party-test-vectors.md) | Third-party CPU test vectors, for CI only | owner-recorded |
+| [0013](0013-apache-only-and-logo-licence.md) | Apache-2.0 only for code, CC BY 4.0 for the logo | owner-recorded |

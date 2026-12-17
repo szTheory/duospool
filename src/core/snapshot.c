@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * snapshot.c - ds_snapshot_size, ds_snapshot and ds_restore (CORE-05; plan 03-30; D-121, D-122, Pitfall 20, T-03-83 to T-03-85).

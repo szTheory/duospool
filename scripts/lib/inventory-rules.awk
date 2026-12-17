@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # inventory-rules.awk - stage 2 of scripts/inventory-check: what the required-test inventory needs from ONE file (FIX-04, D-58).

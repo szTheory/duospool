@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * outcomes.def - the closed set of outcomes (D-57), defined once. It lives in src/runner since plan 06-03 (D-252): the product runner duospool-run reads it for its exit

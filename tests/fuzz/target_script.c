@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * target_script.c - ds_fuzz_script, the fuzz target of the .dsin input script (plan 06-07; D-265, D-266 as ruled by D-279 and corrected by D-281). TEST CODE. The input is the script text itself, cut to 4096 bytes and

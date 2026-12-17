@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * script.h - the .dsin input script and its one parser (plan 06-02; D-256, D-257, T-06-05 to T-06-07). A deliberate, recorded exception to D-40 and D-51 (hand-edited data is read by one sh and awk parser): the headless runner must work with no sh and no awk,

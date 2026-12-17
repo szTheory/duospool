@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * ds_timer.h - the private entry points of the timer (plan 03-21; D-109, D-108, I16). Private to the core and its tests like ds_core.h; the only public header is include/duospool/duospool.h, provisional 0.x.

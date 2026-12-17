@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # bankclass-oracle.awk - the bank-class oracle of the memory map (plan 03-20; D-103, ER-7, ASSUMED LED-CPU-0011). POSIX awk.

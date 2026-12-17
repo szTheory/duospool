@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # rights-rules.awk - the line rules of scripts/rights-check (FIX-05, D-56, D-76). POSIX awk only. These rules apply to every file,

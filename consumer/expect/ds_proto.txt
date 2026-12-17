@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # ds_proto.txt - the one line the independent consumer prints for the authored fixture ds_proto (plan 06-06; D-260). Verdict fields only: no digest and no machine time are pinned here,

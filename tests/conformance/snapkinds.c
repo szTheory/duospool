@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * snapkinds.c - the snapshot and restore kinds (plan 03-30; CORE-05, D-121, D-122, Pitfall 20, T-03-83 to T-03-85, ER-7). Evidence tier E0 throughout: the core compared with itself (repeatability and consistency); a pass is not a support claim and no literal comes from a DuoSpool run.

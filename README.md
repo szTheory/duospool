@@ -152,14 +152,17 @@ or private saves ([decision 0005](docs/decisions/0005-fixture-rights.md)).
 
 ## License
 
-Licensed under either of Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)) or MIT license
-([LICENSE-MIT](LICENSE-MIT)) at your option.
+The code is licensed under the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)). Releases published
+before this change were offered under MIT or Apache-2.0 at your option, and they keep that choice
+([decision 0013](docs/decisions/0013-apache-only-and-logo-licence.md)).
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in DuoSpool by you, as
-defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+defined in the Apache-2.0 license, shall be licensed under Apache-2.0, without any additional terms or conditions.
 
-Authored fixture directories are 0BSD ([LICENSE-0BSD](LICENSE-0BSD)), declared per directory.
+Authored fixture directories are 0BSD ([LICENSE-0BSD](LICENSE-0BSD)), declared per directory. Code copied from other
+projects keeps its own licence ([PROVENANCE.md](PROVENANCE.md)).
 
-The DuoSpool logo files in [docs/brand](docs/brand/) are not covered by the Apache-2.0 or MIT license.
+The DuoSpool logo files in [docs/brand](docs/brand/) are licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). That licence grants no trademark rights.
 
 DuoSpool is a working name and is not trademark-cleared.

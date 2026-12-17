@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * plant.c - the three planted bugs of the fuzz pipeline and the small state the two targets share (plan 06-07; D-269, T-06-25). TEST CODE, never part of the library: the plants live here and nowhere in src/core or

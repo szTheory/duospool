@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # vexp-rules.awk - stage 2 of scripts/video-check: the grammar of the .vexp files, the class lint, the role and kill rules and the toy cross-rules (plan 04-07; D-171, D-172, D-173, ER-10, ER-11, ER-12, F-4, F-6, T-04-24 to T-04-27; POSIX awk only).

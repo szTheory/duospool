@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # INSTALLED_FILES - the allow-list of the installed package (D-236, D-258, plan 06-05): one path per line, relative to the install prefix, and nothing else is installed.
@@ -11,4 +11,3 @@ LIBDIR/libduospool.a
 LIBDIR/pkgconfig/duospool.pc
 share/doc/duospool/LICENSE-0BSD
 share/doc/duospool/LICENSE-APACHE
-share/doc/duospool/LICENSE-MIT

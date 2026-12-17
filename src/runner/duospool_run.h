@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * duospool_run.h - the internal header of the headless runner duospool-run (plan 06-03; D-250 to D-257, D-277). Private to src/runner: main.c, artifact.c, dsv1.c and verify.c include it, and nothing else does.

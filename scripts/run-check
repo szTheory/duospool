@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # run-check - the independent verifier of a headless-runner artifact directory (plan 06-04; D-253 to D-255, D-275, D-276, T-06-10, T-06-11).

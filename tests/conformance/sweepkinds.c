@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * sweepkinds.c - the mutation sweep of the authored fixtures (plan 03-10; D-126, D-95, D-60, ER-7). Test code only. Evidence class E0: the sweep shows that a check can flip, it says nothing

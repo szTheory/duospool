@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * bus.c - the one bus choke point and the memory map behind it (plan 03-16; D-102, D-103, D-104, D-106, D-107, D-108). It moved here from cpu.c, where plans 03-01 to 03-14 kept a minimal version.

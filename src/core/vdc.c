@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * vdc.c - the HuC6270 video display controller as the CPU sees it (plan 04-06; D-144, D-146, D-147, D-148, D-149, D-161, F-24, F-27). The window is the hardware page from $1FE000 to $1FE3FF; the register is the offset & 3 (the address pins A1 and A0; A2 to A9 are not decoded, so the window

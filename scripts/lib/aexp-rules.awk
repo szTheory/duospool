@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # aexp-rules.awk - stage 2 of scripts/audio-check: the grammar of the .aexp files, the class ceilings, the disputed points, the arithmetic lint, the rule map, the kill, vacuity and hash rules, the silence pairing, the toy registry and the inventory link (plan 05-05; D-206..D-210, D-225, ER-15..ER-20,

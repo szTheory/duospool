@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * obskinds.c - the observer kinds (plan 03-10; D-119, D-127, D-131, T-03-29, T-03-30). Test code only. Evidence class E0: every comparison here is of the core with itself (repeatability and

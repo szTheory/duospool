@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # aexp-lex.awk - stage 1 of scripts/audio-check: the line reader of one fixtures/src/NAME.aexp file (plan 05-05; D-206, D-207, D-230, D-233, the vexp-lex.awk pattern; POSIX awk only: no gensub, no asort, no regex intervals).

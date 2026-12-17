@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * fitcheck.c - the project-owned LibFuturo fit-check (phase 15; LF-01, LF-02, LF-03). It runs the adapter path (lf_create,

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * bench.h - ds_bench, the named-workload benchmark (plan 06-08; D-271 to D-274, T-06-27 to T-06-30). A HOST TOOL like ds_runner and duospool-run: a wall clock is legal here and src/core stays clock-free. It is never installed and has no

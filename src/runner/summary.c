@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * summary.c - the post-hoc DSVR v1 reader of the headless runner (plan 21-01; REPRO-01, D-01 to D-06). `duospool-run --summary DIR` re-reads a completed run through the same verify path as `--verify`

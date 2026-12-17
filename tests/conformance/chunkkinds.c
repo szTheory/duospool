@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * chunkkinds.c - kind chunk_equiv (plan 03-26; D-92, D-93, D-95, D-119, D-127, CORE-04, ER-7): a fixture (or a random program) is run to one fixed absolute deadline past its done state, once in a single call (the uninterrupted run) and then,

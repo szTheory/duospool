@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # Mutant: the new-mode rule is dropped, so an executable bit on a documentation file is accepted. The mode force control must turn red on it (the deletion and rename controls are held by the status rule of the live script, which this mutant leaves alone).

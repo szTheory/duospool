@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # conformance-ingest - the RESULT-file judge (D-57, D-58, D-79(c)). It recomputes the gate verdict from the runner's RESULT

@@ -1,7 +1,7 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
-# record-rules.awk - stage 2: structure and hygiene rules for ONE run record (D-53, D-55, D-69). POSIX awk only, no regex intervals.
+# record-rules.awk - stage 2: structure and hygiene rules for ONE run record (D-53, D-55, D-69). POSIX awk only, no regex intervals. Licence: record 0013.
 # input : toml-subset.awk records (TAB separated), including its END sentinel.
 # env   : rec_fields = the 13 profile field names, in order, separated by blanks (the wrapper cuts them out of profile-rules.awk, so the
 #                      list has one source)

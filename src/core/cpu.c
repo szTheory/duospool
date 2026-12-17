@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * cpu.c - the HuC6280 core of the tracer slice (plan 03-01; D-90, D-92, D-96, D-114); the bus choke point moved to bus.c in plan 03-16.

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * bench_stats.c - the statistics of ds_bench (plan 06-08; D-272, D-273): min, median, raw MAD and max of nanosecond samples, the noise and too-short tests, the rate and the 3-significant-figure rounding.

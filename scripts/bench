@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # bench - the local and staged entry point of the named-workload benchmark (plan 06-08; D-271 to D-274, T-06-27 to T-06-30). It is NOT part of the fast gate: the gate runs ds_bench in its check mode (stage bench-check, one iteration per workload, no timing)

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * timer.c - the HuC6280 timer as a closed form on machine time (plan 03-21; D-109, H8-20, H8-21, H8-22, ER-3).

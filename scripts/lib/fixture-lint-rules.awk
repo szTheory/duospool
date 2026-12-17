@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # fixture-lint-rules.awk - stage 2 of scripts/fixture-lint: the expected-value class rules of D-125 (with the R-3 reading of the size-hint rule) over

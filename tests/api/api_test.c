@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * api_test.c - ds_api_test, the in-tree tests of the provisional public header include/duospool/duospool.h and of the wrapper behind it (D-241 to D-245).

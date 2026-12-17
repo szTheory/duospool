@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # vector-check - per-opcode scoreboard of the CPU against SingleStepTests/huc6280 (record 0012; tests/vectors/NOTICE.SingleStepTests.txt).

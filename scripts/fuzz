@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # fuzz - the commands around the fuzz corpus and the fuzz engine (plans 06-07 and 06-09; D-267, D-268, D-269, D-270). Four commands: promote (06-07) and the staged run, ci and liveness (06-09).

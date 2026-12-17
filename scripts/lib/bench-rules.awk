@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # bench-rules.awk - stage 2: the rules for ONE benchmark record written by ds_bench (plan 06-08; D-273, D-274, T-06-27 to T-06-29). POSIX awk only, no regex intervals, no gawk or mawk extension.

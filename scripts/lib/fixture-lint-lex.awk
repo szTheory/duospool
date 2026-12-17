@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # fixture-lint-lex.awk - stage 1 of scripts/fixture-lint (plan 03-37; D-125): a line reader over fixtures/src/NAME.s and NAME.checks (POSIX awk only).

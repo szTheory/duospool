@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # pkg-install - the scratch install of the release build and the three checks of the installed prefix (plan 06-05; D-236, D-246, D-258, D-260, T-06-15 to T-06-18).

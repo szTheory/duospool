@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * hashkinds.c - the case kinds of the content identity: content_id (the id stored by ds_boot, the core's SHA-256 over a fresh copy of the
