@@ -37,3 +37,15 @@ The workflow file itself is Phase 2 work (CI-01). This record only fixes the pro
 - Not decided here: fuzzing, Miri and wasm jobs, which are scheduled and staged by measured value.
 - Any job that needs a secret or a permission above `contents: read` reopens this record.
 - The pull-request template with the copied-code checklist line (record 0007) arrives with the Phase 2 workflow.
+
+## Amendment 2026-12-17: platform jobs realized
+
+The macOS and Windows rows of the matrix above exist, in `.github/workflows/platforms.yml`, under the same security posture (`contents: read`, the one
+pinned checkout, no secrets).
+
+- Pull requests and pushes to `main` stay Linux only. The platform jobs run weekly, skipping their work when `main` has no commit from the last eight
+  days, and by manual dispatch. They are not required checks.
+- macOS is `macos-26` and runs the full gate. Windows is `windows-2025` with the runner's MinGW gcc, not MSVC, and builds `ca65` and `ld65` from the
+  pinned cc65 source. It runs a named subset (`tests/platform/windows.tsv`), and the headless runner is not claimed there.
+- `scripts/release-preview` refuses to publish unless the newest of these runs for the exact commit passed both jobs (`scripts/platform-gate`). That
+  binds only releases made through the script; a release made by hand with `gh` bypasses it.
