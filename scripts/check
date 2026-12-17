@@ -4959,6 +4959,44 @@ pg_gate_module() {
 
 # preview (phase 28; BUILD-01, BUILD-03): the preview module passes the guard and gives the same frames and audio as the gate module
 # on the owned fixtures that scripts/preview-digest names. Equality of one implementation with itself is repeatability only.
+# pg_state_run NAME WANT_RC MODE CONSOLE [ARGS...] : one harness process on the preview module, using the state files of NAME
+pg_state_run() {
+  pg_sn=$1; pg_want=$2; pg_mode=$3; pg_console=$4; shift 4
+  if build/gate/hosts/libretro/libretro_harness "$pg_mode" --core "$pg_core" --rom build/gate/fixtures/consumer-io.pce \
+      --state "$tmp/preview-fresh-$pg_sn.state" --ref "$tmp/preview-fresh-$pg_sn.ref" --option "duospool_console=$pg_console" "$@" \
+      > "$tmp/preview-fresh.out" 2> "$tmp/preview-fresh.err"; then pg_rc=0; else pg_rc=$?; fi
+  [ "$pg_rc" -eq "$pg_want" ] && return 0
+  cat "$tmp/preview-fresh.err" "$tmp/preview-fresh.out"
+  return 1
+}
+
+# a state saved by one process is loaded by a second one, for both console values; two controls show the comparison can fail
+pg_state_fresh() {
+  for pg_pair in tg16:TurboGrafx-16 "pce:PC Engine"; do
+    pg_name=${pg_pair%%:*}
+    pg_state_run "$pg_name" 0 --state-save "${pg_pair#*:}" || return 1
+    pg_saved=$(sed -n 's/^LIBRETRO_STATE_SAVE ok \(bytes=[1-9][0-9]* frame=[1-9][0-9]* time=[1-9][0-9]*\)$/\1/p' "$tmp/preview-fresh.out")
+    pg_state_run "$pg_name" 0 --state-resume "${pg_pair#*:}" || return 1
+    pg_resumed=$(sed -n 's/^LIBRETRO_STATE_RESUME ok \(bytes=[1-9][0-9]* frame=[1-9][0-9]* time=[1-9][0-9]*\)$/\1/p' "$tmp/preview-fresh.out")
+    if [ -z "$pg_saved" ] || [ "$pg_saved" != "$pg_resumed" ]; then
+      echo "HARNESS_ERROR the fresh-process save and resume of $pg_name did not print equal ok lines: '$pg_saved' '$pg_resumed'"
+      return 2
+    fi
+    if ! pg_state_run "$pg_name" 1 --state-resume "${pg_pair#*:}" --no-load ||
+        ! grep -qx 'LIBRETRO_STATE_RESUME FAIL reason=continuation' "$tmp/preview-fresh.out"; then
+      echo "CONTROL BROKEN preview-state-fresh-noload"
+      return 1
+    fi
+  done
+  if ! pg_state_run tg16 1 --state-resume "PC Engine" ||
+      ! grep -qx 'LIBRETRO_STATE_RESUME FAIL reason=unserialize detail=profile' "$tmp/preview-fresh.out"; then
+    echo "CONTROL BROKEN preview-state-fresh-crossconsole"
+    return 1
+  fi
+  echo "PREVIEW_STATE_FRESH ok consoles=2 controls=no-load,cross-console"
+  return 0
+}
+
 stage_preview() {
   fixture_build_run || return $?
   stage_build || return $?
@@ -4981,6 +5019,7 @@ stage_preview() {
     echo "HARNESS_ERROR libretro_harness --state-roundtrip exited 0 without its marker"
     return 2
   fi
+  pg_state_fresh || return $?
   echo "PREVIEW_STAGE ok guard=accepted fixtures=3 state=roundtrip evidence=E0-repeatability-only"
   return 0
 }
@@ -8965,7 +9004,7 @@ run_stage() {
     # surface a passing stage's own summary marker (NAME_STAGE ok / NAME_NEG_RESULT ok)
     # so a focused --stage run and the plan verifies can read the evidence line; the
     # full run stays one CHECK line per stage, because only these summary lines print.
-    grep -E '^[A-Z][A-Z0-9_]*_(STAGE|NEG_RESULT) ok ' "$tmp/out" || true
+    grep -E '^([A-Z][A-Z0-9_]*_(STAGE|NEG_RESULT)|PREVIEW_STATE_FRESH) ok ' "$tmp/out" || true
   fi
   if [ "$rc" -ne 0 ]; then
     sed 's/^/    /' "$tmp/out"
