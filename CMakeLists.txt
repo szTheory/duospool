@@ -131,8 +131,8 @@ install(FILES LICENSE-MIT LICENSE-APACHE LICENSE-0BSD DESTINATION "${CMAKE_INSTA
 # The fuzz fast path (plan 06-07; D-265 to D-269): two targets, loader and script, written as plain functions in tests/fuzz (test code, never src/core or src/api). The loader target reaches the library through the PUBLIC
 # header only: ds_fuzz_replay links the duospool archive, whose public include directory is include/, and gets neither src/core nor src/api on its include path, so a harness that reached for ds_core.h would not compile.
 # The script target fuzzes ds_script_parse of src/runner/script.c, which needs ds_core.h for its static asserts, so that one file is compiled as its own object library with src/core visible to it alone.
-# ds_fuzz_replay is built in every preset with no fuzz engine (the fast gate runs it under the sanitize preset); it is never installed. The option DS_FUZZ (the fuzz preset, clang) also builds the two libFuzzer
-# executables ds_fuzz_loader and ds_fuzz_script from the one shim tests/fuzz/libfuzzer_main.c and a compile-time entry define; they link the libFuzzer runtime with -fsanitize=fuzzer, or the archive named by
+# ds_fuzz_replay is built in every preset with no fuzz engine (the fast gate runs it under the sanitize preset); it is never installed. The option DS_FUZZ (the fuzz preset, clang) also builds these libFuzzer
+# executables: ds_fuzz_loader and ds_fuzz_script (and ds_fuzz_state for the save-state load path) from the one shim tests/fuzz/libfuzzer_main.c and a compile-time entry define; they link the libFuzzer runtime with -fsanitize=fuzzer, or the archive named by
 # DS_LIBFUZZER_ARCHIVE (macOS, best effort, unclaimed: Apple clang ships no libFuzzer runtime, and Linux CI is the authority). The fast gate never builds them.
 add_library(ds_fuzz_script_parser OBJECT src/runner/script.c)
 target_include_directories(ds_fuzz_script_parser PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_SOURCE_DIR}/src/runner)
@@ -158,6 +158,20 @@ if(DS_FUZZ)
       target_link_options(ds_fuzz_${fuzz_target} PRIVATE -fsanitize=fuzzer)
     endif()
   endforeach()
+  # the save-state load path: its sources include the libretro adapter itself (tests/state/state_host.h), and ds_fuzz_state_seed writes the engine's seed at run time, so no state is committed
+  set(state_sources tests/fuzz/target_state.c hosts/libretro/ds_state.c)
+  add_executable(ds_fuzz_state tests/fuzz/libfuzzer_main.c tests/fuzz/plant.c ${state_sources})
+  target_compile_definitions(ds_fuzz_state PRIVATE DS_FUZZ_ENTRY=ds_fuzz_state)
+  add_executable(ds_fuzz_state_seed tests/fuzz/state_seed.c ${state_sources} tests/fuzz/plant.c)
+  foreach(state_target IN ITEMS ds_fuzz_state ds_fuzz_state_seed)
+    target_link_libraries(${state_target} PRIVATE duospool)
+    target_include_directories(${state_target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz ${CMAKE_CURRENT_SOURCE_DIR}/tests/state ${CMAKE_CURRENT_SOURCE_DIR}/hosts/libretro ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
+  endforeach()
+  if(DS_LIBFUZZER_ARCHIVE)
+    target_link_libraries(ds_fuzz_state PRIVATE "${DS_LIBFUZZER_ARCHIVE}" c++)
+  else()
+    target_link_options(ds_fuzz_state PRIVATE -fsanitize=fuzzer)
+  endif()
 endif()
 
 # The named-workload benchmark (plan 06-08; D-271 to D-274): ds_bench, a host tool like ds_runner (a wall clock is legal in tests/bench and nowhere in src/core or src/api), never installed, with no dependency beyond ds_core and the DSV1 reading of src/runner/dsv1.c.

@@ -7,7 +7,7 @@
 #        sh scripts/fuzz ci TARGET                 liveness first, then run for FUZZ_SECONDS (300): what the staged workflow calls
 #        sh scripts/fuzz liveness                  prove that the fuzz pipeline finds, reports and replays bugs
 #        sh scripts/fuzz promote TARGET CRASH_FILE [--origin RUN] [--plant NAME] [--bin PATH] [--out-root DIR]
-#   TARGET      loader or script
+#   TARGET      loader, script or state (the save-state load path; promote takes loader and script only, a state is over the cap of a regression file)
 #   CRASH_FILE  the raw bytes of an input that crashed a build (at most 4096 bytes, the cap of the harness); a libFuzzer crash-* file is such a file
 #   --origin RUN   the id of the run that found it (letters, digits, dot, underscore, dash); default local
 #   --plant NAME   pass --plant NAME to the replay binary for the confirmation (trap, heap or shift), for a crash that only a plant makes
@@ -21,9 +21,11 @@
 #
 # The engine commands (D-267, D-269, D-270). The fuzz preset (clang, -fsanitize=fuzzer-no-link,address,undefined, no allocation shim) builds ds_fuzz_loader, ds_fuzz_script and ds_fuzz_replay below build/fuzz. A missing libFuzzer
 # runtime is a harness error that names the clang diagnostic; on macOS the Homebrew llvm archive can be named by the variable DS_LIBFUZZER_ARCHIVE (an explicit path; macOS fuzzing is best effort and UNCLAIMED, Linux CI is the
-# authority). The scratch corpus is the seed hex files and the regression hex files of the target decoded to bytes by the replay driver's --unhex. run and ci write only below build/fuzz and a scratch directory.
+# authority). The scratch corpus is the seed hex files and the regression hex files of the target decoded to bytes by the replay driver's --unhex. The target state has neither: ds_fuzz_state_seed writes one valid state into the scratch
+# corpus at run time and -max_len is its size. run and ci write only below build/fuzz and a scratch directory.
 #   run/ci stdout  FUZZ_RESULT target= execs= cov= ft= seconds= seed= crashes=  (seed is GITHUB_RUN_NUMBER, 1 when unset); on a crash the reproducer as hex (the driver's --hex, at most 4096 bytes) between FUZZ_REPRODUCER_BEGIN
-#                  and FUZZ_REPRODUCER_END; the same lines go to the file named by GITHUB_STEP_SUMMARY when it is writable. A crash is never executed twice by run or ci.
+#                  and FUZZ_REPRODUCER_END; a crash of the target state also prints the first 200 bytes that differ from the seed (cmp -l: offset counted from 1, then the seed byte and the crash byte in octal) between FUZZ_STATE_DIFF_BEGIN and
+#                  FUZZ_STATE_DIFF_END; the same lines go to the file named by GITHUB_STEP_SUMMARY when it is writable. A crash is never executed twice by run or ci.
 #   liveness       for each plant (heap, shift, trap; plant.c) the loader harness runs with --plant=NAME over the seeds AND the saved input of that plant (tests/fuzz/plant/NAME.hex) for at most 30 s and must crash with the
 #                  expected report. This shows that the instrumented build, the sanitizer reports, the engine's crash artifact and the replay driver agree; it does NOT show that mutation discovers a 4-byte magic behind an accepted boot
 #                  (measured on the first run of this plan: no plant found by mutation alone in 9 runs of 30 s and 3 of 300 s on arm64 Linux, about 150 execs/s; the plant input is therefore in the liveness corpus). The crash file replayed through ds_fuzz_replay --plant NAME
@@ -64,8 +66,8 @@ fz_die() {
 
 fz_check_target() {
   case $1 in
-    loader|script) ;;
-    *) fz_die "the target is loader or script, not '$1'" ;;
+    loader|script|state) ;;
+    *) fz_die "the target is loader, script or state, not '$1'" ;;
   esac
 }
 
@@ -116,13 +118,17 @@ PROBE
     exit 2
   fi
   fz_replay=$fz_dir/ds_fuzz_replay
-  for b in "$fz_dir/ds_fuzz_loader" "$fz_dir/ds_fuzz_script" "$fz_replay"; do
+  for b in "$fz_dir/ds_fuzz_loader" "$fz_dir/ds_fuzz_script" "$fz_dir/ds_fuzz_state" "$fz_dir/ds_fuzz_state_seed" "$fz_replay"; do
     [ -x "$b" ] || fz_die "the fuzz build has no $b"
   done
 }
 
 # fz_corpus TARGET DIR MODE: the seeds (MODE seeds), the seeds and the regression files (MODE all) or the seeds and the saved input of the plant e_plant (MODE plant) decoded to raw bytes in DIR
 fz_corpus() {
+  if [ "$1" = state ]; then
+    "$fz_dir/ds_fuzz_state_seed" "$2/001" > "$fz_tmp/seed.out" 2>&1 || fz_die "the seed tool of the target state failed: $(head -1 "$fz_tmp/seed.out")"
+    return 0
+  fi
   c_i=0
   c_dirs="$repo/tests/fuzz/seeds/$1"
   if [ "$3" = all ]; then c_dirs="$c_dirs $repo/tests/fuzz/regress/$1"; fi
@@ -155,6 +161,7 @@ fz_engine() {
   case $e_t in
     loader) e_maxlen=$MAXLEN_LOADER ;;
     script) e_maxlen=$MAXLEN_SCRIPT ;;
+    state) e_maxlen=$(wc -c < "$e_dir/seed/001" | tr -d ' ') ;;
   esac
   set -- "$fz_dir/ds_fuzz_$e_t" "-max_total_time=$e_run" -timeout=10 -rss_limit_mb=2048 "-max_len=$e_maxlen" "-seed=$fz_seed" -use_value_profile=1 -print_final_stats=1 "-artifact_prefix=$e_dir/art/"
   if [ "$e_t" = script ]; then set -- "$@" "-dict=$repo/tests/fuzz/dict/script.dict"; fi
@@ -219,6 +226,11 @@ cmd_run() {
       echo "FUZZ_REPRODUCER_END"
     else
       echo "FUZZ_REPRODUCER_OMITTED target=$r_t bytes=$r_size over 4096"
+    fi
+    if [ "$r_t" = state ]; then
+      echo "FUZZ_STATE_DIFF_BEGIN bytes=$r_size"
+      cmp -l "$e_dir/seed/001" "$r_file" 2> /dev/null | sed -n '1,200p'
+      echo "FUZZ_STATE_DIFF_END"
     fi
   } > "$fz_tmp/result.txt"
   cat "$fz_tmp/result.txt"
