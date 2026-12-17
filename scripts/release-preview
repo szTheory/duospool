@@ -148,7 +148,7 @@ build: ubuntu-24.04 linux/amd64, CMake/Ninja, preview preset
 image: $image
 build_stamp: $stamp
 $(cat "$build_info")
-scope: plain HuCard only (128 KiB, 256 KiB, 384 KiB, 512 KiB, 1 MiB); 256x240 XRGB8888; 59.826 fps; 111862 Hz s16 stereo; 2-button pad; console option (TurboGrafx-16 default, PC Engine) read at load and reset; save slots and auto states (same state format and emulator behaviour only); no rewind, run-ahead or netplay
+scope: plain HuCard only (128 KiB, 256 KiB, 384 KiB, 512 KiB, 768 KiB, 1 MiB); 256x240 XRGB8888; 59.826 fps; 111862 Hz s16 stereo; 2-button pad; console option (TurboGrafx-16 default, PC Engine) read at load and reset; save slots and auto states (same state format and emulator behaviour only); no rewind, run-ahead or netplay
 console_check: $console_check
 evidence: E0 integration/repeatability only; no accuracy, compatibility or support claim
 EOF
@@ -166,7 +166,8 @@ At load, the RetroArch log shows a \`duospool-release id=$release_id;\` line, a 
 
 ## Scope
 
-- Plain HuCard only: 128 KiB, 256 KiB, 384 KiB, 512 KiB and 1 MiB in one content span, plain mapper.
+- Plain HuCard only: 128 KiB, 256 KiB, 384 KiB, 512 KiB, 768 KiB and 1 MiB in one content span, plain mapper.
+- The 768 KiB mapping is a modelling assumption (assumed, E0), exercised by synthetic conformance images only.
 - The 128 KiB and 512 KiB sizes are exercised by deterministic synthetic images with a two-load digest comparison; this is E0 repeatability only, not a picture or an accuracy claim.
 - Fixed 256x240 XRGB8888 video, 59.826 fps.
 - s16 interleaved stereo audio at 111,862 Hz; the frontend resamples.

@@ -85,8 +85,11 @@ version and in a `duospool-release id=...;` log line. No save state holds it.
 ## Scope and limits
 
 The release is plain HuCard only, with the plain mapper and one content span
-covering the five plain size classes: 128 KiB, 256 KiB, 384 KiB, 512 KiB and
-1 MiB. Video is 256x240 XRGB8888 at 59.826 fps, audio is s16 stereo at
+covering the six plain size classes: 128 KiB, 256 KiB, 384 KiB, 512 KiB,
+768 KiB and 1 MiB. The 768 KiB mapping is a modelling assumption (ledger entry
+LED-LOAD-0008) exercised by synthetic conformance images only.
+`v1.19-preview.2` and earlier refuse 768 KiB.
+Video is 256x240 XRGB8888 at 59.826 fps, audio is s16 stereo at
 111,862 Hz, and input is a 2-button pad. CD-ROM², SuperGrafx, firmware and
 persistent media are not supported. The one core option is Console, with
 TurboGrafx-16 (the default) and PC Engine. It is read when content loads or
