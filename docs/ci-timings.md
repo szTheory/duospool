@@ -1850,3 +1850,23 @@ lines; one run, one reading each.
 - Release step, local on an arm64 host with the build emulated: the `--build-only` package took 205 s and the publish run 166 s. Both build the module
   in the pinned image; no change is proposed.
 - No workflow was changed.
+
+## Review: macOS and Windows platform jobs (quick task 261217-0fv, 2026-12-17)
+
+Hosted runs of `platforms.yml` on the task branch, one reading each. Run 49994152575 failed on Windows at CMake configure; run 49998644673 passed both
+jobs.
+
+| Job | Run | Queue | Job | Steps |
+|-----|-----|-------|-----|-------|
+| `platform-macos` (`macos-26`) | 49994152575 | 9 min | 21 min 52 s | checkout 5 s, install tools 8 s, Platform test 21 min 30 s |
+| `platform-macos` | 49998644673 | 37 min | 21 min 8 s | |
+| `platform-windows` (`windows-2025`) | 49998644673 | under 10 s | 2 min 19 s | checkout 8 s, build cc65 13 s, Platform test 1 min 53 s |
+
+- Neither job runs on a pull request, so the pull-request critical path is unchanged except for the added static stage and the new controls of
+  `workflow-negatives` and `preview-negatives`.
+- macOS time is almost all the full gate; by the gaps between `CHECK` lines of the first run the largest stages were `sanitizers` 368 s, `conformance`
+  157 s and `determinism` 114 s. Tool setup is 8 s, so a cache would buy nothing.
+- The hosted macOS queue (9 and 37 min here) dominates the wait for a release proof. Dispatch the run before preparing a release.
+- Timeouts are 45 minutes for macOS and 10 minutes for Windows.
+- Opportunity, not made here: the macOS job could run a subset like the Windows one. It would drop coverage the owner asked to keep before a release, so
+  it needs its own scope.

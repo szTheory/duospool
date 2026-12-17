@@ -64,7 +64,7 @@ headless runner that writes raw video, the PSG log and raw audio as separate has
 artifact is the outcome `missing_artifact`, never a pass. A separate C consumer, built against an installed prefix after the source and build trees were
 deleted, links the static archive (no shared library) and prints the same machine time and digest as the in-tree runner; that proof runs on Linux and macOS and nothing
 is published. The fast gate replays the fuzz seeds and crash inputs under AddressSanitizer and UndefinedBehaviorSanitizer, and `ds_bench` asserts the output of three named workloads
-while it times them (the fast gate runs it without timing). A staged weekly workflow for fuzzing and benchmarks exists and has not yet run on a hosted runner.
+while it times them (the fast gate runs it without timing). A staged weekly workflow runs fuzzing and benchmarks on a hosted Linux runner.
 `docs/integration/libfuturo/MISMATCHES.tsv` records where the public header may differ from an outside C interface that is known here only from one secondhand paragraph,
 as reproducible cases on the DuoSpool side: every statement about the outside interface is assumed, nothing from it is in this repository, and a fit is not accuracy,
 compatibility or qualification.
@@ -102,6 +102,16 @@ This is the one documented local command. It runs every gate stage and ends with
 `CHECK RESULT FAIL`; run it before every commit that changes anything outside the documentation allowlist (below).
 
 CI runs the same command: sh scripts/check.
+
+Pull requests and pushes to `main` run Linux jobs only. macOS and Windows run in `.github/workflows/platforms.yml`, weekly (the work is skipped when
+`main` has no commit from the last eight days) and by manual dispatch, and are not required checks. The macOS job runs the full gate and the deprecated
+player's production build. The Windows job (MinGW gcc, `scripts/platform-windows`) does not run the full gate and does not build the headless runner;
+`tests/platform/windows.tsv` names what it runs and leaves out. Both compare the frame and audio digests of three fixtures with
+`tests/platform/digests.tsv`, which is repeatability only (E0).
+
+`scripts/release-preview` publishes only a commit that is on `origin/main` and for which the newest platform run passed both jobs. For a commit without
+one, run `gh workflow run platforms.yml --ref` with a branch or tag at that commit. `--build-only` needs no platform run. A release made by hand with
+`gh` does not pass through this check.
 
 The gate prints one line per stage (`CHECK <stage> PASS|FAIL|ERROR`) and writes the same verdicts to `build/gate/results.tsv`.
 
