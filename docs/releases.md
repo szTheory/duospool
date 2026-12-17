@@ -73,7 +73,7 @@ implementation are E0 repeatability only.
 | `LICENSE-MIT`, `LICENSE-APACHE`, `LICENSE-0BSD` | Licence texts of the code and the fixture |
 | `PROVENANCE.md` | Register of code copied from other projects |
 | `THIRD-PARTY-NOTICES.txt` | The MIT notice of the libretro API header compiled into the module |
-| `SHA256SUMS` | SHA-256 of every other file listed above the tarball |
+| `SHA256SUMS` | SHA-256 of every other asset (the copy inside the tarball has no tarball line) |
 | `REVISION` | Tag, full commit, build environment, build stamp, compiler, flags, scope, evidence tier |
 | `PREVIEW.md` | Release notes and fixture test card |
 | `duospool-<version>-linux-x86_64.tar.gz` | All of the above in one file |
