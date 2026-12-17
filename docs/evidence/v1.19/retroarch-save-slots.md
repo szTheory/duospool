@@ -23,21 +23,21 @@ The [wrapper](../../../scripts/retroarch-state-container) builds DuoSpool from
 `HEAD` with the two proof scripts from the working tree, builds RetroArch,
 disconnects the network and runs the
 [proof runner](../../../scripts/retroarch-state-proof.py). It stops its
-container and prints the scratch directory, which holds the logs, recordings
-and state files. Pass that directory as an argument to reuse the RetroArch
-build. It is not a CI job.
+container and prints the scratch directory. Each run writes its logs,
+recordings and state files into a new `run.*` directory there. Pass the scratch
+directory as an argument to reuse the RetroArch build. It is not a CI job.
 
 ## Identity
 
 | Input or artifact | Identity |
 | --- | --- |
-| DuoSpool source of the module | `6b2abe02909372f4b318d5884a10c705ab9e322c` |
+| DuoSpool source of the module | `7c8363004d377b6d0faca1da2319aa948cfc5154` |
 | Optimized libretro module | `duospool-build id=preview opt=1 test=0`, SHA-256 `c7d0cf7cbd259e8ddb89388430b9613f83f627239525fa4e4fbb408c4eb36c15` |
 | Shipped [duospool_libretro.info](../../../hosts/libretro/duospool_libretro.info) | SHA-256 `6a6f790a9d34fcd69a24323e8edacb4826c0e42f0d3817d4b8e79d4c174a6bfb` |
 | RetroArch source | v1.22.2, `69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576` |
 | RetroArch executable | SHA-256 `a5e896f73c165975caa208fddf3074b06f003e1791a8b1f4545082d51387a814` |
-| Proof runner | SHA-256 `f7ba56bf196faae4f3a68af55db399bed3f8ecb85949c17dad60244385c0527d` |
-| Container wrapper | SHA-256 `0dfc2a361e126e86058525060dc4a03e7cc6276a5f65ab58b904d26298724a59` |
+| Proof runner | SHA-256 `3891a6ff7359c68eb1f292f92d3461f7103d52a993aefe8bbc8390f6a71617f6` |
+| Container wrapper | SHA-256 `469181389896e16aab9f75fe5158e4a24f5fba108659f0239b9db3d17911eba2` |
 | Shared [fixture runner](../../../scripts/retroarch-fixture.py) | SHA-256 `5b0d3b5625b0d61aa02600116045d6b395d390fd0985b8daf57eb55fd2fcb2fc` |
 
 The observed tool versions were CMake 3.28.3, cc65 2.19, FFmpeg 6.1.1 and
@@ -47,7 +47,7 @@ runs, and with it the binary digests.
 ## Observations
 
 ```text
-RETROARCH_STATE_SOURCE revision=6b2abe02909372f4b318d5884a10c705ab9e322c
+RETROARCH_STATE_SOURCE revision=7c8363004d377b6d0faca1da2319aa948cfc5154
 RETROARCH_STATE_BINARY retroarch_sha256=a5e896f73c165975caa208fddf3074b06f003e1791a8b1f4545082d51387a814 core_sha256=c7d0cf7cbd259e8ddb89388430b9613f83f627239525fa4e4fbb408c4eb36c15 info_sha256=6a6f790a9d34fcd69a24323e8edacb4826c0e42f0d3817d4b8e79d4c174a6bfb
 RETROARCH_RECEIPT fixture=consumer-io.pce bytes=262144 sha256=76abddfa1fef24c07df054c846b931eeccd2d71c65bb76f2e56e951c83fe69bb
 RETROARCH_RECEIPT fixture=io-probe.pce bytes=262144 sha256=6bd914fafd978d4077cef0eb0d179aa6d767f3774a7f8c1b5023a676b96d7f3b
@@ -91,8 +91,8 @@ status are not used as proof.
 - **Auto state.** One process quits with Button I held and auto save on. The
   next loads it with auto load on. The control is one uninterrupted process.
 - **Missing file.** The same loading runs with no slot file, and with no auto
-  state file, failed the video comparison and logged no restore. Their PCM
-  result was `differs` in all three runs.
+  state file, failed both the video and the PCM comparison and logged no
+  restore. The runner requires both failures.
 - **Levels.** With rewind and run-ahead turned on, the frontend reported both
   unavailable for the shipped `.info`. A scratch copy declaring
   `deterministic` gave neither line. Both runs set run-ahead to one instance.
