@@ -111,6 +111,7 @@ struct dsr_opts {
     const char *mapper;
     uint32_t byte_order; /* 0 undeclared, 1 pce, 2 tg16 */
     uint32_t header;     /* 0 undeclared, 1 none, 2 copier_512 */
+    int count_unmod; /* --count-unmodelled: print the UNMODELLED line (261217-swp) */
     const char *bind[DS_FIELD_COUNT];
     const char *model_name[4];
     const char *model_value[4];

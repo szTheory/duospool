@@ -141,6 +141,22 @@ static void sink_ref_vid(struct sink_ref *r, const struct ds_vid_sink *s)
     r->records = NULL;
 }
 
+/* the unmodelled-access counts (261217-swp): a struct with no record memory, so only the struct checks apply */
+static void sink_ref_unmod(struct sink_ref *r, const struct ds_unmod *s)
+{
+    r->present = s != NULL;
+    r->obj = (uintptr_t)s;
+    r->obj_bytes = sizeof(struct ds_unmod);
+    r->obj_align = (size_t)_Alignof(struct ds_unmod);
+    r->rec_align = (size_t)1u;
+    r->rec_unit = (size_t)1u;
+    r->limit = 0u;
+    r->capacity = 0u;
+    r->rec = 0u;
+    r->rec_bytes = 0u;
+    r->records = NULL;
+}
+
 /* the record range of a sink whose struct has been accepted: 1 when it is usable (a capacity of zero uses no pointer) */
 static int record_range_ok(struct sink_ref *r)
 {
@@ -155,7 +171,7 @@ static int record_range_ok(struct sink_ref *r)
     return (uintptr_t)r->rec_bytes <= UINTPTR_MAX - r->rec; /* the range would wrap the address space */
 }
 
-#define DS_OBS_SINKS 5u /* the channels of the table: insn, dev, vid and the two audio sinks psg and pcm of plan 05-02 (D-198) */
+#define DS_OBS_SINKS 6u /* the channels of the table: insn, dev, vid and the two audio sinks psg and pcm of plan 05-02 (D-198), and the unmodelled-access counts */
 
 int ds_obs_overlaps_instance(const struct ds_instance *inst, const void *p, size_t n)
 {
@@ -177,6 +193,7 @@ uint32_t ds_obs_sinks_check(const struct ds_run_request *request, const struct d
     sink_ref_vid(&s[2], request->vid);
     sink_ref_psg(&s[3], request->psg);
     sink_ref_pcm(&s[4], request->pcm);
+    sink_ref_unmod(&s[5], request->unmod);
     /* 1: the sink structs (nothing of a sink is read before its struct is known to be aligned and clear of the call's memory and of every other struct) */
     for (i = 0u; i < DS_OBS_SINKS; i++) {
         if (s[i].present && ((s[i].obj % (uintptr_t)s[i].obj_align) != 0u || touches_call(s[i].obj, s[i].obj_bytes, inst, request, result))) {
@@ -343,6 +360,24 @@ void ds_obs_begin(struct ds_obs_log *log, const struct ds_run_request *request, 
     log->pcm.first = machine_time / (uint64_t)DS_CONST_psg_mclk_per_sample + (machine_time % (uint64_t)DS_CONST_psg_mclk_per_sample != 0u ? UINT64_C(1) : UINT64_C(0));
     log->pcm.cursor = log->pcm.first;
     write_pheader(&log->pcm); /* chan_open wrote the first 16 bytes of the 32-byte pcm header; this writes all of them */
+    log->unmod_out = request->unmod;
+    log->unmod = (struct ds_unmod){{0u}, 0u, 0u, 0u, 0u};
+    if (log->unmod_out != NULL) {
+        *log->unmod_out = log->unmod;
+    }
+}
+
+void ds_obs_unmod(struct ds_obs_log *log, uint32_t kind, uint32_t phys, uint32_t pc)
+{
+    if (log == NULL || log->unmod_out == NULL || kind == (uint32_t)DS_UNMOD_NONE || kind >= (uint32_t)DS_UNMOD_KINDS) {
+        return;
+    }
+    log->unmod.count[kind] = log->unmod.count[kind] + UINT64_C(1);
+    if (log->unmod.first_kind == (uint32_t)DS_UNMOD_NONE) {
+        log->unmod.first_kind = kind;
+        log->unmod.first_phys = phys;
+        log->unmod.first_pc = pc;
+    }
 }
 
 void ds_obs_end(struct ds_obs_log *log)
@@ -353,6 +388,9 @@ void ds_obs_end(struct ds_obs_log *log)
         write_vheader(&log->vid);
         write_header(&log->psg);
         write_pheader(&log->pcm);
+        if (log->unmod_out != NULL) {
+            *log->unmod_out = log->unmod;
+        }
     }
 }
 

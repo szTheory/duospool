@@ -44,7 +44,7 @@ static void on_signal(int sig)
 static void usage(void)
 {
     fputs("usage: duospool-run --rom FILE --profile ID:REV [--bind FIELD=VAL]... [--model NAME=VAL]... [--mapper M] [--byte-order pce|tg16] [--header none|copier_512]\n"
-          "                    [--seed N] [--input FILE.dsin] --until-mclk N --verdict dsv1:ID:CHECKS|none [--expect LIST] --out DIR [--stop-on-verdict] [--max-bytes N]\n"
+          "                    [--seed N] [--input FILE.dsin] --until-mclk N --verdict dsv1:ID:CHECKS|none [--expect LIST] --out DIR [--stop-on-verdict] [--max-bytes N] [--count-unmodelled]\n"
           "       duospool-run --version\n"
           "       duospool-run --verify DIR   (re-read DIR/run.manifest and every expected artifact; exit code as below, missing_artifact when one is absent, short, long or altered)\n"
           "       duospool-run --summary DIR  (re-read DIR/video.dsvr after the same verify gate and print TAG key=value observations; missing_artifact when the directory is incomplete or video.dsvr is absent, harness_failure when the stream is malformed)\n"
@@ -87,7 +87,7 @@ static int parse_u64(const char *s, uint64_t *out)
     return 0;
 }
 
-enum { F_ROM = 1u, F_PROFILE = 2u, F_MAPPER = 4u, F_ORDER = 8u, F_HEADER = 16u, F_SEED = 32u, F_INPUT = 64u, F_UNTIL = 128u, F_VERDICT = 256u, F_EXPECT = 512u, F_OUT = 1024u, F_STOPV = 2048u, F_CHUNK = 4096u, F_MAXB = 8192u, F_RAISE = 16384u, F_SINK = 32768u };
+enum { F_ROM = 1u, F_PROFILE = 2u, F_MAPPER = 4u, F_ORDER = 8u, F_HEADER = 16u, F_SEED = 32u, F_INPUT = 64u, F_UNTIL = 128u, F_VERDICT = 256u, F_EXPECT = 512u, F_OUT = 1024u, F_STOPV = 2048u, F_CHUNK = 4096u, F_MAXB = 8192u, F_RAISE = 16384u, F_SINK = 32768u, F_UNMOD = 65536u };
 
 /* the value of a flag: the next argument, which must exist and must not itself be a flag */
 static const char *take(int argc, char **argv, int *i)
@@ -272,6 +272,14 @@ static const char *parse_args(int argc, char **argv, struct dsr_opts *o, const c
             o->stop_on_verdict = 1;
             continue;
         }
+        if (strcmp(a, "--count-unmodelled") == 0) {
+            if ((seen & F_UNMOD) != 0u) {
+                return "usage_repeated_flag";
+            }
+            seen |= F_UNMOD;
+            o->count_unmod = 1;
+            continue;
+        }
         if (strcmp(a, "--rom") == 0) {
             bit = F_ROM;
         } else if (strcmp(a, "--profile") == 0) {
@@ -440,6 +448,7 @@ struct run {
     int pcm_header;
     uint64_t machine_time;
     uint64_t steps;
+    struct ds_unmod unmod; /* the sum over the calls; first_* from the first call that saw one */
     const char *fail;   /* a harness failure reason, NULL when none */
     const char *stop;   /* until, callback, cancelled or aborted */
     int cancelled;
@@ -555,6 +564,30 @@ static uint64_t bytes_written(const struct run *r)
     return total;
 }
 
+static void add_unmod(struct ds_unmod *sum, const struct ds_unmod *call)
+{
+    unsigned k;
+
+    for (k = 0u; k < (unsigned)DS_UNMOD_KINDS; k++) {
+        sum->count[k] += call->count[k];
+    }
+    if (sum->first_kind == (uint32_t)DS_UNMOD_NONE) {
+        sum->first_kind = call->first_kind;
+        sum->first_phys = call->first_phys;
+        sum->first_pc = call->first_pc;
+    }
+}
+
+/* the one line of --count-unmodelled: stdout only, no artifact and no manifest entry */
+static void print_unmod(const struct ds_unmod *u)
+{
+    static const char *const names[DS_UNMOD_KINDS] = {"none", "io_r", "io_w", "bank_r", "bank_w", "rom_w"};
+
+    printf("UNMODELLED io_r=%llu io_w=%llu bank_r=%llu bank_w=%llu rom_w=%llu first=%s first_bank=0x%02x first_offset=0x%04x first_pc=0x%04x " EVIDENCE "\n", (unsigned long long)u->count[DS_UNMOD_IO_R], (unsigned long long)u->count[DS_UNMOD_IO_W],
+           (unsigned long long)u->count[DS_UNMOD_BANK_R], (unsigned long long)u->count[DS_UNMOD_BANK_W], (unsigned long long)u->count[DS_UNMOD_ROM_W], u->first_kind < (uint32_t)DS_UNMOD_KINDS ? names[u->first_kind] : "none", (unsigned)(u->first_phys >> 13u),
+           (unsigned)(u->first_phys & 0x1FFFu), (unsigned)u->first_pc);
+}
+
 /* the chunk loop: one ds_run call per chunk up to min(until, the next multiple of the chunk), the sinks drained and hashed after every call (D-254) */
 static void run_chunks(struct run *r)
 {
@@ -565,6 +598,7 @@ static void run_chunks(struct run *r)
     for (;;) {
         struct ds_run_request rq;
         struct ds_run_result res;
+        struct ds_unmod um;
         uint64_t next = (t / o->chunk + 1u) * o->chunk;
         uint64_t target = o->until < next ? o->until : next;
         const char *why;
@@ -580,11 +614,15 @@ static void run_chunks(struct run *r)
         rq.vid = (o->expect & DSR_EXP_VIDEO) != 0u ? &r->vsk : NULL;
         rq.psg = (o->expect & DSR_EXP_PSG) != 0u ? &r->psk : NULL;
         rq.pcm = (o->expect & DSR_EXP_PCM) != 0u ? &r->csk : NULL;
+        rq.unmod = o->count_unmod ? &um : NULL;
         reason = ds_run(r->inst, &rq, &res);
         if (reason == (uint32_t)DS_RUN_REASON_REFUSED) {
             r->fail = ds_run_refusal_name(res.refusal) != NULL ? ds_run_refusal_name(res.refusal) : "run_refused";
             r->stop = "aborted";
             return;
+        }
+        if (o->count_unmod) {
+            add_unmod(&r->unmod, &um);
         }
         t = res.machine_time;
         r->machine_time = t;
@@ -983,6 +1021,9 @@ int main(int argc, char **argv)
             outcome = vr.outcome;
             why = vr.reason;
         }
+    }
+    if (o.count_unmod) {
+        print_unmod(&r.unmod);
     }
     printf("outcome=%s reason=%.60s stop=%.12s " EVIDENCE "\n", ds_outcome_name(outcome), why, r.stop);
     return (int)outcome;

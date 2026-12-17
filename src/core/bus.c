@@ -115,6 +115,14 @@ static void log_dev(const struct ds_instance *inst, const struct ds_bus *bus, ui
     }
 }
 
+/* an access the model ignores, counted in the observation log (261217-swp): it changes nothing the guest can see */
+static void note_unmod(const struct ds_bus *bus, uint32_t kind, uint32_t phys)
+{
+    if (bus != NULL) {
+        ds_obs_unmod(bus->obs, kind, phys, bus->pc);
+    }
+}
+
 static uint8_t hw_read(struct ds_instance *inst, struct ds_bus *bus, uint32_t offset)
 {
     uint32_t reg = offset & 0x3FFu;
@@ -151,6 +159,7 @@ static uint8_t hw_read(struct ds_instance *inst, struct ds_bus *bus, uint32_t of
         break;
     default: /* windows 6 and 7: no device, the unmapped constant, no side effect */
         value = (uint8_t)DS_UNMAPPED_READ;
+        note_unmod(bus, (uint32_t)DS_UNMOD_IO_R, HW_PAGE_PHYS | offset);
         return value;
     }
     inst->io_buffer = value;
@@ -229,6 +238,7 @@ static void hw_write(struct ds_instance *inst, struct ds_bus *bus, uint32_t offs
         ds_io_write(inst, value);
         break;
     default: /* the empty windows */
+        note_unmod(bus, (uint32_t)DS_UNMOD_IO_W, HW_PAGE_PHYS | offset);
         break;
     }
     if ((offset >> 10u) <= (uint32_t)HW_IRQ) { /* every write to windows 0 to 5 is logged, a device or not (D-119); windows 6 and 7 have none */
@@ -251,6 +261,7 @@ uint8_t ds_bus_read(struct ds_instance *inst, struct ds_bus *bus, uint16_t addr)
         return hw_read(inst, bus, offset);
     case BC_UNMAPPED:
     default:
+        note_unmod(bus, (uint32_t)DS_UNMOD_BANK_R, (bank << 13u) | offset);
         break;
     }
     return (uint8_t)DS_UNMAPPED_READ;
@@ -268,8 +279,11 @@ void ds_bus_write(struct ds_instance *inst, struct ds_bus *bus, uint16_t addr, u
         hw_write(inst, bus, offset_of(addr), value, (uint32_t)DS_DEV_WRITE);
         break;
     case BC_HUCARD: /* ROM and every unmapped bank ignore a write (D-103, D-104) */
+        note_unmod(bus, (uint32_t)DS_UNMOD_ROM_W, (bank << 13u) | offset_of(addr));
+        break;
     case BC_UNMAPPED:
     default:
+        note_unmod(bus, (uint32_t)DS_UNMOD_BANK_W, (bank << 13u) | offset_of(addr));
         break;
     }
 }

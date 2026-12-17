@@ -409,6 +409,17 @@ struct ds_psg_sink;
 struct ds_pcm_sink;
 struct ds_obs_log;
 
+/* what one ds_run call saw that the model ignores (quick task 261217-swp): reads and writes of the empty windows 6 and 7 of the hardware page, reads and writes of unmapped banks, writes to the HuCard, and the first of them. Output only, zeroed at the start and written at the end of every
+ * accepted call, never read; a diagnostic of the observation log, never machine state. A call that returns before its first step leaves the zeros */
+enum ds_unmod_kind { DS_UNMOD_NONE = 0, DS_UNMOD_IO_R = 1, DS_UNMOD_IO_W = 2, DS_UNMOD_BANK_R = 3, DS_UNMOD_BANK_W = 4, DS_UNMOD_ROM_W = 5, DS_UNMOD_KINDS = 6 };
+struct ds_unmod {
+    uint64_t count[DS_UNMOD_KINDS]; /* indexed by enum ds_unmod_kind; [0] stays 0 */
+    uint32_t first_kind;            /* enum ds_unmod_kind of the first one of the call, DS_UNMOD_NONE when there is none */
+    uint32_t first_phys;            /* its 21-bit physical address */
+    uint32_t first_pc;              /* the pc the bus was given */
+    uint32_t pad;                   /* always 0 */
+};
+
 /* the run request: an absolute deadline in master clocks, never a budget (D-93); insn is the caller-owned instruction sink, dev the caller-owned device-register sink, vid the caller-owned video sink (appended last in plan 04-02), psg the PSG register-write
  * sink and pcm the raw-audio frame sink (appended last together in plan 05-02, D-198) (NULL = none, ds_obs.h) */
 struct ds_run_request {
@@ -422,6 +433,7 @@ struct ds_run_request {
     struct ds_vid_sink *vid;
     struct ds_psg_sink *psg;
     struct ds_pcm_sink *pcm;
+    struct ds_unmod *unmod; /* appended last (261217-swp): the counts of ignored accesses, NULL = none */
 };
 
 struct ds_run_result {
