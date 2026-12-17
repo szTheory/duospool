@@ -1,0 +1,163 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# sweep-library - the owner-local compatibility sweep (quick task 261217-swp). It runs every *.pce file under DIR, one duospool-run process per run, each in a fresh temporary directory under a watchdog, and places it on the closed ladder
+#   refused(reason) > admitted > video > non-uniform > audio > responds
+# A rung needs every rung below it. video: at least --min-frames frames with a non-black dot. non-uniform: at least --min-frames frames whose display lines hold two colours. audio: at least --min-changes PCM frames differ from
+# the one before. responds: a second run under a fixed press script gives other video or other audio. A run that hangs, overruns or fails after boot is error(reason), outside the ladder. A title below audio is run again with the
+# other console value, and other=advances says that it then climbs higher. Failures are grouped by rung, reason, first unmodelled access and that flag.
+# Every observation is E0 (repeatability of this implementation). No rung says a title works. DIR is only read.
+#
+# usage: sweep-library [--runner PATH] [--until-mclk N] [--timeout S] [--min-frames N] [--min-changes N] [--report FILE] DIR
+#   --report FILE   one tab-separated row per title, WITH file names. Inside this work tree it must be a gitignored path.
+# stdout: counts only, no file name and no path, every line ending evidence=none
+# exit  : 0 a complete sweep | 2 usage, no input or a harness error
+set -eu
+LC_ALL=C; export LC_ALL
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+
+die() { printf 'SWEEP_LADDER_REFUSED reason=%s evidence=none\n' "$1"; exit 2; }
+is_uint() { case $1 in ''|*[!0-9]*) return 1 ;; esac; return 0; }
+
+runner=$root/build/gate/duospool-run
+until=214772700     # ten seconds of machine time
+limit=120           # wall seconds per run
+min_frames=30
+min_changes=1000
+report=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --runner) [ $# -ge 2 ] || die usage; runner=$2; shift 2 ;;
+    --until-mclk) [ $# -ge 2 ] || die usage; until=$2; shift 2 ;;
+    --timeout) [ $# -ge 2 ] || die usage; limit=$2; shift 2 ;;
+    --min-frames) [ $# -ge 2 ] || die usage; min_frames=$2; shift 2 ;;
+    --min-changes) [ $# -ge 2 ] || die usage; min_changes=$2; shift 2 ;;
+    --report) [ $# -ge 2 ] || die usage; report=$2; shift 2 ;;
+    -*) die usage ;;
+    *) break ;;
+  esac
+done
+[ $# -eq 1 ] || die usage
+dir=$1
+for v in "$until" "$limit" "$min_frames" "$min_changes"; do is_uint "$v" || die usage; done
+[ -d "$dir" ] || die no_directory
+[ -x "$runner" ] || die no_runner
+runner=$(cd "$(dirname "$runner")" && pwd)/$(basename "$runner")
+dir=$(cd "$dir" && pwd)
+
+if [ -n "$report" ]; then
+  rdir=$(cd "$(dirname "$report")" 2>/dev/null && pwd -P) || die report_directory
+  report=$rdir/$(basename "$report")
+  top=$(git -C "$rdir" rev-parse --show-toplevel 2>/dev/null || true)
+  # names are owner data: a report inside a work tree must be ignored by it
+  if [ -n "$top" ] && ! git -C "$rdir" check-ignore -q "$report"; then die report_would_be_tracked; fi
+fi
+
+tmp=$(mktemp -d)
+cleanup() { find "$tmp" -depth -delete 2>/dev/null || true; }
+trap 'rc=$?; cleanup; exit $rc' EXIT
+trap 'exit 2' HUP INT TERM
+
+find "$dir" -type f ! -name '.*' | sort > "$tmp/all"
+grep -i '\.pce$' "$tmp/all" > "$tmp/list" || true
+titles=$(awk 'END { print NR }' "$tmp/list")
+skipped=$(($(awk 'END { print NR }' "$tmp/all") - titles))
+[ "$titles" -gt 0 ] || die no_input
+
+# the fixed press script: RUN, then I, once in each tenth of the bound after the first fifth
+awk -v until="$until" 'BEGIN {
+  print "duospool-input 1"; step = int(until / 10)
+  for (k = 2; k < 10; k++) {
+    at = k * step
+    printf "%.0f 1 run\n%.0f 1 none\n%.0f 1 i\n%.0f 1 none\n", at, at + int(step / 5), at + int(step / 2), at + int(step * 7 / 10)
+  }
+  print "end"
+}' > "$tmp/press.dsin"
+
+# run_one ROM OUT D6 [INPUT]: one process, its own directory as cwd, HOME and TMPDIR; sets run_reason to "" (a complete run) or to the refusal or error reason, run_class to ok, refused or error
+run_one() {
+  rm -f "$tmp/timed_out"
+  mkdir "$2" "$2/home"
+  (
+    cd "$2/home"
+    HOME=$2/home TMPDIR=$2/home exec "$runner" --rom "$1" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none \
+      --bind io_1000_d6_value="$3" --bind io_1000_d7_value=1 --bind lines_per_frame=263 --bind psg_tick_divisor=6 --bind powerup_policy=zero \
+      --bind content_byte_order=pce --bind content_copier_header=refuse ${4:+--input "$4"} \
+      --until-mclk "$until" --max-bytes 2147483648 --verdict none --expect time,video,pcm --count-unmodelled --out "$2/out"
+  ) > "$2/log" 2>&1 &
+  rp=$!
+  ( i=0; while [ "$i" -lt $((limit * 5)) ]; do sleep 0.2; kill -0 "$rp" 2>/dev/null || exit 0; i=$((i + 1)); done; : > "$tmp/timed_out"; kill -9 "$rp" 2>/dev/null ) > /dev/null 2>&1 &
+  wp=$!
+  if wait "$rp"; then :; else :; fi
+  kill "$wp" 2>/dev/null || true
+  wait "$wp" 2>/dev/null || true
+  stop=$(sed -n 's/^outcome=[a-z_]* reason=[^ ]* stop=\([a-z_]*\) .*$/\1/p' "$2/log")
+  run_reason=$(sed -n 's/^outcome=[a-z_]* reason=\([A-Za-z0-9._:-]*\) .*$/\1/p' "$2/log")
+  if [ -f "$tmp/timed_out" ]; then run_class=error; run_reason=watchdog
+  elif [ "$stop" = until ]; then run_class=ok; run_reason=""
+  elif [ "$stop" = none ]; then run_class=refused
+  else run_class=error; run_reason=${run_reason:-no_outcome}
+  fi
+}
+
+# climb ROM D6 TAG: sets rung, reason, video, nonuniform, audio, responds and unmod (the UNMODELLED fields)
+climb() {
+  video=0; nonuniform=0; audio=0; responds=0
+  unmod="io_r=0 io_w=0 bank_r=0 bank_w=0 rom_w=0 first=none first_bank=0x00 first_offset=0x0000 first_pc=0x0000"
+  run_one "$1" "$tmp/$3" "$2"
+  reason=${run_reason:--}
+  if [ "$run_class" != ok ]; then rung="$run_class($run_reason)"; rank=0; return 0; fi
+  unmod=$(sed -n 's/^UNMODELLED \(.*\) evidence=[A-Za-z0-9-]*$/\1/p' "$tmp/$3/log")
+  [ -n "$unmod" ] || die no_unmodelled_line
+  "$runner" --summary "$tmp/$3/out" > "$tmp/$3/sum" 2>&1 || die summary_incomplete
+  nb=$(sed -n 's/^VIDEO_ALL .* frames_nonblack=\([0-9]*\) .*$/\1/p' "$tmp/$3/sum")
+  nu=$(sed -n 's/^VIDEO_ALL .* frames_nonuniform=\([0-9]*\)$/\1/p' "$tmp/$3/sum")
+  is_uint "$nb" && is_uint "$nu" || die summary_incomplete
+  [ "$nb" -lt "$min_frames" ] || video=1
+  [ "$nu" -lt "$min_frames" ] || nonuniform=1
+  # raw audio: a 33-byte header, then 8-byte frames (two u32 words); the count stops at the threshold. The missing-file test stands in for od's status, which a pipe hides
+  [ -s "$tmp/$3/out/pcm.dspa" ] || die audio_unreadable
+  changes=$(od -An -v -j 33 -t x4 "$tmp/$3/out/pcm.dspa" 2>/dev/null | awk -v want="$min_changes" '{
+    for (i = 1; i <= NF; i++) { frame = frame $i; if (++k % 2 == 0) { if (seen && frame != prev) n++; prev = frame; seen = 1; frame = "" } }
+    if (n >= want) exit
+  } END { print n + 0 }')
+  [ "$changes" -lt "$min_changes" ] || audio=1
+  run_one "$1" "$tmp/$3.in" "$2" "$tmp/press.dsin"
+  [ "$run_class" = ok ] || die "press_run_${run_class}"
+  if cmp -s "$tmp/$3/out/video.dsvr" "$tmp/$3.in/out/video.dsvr" && cmp -s "$tmp/$3/out/pcm.dspa" "$tmp/$3.in/out/pcm.dspa"; then :; else responds=1; fi
+  if [ "$video" -eq 0 ]; then rung=admitted; rank=1
+  elif [ "$nonuniform" -eq 0 ]; then rung=video; rank=2
+  elif [ "$audio" -eq 0 ]; then rung=non-uniform; rank=3
+  elif [ "$responds" -eq 0 ]; then rung=audio; rank=4
+  else rung=responds; rank=5
+  fi
+}
+
+: > "$tmp/rows"
+n=0
+while IFS= read -r file; do
+  n=$((n + 1))
+  climb "$file" 0 "a$n"
+  a_rung=$rung; a_rank=$rank; a_reason=$reason; a_flags="video=$video nonuniform=$nonuniform audio=$audio responds=$responds"; a_unmod=$unmod
+  other=-
+  find "$tmp" -mindepth 1 -maxdepth 1 -type d -exec find {} -depth -delete \;
+  # the console value is a setting, not a fault of the title: try the other one for a title that stops early
+  if [ "$a_rank" -ge 1 ] && [ "$a_rank" -le 3 ]; then
+    climb "$file" 1 "b$n"
+    if [ "$rank" -gt "$a_rank" ]; then other=advances; else other=same; fi
+    find "$tmp" -mindepth 1 -maxdepth 1 -type d -exec find {} -depth -delete \;
+  fi
+  first=$(printf '%s\n' "$a_unmod" | sed -n 's/^.* first=\([a-z_]*\) first_bank=\([0-9a-fx]*\) .*$/\1@\2/p')
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$a_rung" "$a_reason" "$first" "$other" "$a_flags" "$a_unmod" "${file#"$dir"/}" >> "$tmp/rows"
+done < "$tmp/list"
+
+if [ -n "$report" ]; then
+  { printf 'rung\treason\tfirst_unmodelled\tother_console\tflags\tunmodelled\tfile\n'; cat "$tmp/rows"; } > "$report"
+fi
+
+printf 'SWEEP_LADDER format=1 until_mclk=%s evidence=none\n' "$until"
+awk -F '\t' '{ n[$1]++ } END { for (r in n) printf "RUNG name=%s titles=%d evidence=none\n", r, n[r] }' "$tmp/rows" | sort
+awk -F '\t' '$1 != "responds" { n["rung=" $1 " first_unmodelled=" $3 " other_console=" $4]++ } END { for (g in n) printf "%d\t%s\n", n[g], g }' "$tmp/rows" | sort -t "$(printf '\t')" -k1,1nr -k2 | awk -F '\t' '{ printf "GROUP titles=%d %s evidence=none\n", $1, $2 }'
+printf 'SWEEP_LADDER_COMPLETE titles=%s skipped_files=%s evidence=none\n' "$titles" "$skipped"
