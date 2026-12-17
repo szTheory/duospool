@@ -35,7 +35,7 @@
 #     WF_DEPENDABOT            ROOT/.github/dependabot.yml is missing or lacks version 2, the github-actions ecosystem, monthly, or the group
 #     WF_STAGED                staged.yml only (plan 06-09, D-270): a trigger other than schedule and workflow_dispatch (pull request and push among them), a
 #                              dispatch input, or a strategy or matrix key
-#     WF_PLATFORMS             platforms.yml only (quick task 261217-0fv), which the repository itself must hold: either job missing; a job other than platform-macos (macos-26) and platform-windows (windows-2025) or not named
+#     WF_PLATFORMS             platforms.yml only (quick task 261217-0fv), which the repository itself must hold: a trigger other than schedule and workflow_dispatch or a dispatch input; either job missing; a job other than platform-macos (macos-26) and platform-windows (windows-2025) or not named
 #                              as its id; a job-level if, needs, strategy or matrix; a job without the exact Change check line, or without a Platform test step that has
 #                              exactly the guard and exactly the allowed run lines; any other line that mentions GITHUB_ENV or PLATFORM_RUN. There only, a runner
 #                              other than ubuntu-24.04 is allowed and the timeout cap is 60.
