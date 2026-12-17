@@ -83,6 +83,7 @@ struct ds_libretro_state {
     void *machine_mem;
     size_t machine_mem_size;
     duospool_machine *machine;
+    void *scratch_mem; /* a second instance block, made at content load: a state load is judged in it and allocates nothing */
     uint8_t *content;
     size_t content_len;
     uint8_t *video_sink;
@@ -203,6 +204,7 @@ static int16_t ds_pcm_s16(uint32_t sample)
 /* release every buffer the singleton owns and clear it; idempotent, used by unload, deinit and every load refusal */
 static void ds_release(void)
 {
+    free(g.scratch_mem);
     free(g.machine_mem);
     free(g.content);
     free(g.video_sink);
@@ -277,24 +279,31 @@ static int ds_boot_machine(void)
     return 1;
 }
 
-/* the machine block is host memory: size and alignment come from the API, and aligned_alloc needs a multiple of the alignment */
-static int ds_alloc_machine(void)
+/* the machine block is host memory: size and alignment come from the API, and aligned_alloc needs a multiple of the alignment.
+ * A zeroed block, or NULL; *block_size receives its size */
+static void *ds_alloc_instance(size_t *block_size)
 {
     size_t size = duospool_machine_size();
     size_t align = duospool_machine_align();
     size_t rounded;
+    void *block;
 
     if (size == 0u || align == 0u || (align & (align - 1u)) != 0u || size > SIZE_MAX - (align - 1u)) {
-        return 0;
+        return NULL;
     }
     rounded = ((size + align - 1u) / align) * align;
-    g.machine_mem = aligned_alloc(align, rounded);
-    if (g.machine_mem == NULL) {
-        return 0;
+    block = aligned_alloc(align, rounded);
+    if (block != NULL) {
+        memset(block, 0, rounded);
+        *block_size = rounded;
     }
-    memset(g.machine_mem, 0, rounded);
-    g.machine_mem_size = rounded;
-    return 1;
+    return block;
+}
+
+static int ds_alloc_machine(void)
+{
+    g.machine_mem = ds_alloc_instance(&g.machine_mem_size);
+    return g.machine_mem != NULL;
 }
 
 /* validate one DSVR v1 line record before any field of it is used (T-14-04): version 1, the u16 size equal to 64 plus the 8-byte-rounded
@@ -487,8 +496,11 @@ void retro_set_environment(retro_environment_t cb)
     struct retro_log_callback log_callback;
 
     ds_environ = cb;
-    ds_log = NULL;
-    if (cb != NULL) {
+    /* a logger already obtained is kept: RetroArch calls this again with every query refused, and the refusal of a state load
+     * comes after that call */
+    if (cb == NULL) {
+        ds_log = NULL;
+    } else {
         memset(&log_callback, 0, sizeof log_callback);
         if (cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log_callback) && log_callback.log != NULL) {
             ds_log = log_callback.log;
@@ -878,6 +890,16 @@ bool retro_load_game(const struct retro_game_info *game)
     g.pcm_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, DS_LIBRETRO_PCM_BYTES);
     if (g.pcm_sink == NULL) {
         ds_logf(RETRO_LOG_ERROR, "duospool: load refused reason=pcm_alloc");
+        ds_release();
+        return false;
+    }
+    {
+        size_t scratch_size = 0u;
+
+        g.scratch_mem = ds_alloc_instance(&scratch_size);
+    }
+    if (g.scratch_mem == NULL) {
+        ds_logf(RETRO_LOG_ERROR, "duospool: load refused reason=scratch_alloc");
         ds_release();
         return false;
     }

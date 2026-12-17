@@ -47,24 +47,12 @@ const char *ds_state_result_name(enum ds_state_result result)
     return (size_t)result < sizeof names / sizeof names[0] ? names[result] : "invalid";
 }
 
-static struct ds_instance *scratch_copy(const struct ds_instance *live)
-{
-    size_t align = ds_instance_align();
-    size_t rounded = ((ds_instance_size() + align - 1u) / align) * align;
-    struct ds_instance *scratch = aligned_alloc(align, rounded);
-
-    if (scratch != NULL) {
-        memcpy(scratch, live, ds_instance_size());
-    }
-    return scratch;
-}
-
 /*
- * The checks, in order. Nothing beyond the proven length is read, and live is only read. On DS_STATE_OK *scratch_out owns the
- * restored copy (the caller frees it) and *derived holds the adapter state of the file.
+ * The checks, in order. Nothing beyond the proven length is read, and live is only read. On DS_STATE_OK env->scratch holds the
+ * restored copy and *derived holds the adapter state of the file.
  */
 static enum ds_state_result admit(const struct ds_instance *live, const struct ds_state_env *env, const uint8_t *in, size_t len,
-                                  struct ds_instance **scratch_out, struct ds_state_adapter *derived, const char **detail)
+                                  struct ds_state_adapter *derived, const char **detail)
 {
     uint8_t digest[DS_SHA256_BYTES];
     uint8_t profile[DS_DIGEST_BYTES];
@@ -125,23 +113,24 @@ static enum ds_state_result admit(const struct ds_instance *live, const struct d
         *detail = "reserved";
         return DS_STATE_INVALID;
     }
-    scratch = scratch_copy(live);
+    scratch = env->scratch;
     if (scratch == NULL) {
         *detail = "alloc";
         return DS_STATE_NOT_READY;
     }
+    memcpy(scratch, live, ds_instance_size());
     status = ds_restore(scratch, in + DS_STATE_OFF_CORE, ds_snapshot_size());
     if (status != (uint32_t)DS_SNAPREF_NONE) {
         const char *name = ds_snapshot_refusal_name(status);
 
         *detail = name != NULL ? name : "snapshot";
-        goto invalid;
+        return DS_STATE_INVALID;
     }
     t = scratch->machine_time;
     frame_mclk = env->frame_mclk;
     if (t >= (UINT64_C(1) << 62) || t < frame_mclk + 1u || (t - 1u) % frame_mclk >= ds_max_step_mclk()) {
         *detail = "time";
-        goto invalid;
+        return DS_STATE_INVALID;
     }
     derived->frame_index = (t - 1u) / frame_mclk;
     derived->machine_time = t;
@@ -149,73 +138,66 @@ static enum ds_state_result admit(const struct ds_instance *live, const struct d
     carry = in + DS_STATE_OFF_CARRY;
     if (carry_len < 64u || carry_len > DS_STATE_CARRY_BYTES) {
         *detail = "carry_len";
-        goto invalid;
+        return DS_STATE_INVALID;
     }
     if (!env->record_valid(carry, carry_len) || get_u16(carry + 16u) != carry_len ||
         get_u32(carry + 8u) != (uint32_t)derived->frame_index || get_u16(carry + 12u) != 0u) {
         *detail = "carry_record";
-        goto invalid;
+        return DS_STATE_INVALID;
     }
     for (i = carry_len; i < DS_STATE_CARRY_BYTES; i++) {
         if (carry[i] != 0u) {
             *detail = "carry_padding";
-            goto invalid;
+            return DS_STATE_INVALID;
         }
     }
     if (scratch->input_count != 0u) {
         *detail = "input_queue";
-        goto invalid;
+        return DS_STATE_INVALID;
     }
     /* the core accepts any well-formed value of the members below, so each must equal the booted instance */
     if (memcmp(scratch->irq_stim_at, live->irq_stim_at, sizeof live->irq_stim_at) != 0 ||
         memcmp(scratch->irq_stim_line, live->irq_stim_line, sizeof live->irq_stim_line) != 0 ||
         memcmp(scratch->irq_stim_level, live->irq_stim_level, sizeof live->irq_stim_level) != 0) {
         *detail = "irq_stim";
-        goto invalid;
+        return DS_STATE_INVALID;
     }
     if (scratch->tma_zero != live->tma_zero || scratch->irq_i_sample != live->irq_i_sample ||
         scratch->vd_irq_phase != live->vd_irq_phase || scratch->rcr_origin != live->rcr_origin) {
         *detail = "model";
-        goto invalid;
+        return DS_STATE_INVALID;
     }
     if (scratch->powerup_policy != live->powerup_policy || scratch->has_seed != live->has_seed ||
         scratch->powerup_seed != live->powerup_seed) {
         *detail = "poweron";
-        goto invalid;
+        return DS_STATE_INVALID;
     }
     ds_profile_hash(&scratch->profile, digest);
     if (memcmp(digest, profile, sizeof profile) != 0 ||
         memcmp(scratch->content_id, live->content_id, sizeof live->content_id) != 0 || scratch->size_class != live->size_class) {
         *detail = "identity";
-        goto invalid;
+        return DS_STATE_INVALID;
     }
     memcpy(derived->carry, carry, DS_STATE_CARRY_BYTES);
     derived->carry_len = carry_len;
     derived->last_mask = scratch->input_held[0];
     derived->have_last_mask = scratch->input_held[0] != 0u;
-    *scratch_out = scratch;
     return DS_STATE_OK;
-
-invalid:
-    free(scratch);
-    return DS_STATE_INVALID;
 }
 
 enum ds_state_result ds_state_load(struct ds_instance *live, struct ds_state_adapter *adapter, const struct ds_state_env *env,
                                    const uint8_t *in, size_t len, const char **detail)
 {
-    struct ds_instance *scratch = NULL;
     struct ds_state_adapter derived;
     const char *token = "-";
     enum ds_state_result result;
 
-    result = adapter == NULL ? DS_STATE_NOT_READY : admit(live, env, in, len, &scratch, &derived, &token);
+    result = adapter == NULL ? DS_STATE_NOT_READY : admit(live, env, in, len, &derived, &token);
     if (result == DS_STATE_OK) {
         /* the single commit point */
-        memcpy(live, scratch, ds_instance_size());
+        memcpy(live, env->scratch, ds_instance_size());
         *adapter = derived;
     }
-    free(scratch);
     if (detail != NULL) {
         *detail = token;
     }
@@ -225,7 +207,6 @@ enum ds_state_result ds_state_load(struct ds_instance *live, struct ds_state_ada
 enum ds_state_result ds_state_save(const struct ds_instance *live, const struct ds_state_adapter *adapter,
                                    const struct ds_state_env *env, uint8_t *out, size_t cap, const char **detail)
 {
-    struct ds_instance *scratch = NULL;
     struct ds_state_adapter derived;
     const char *token = "-";
     enum ds_state_result result;
@@ -257,7 +238,7 @@ enum ds_state_result ds_state_save(const struct ds_instance *live, const struct 
             result = DS_STATE_INVALID;
         } else {
             ds_sha256(file, size - DS_STATE_HASH_BYTES, file + size - DS_STATE_HASH_BYTES);
-            result = admit(live, env, file, size, &scratch, &derived, &token);
+            result = admit(live, env, file, size, &derived, &token);
         }
     }
     /* a save the adapter could not resume from is refused (a run without usable video keeps an old carry) */
@@ -270,7 +251,6 @@ enum ds_state_result ds_state_save(const struct ds_instance *live, const struct 
     if (result == DS_STATE_OK) {
         memcpy(out, file, size);
     }
-    free(scratch);
     free(file);
     if (detail != NULL) {
         *detail = token;

@@ -65,6 +65,69 @@ static void case_fail(const char *name, const char *got, const char *want)
     failures++;
 }
 
+/* the player texts, written again here so that a changed or swapped text in the adapter is seen */
+static const struct {
+    const char *reason;
+    const char *text;
+} messages[] = {
+    {"not_ready", "DuoSpool: state not loaded. It cannot be loaded right now. Nothing changed."},
+    {"not_state", "DuoSpool: state not loaded: not a DuoSpool state. Nothing changed."},
+    {"format", "DuoSpool: state not loaded: made by an incompatible DuoSpool version. Nothing changed. Use the version that saved it."},
+    {"length", "DuoSpool: state not loaded: the file is damaged or invalid. Nothing changed."},
+    {"damaged", "DuoSpool: state not loaded: the file is damaged or invalid. Nothing changed."},
+    {"emulator", "DuoSpool: state not loaded: made by an incompatible DuoSpool version. Nothing changed. Use the version that saved it."},
+    {"profile", "DuoSpool: state not loaded: made with a different Console setting. Nothing changed. Set Console back and restart the content."},
+    {"content", "DuoSpool: state not loaded: made with a different game. Nothing changed. Load that game first."},
+    {"invalid", "DuoSpool: state not loaded: the file is damaged or invalid. Nothing changed."},
+};
+#define MESSAGE_COUNT (sizeof messages / sizeof messages[0])
+static int message_seen[MESSAGE_COUNT];
+
+static void forget_messages(void)
+{
+    host_ext_messages = 0u;
+    host_basic_messages = 0u;
+    host_message_frames = 0u;
+    host_message_text[0] = '\0';
+    memset(&host_message, 0, sizeof host_message);
+}
+
+static void no_message(const char *name)
+{
+    if (host_ext_messages != 0u || host_basic_messages != 0u) {
+        case_fail(name, "a message", "no message");
+    }
+}
+
+/* one refused load asked for exactly one message, on the path this frontend offers, with the text of its reason */
+static void judge_message(const char *name, const char *want)
+{
+    const int basic = host_message_version == 0u || host_message_ext_refused;
+    size_t i;
+
+    for (i = 0u; i < MESSAGE_COUNT; i++) {
+        size_t len = strlen(messages[i].reason);
+
+        if (strncmp(want + 7, messages[i].reason, len) == 0 && want[7u + len] == ' ') {
+            break;
+        }
+    }
+    if (i == MESSAGE_COUNT) {
+        harness_stop("a refusal reason without an expected message");
+    }
+    message_seen[i] = 1;
+    if (host_ext_messages + host_basic_messages == 0u) {
+        case_fail(name, "no-message", want);
+    } else if (host_ext_messages != (basic ? 0u : 1u) || host_basic_messages != (basic ? 1u : 0u) ||
+               strcmp(host_message_text, messages[i].text) != 0 ||
+               (basic ? host_message_frames != 240u
+                      : host_message.duration != 4000u || host_message.priority != 2u || host_message.level != RETRO_LOG_WARN ||
+                            host_message.target != RETRO_MESSAGE_TARGET_ALL ||
+                            host_message.type != RETRO_MESSAGE_TYPE_NOTIFICATION || host_message.progress != -1)) {
+        case_fail(name, "wrong-message", want);
+    }
+}
+
 /* load len bytes of candidate onto the baseline machine and judge the exact outcome */
 static void run_case(const char *name, size_t len, const char *want)
 {
@@ -73,7 +136,9 @@ static void run_case(const char *name, size_t len, const char *want)
     cases++;
     reset_live();
     host_last_log[0] = '\0';
+    forget_messages();
     if (retro_unserialize(candidate, len)) {
+        no_message(name);
         if (strcmp(want, "ok") != 0) {
             case_fail(name, "accepted", want);
         } else if (!retro_serialize(after, state_size) || memcmp(after, candidate, state_size) != 0) {
@@ -89,6 +154,7 @@ static void run_case(const char *name, size_t len, const char *want)
     } else if (!retro_serialize(after, state_size) || memcmp(after, baseline, state_size) != 0) {
         case_fail(name, "a refusal that changed the state", want);
     }
+    judge_message(name, want);
 }
 
 static void put_le(uint8_t *p, unsigned width, uint64_t value)
@@ -611,6 +677,7 @@ static void save_case(const char *name, const char *detail)
     cases++;
     memset(after, 0xA5, state_size);
     host_last_log[0] = '\0';
+    forget_messages();
     if (retro_serialize(after, state_size)) {
         case_fail(name, "saved", detail);
     } else {
@@ -625,7 +692,59 @@ static void save_case(const char *name, const char *detail)
             }
         }
     }
+    no_message(name);
     reset_live();
+}
+
+/* ---- what the player is told ---- */
+
+static void magic_case(const char *name)
+{
+    memcpy(candidate, baseline, state_size);
+    candidate[DS_STATE_OFF_MAGIC] ^= 0x01u;
+    host_reseal(candidate, state_size);
+    run_case(name, state_size, "reason=not_state detail=-");
+}
+
+static void message_cases(void)
+{
+    size_t i;
+
+    memcpy(candidate, baseline, state_size);
+    run_case("message-short", state_size - 1u, "reason=length detail=-");
+    candidate[DS_STATE_OFF_CORE] ^= 0x01u;
+    run_case("message-unsealed", state_size, "reason=damaged detail=-");
+
+    cases++;
+    reset_live();
+    host_last_log[0] = '\0';
+    forget_messages();
+    if (retro_unserialize(NULL, state_size)) {
+        case_fail("message-null", "accepted", "reason=not_ready detail=-");
+    } else {
+        judge_message("message-null", "reason=not_ready detail=-");
+    }
+
+    /* a frontend without the extended interface, then one that offers it and refuses the call */
+    host_message_version = 0u;
+    magic_case("message-basic");
+    host_message_version = 1u;
+    host_message_ext_refused = 1;
+    magic_case("message-ext-refused");
+    host_message_ext_refused = 0;
+
+    for (i = 0u; i < MESSAGE_COUNT; i++) {
+        if (!message_seen[i]) {
+            printf("STATE_MESSAGE_UNCOVERED reason=%s\n", messages[i].reason);
+            failures++;
+        }
+    }
+
+    /* last: RetroArch calls retro_set_environment again with every query refused; the log and the message must survive it */
+    host_ignored = 1;
+    retro_set_environment(host_environment);
+    host_ignored = 0;
+    magic_case("second-set-environment");
 }
 
 static void save_cases(void)
@@ -721,6 +840,7 @@ int main(int argc, char **argv)
         }
     }
     save_cases();
+    message_cases();
 
     if (failures == 0u) {
         printf("STATE_FIELDS_PASS bytes=%zu cases=%u members=%zu regions=%u/%u ranges=%zu\n", state_size, cases, covered, regions,

@@ -25,6 +25,19 @@ API only; it does no file I/O, never blocks, and spawns no thread.
 - Not provided: rewind, run-ahead and netplay. The `.info` declares `savestate_features = "basic"`, so install the module and the `.info` together.
 - Supported core options: one, `duospool_console`, described below.
 
+## Save states
+
+- A refused load leaves play unchanged and shows a message. RetroArch may still
+  say that the slot was loaded; the core message is the answer.
+- With auto load and auto save both on, a refused auto state is replaced when
+  RetroArch quits (for example after changing Console). Manual slots are not
+  touched. This is accepted behaviour, and the core does not work around it.
+- RetroArch rejects some damaged files itself, before the core sees them, so no
+  DuoSpool message appears for those.
+- Install the module and the `.info` together. When upgrading over a build
+  without save states, delete `core_info.cache` in the info directory, or
+  RetroArch keeps the old capability.
+
 ## Console option
 
 The core declares one option, Console (key `duospool_console`), with the choices

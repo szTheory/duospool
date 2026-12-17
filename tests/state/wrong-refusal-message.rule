@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A state of another Console setting is reported as a state of another game. state_fields must fail with got=wrong-message.
+tag=rule-state-wrong-refusal-message
+file=hosts/libretro/state.inc
+anchor=case DS_STATE_PROFILE:
+replace=case DS_STATE_PROFILE: return "DuoSpool: state not loaded: made with a different game. Nothing changed. Load that game first.";

@@ -82,10 +82,13 @@ struct ds_state_adapter {
     int have_last_mask;
 };
 
-/* what the adapter lends the codec: its frame length and its record validator */
+/* what the adapter lends the codec: its frame length, its record validator and a scratch instance, so that neither a load nor the
+ * admission of a save allocates one. scratch is storage of at least ds_instance_size() bytes at ds_instance_align(); NULL refuses
+ * as not_ready */
 struct ds_state_env {
     uint64_t frame_mclk;
     int (*record_valid)(const uint8_t *record, uint64_t remaining);
+    struct ds_instance *scratch;
 };
 
 /* the exact size of every state this build writes and accepts */
