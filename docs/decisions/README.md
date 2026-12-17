@@ -19,3 +19,4 @@ Every record has exactly one row in this index, and the row's status matches the
 | [0009](0009-host-package-format.md) | Host and platform targets and package format | owner-recorded |
 | [0010](0010-release-policy.md) | Release policy | owner-recorded |
 | [0011](0011-console-default.md) | Default console | owner-recorded |
+| [0012](0012-third-party-test-vectors.md) | Third-party CPU test vectors, for CI only | owner-recorded |

@@ -38,3 +38,4 @@ No GPL or unclear-licence material is admitted without a further owner decision.
 - Not decided here: the first homebrew or game fixture beyond the authored diagnostics, and any specific exception. Each needs its own recorded exception and owner sign-off.
 - Not decided here: how a locally fetched, uncommitted cache is organised, if one is ever used.
 - `decision-check` rejects this record if the no-GPL sentence is removed or reworded.
+- One exception is recorded since: the CPU test vectors of record 0012 (CI and local runs only).
