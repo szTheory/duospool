@@ -75,20 +75,37 @@ implementation are E0 repeatability only.
 The release is plain HuCard only, with the plain mapper and one content span
 covering the five plain size classes: 128 KiB, 256 KiB, 384 KiB, 512 KiB and
 1 MiB. Video is 256x240 XRGB8888 at 59.826 fps, audio is s16 stereo at
-111,862 Hz, and input is a 2-button pad. Rewind, run-ahead, netplay,
-CD-ROM², SuperGrafx, firmware and persistent media are not supported. RetroArch
-save slots and auto states exist in builds from commit
-`1c09ba0` on; `v1.8-preview.1` has none. A state loads only in a build with the same state
-format and emulator behaviour, with the same console setting and content. The one
-core option is Console, with TurboGrafx-16 (the default) and PC Engine. It is
-read when content loads or resets and sets what a guest reads from bit 6 of the
-input-port read. The values are a modelling assumption (ledger entry
-LED-IO-0007, assumed, E0), and no region, compatibility or accuracy claim is
-made.
+111,862 Hz, and input is a 2-button pad. CD-ROM², SuperGrafx, firmware and
+persistent media are not supported. The one core option is Console, with
+TurboGrafx-16 (the default) and PC Engine. It is read when content loads or
+resets and sets what a guest reads from bit 6 of the input-port read. The values
+are a modelling assumption (ledger entry LED-IO-0007, assumed, E0), and no
+region, compatibility or accuracy claim is made.
 The 128 KiB and 512 KiB classes are exercised by deterministic synthetic images
 with a two-load digest comparison. Every result is E0 integration/repeatability
 evidence only; the release makes no accuracy, compatibility, or support claim
 and includes no game content.
+
+### Save states
+
+- RetroArch save slots and auto states exist in builds from commit
+  `1c09ba0` on; `v1.8-preview.1` has none.
+- A state loads only in a build with the same state format and emulator behaviour,
+  with the same console setting and content.
+- There is no rewind, run-ahead or netplay.
+- No cross-platform claim is made: a state is not promised to load on another
+  platform.
+- Save states are not in-game saves: a save that a game makes itself is not kept.
+- Install the module and the `.info` file together.
+- When upgrading over a build without save states, delete `core_info.cache` in
+  the info directory.
+- With auto save and auto load both on, a refused auto state is replaced when
+  RetroArch quits, and the earlier auto state is lost. Manual slots are not
+  touched.
+- The released x86_64 module has a headless save-and-load round trip only and no
+  RetroArch run. The RetroArch evidence is
+  [retroarch-save-slots.md](evidence/v1.19/retroarch-save-slots.md), from a
+  linux/arm64 container (E0).
 
 ## Before publishing (manual checks)
 

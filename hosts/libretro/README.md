@@ -35,6 +35,9 @@ file I/O, never blocks, and spawns no thread.
   touched. This is accepted behaviour, and the core does not work around it.
 - RetroArch rejects some damaged files itself, before the core sees them, so no
   DuoSpool message appears for those.
+- No cross-platform claim is made: a state is not promised to load on another
+  platform.
+- Save states are not in-game saves: a save that a game makes itself is not kept.
 - Install the module and the `.info` together. When upgrading over a build
   without save states, delete `core_info.cache` in the info directory, or
   RetroArch keeps the old capability.
