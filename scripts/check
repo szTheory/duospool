@@ -1099,6 +1099,8 @@ stage_state_golden_negatives() {
   golden_expect row-removed 1 FINDS 'GOLDEN_ROW_REWRITTEN ' state_golden_run check "$sg_tool" --root "$sg_dir/history"
   : > "$sg_dir/history/tests/state/golden.tsv" || return 2
   golden_expect empty-table 1 FINDS 'GOLDEN_ROW_REWRITTEN ' state_golden_run check "$sg_tool" --root "$sg_dir/history"
+  : > "$sg_dir/history/tests/state/golden.tsv" || return 2
+  golden_expect empty-table 1 FINDS 'GOLDEN_ROW_REWRITTEN ' state_golden_run check "$sg_tool" --root "$sg_dir/history"
 
   cp "$sg_table" "$sg_dir/plain/golden.tsv" || return 2
   golden_expect no-repository 2 FINDS - state_golden_run check "$sg_tool" --root "$sg_dir/plain" --file "$sg_dir/plain/golden.tsv"
@@ -1115,6 +1117,11 @@ stage_state_golden_negatives() {
   golden_repo "$sg_dir/append" "$sg_dir/short.tsv" || return 2
   golden_expect missing-row 1 ONLY 'GOLDEN_ROW_MISSING ' state_golden_run check "$sg_tool" --root "$sg_dir/append"
   golden_expect record-append 0 FINDS 'GOLDEN_RECORDED added=1 rows=14' state_golden_run record "$sg_tool" --root "$sg_dir/append"
+  # a table whose last line has no newline: record must not glue its first row to a committed one
+  golden_repo "$sg_dir/noeol" "$sg_dir/short.tsv" || return 2
+  printf '%s' "$(cat "$sg_dir/short.tsv")" > "$sg_dir/noeol/tests/state/golden.tsv" || return 2
+  golden_expect record-no-newline 0 FINDS 'GOLDEN_RECORDED added=1 rows=14' state_golden_run record "$sg_tool" --root "$sg_dir/noeol"
+  golden_expect after-no-newline 0 FINDS 'GOLDEN_OK rows=14' state_golden_run check "$sg_tool" --root "$sg_dir/noeol"
 
   [ "$sg_bad" -eq 0 ] || return 1
   echo "STATE_GOLDEN_NEG_RESULT ok controls=$sg_controls"
