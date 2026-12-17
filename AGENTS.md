@@ -83,6 +83,15 @@ stop. Do not rely on another private workspace for project context.
   window is required, label it DuoSpool and close it at the end of the test.
   Keep physical Steam Deck checks in the Deck session.
 
+## Changes reach main by pull request
+
+All changes reach `main` through a pull request. Branch protection requires the
+`gate` check and refuses direct pushes and force pushes. Agents may open a pull
+request and merge it once `gate` is green (`gh pr merge --auto --merge`); no
+separate approval is needed. Review and verify before the first push, because
+with auto-merge a later review arrives after the merge. Licensing, visibility,
+rights and history rewrites remain owner decisions.
+
 ## Local gate
 
 The single local verification command is `sh scripts/check`. CI runs the same command (record 0006), so a green local
