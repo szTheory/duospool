@@ -1,0 +1,53 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# platform-windows - what the Windows job runs, under Git Bash with MinGW gcc, cmake, ninja, ca65 and ld65 on PATH. It is not the full
+# gate: tests/platform/windows.tsv names what it builds and what it leaves out. Each step must print its own line, so a silent exit 0
+# fails. Evidence tier E0.
+# usage: platform-windows
+# exit : 0 every step passed | 1 a step failed | 2 usage or harness error
+set -eu
+LC_ALL=C; export LC_ALL
+[ $# -eq 0 ] || { echo "usage: platform-windows" >&2; exit 2; }
+cd "$(dirname "$0")/.."
+bd=build/gate-windows
+fx=build/gate/fixtures
+
+# step NAME MARKER CMD...: run CMD, show its output, require a line matching MARKER (carriage returns removed)
+step() {
+  st_name=$1
+  st_mark=$2
+  shift 2
+  echo "PLATFORM_WINDOWS step $st_name"
+  if "$@" > build/platform-step.out 2>&1; then st_r=0; else st_r=$?; fi
+  tr -d '\r' < build/platform-step.out > build/platform-step.txt
+  cat build/platform-step.txt
+  [ "$st_r" -eq 0 ] || { echo "PLATFORM_WINDOWS_FAIL $st_name exit=$st_r"; exit 1; }
+  grep -q "$st_mark" build/platform-step.txt || { echo "PLATFORM_WINDOWS_FAIL $st_name printed no '$st_mark' line"; exit 1; }
+}
+
+mkdir -p build
+step targets '^PLATFORM_VERDICT targets ok ' sh scripts/platform-verdict targets
+step fixtures '^STATUS fixture-build ok ' sh scripts/fixture-build
+targets=$(tr -d '\r' < tests/platform/windows.tsv | awk -F'\t' '$1 == "run" && $2 == "target" { print $3 }')
+[ -n "$targets" ] || { echo "HARNESS_ERROR the manifest names no run target" >&2; exit 2; }
+cmake --preset gate-windows
+# shellcheck disable=SC2086 (the target names are single words from the manifest)
+cmake --build --preset gate-windows --target $targets
+echo "PLATFORM_WINDOWS built $(echo $targets)"
+
+cases=$(awk '$0 !~ /^#/ && NF { n++ } END { print n + 0 }' tests/api/CASES)
+step api "^APITEST_TOTAL $cases\$" "$bd/ds_api_test" "$fx"
+passed=$(grep -c '^APITEST [A-Za-z0-9_]* PASS$' build/platform-step.txt || true)
+[ "$passed" -eq "$cases" ] || { echo "PLATFORM_WINDOWS_FAIL api passed=$passed of $cases"; exit 1; }
+
+step conformance '^STATUS platform ok n=' sh scripts/conformance-run platform --preset gate-windows
+
+harness=$bd/hosts/libretro/libretro_harness
+module=$bd/hosts/libretro/duospool_libretro.dll
+step state-golden '^GOLDEN_OK rows=15$' sh scripts/state-golden check --tool "$bd/hosts/libretro/state_golden" --rom "$fx/consumer-io.pce" --rom "$fx/spr-basic.pce"
+step libretro '^LIBRETRO_RESULT ok frames=60 cycles=2 ' "$harness" --core "$module" --rom "$fx/consumer-io.pce" --frames 60 --cycles 2
+step state-roundtrip '^LIBRETRO_STATE ok bytes=[1-9][0-9]* frames=4$' "$harness" --state-roundtrip --core "$module" --rom "$fx/consumer-io.pce"
+step digests '^PLATFORM_DIGEST ok rows=3 ' sh scripts/platform-digest "$harness" "$module" "$fx"
+echo "PLATFORM_WINDOWS ok evidence=E0-repeatability-only"

@@ -2588,7 +2588,79 @@ stage_platform() {
     pf_rc=1
   fi
   [ "$pf_rc" -eq 0 ] || return "$pf_rc"
-  echo "PLATFORM_STAGE ok changed=4"
+  sh "$here/platform-verdict" targets || return $?
+  # the pinned exclusions of Windows (W4): a new or removed skip row changes this list too
+  pf_pin "$root/tests/platform/windows.tsv" || return 1
+  { cat tests/platform/windows.tsv; printf 'skip\tcase\tsnapshot_equals_digest\tadded\n'; } > "$tmp/pf-added.tsv"
+  if pf_pin "$tmp/pf-added.tsv" > "$tmp/pf.out" 2>&1; then
+    echo "CONTROL BROKEN platform-pinned-skips-added"
+    return 1
+  fi
+  pf_negatives
+}
+
+# pf_pin MANIFEST: the skip rows (kind and name) are exactly these
+pf_pin() {
+  cat > "$tmp/pf-skip.want" <<'PF_SKIPS'
+case alloc_shim_selfcheck
+case alloc_zero_matrix
+check conformance-trace-video-audio-and-toy-controls
+check scripts/check
+target ds_bench
+target ds_canary
+target ds_fuzz_${fuzz_target}
+target ds_fuzz_replay
+target ds_fuzz_state
+target ds_fuzz_state_seed
+target ds_headless
+target ds_toy_${name}
+target ds_toy_bench_${name}
+target libfuturo_fitcheck
+target libretro_state_proof_harness
+target state_fields
+target state_fuzz
+PF_SKIPS
+  awk -F'\t' '$1 == "skip" { print $2 " " $3 }' "$1" | sort > "$tmp/pf-skip.got"
+  cmp -s "$tmp/pf-skip.want" "$tmp/pf-skip.got" || { echo "PLATFORM_SKIP_LIST the excluded set differs from the pinned one"; diff "$tmp/pf-skip.want" "$tmp/pf-skip.got" || true; return 1; }
+}
+
+# the verdicts of scripts/platform-verdict, each shown red on one fault; called by stage platform. The results are written here
+# from the required ids, so no build is needed.
+pf_negatives() {
+  pv="$tmp/pv"
+  rm -rf "$pv"
+  mkdir -p "$pv" || return 2
+  pv_bad=0
+  pv_m=tests/platform/windows.tsv
+  # pv_red LABEL CODE ARGS...: platform-verdict must exit 1 and print CODE
+  pv_red() {
+    pv_label=$1
+    pv_code=$2
+    shift 2
+    if sh "$here/platform-verdict" "$@" > "$pv/out" 2>&1; then r=0; else r=$?; fi
+    if [ "$r" -ne 1 ] || ! grep -q "^$pv_code" "$pv/out"; then
+      echo "CONTROL BROKEN platform-verdict-$pv_label (exit $r)"; sed 's/^/  /' "$pv/out"; pv_bad=1
+    fi
+  }
+  echo 'add_executable(ds_new_thing x.c)' > "$pv/extra.cmake"
+  pv_red undeclared 'PLATFORM_VERDICT_UNDECLARED ds_new_thing' targets --cmake "$pv/extra.cmake"
+  { cat "$pv_m"; printf 'run\ttarget\tds_gone\n'; } > "$pv/stale.tsv"
+  pv_red stale 'PLATFORM_VERDICT_STALE ds_gone' targets --manifest "$pv/stale.tsv"
+  awk -F'\t' 'BEGIN { OFS = FS } $1 == "skip" && $3 == "ds_bench" { $4 = " " } { print }' "$pv_m" > "$pv/noreason.tsv"
+  pv_red no-reason 'PLATFORM_VERDICT_NO_REASON ds_bench' targets --manifest "$pv/noreason.tsv"
+  awk '/^[ \t]*(#.*)?$/ { next } { id = $1; o = "pass"; if (id == "alloc_shim_selfcheck" || id == "alloc_zero_matrix") o = "guest_failure"; print "RESULT " id " " o " assertions=1 evidence=e/" id; n++ } END { print "RUNNER_DONE " n }' \
+    tests/conformance/REQUIRED > "$pv/results.txt"
+  if ! sh "$here/platform-verdict" cases --results "$pv/results.txt" > "$pv/out" 2>&1 || ! grep -q '^PLATFORM_VERDICT cases ok ' "$pv/out"; then
+    echo "CONTROL BROKEN platform-verdict-accept"; sed 's/^/  /' "$pv/out"; pv_bad=1
+  fi
+  awk '$2 == "alloc_zero_matrix" { $3 = "pass" } { print }' "$pv/results.txt" > "$pv/passing.txt"
+  pv_red excluded-passes 'PLATFORM_VERDICT_EXCLUDED_DID_NOT_FAIL alloc_zero_matrix' cases --results "$pv/passing.txt"
+  awk '!done && $3 == "pass" { $3 = "guest_failure"; done = 1 } { print }' "$pv/results.txt" > "$pv/extra.txt"
+  pv_red extra-failure 'PLATFORM_VERDICT_UNEXPECTED OUTCOME_GUEST_FAILURE' cases --results "$pv/extra.txt"
+  awk '$2 == "alloc_zero_matrix" { next } /^RUNNER_DONE/ { print "RUNNER_DONE " $2 - 1; next } { print }' "$pv/results.txt" > "$pv/missing.txt"
+  pv_red missing 'PLATFORM_VERDICT_UNEXPECTED OUTCOME_MISSING_ARTIFACT' cases --results "$pv/missing.txt"
+  [ "$pv_bad" -eq 0 ] || return 1
+  echo "PLATFORM_STAGE ok changed=4 verdict-controls=7"
 }
 
 # change-class (quick task 261215-dfp): scripts/change-class decides whether a change may take the documentation fast path. tests/change-class/synthetic.sh
@@ -5040,6 +5112,8 @@ stage_preview() {
     echo "HARNESS_ERROR scripts/preview-digest exited 0 without its marker"
     return 2
   fi
+  # the committed digests of the same three fixtures, which the Windows job compares too (quick task 261217-0fv)
+  sh "$here/platform-digest" build/gate/hosts/libretro/libretro_harness "$pg_gate" build/gate/fixtures || return $?
   # the preview module carries no diagnostics, so its save states are judged through the public entry points alone
   if build/gate/hosts/libretro/libretro_harness --state-roundtrip --core "$pg_core" --rom build/gate/fixtures/consumer-io.pce \
       > "$tmp/preview-state.out" 2> "$tmp/preview-state.err"; then r=0; else r=$?; fi
@@ -5397,6 +5471,16 @@ stage_preview_negatives() {
     fi
   done
   pg_movehead=""
+  # (d7) the committed platform digests: one altered digit and one removed row each turn the comparison red
+  awk -F'\t' 'BEGIN { OFS = FS } $1 == "consumer-io" { $3 = (substr($3, 1, 1) == "0" ? "1" : "0") substr($3, 2) } { print }' tests/platform/digests.tsv > "$pg_scratch/digests.altered"
+  grep -v '^psg-tone' tests/platform/digests.tsv > "$pg_scratch/digests.short"
+  for pg_case in "altered:PLATFORM_DIGEST_MISMATCH fixture=consumer-io" "short:PLATFORM_DIGEST_TABLE"; do
+    pg_name=${pg_case%%:*}
+    if sh "$here/platform-digest" build/gate/hosts/libretro/libretro_harness "$pg_gate" build/gate/fixtures "$pg_scratch/digests.$pg_name" > "$pg_scratch/digests.out" 2>&1; then r=0; else r=$?; fi
+    if [ "$r" -ne 1 ] || ! grep -q "^${pg_case#*:}" "$pg_scratch/digests.out"; then
+      cat "$pg_scratch/digests.out"; pg_bad=1; echo "CONTROL BROKEN preview-platform-digest-$pg_name (exit $r)"
+    fi
+  done
   # (e) the comparator: one fault per case, so that removing one rule turns its case green
   run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@candidate tests/gate/preview-compare tests/gate/preview-compare \
     sh "$here/preview-compare" @EXPECT@ --need video,audio @DIR@reference @DIR@candidate || return $?
@@ -5483,7 +5567,7 @@ stage_preview_negatives() {
     fi
   done
   [ "$pg_bad" -eq 0 ] || return 1
-  echo "PREVIEW_NEG_RESULT ok controls=$((pg_text + 13 + pg_plat + 6 + pg_cmp + 2 + 2 + 2)) evidence=E0-repeatability-only"
+  echo "PREVIEW_NEG_RESULT ok controls=$((pg_text + 13 + pg_plat + 6 + 2 + pg_cmp + 2 + 2 + 2)) evidence=E0-repeatability-only"
   return 0
 }
 
@@ -7622,7 +7706,7 @@ selftest() {
     "mutation-workflow-fastpath-default|rule-fastpath-default|fastpath-default-flipped fastpath-full-in-docs-guard" \
     "mutation-workflow-fastpath-guard|rule-fastpath-guard|fastpath-docs-unguarded" \
     "mutation-workflow-staged|rule-staged-trigger rule-staged-inputs rule-staged-matrix|staged-pull-request staged-push staged-inputs staged-matrix" \
-    "mutation-workflow-platforms|rule-platforms-runner rule-platforms-jobid rule-platforms-shape rule-platforms-teststep rule-platforms-testif rule-platforms-block rule-platforms-envline rule-platforms-change|platforms-runner platforms-job-name platforms-job-if platforms-no-test-step platforms-test-if platforms-run-exit platforms-run-set platforms-run-extra platforms-env-write platforms-no-change-step"; do
+    "mutation-workflow-platforms|rule-platforms-runner rule-platforms-jobid rule-platforms-shape rule-platforms-teststep rule-platforms-testif rule-platforms-block rule-platforms-envline rule-platforms-change rule-platforms-both|platforms-runner platforms-job-name platforms-job-if platforms-no-test-step platforms-test-if platforms-run-exit platforms-run-set platforms-run-extra platforms-env-write platforms-no-change-step platforms-missing-job platforms-windows-runner platforms-windows-extra"; do
     wm_name=${wm_row%%|*}
     wm_rest=${wm_row#*|}
     wm_tags=${wm_rest%%|*}
