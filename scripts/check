@@ -5012,8 +5012,8 @@ pg_clean_env() {
 
 # pg_wiring DIR RELEASE_SCRIPT MODULE_STAMP : run a copy of release-preview in a fresh scratch repository whose origin is a local
 # bare repository, with stub docker and gh first on PATH. The stub docker "builds" an x86-64 module carrying MODULE_STAMP and
-# reports a passed digest comparison and a passed console check, unless a fourth argument  no-digest  (no digest line) or  no-console
-# (no console result) is given.
+# reports a passed digest comparison, console check and state round trip, unless a fourth argument  no-digest  (no digest line),
+# no-console  (no console result) or  no-state  (no round-trip result) is given.
 # Leaves DIR/out (output), DIR/gh.log and the two repositories; sets $pg_rc to the script's exit status. Returns 2 if the
 # scratch setup fails or the stubs are not what PATH resolves, so the real gh, docker and remote are never reached.
 pg_wiring() {
@@ -5049,6 +5049,7 @@ echo dummy > "$src/build/gate/fixtures/consumer-io.pce"
 printf 'compiler: stub\nflags: -O2\n' > "$src/build/preview/build-info.txt"
 [ -n "${PG_NO_DIGEST:-}" ] || echo 'PREVIEW_DIGEST ok fixtures=3 frames=60 evidence=E0-repeatability-only' > "$src/build/preview/digest.out"
 [ -n "${PG_NO_CONSOLE:-}" ] || printf '%s\n' 'CONSOLE_RUNS ok roles=7 frames=60' 'STATUS console-check ok evidence=E0-repeatability-only' > "$src/build/preview/console.out"
+[ -n "${PG_NO_STATE:-}" ] || echo 'LIBRETRO_STATE ok bytes=1 frames=4' > "$src/build/preview/state.out"
 PG_DOCKER
   cat > "$pg_d/stub/gh" <<'PG_GH'
 #!/bin/sh
@@ -5079,7 +5080,7 @@ PG_GH
     fi
   done
   if env -i PATH="$pg_d/stub:$PATH" HOME="$pg_d/home" TMPDIR="$pg_d/tmp" GIT_CONFIG_NOSYSTEM=1 \
-      PG_FAKE="$pg_d/fake-module" PG_GH_LOG="$pg_d/gh.log" PG_NO_DIGEST="$([ "${4:-}" != no-digest ] || echo 1)" PG_NO_CONSOLE="$([ "${4:-}" != no-console ] || echo 1)" \
+      PG_FAKE="$pg_d/fake-module" PG_GH_LOG="$pg_d/gh.log" PG_NO_DIGEST="$([ "${4:-}" != no-digest ] || echo 1)" PG_NO_CONSOLE="$([ "${4:-}" != no-console ] || echo 1)" PG_NO_STATE="$([ "${4:-}" != no-state ] || echo 1)" \
       sh "$pg_d/repo/scripts/release-preview" v0.0-preview.1 > "$pg_d/out" 2>&1; then pg_rc=0; else pg_rc=$?; fi
   return 0
 }
@@ -5185,6 +5186,25 @@ stage_preview_negatives() {
       cat "$pg_scratch/unconsoled/out"; pg_bad=1; echo "CONTROL BROKEN preview-wiring-unconsoled (exit $pg_rc)"
     fi
   fi
+  # (d5) the release stops without a passed state round trip on the shipped module, and it is the tagged line that stops it
+  pg_wiring "$pg_scratch/nostate" "$here/release-preview" "$pg_stamp_good" no-state || return 2
+  if [ "$pg_rc" -eq 0 ] || ! grep -q '^PREVIEW_RELEASE_NO_STATE ' "$pg_scratch/nostate/out" ||
+      [ -n "$(pg_tags "$pg_scratch/nostate/repo/.git" "$pg_scratch/nostate/home")" ] ||
+      [ -n "$(pg_tags "$pg_scratch/nostate/origin.git" "$pg_scratch/nostate/home")" ] ||
+      grep -Eq '^release (create|upload|edit) ' "$pg_scratch/nostate/gh.log"; then
+    cat "$pg_scratch/nostate/out"; pg_bad=1; echo "CONTROL BROKEN preview-wiring-no-state (exit $pg_rc)"
+  fi
+  sed '/# rule-preview-state$/d' "$here/release-preview" > "$pg_scratch/release-preview.unstated"
+  pg_before=$(grep -c '# rule-preview-state$' "$here/release-preview" || true)
+  pg_after=$(grep -c '# rule-preview-state$' "$pg_scratch/release-preview.unstated" || true)
+  if [ "$pg_before" -ne 1 ] || [ "$pg_after" -ne 0 ]; then
+    pg_bad=1; echo "CONTROL BROKEN preview-state-tag (tagged lines $pg_before then $pg_after, wanted 1 then 0)"
+  else
+    pg_wiring "$pg_scratch/unstated" "$pg_scratch/release-preview.unstated" "$pg_stamp_good" no-state || return 2
+    if [ "$pg_rc" -ne 0 ] || ! grep -q '^release create ' "$pg_scratch/unstated/gh.log"; then
+      cat "$pg_scratch/unstated/out"; pg_bad=1; echo "CONTROL BROKEN preview-wiring-unstated (exit $pg_rc)"
+    fi
+  fi
   # (e) the comparator: one fault per case, so that removing one rule turns its case green
   run_controls --ok-prefix --require-negative --need HARNESS_NO_FILE @DIR@candidate tests/gate/preview-compare tests/gate/preview-compare \
     sh "$here/preview-compare" @EXPECT@ --need video,audio @DIR@reference @DIR@candidate || return $?
@@ -5271,7 +5291,7 @@ stage_preview_negatives() {
     fi
   done
   [ "$pg_bad" -eq 0 ] || return 1
-  echo "PREVIEW_NEG_RESULT ok controls=$((pg_text + 11 + pg_cmp + 2 + 2 + 2)) evidence=E0-repeatability-only"
+  echo "PREVIEW_NEG_RESULT ok controls=$((pg_text + 13 + pg_cmp + 2 + 2 + 2)) evidence=E0-repeatability-only"
   return 0
 }
 
