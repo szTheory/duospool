@@ -25,7 +25,8 @@
 # corpus at run time and -max_len is its size. run and ci write only below build/fuzz and a scratch directory.
 #   run/ci stdout  FUZZ_RESULT target= execs= cov= ft= seconds= seed= crashes=  (seed is GITHUB_RUN_NUMBER, 1 when unset); on a crash the reproducer as hex (the driver's --hex, at most 4096 bytes) between FUZZ_REPRODUCER_BEGIN
 #                  and FUZZ_REPRODUCER_END; a crash of the target state also prints the first 200 bytes that differ from the seed (cmp -l: offset counted from 1, then the seed byte and the crash byte in octal) between FUZZ_STATE_DIFF_BEGIN and
-#                  FUZZ_STATE_DIFF_END; the same lines go to the file named by GITHUB_STEP_SUMMARY when it is writable. A crash is never executed twice by run or ci.
+#                  FUZZ_STATE_DIFF_END, for reading only, and the whole crash input, gzip compressed, as hex between FUZZ_STATE_GZIP_BEGIN and FUZZ_STATE_GZIP_END: paste those lines into HEX, run `xxd -r -p HEX | gunzip > crash`, then give crash to the fuzz
+#                  build of the same commit (build/fuzz/ds_fuzz_state crash). The same lines go to the file named by GITHUB_STEP_SUMMARY when it is writable. A crash is never executed twice by run or ci.
 #   liveness       for each plant (heap, shift, trap; plant.c) the loader harness runs with --plant=NAME over the seeds AND the saved input of that plant (tests/fuzz/plant/NAME.hex) for at most 30 s and must crash with the
 #                  expected report. This shows that the instrumented build, the sanitizer reports, the engine's crash artifact and the replay driver agree; it does NOT show that mutation discovers a 4-byte magic behind an accepted boot
 #                  (measured on the first run of this plan: no plant found by mutation alone in 9 runs of 30 s and 3 of 300 s on arm64 Linux, about 150 execs/s; the plant input is therefore in the liveness corpus). The crash file replayed through ds_fuzz_replay --plant NAME
@@ -231,6 +232,9 @@ cmd_run() {
       echo "FUZZ_STATE_DIFF_BEGIN bytes=$r_size"
       cmp -l "$e_dir/seed/001" "$r_file" 2> /dev/null | sed -n '1,200p'
       echo "FUZZ_STATE_DIFF_END"
+      echo "FUZZ_STATE_GZIP_BEGIN bytes=$r_size"
+      gzip -9 -n < "$r_file" | od -An -v -tx1
+      echo "FUZZ_STATE_GZIP_END"
     fi
   } > "$fz_tmp/result.txt"
   cat "$fz_tmp/result.txt"
