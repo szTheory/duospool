@@ -6,7 +6,8 @@
 The libretro host adapter under `hosts/libretro/` loads as a shared library,
 starts the owned 0BSD `consumer_io` HuCard fixture from an in-memory copy, and
 presents one fixed frame per `retro_run`. It is a host layer over the public C
-API only; it does no file I/O, never blocks, and spawns no thread.
+API, except for save states, which also use private core headers; it does no
+file I/O, never blocks, and spawns no thread.
 
 ## Fixed frontend contract
 
