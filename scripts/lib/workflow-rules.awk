@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # workflow-rules.awk - the restricted YAML line checker and the structural rules of scripts/workflow-check (CI-01, D-62).
-# usage: awk -v needgate=0|1 -v staged=0|1 -f workflow-rules.awk WORKFLOW.yml   (staged=1 for a file named staged.yml, the weekly and manual fuzz and bench workflow, plan 06-09, D-270)
+# usage: awk -v needgate=0|1 -v staged=0|1 -v platforms=0|1 -f workflow-rules.awk WORKFLOW.yml   (staged=1 for a file named staged.yml, the weekly and manual fuzz and bench workflow, plan 06-09, D-270)
 # This is not a YAML parser. It reads the small block-style subset that a workflow here may use and refuses everything else, so a
 # construct it cannot see (a flow map, an anchor, a tag, a second document, a tab, a multi-line plain value) is WF_UNPARSABLE and
 # the caller exits 2: a file the checker cannot read is never a pass. Accepted line shapes, all at two-space indents:
@@ -13,7 +13,7 @@
 # Output records, one per line:  V TAB CODE TAB LINE TAB DETAIL   and a single last  E TAB LINES  (a run that prints no E line is dead).
 # Codes owned here: WF_NO_PERMISSIONS WF_EXCESS_PERMISSION WF_UNPINNED_ACTION WF_UNEXPECTED_ACTION WF_FORBIDDEN_TRIGGER
 #   WF_MISSING_FETCH_DEPTH WF_PERSIST_CREDENTIALS WF_SHELL WF_RUNNER WF_NO_GATE_STEP WF_EXPR_IN_RUN WF_UNTRUSTED_EXPR
-#   WF_FORBIDDEN_KEY WF_CONCURRENCY WF_NO_CC65_STEP WF_NO_TIMEOUT WF_AGGREGATOR WF_FAST_PATH WF_STAGED WF_UNPARSABLE.
+#   WF_FORBIDDEN_KEY WF_CONCURRENCY WF_NO_CC65_STEP WF_NO_TIMEOUT WF_AGGREGATOR WF_FAST_PATH WF_STAGED WF_PLATFORMS WF_UNPARSABLE.
 # The expression rules read every ${{ }} on every line that is not a YAML comment (the content of a run block included, a shell comment
 # in it too: the runner expands it before the shell sees the text). An expression inside a run value or run block is WF_EXPR_IN_RUN;
 # an expression anywhere that is not on the allowlist is WF_UNTRUSTED_EXPR (D-62, T-02-38). Allowed: github.event.pull_request.base.sha,
@@ -45,6 +45,11 @@
 # WF_STAGED (staged=1 only): the staged workflow runs from a schedule and a manual dispatch and nothing else, with no dispatch input and no matrix. A key directly under on
 # that is neither schedule nor workflow_dispatch (the pull request and push triggers among them) or the scalar form of on, a key under workflow_dispatch (inputs), and a
 # strategy or matrix key anywhere in the file are each one violation. A list item directly under on is outside the shape of the file and is WF_UNPARSABLE.
+# WF_PLATFORMS (platforms=1 only, a file named platforms.yml; quick task 261217-0fv): the macOS and Windows workflow that scripts/platform-gate reads. Its jobs are
+# platform-macos on macos-26 and platform-windows on windows-2025, named as their id (the only runners other than ubuntu-24.04 allowed anywhere, and the only file whose
+# timeout may reach 60). No job-level if, needs, strategy or matrix. Each job has a step named Change check whose run is exactly the platform-changed line, and a step named
+# Platform test with if exactly env.PLATFORM_RUN != 'false' whose run is exactly the allowed lines of that job (nothing more: no exit 0, no set +e). No other line may
+# mention GITHUB_ENV or PLATFORM_RUN.
 # Every rule is one self-contained statement ending in a tag comment (rule-NAME), so a selftest can delete the line and show the
 # control that depends on it flip. Awk dialect: no regex intervals, no gensub, no length of an array (BWK, mawk and gawk all read it).
 
@@ -63,6 +68,11 @@ function trim(s) {
   sub(/^[ ]+/, "", s)
   sub(/[ ]+$/, "", s)
   return s
+}
+
+# plat_text: the platforms.yml rule that reads the text of a line: only the change check writes the run switch
+function plat_text(s, ln) {
+  if (platforms && (index(s, "GITHUB_ENV") > 0 || index(s, "PLATFORM_RUN") > 0) && s != "run: sh scripts/platform-changed \"$EVENT_NAME\" >> \"$GITHUB_ENV\"" && s != "if: env.PLATFORM_RUN != 'false'") viol("WF_PLATFORMS", ln, "only the Change check step may set the run switch")  # rule-platforms-envline
 }
 
 # clear_from: forget the open blocks and list items at indent k and deeper
@@ -179,7 +189,10 @@ function agg_results_ok(   id, v, ok) {
 # job_end: the per-job rules, evaluated when the job closes (the last step of the job has already been closed)
 function job_end() {
   if (jobid == "") return
-  if (jtimeout !~ /^[0-9]+$/ || jtimeout + 0 < 1 || jtimeout + 0 > 30) viol("WF_NO_TIMEOUT", jobline, "job " jobid " needs timeout-minutes, a whole number from 1 to 30")  # rule-timeout
+  if (jtimeout !~ /^[0-9]+$/ || jtimeout + 0 < 1 || jtimeout + 0 > (platforms ? 60 : 30)) viol("WF_NO_TIMEOUT", jobline, "job " jobid " needs timeout-minutes, a whole number from 1 to " (platforms ? 60 : 30))  # rule-timeout
+  if (platforms && ((jobid != "platform-macos" && jobid != "platform-windows") || jname != jobid)) viol("WF_PLATFORMS", jobline, "a job must be platform-macos or platform-windows, named as its id")  # rule-platforms-jobid
+  if (platforms && !jptest) viol("WF_PLATFORMS", jobline, "job " jobid " has no Platform test step")  # rule-platforms-teststep
+  if (platforms && !jchange) viol("WF_PLATFORMS", jobline, "job " jobid " has no Change check step that runs the platform-changed line")  # rule-platforms-change
   if (!jruns) viol("WF_RUNNER", jobline, "job " jobid " has no runs-on")  # rule-runner-missing
   if (needgate && !jperm) viol("WF_NO_PERMISSIONS", jobline, "job " jobid " has no permissions block with contents: read")  # rule-job-perm
   if (needgate && jobid != "gate" && !jcheckout) viol("WF_MISSING_FETCH_DEPTH", jobline, "job " jobid " has no actions/checkout step: the gate needs the full history")  # rule-job-checkout
@@ -189,6 +202,13 @@ function job_end() {
   if (fastpath && needgate && jobid != "gate" && !jclass) viol("WF_FAST_PATH", jobline, "job " jobid " has no Classify change step (no if key, sh scripts/change-class with || class=full)")  # rule-fastpath-job-classify
   if (fastpath && needgate && jobid != "gate" && !jdocs) viol("WF_FAST_PATH", jobline, "job " jobid " has no docs-only gate step")  # rule-fastpath-job-docs
   if (needgate && jobid == "gate" && jif != "always()") viol("WF_AGGREGATOR", jobline, "the job gate needs if: always() (a skipped job reads as passing)")  # rule-agg-if
+}
+
+# plat_run_ok: the run of the Platform test step is exactly the lines of its job, as a one-line value or a literal block
+function plat_run_ok(   t) {
+  t = (srun == "|") ? sblock : srun
+  if (jobid == "platform-macos") return t == "sh scripts/check\nsh scripts/check --stage native-production-build"
+  return t == "sh scripts/platform-windows"
 }
 
 # step_end: the per-step rules, evaluated when the step closes
@@ -204,6 +224,12 @@ function step_end(   ischeckout) {
     if (!jcc65seen) jcc65bad = 1
   }
   if (scc65) jcc65seen = 1
+  if (platforms && sname == "Change check" && sif == "" && srun == "sh scripts/platform-changed \"$EVENT_NAME\" >> \"$GITHUB_ENV\"") jchange = 1
+  if (platforms && sname == "Platform test") {
+    jptest = 1
+    if (sif != "env.PLATFORM_RUN != 'false'") viol("WF_PLATFORMS", stepline, "the Platform test step needs if: env.PLATFORM_RUN != 'false' and nothing else")  # rule-platforms-testif
+    if (!plat_run_ok()) viol("WF_PLATFORMS", stepline, "the Platform test step of " jobid " may run exactly its allowed lines")  # rule-platforms-block
+  }
   if (fastpath && needgate && jobid != "gate") {
     if (sname == "Classify change" && sif == "" && sclassrun) jclass = 1  # rule-fastpath-classify
     if ((scheck || srun == "sh scripts/check") && !jclass) viol("WF_FAST_PATH", stepline, "the gate command runs before a Classify change step that runs sh scripts/change-class with || class=full")  # rule-fastpath-order
@@ -243,6 +269,8 @@ BEGIN {
   if (bs) {
     if (ind > bsk) {
       if (instep && bskey == "run" && cc65_line(text)) scc65 = 1
+      if (instep && bskey == "run") sblock = (sblock == "") ? text : sblock "\n" text
+      plat_text(text, ln)
       if (instep && bskey == "run" && text == "sh scripts/check") scheck = 1
       if (instep && bskey == "run" && index(text, "sh scripts/change-class") > 0 && index(text, "|| class=full") > 0) sclassrun = 1
       if (instep && bskey == "run" && index(text, "scripts/check --docs-only") > 0) {
@@ -260,6 +288,7 @@ BEGIN {
   }
   if (substr(text, 1, 1) == "\t") bad(ln, "tab in indentation")
   if (substr(text, 1, 1) == "#") next
+  plat_text(text, ln)
   if (ind % 2 != 0) bad(ln, "odd indentation")
   if (ind > maxind) maxind = ind
 
@@ -332,6 +361,7 @@ BEGIN {
     instep = 1
     sname = ""
     srun = ""
+    sblock = ""
     suses = ""
     sfd = ""
     spc = ""
@@ -379,6 +409,8 @@ BEGIN {
     jcc65bad = 0
     jclass = 0
     jdocs = 0
+    jptest = 0
+    jchange = 0
     stepsk = -1
     stepind = -1
   }
@@ -421,7 +453,9 @@ BEGIN {
   # shell and runner
   if (key == "shell" && val != "sh -eu {0}") viol("WF_SHELL", ln, "shell must be sh -eu {0}")  # rule-shell
   if (key == "shell" && val == "sh -eu {0}" && top == "defaults") shellok = 1
-  if (key == "runs-on" && val != "ubuntu-24.04") viol("WF_RUNNER", ln, "runs-on must be ubuntu-24.04")  # rule-runner
+  if (!platforms && key == "runs-on" && val != "ubuntu-24.04") viol("WF_RUNNER", ln, "runs-on must be ubuntu-24.04")  # rule-runner
+  if (platforms && key == "runs-on" && !(top == "jobs" && ((jobid == "platform-macos" && val == "macos-26") || (jobid == "platform-windows" && val == "windows-2025")))) viol("WF_PLATFORMS", ln, "platform-macos runs on macos-26 and platform-windows on windows-2025")  # rule-platforms-runner
+  if (platforms && ((top == "jobs" && ki == 4 && (key == "if" || key == "needs")) || key == "strategy" || key == "matrix")) viol("WF_PLATFORMS", ln, "a platform job may carry no if, needs, strategy or matrix")  # rule-platforms-shape
 
   # actions
   if (key == "uses") check_uses(val, ln)

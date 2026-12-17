@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# platforms - the macOS and Windows jobs. Weekly and by manual dispatch only: no pull request and no push starts them, and they are never
+# required checks. scripts/release-preview refuses to publish unless the newest of these runs for the released commit passed both jobs
+# and both "Platform test" steps (scripts/platform-gate). Every result is evidence tier E0.
+# On a schedule, a job whose commit is older than eight days skips its work (scripts/platform-changed); such a run does not satisfy the
+# release check, because the step it reads is then skipped. No run block holds an expression.
+name: platforms
+on:
+  schedule:
+    - cron: '41 5 * * 3'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: sh -eu {0}
+jobs:
+  platform-macos:
+    name: platform-macos
+    permissions:
+      contents: read
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Change check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: sh scripts/platform-changed "$EVENT_NAME" >> "$GITHUB_ENV"
+      - name: Install tools
+        if: env.PLATFORM_RUN != 'false'
+        run: brew install cc65 pkgconf ninja
+      - name: Platform test
+        if: env.PLATFORM_RUN != 'false'
+        run: |
+          sh scripts/check
+          sh scripts/check --stage native-production-build
