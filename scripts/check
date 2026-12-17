@@ -764,16 +764,17 @@ state_prepare() {
   mkdir -p "$tmp/state-home" "$tmp/state-tmp" || { echo "HARNESS_ERROR cannot create the state scratch"; return 2; }
 }
 
-state_run() {
-  env -i PATH="$PATH" HOME="$tmp/state-home" TMPDIR="$tmp/state-tmp" "$st_h" "$@"
-}
-
-# state_cross MODULE_A MODULE_B: each module saves and the other resumes, in both console modes (four loads). The two builds must
-# report different ids, otherwise the run says nothing about a second build. Sets $st_id_a, $st_id_b, $st_bytes and $st_loads.
 # state_alarm SECONDS CMD...: a hard wall-clock bound, as scripts/fuzz uses (a hang must fail the stage, never stall it)
 state_alarm() {
   perl -e 'alarm shift; exec @ARGV' "$@"
 }
+
+state_run() {
+  state_alarm 60 env -i PATH="$PATH" HOME="$tmp/state-home" TMPDIR="$tmp/state-tmp" "$st_h" "$@"
+}
+
+# state_cross MODULE_A MODULE_B: each module saves and the other resumes, in both console modes (four loads). The two builds must
+# report different ids, otherwise the run says nothing about a second build. Sets $st_id_a, $st_id_b, $st_bytes and $st_loads.
 state_cross() {
   st_loads=0
   st_id_a=""
@@ -1097,8 +1098,6 @@ stage_state_golden_negatives() {
   golden_expect row-changed 1 FINDS 'GOLDEN_ROW_REWRITTEN ' state_golden_run check "$sg_tool" --root "$sg_dir/history"
   cp "$sg_dir/short.tsv" "$sg_dir/history/tests/state/golden.tsv" || return 2
   golden_expect row-removed 1 FINDS 'GOLDEN_ROW_REWRITTEN ' state_golden_run check "$sg_tool" --root "$sg_dir/history"
-  : > "$sg_dir/history/tests/state/golden.tsv" || return 2
-  golden_expect empty-table 1 FINDS 'GOLDEN_ROW_REWRITTEN ' state_golden_run check "$sg_tool" --root "$sg_dir/history"
   : > "$sg_dir/history/tests/state/golden.tsv" || return 2
   golden_expect empty-table 1 FINDS 'GOLDEN_ROW_REWRITTEN ' state_golden_run check "$sg_tool" --root "$sg_dir/history"
 
