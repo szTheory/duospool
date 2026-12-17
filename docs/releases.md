@@ -27,9 +27,14 @@ sh scripts/release-preview v1.6-preview.2 --build-only
 - The working tree must be clean.
 - If the tag already exists it must point at `HEAD`; otherwise the script creates
   and pushes the tag at `HEAD`.
+- Publishing refuses before the build unless all of these hold: `HEAD` is on
+  `origin/main`; `scripts/platform-gate` accepts it; `scripts/linux-gate` accepts
+  it; and no release, published or draft, exists for the tag.
 - `--build-only` builds and packages under a temp directory without tagging or
   publishing, so the artifacts can be inspected first.
-- Rerunning the same version uploads with `--clobber` and refreshes the notes.
+- A release is never replaced. It is created as a draft, its assets are
+  downloaded and compared byte for byte with the built files, and only then is it
+  published. If that fails the draft stays; use the next `-preview.N`.
 
 ## What it builds
 
@@ -65,10 +70,17 @@ implementation are E0 repeatability only.
 | `duospool_libretro.so` | Linux x86_64 libretro module |
 | `duospool_libretro.info` | RetroArch core metadata |
 | `consumer-io.pce` | The owned 0BSD HuCard fixture |
-| `SHA256SUMS` | SHA-256 of every other asset |
+| `LICENSE-MIT`, `LICENSE-APACHE`, `LICENSE-0BSD` | Licence texts of the code and the fixture |
+| `PROVENANCE.md` | Register of code copied from other projects |
+| `THIRD-PARTY-NOTICES.txt` | The MIT notice of the libretro API header compiled into the module |
+| `SHA256SUMS` | SHA-256 of every other file listed above the tarball |
 | `REVISION` | Tag, full commit, build environment, build stamp, compiler, flags, scope, evidence tier |
 | `PREVIEW.md` | Release notes and fixture test card |
 | `duospool-<version>-linux-x86_64.tar.gz` | All of the above in one file |
+
+The script stops if the built set differs from this table. The module is built
+with the release id `<version>+<short commit>`; RetroArch shows it in the core
+version and in a `duospool-release id=...;` log line. No save state holds it.
 
 ## Scope and limits
 
@@ -107,16 +119,15 @@ and includes no game content.
   [retroarch-save-slots.md](evidence/v1.19/retroarch-save-slots.md), from a
   linux/arm64 container (E0).
 
-## Before publishing (manual checks)
+## Required CI runs
 
-- `HEAD` equals `origin/main`.
-- The hosted `gate` workflow concluded success on that exact commit (read it
-  with `gh run list --workflow gate --commit SHA`).
-- The tag does not exist for different source.
-- Run with `--build-only` first and inspect the artifacts.
-
-`scripts/release-preview` does not check the first two; automating them is
-deferred. The person publishing records that these were checked.
+`scripts/linux-gate` takes the newest `push` or `workflow_dispatch` run of
+`gate.yml` for the exact commit and requires `gate-gawk`, `gate-mawk` and `gate`
+to succeed and the step named `Gate` (the full `scripts/check`) to have run and
+succeeded. A documentation-only run does not count; dispatch the workflow on
+that commit to get a full run. `scripts/platform-gate` does the same for macOS
+and Windows in `platforms.yml`. Run with `--build-only` first and inspect the
+artifacts.
 
 ## Versioning
 
