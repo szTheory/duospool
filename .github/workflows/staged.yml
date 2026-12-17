@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # staged - the weekly and manual verification that does not belong in the fast pull request path (plan 06-09; D-267, D-269, D-270, CI-02, PERF-01).
-# Four jobs, each on its own runner: fuzz-loader, fuzz-script and fuzz-state run sh scripts/fuzz ci TARGET (the liveness proof of the fuzz pipeline first,
+# Five jobs, each on its own runner: vectors runs sh scripts/vector-check (the planted controls, then the per-opcode scoreboard of the CPU against third-party vectors at a pinned commit, record 0012; differential evidence only); fuzz-loader, fuzz-script and fuzz-state run sh scripts/fuzz ci TARGET (the liveness proof of the fuzz pipeline first,
 # then a libFuzzer run of 300 seconds, seeded from the hand-written corpus and the saved crash inputs, or for state from a state made at run time), and
 # bench runs sh scripts/bench (the named-workload benchmark on the release build). Every result is evidence tier E0: repeatability and a search for crashes, never a claim of accuracy, speed or security.
 # A crash input found here is promoted by hand (sh scripts/fuzz promote) into the fast gate as a regression case; nothing here is read by the gate.
@@ -162,3 +162,29 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           cat build/bench/bench.toml
+  vectors:
+    name: vectors
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The runner image's gcc and git are all it needs. The vectors (MIT, tests/vectors/NOTICE.SingleStepTests.txt) are fetched at the pinned commit, verified by hash and never uploaded.
+      - name: Planted controls of the vector scoreboard
+        run: sh scripts/vector-check --selftest
+      - name: CPU opcode scoreboard (differential, not accuracy)
+        run: |
+          rc=0
+          sh scripts/vector-check > vector-check.log 2>&1 || rc=$?
+          cat vector-check.log
+          {
+            echo '```'
+            cat vector-check.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
