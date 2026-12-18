@@ -59,7 +59,7 @@ REL-06: accepted on automated Deck QA
 
 The owner supplied this evidence and asked for it to decide REL-06. Automated Deck QA ran it, not the owner's hands. Evidence tier: E0.
 
-Build under test: `v1.19-preview.2` (revision `b2a596f5c24a8627f8178d764dffa27e2a708d79`), the current pre-release; `v1.19-preview.1`, described above, is now a draft. The sections above describe `v1.19-preview.1` only. The module in the Deck receipts has the same SHA-256 as the `duospool_libretro.so` line in the `SHA256SUMS` of `v1.19-preview.2`.
+Build under test: `v1.19-preview.2` (revision `b2a596f5c24a8627f8178d764dffa27e2a708d79`), now a draft, as is `v1.19-preview.1` described above; `v1.19-preview.3` is the current pre-release. The sections above describe `v1.19-preview.1` only. The module in the Deck receipts has the same SHA-256 as the `duospool_libretro.so` line in the `SHA256SUMS` of `v1.19-preview.2`.
 
 On a Steam Deck:
 
