@@ -12,12 +12,13 @@ It is an early preview. You can try it as a RetroArch core on Linux, including t
 
 ## What works today
 
-- HuCard (game card) images as `.pce` files: 128, 256, 384 or 512 KiB, or 1 MiB
+- HuCard (game card) images as `.pce` files: 128, 256, 384, 512 or 768 KiB, or 1 MiB
 - Picture and stereo sound
 - One two-button pad
 - RetroArch save slots and auto states
 - A Console setting: TurboGrafx-16 (the default) or PC Engine
 
+How the 768 KiB cards are mapped is an assumption, tested only with test images made for this project.
 No particular game is promised to run well.
 
 ## What does not work yet
@@ -26,7 +27,6 @@ No particular game is promised to run well.
   Before you quit, [make a save state](#keep-your-progress).
 - CD games (CD-ROM² and Super CD-ROM²) and system cards
 - SuperGrafx games
-- 768 KiB cards, which are not in the current download
 - Other card sizes and cards with special mapping hardware
 - Six-button pads, multitap and turbo switches
 - Rewind, run-ahead and netplay
@@ -40,8 +40,8 @@ DuoSpool is not in RetroArch's Online Updater, so you copy it in by hand.
 These steps are for RetroArch installed as a Flatpak, which is how the Steam Deck's Discover store installs it.
 On a Steam Deck, do them in Desktop Mode. Playing in Game Mode has not been tested.
 
-1. Download `duospool-v1.19-preview.2-linux-x86_64.tar.gz` from
-   [preview v1.19-preview.2](https://github.com/szTheory/duospool/releases/tag/v1.19-preview.2) and extract it.
+1. Download `duospool-v1.19-preview.3-linux-x86_64.tar.gz` from
+   [preview v1.19-preview.3](https://github.com/szTheory/duospool/releases/tag/v1.19-preview.3) and extract it.
 2. Open your home folder and show hidden files. Then open
    `.var/app/org.libretro.RetroArch/config/retroarch/`.
 3. Copy `duospool_libretro.so` into the `cores` folder.
