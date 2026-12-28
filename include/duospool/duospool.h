@@ -204,7 +204,9 @@ DUOSPOOL_API const char *duospool_refusal_name(uint32_t status);
  * machine and then swaps. Restore needs the stored host byte count.
  * Restore is bound: the target must have been booted with the same profile, content and boot-only settings as the source, the power-up seed included.
  * Queued input events and held pad levels are part of the state: they are restored and reported in result. A file from an untrusted source can therefore
- * schedule pad input, so such a host restores into a spare machine and checks pending_inputs before it uses that machine.
+ * hold buttons down or schedule pad input, so such a host restores into a spare machine and checks held_mask and pending_inputs before it uses that
+ * machine. Held levels come from the checkpoint and no function clears the queue, so after any restore, of the host's own file too, a host pushes its
+ * current pad level.
  * A checkpoint is bound to its format, the behaviour epoch, the serializer version, the profile (the console included) and the content, but not to the build
  * or the target that wrote it: a host that needs that stores its own identity in the host bytes and checks it. The SHA-256 at the end of a checkpoint detects
  * damage only; it is not authentication.

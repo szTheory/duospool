@@ -4,7 +4,7 @@
 # The pin line is  abi N sha256 H : H is the sha256 of the header file and N must equal the macro DUOSPOOL_ABI_VERSION. A header edit needs a new pin and a bump of N in
 # the same commit (sh scripts/public-api-check --print-pin prints the line and rewrites nothing). A new pin without a bump is a human review item that no tool checks.
 # Twelve functions at most (nine up to abi 3, plus the three checkpoint functions of abi 4). The function lines are sorted.
-abi 4 sha256 7c918d569bd1519b24c645fed4b5c57741c5a712722a6fe2ad80c33d4eb80e22
+abi 4 sha256 aba687325468317d5f7adb7b8e64e29cbf9b89e8f56b7e2220946c08c9c46cd6
 function duospool_abi_version
 function duospool_boot
 function duospool_digest

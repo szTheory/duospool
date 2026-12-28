@@ -55,7 +55,9 @@ The target must have been booted with the same values for everything that only b
 
 ### Queued input and host bytes
 
-Queued input events and held pad levels are not boot-only, so they are restored and reported in the result. No public function clears the queue, so a file from an untrusted source can schedule pad input. Such a host restores into a spare machine and checks `pending_inputs` before it uses that machine.
+Queued input events and held pad levels are not boot-only, so they are restored and reported in the result. No public function clears the queue, so a file from an untrusted source can schedule pad input. A held level is restored with or without queued events, so such a file can also hold buttons down with an empty queue. Such a host restores into a spare machine and checks `held_mask` and `pending_inputs` before it uses that machine.
+
+A host's own file brings its held level back too: a host that pushes input only when its pad changes would keep the level of the capture until the next change. After any restore a host therefore pushes its current pad level. Events still queued apply after it, at their own times.
 
 Host bytes are capped at 8192 and arrive only together with a committed restore. A restore must name the stored byte count. A host that must read them before it gives up its running machine restores into a second booted machine and then swaps.
 
