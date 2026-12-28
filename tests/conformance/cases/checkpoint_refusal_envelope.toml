@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The envelope of a checkpoint (SEAM-02; T-73-07): the magic, the format, the total-length field against the length, the stored host byte count (above the maximum, above what the length leaves, not the caller's) and a stream of another size are each refused with their own code and leave the target byte-identical; the
+# unchanged checkpoint is accepted. An input shorter than the head and the seal is truncated (short-N: the first N bytes in a block of their own). Offsets are hand-kept in tests/conformance/snapkinds.c, not taken from checkpoint.c.
+# The rows that must get past the seal (format-2, stream-length) are resealed. The one-case limit of 400 characters a line splits the rows over this case, checkpoint_refusal_seal and checkpoint_refusal_buffers.
+# Evidence tier E0; the checkpoint is untrusted input.
+id = "checkpoint_refusal_envelope"
+kind = "checkpoint_refuse"
+fixture = "authored:ds-proto"
+request = "bind.powerup_policy=seeded-prng-v2;seed=3"
+expect = "unchanged=accept|short-55=truncated|short-32=truncated|short-24=truncated|short-23=truncated|short-8=truncated|short-7=truncated|short-0=truncated|bad-magic=prefix|format-2=format|total-over=truncated|length-short=truncated|total-under=trailing|length-long=trailing|stored-over-max=host_size|stored-over-length=host_size|caller-count-15=host_size|stream-length=version"
+meaning = "A checkpoint that is too short or has another magic, format, length or host byte count is refused with its own reason and the target is unchanged; the unchanged one is accepted"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 100000

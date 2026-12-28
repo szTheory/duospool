@@ -22,3 +22,4 @@ Every record has exactly one row in this index, and the row's status matches the
 | [0012](0012-third-party-test-vectors.md) | Third-party CPU test vectors, for CI only | owner-recorded |
 | [0013](0013-apache-only-and-logo-licence.md) | Apache-2.0 only for code, CC BY 4.0 for the logo | owner-recorded |
 | [0014](0014-third-party-homebrew-exception.md) | Third-party homebrew HuCard exception | owner-recorded |
+| [0015](0015-checkpoint-seam.md) | Machine checkpoint format and bound restore | proposed-default |

@@ -2,11 +2,11 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * duospool.c - the wrapper that implements the provisional public header include/duospool/duospool.h over the private core (D-239 to D-245, D-247).
- * It includes the public header and ds_core.h, ds_obs.h and ds_serial.h only. It never allocates, keeps no writable static, reads no clock, file or
+ * It includes the public header and ds_checkpoint.h, ds_core.h, ds_obs.h, ds_serial.h and ds_snapshot.h only. It never allocates, keeps no writable static, reads no clock, file or
  * environment, aborts nowhere and calls the host nowhere: the host owns the machine memory, the requests, the results and every sink buffer.
  * Every host struct is copied into a local of the core's own type before the core sees it, so the core never reads host pointers through a struct whose
  * layout it did not define, and sink memory is never remembered between calls (it may be freed or reused after a run).
- * A refusal is exactly a refusal of the core: the numbers are the core's own and go through unchanged in the domains LOAD, RUN and INPUT, so
+ * A refusal is exactly a refusal of the core: the numbers are the core's own and go through unchanged in the domains LOAD, RUN, INPUT and SNAPSHOT, so
  * duospool_refusal_name and the drift check of the wrapper tests need no table. Where the wrapper refuses on its own (a request it cannot translate, a
  * host struct that overlaps the machine block or an output) it uses an existing core code and keeps the order of the core: the memory block is judged first.
  * No machine behaviour lives here (D-277); the version of the layout is DUOSPOOL_ABI_VERSION. E0: nothing in this file is a hardware claim.
@@ -15,9 +15,11 @@
 #include <stdint.h>
 
 #include "duospool/duospool.h"
+#include "ds_checkpoint.h"
 #include "ds_core.h"
 #include "ds_obs.h"
 #include "ds_serial.h"
+#include "ds_snapshot.h"
 
 /* the sizes and the offsets of every public struct (D-243): a 64-bit host is assumed, there is no padding, and a change here is a change of DUOSPOOL_ABI_VERSION */
 _Static_assert(sizeof(void *) == 8u && sizeof(size_t) == 8u, "a 64-bit host is assumed by the public header");
@@ -39,6 +41,8 @@ _Static_assert(sizeof(duospool_run_request) == 32u && offsetof(duospool_run_requ
                "duospool_run_request layout");
 _Static_assert(sizeof(duospool_run_result) == 32u && offsetof(duospool_run_result, machine_time) == 8u && offsetof(duospool_run_result, steps) == 24u,
                "duospool_run_result layout");
+_Static_assert(sizeof(duospool_restore_result) == 16u && offsetof(duospool_restore_result, held_mask) == 8u && offsetof(duospool_restore_result, pending_inputs) == 12u,
+               "duospool_restore_result layout");
 
 /* the public constants carry the numeric values of the core (D-243): a drift of either side breaks the build */
 _Static_assert(DUOSPOOL_RAM_BYTES == DS_RAM8K_BYTES, "work RAM size");
@@ -50,6 +54,7 @@ _Static_assert(DUOSPOOL_SINK_ALIGN == DS_VID_ALIGN && DS_VID_SINK_MAX_BYTES == 6
 _Static_assert(DUOSPOOL_SINK_VIDEO == 4u, "video sink kind");
 _Static_assert(DUOSPOOL_PCM_MCLK_PER_FRAME == 192u, "the PCM grid");
 _Static_assert(DUOSPOOL_RUN_UNTIL == (uint32_t)DS_RUN_REASON_UNTIL, "run reason");
+_Static_assert(DUOSPOOL_SNAPSHOT_HOST_MAX == DS_CHECKPOINT_HOST_MAX, "the largest host block of a checkpoint");
 
 /* a status word of the domain, or 0 for a code of 0 */
 static uint32_t status_of(uint32_t domain, uint32_t code)
@@ -397,7 +402,41 @@ const char *duospool_refusal_name(uint32_t status)
         return ds_run_refusal_name(code);
     case DUOSPOOL_DOMAIN_INPUT:
         return ds_input_refusal_name(code);
+    case DUOSPOOL_DOMAIN_SNAPSHOT:
+        return ds_snapshot_refusal_name(code);
     default:
         return NULL;
     }
+}
+
+size_t duospool_snapshot_size(uint32_t host_bytes)
+{
+    return ds_checkpoint_size(host_bytes);
+}
+
+uint32_t duospool_snapshot(const duospool_machine *machine, const uint8_t *host, uint32_t host_bytes, uint8_t *out, size_t capacity)
+{
+    return status_of(DUOSPOOL_DOMAIN_SNAPSHOT, ds_checkpoint_capture((const struct ds_instance *)(const void *)machine, host, host_bytes, out, capacity));
+}
+
+uint32_t duospool_restore(duospool_machine *machine, const uint8_t *data, size_t length, uint8_t *host_out, uint32_t host_bytes, duospool_restore_result *result)
+{
+    struct ds_checkpoint_result cres;
+    uint32_t code;
+
+    /* the core's argument checks again, so that the order stays argument, then overlap */
+    if (machine == NULL || data == NULL || result == NULL || host_bytes > DUOSPOOL_SNAPSHOT_HOST_MAX || (host_out == NULL && host_bytes != 0u)) {
+        return status_of(DUOSPOOL_DOMAIN_SNAPSHOT, (uint32_t)DS_SNAPREF_argument);
+    }
+    /* the core sees a local result, so the host's own result is judged here */
+    if (overlaps(machine, ds_instance_size(), result, sizeof *result) || overlaps(data, length, result, sizeof *result) || overlaps(host_out, host_bytes, result, sizeof *result)) {
+        return status_of(DUOSPOOL_DOMAIN_SNAPSHOT, (uint32_t)DS_SNAPREF_overlap);
+    }
+    code = ds_checkpoint_restore((struct ds_instance *)(void *)machine, data, length, host_out, host_bytes, &cres);
+    if (code == (uint32_t)DS_SNAPREF_NONE) {
+        result->machine_time = cres.machine_time;
+        result->held_mask = cres.held_mask;
+        result->pending_inputs = cres.pending_inputs;
+    }
+    return status_of(DUOSPOOL_DOMAIN_SNAPSHOT, code);
 }

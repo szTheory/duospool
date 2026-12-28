@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
- * snapshot.c - ds_snapshot_size, ds_snapshot and ds_restore (CORE-05; plan 03-30; D-121, D-122, Pitfall 20, T-03-83 to T-03-85).
+ * snapshot.c - ds_snapshot_size, ds_snapshot, ds_restore and ds_restore_bound (CORE-05; plan 03-30; D-121, D-122, Pitfall 20, T-03-83 to T-03-85; SEAM-03, T-73-06).
  * The snapshot is the canonical digest stream: ds_snapshot writes it with ds_digest_stream into the caller's buffer, so there is no second serializer and the SHA-256 of a snapshot is the digest of the instance. The size is the sum of the fixed lengths of the one region table of serial.c
  * (the prefix, the version and the frame and payload of every region). The ROM and the three boot-derived members (mapper, byte_order, header) are not in the stream and are not restored.
  * ds_restore is validate-then-commit over the caller's buffer in place, with no allocation and no copy of the instance. Pass 1 refuses a bad argument, an overlap of the buffer with the instance, a length other than the fixed size (truncated, trailing), a wrong prefix or version, and then, region by
  * region in stream order, a wrong tag or frame length and every field outside its domain; it writes nothing. Pass 2 walks the same bytes and copies every field into the instance; it checks nothing and so cannot fail. Each region has ONE decoder that does both: it reads its fields in stream order, and
  * either (commit) stores them or (validate) judges them, so the two passes cannot disagree about where a field is. The decoders are the mirror of emit_payload in serial.c: the round trip (restore, then snapshot, equal bytes) and the poisoned-target comparison of the runner (snapkinds.c) are what catch a drift.
+ * ds_restore_bound is the same walk with one more judgement in pass 1: a value that only boot sets (the stimulus slots, the model selections tma_zero, irq_i_sample, vd_irq_phase and rcr_origin, the power-on policy, its seed flag and seed) must be the instance's own, or it is boot_state. Each decoder makes it after its domain checks.
+ * The pending input queue and the held levels are not boot-only (ds_input_push sets them) and are restored.
  * Field domains (the instance can reach all of them and only them): the tests of the decoders below. A power-on policy must be the one the instance's profile binds, a block transfer is all zero unless active, a stimulus or pending-event list is a valid declared list followed by all-zero slots, held input levels match populated ports and button-mask rules, all reserved bytes are zero, and the machine time is below 2^63 so that
  * no step or deadline can wrap it (Pitfall 20; ds_run refuses a deadline within one step of 2^64 on top of that).
  */
@@ -198,6 +200,7 @@ struct vctx {
     uint64_t time;
     uint8_t psg_ctl[6]; /* PSG0, judged before PSGT: which channel counters are frozen (plan 05-03, D-203) */
     uint8_t psg_lfo_ctl;
+    uint32_t bound; /* nonzero for ds_restore_bound: what only boot sets must equal the instance's (read in pass 1 only) */
 };
 
 /* a decoder reads its region from r in stream order and, when commit is nonzero, stores every field into inst and returns DS_SNAPREF_NONE; otherwise it writes nothing and returns the refusal of the first field outside its domain */
@@ -252,24 +255,27 @@ static uint32_t dec_powr(struct ds_instance *inst, struct vctx *v, struct rd *r,
     uint32_t policy = r_u32(r);
     uint64_t seed = r_u64(r);
     uint32_t has_seed = r_u32(r);
-    uint32_t bound;
+    uint32_t profile_policy;
 
-    (void)v;
     if (commit) {
         inst->powerup_policy = policy;
         inst->powerup_seed = seed;
         inst->has_seed = has_seed;
         return (uint32_t)DS_SNAPREF_NONE;
     }
-    bound = ds_policy_of(inst->profile.field[DS_FIELD_powerup_policy].value);
+    profile_policy = ds_policy_of(inst->profile.field[DS_FIELD_powerup_policy].value);
     if (policy < (uint32_t)DS_POLICY_ZERO || policy > (uint32_t)DS_POLICY_SEEDED_V4) {
         return (uint32_t)DS_SNAPREF_field; /* a policy outside 1 to 5 (seeded-prng-v4 is 5 since plan 05-03, D-228) */
     }
-    if (policy != bound) {
+    if (policy != profile_policy) {
         return (uint32_t)DS_SNAPREF_profile; /* a valid policy that is not the one the instance's profile binds: the snapshot of another profile */
     }
     if (has_seed > 1u || (has_seed == 0u && seed != UINT64_C(0)) || (ds_policy_is_seeded(policy) != 0u) != (has_seed != 0u)) {
         return (uint32_t)DS_SNAPREF_field; /* the seed is present exactly under the two seeded policies, and is 0 when absent (D-79(b)) */
+    }
+    /* only the seed can differ here: another policy is refused above as profile, and the policy fixes the seed flag. The other two comparisons stay, so that loosening a check above does not open the bound restore */
+    if (v->bound != 0u && (policy != inst->powerup_policy || has_seed != inst->has_seed || seed != inst->powerup_seed)) {
+        return (uint32_t)DS_SNAPREF_boot_state;
     }
     return (uint32_t)DS_SNAPREF_NONE;
 }
@@ -349,14 +355,16 @@ static uint32_t dec_bus0(struct ds_instance *inst, struct vctx *v, struct rd *r,
     uint8_t mpr_latch = r_u8(r);
     uint8_t tma_zero = r_u8(r);
 
-    (void)v;
     if (commit) {
         inst->io_buffer = io_buffer;
         inst->mpr_latch = mpr_latch;
         inst->tma_zero = tma_zero;
         return (uint32_t)DS_SNAPREF_NONE;
     }
-    return (uint32_t)tma_zero >= model_values((uint32_t)DS_MODEL_tma_zero) ? (uint32_t)DS_SNAPREF_field : (uint32_t)DS_SNAPREF_NONE; /* the selection is an index into the allowed list of the model parameter */
+    if ((uint32_t)tma_zero >= model_values((uint32_t)DS_MODEL_tma_zero)) {
+        return (uint32_t)DS_SNAPREF_field; /* the selection is an index into the allowed list of the model parameter */
+    }
+    return v->bound != 0u && tma_zero != inst->tma_zero ? (uint32_t)DS_SNAPREF_boot_state : (uint32_t)DS_SNAPREF_NONE;
 }
 
 static uint32_t dec_timr(struct ds_instance *inst, struct vctx *v, struct rd *r, int commit)
@@ -385,7 +393,6 @@ static uint32_t dec_irqc(struct ds_instance *inst, struct vctx *v, struct rd *r,
     uint8_t tiq = r_u8(r);
     uint8_t sample = r_u8(r);
 
-    (void)v;
     if (commit) {
         inst->irq_disable = disable;
         inst->tiq_latch = tiq;
@@ -395,7 +402,7 @@ static uint32_t dec_irqc(struct ds_instance *inst, struct vctx *v, struct rd *r,
     if (((uint32_t)disable & ~SNAP_IRQ_REG_MASK) != 0u || tiq > 1u || (uint32_t)sample >= model_values((uint32_t)DS_MODEL_irq_i_sample)) {
         return (uint32_t)DS_SNAPREF_field;
     }
-    return (uint32_t)DS_SNAPREF_NONE;
+    return v->bound != 0u && sample != inst->irq_i_sample ? (uint32_t)DS_SNAPREF_boot_state : (uint32_t)DS_SNAPREF_NONE;
 }
 
 static uint32_t dec_irqs(struct ds_instance *inst, struct vctx *v, struct rd *r, int commit)
@@ -405,7 +412,6 @@ static uint32_t dec_irqs(struct ds_instance *inst, struct vctx *v, struct rd *r,
     uint32_t unused_seen = 0u;
     uint32_t used = 0u;
 
-    (void)v;
     for (slot = 0u; slot < DS_IRQ_STIM_MAX; slot++) {
         uint64_t at = r_u64(r);
         uint8_t line = r_u8(r);
@@ -422,13 +428,17 @@ static uint32_t dec_irqs(struct ds_instance *inst, struct vctx *v, struct rd *r,
                 return (uint32_t)DS_SNAPREF_field;
             }
             unused_seen = 1u;
-            continue;
+        } else {
+            if (unused_seen != 0u || line > 2u || level > 1u || (used != 0u && at < prev)) { /* a declared list: lines 1 and 2, levels 0 and 1, times that do not decrease */
+                return (uint32_t)DS_SNAPREF_field;
+            }
+            prev = at;
+            used++;
         }
-        if (unused_seen != 0u || line > 2u || level > 1u || (used != 0u && at < prev)) { /* a declared list: lines 1 and 2, levels 0 and 1, times that do not decrease */
-            return (uint32_t)DS_SNAPREF_field;
+        /* bound: the declared stimulus is the instance's own, slot by slot, the unused ones included */
+        if (v->bound != 0u && (at != inst->irq_stim_at[slot] || line != inst->irq_stim_line[slot] || level != inst->irq_stim_level[slot])) {
+            return (uint32_t)DS_SNAPREF_boot_state;
         }
-        prev = at;
-        used++;
     }
     return (uint32_t)DS_SNAPREF_NONE;
 }
@@ -770,7 +780,7 @@ static uint32_t dec_beam(struct ds_instance *inst, struct vctx *v, struct rd *r,
     if ((uint32_t)vd_irq_phase >= model_values((uint32_t)DS_MODEL_vd_irq_phase) || (uint32_t)rcr_origin >= model_values((uint32_t)DS_MODEL_rcr_origin)) {
         return (uint32_t)DS_SNAPREF_field;
     }
-    return (uint32_t)DS_SNAPREF_NONE;
+    return v->bound != 0u && (vd_irq_phase != inst->vd_irq_phase || rcr_origin != inst->rcr_origin) ? (uint32_t)DS_SNAPREF_boot_state : (uint32_t)DS_SNAPREF_NONE;
 }
 
 static uint32_t dec_vdma(struct ds_instance *inst, struct vctx *v, struct rd *r, int commit)
@@ -1013,7 +1023,7 @@ static const struct {
 };
 
 /* one walk over the stream: pass 1 (commit 0) checks the prefix, the version, every frame and every field; pass 2 (commit 1) repeats the walk and stores. The frame checks are made in both passes, but in pass 2 they cannot fail: pass 1 has accepted these same bytes. */
-static uint32_t walk(struct ds_instance *inst, const uint8_t *buf, int commit)
+static uint32_t walk(struct ds_instance *inst, const uint8_t *buf, int commit, uint32_t bound)
 {
     struct rd r;
     struct vctx v;
@@ -1031,6 +1041,7 @@ static uint32_t walk(struct ds_instance *inst, const uint8_t *buf, int commit)
         v.psg_ctl[k] = 0u;
     }
     v.psg_lfo_ctl = 0u;
+    v.bound = bound;
     for (i = 0u; i < prefix_len; i++) {
         if (r_u8(&r) != (uint8_t)prefix[i]) {
             return (uint32_t)DS_SNAPREF_prefix;
@@ -1063,7 +1074,8 @@ static uint32_t walk(struct ds_instance *inst, const uint8_t *buf, int commit)
     return (uint32_t)DS_SNAPREF_NONE;
 }
 
-uint32_t ds_restore(struct ds_instance *inst, const uint8_t *buf, size_t len)
+/* the one body of ds_restore and ds_restore_bound */
+static uint32_t restore(struct ds_instance *inst, const uint8_t *buf, size_t len, uint32_t bound)
 {
     size_t size;
     uint32_t code;
@@ -1081,10 +1093,20 @@ uint32_t ds_restore(struct ds_instance *inst, const uint8_t *buf, size_t len)
     if (len > size) {
         return (uint32_t)DS_SNAPREF_trailing;
     }
-    code = walk(inst, buf, 0); /* pass 1: validate every byte, write nothing */
+    code = walk(inst, buf, 0, bound); /* pass 1: validate every byte, write nothing */
     if (code != (uint32_t)DS_SNAPREF_NONE) {
         return code;
     }
-    (void)walk(inst, buf, 1); /* pass 2: commit; the same bytes that pass 1 accepted */
+    (void)walk(inst, buf, 1, bound); /* pass 2: commit; the same bytes that pass 1 accepted */
     return (uint32_t)DS_SNAPREF_NONE;
+}
+
+uint32_t ds_restore(struct ds_instance *inst, const uint8_t *buf, size_t len)
+{
+    return restore(inst, buf, len, 0u);
+}
+
+uint32_t ds_restore_bound(struct ds_instance *inst, const uint8_t *buf, size_t len)
+{
+    return restore(inst, buf, len, 1u);
 }

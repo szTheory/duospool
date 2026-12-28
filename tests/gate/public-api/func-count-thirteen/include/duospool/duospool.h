@@ -28,6 +28,9 @@ DUOSPOOL_API uint32_t duospool_toy_g(void);
 DUOSPOOL_API uint32_t duospool_toy_h(void);
 DUOSPOOL_API uint32_t duospool_toy_i(void);
 DUOSPOOL_API uint32_t duospool_toy_j(void);
+DUOSPOOL_API uint32_t duospool_toy_k(void);
+DUOSPOOL_API uint32_t duospool_toy_l(void);
+DUOSPOOL_API uint32_t duospool_toy_m(void);
 
 #ifdef __cplusplus
 }

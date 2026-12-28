@@ -2987,7 +2987,7 @@ stage_core_boundary_negatives() {
 
 # public-api-negatives (D-241 to D-249, T-06-02): every tests/gate/public-api/<case>/ is a mini-root holding include/duospool/duospool.h and api/duospool.api (a pinned toy header
 # and its manifest). A case with an EXPECT must fail with exactly that code set (a header edited without a re-pin, a version macro that differs from the pin, a forbidden token,
-# an include, a missing guard, a callback, a missing provisional or thread statement, a function count above nine, a malformed or pin-less manifest, a header that is not valid
+# an include, a missing guard, a callback, a missing provisional or thread statement, a function count above twelve, a malformed or pin-less manifest, a header that is not valid
 # C); ok-minimal must pass, which shows the pin machinery alive. The archive cases (archive-*, ok-sections-linux, ok-stack-protector-*) hold a word file format (darwin or linux) that
 # overrides uname and the canned text of nm -P -g, nm -P -u and nm -m or objdump -h beside it, so each format is parsed on every host: the extra, missing, foreign-prefix, writable
 # and undefined-symbol codes, a gcc-style Linux member that must stay clean, and the stack-protector pair plus memcpy that must pass (D-282), with malloc still failing per format.
@@ -6793,7 +6793,7 @@ PD_LEN_WRAP
 
 # consumer-proof (plan 11-06; PKG-01, D-259, D-260, D-278, T-06-19 to T-06-22): the independent consumer (consumer/main.c) built and run against the INSTALLED package alone, with the scratch source and build trees deleted, under env -i with PATH, a scratch HOME and
 # PKG_CONFIG_LIBDIR for the prefix only. The stage builds the fixtures and the gate preset runner (the in-tree duospool-run whose machine time and digest the consumer's must equal, computed in this run), makes or reuses the one scratch install of the run (pkg_build_once) and runs
-# scripts/consumer-proof run: sources-absent, deps-under-prefix, pass-line, repeat, evidence-equal, pcm-structure, relocation, cli, leak, io-input, io-video, io-queue, io-video-small and io-video-invalid. Its lines go to build/gate/consumer-proof.out. A run that does not print all fourteen step lines is a dead proof and a harness error, never a pass.
+# scripts/consumer-proof run: sources-absent, deps-under-prefix, pass-line, repeat, evidence-equal, pcm-structure, relocation, cli, leak, io-input, io-video, io-queue, io-video-small, io-video-invalid and checkpoint. Its lines go to build/gate/consumer-proof.out. A run that does not print all fifteen step lines is a dead proof and a harness error, never a pass.
 # Evidence tier E0: repeatability and packaging hygiene; no accuracy, hardware or game-support claim.
 stage_consumer_proof() {
   fixture_build_run || return $?
@@ -6811,10 +6811,10 @@ stage_consumer_proof() {
   cat build/gate/consumer-proof.out
   if [ "$cp_r" -eq 0 ]; then
     cp_bad=""
-    for cp_name in sources-absent deps-under-prefix pass-line repeat evidence-equal pcm-structure relocation cli leak io-input io-video io-queue io-video-small io-video-invalid; do
+    for cp_name in sources-absent deps-under-prefix pass-line repeat evidence-equal pcm-structure relocation cli leak io-input io-video io-queue io-video-small io-video-invalid checkpoint; do
       if ! grep -qx "CONSUMER_PROOF $cp_name ok" build/gate/consumer-proof.out; then cp_bad="$cp_bad $cp_name"; fi
     done
-    if ! grep -q '^CONSUMER_PROOF_RESULT ok steps=14 evidence=E0-repeatability-only ' build/gate/consumer-proof.out; then cp_bad="$cp_bad result-count=14"; fi
+    if ! grep -q '^CONSUMER_PROOF_RESULT ok steps=15 evidence=E0-repeatability-only ' build/gate/consumer-proof.out; then cp_bad="$cp_bad result-count=15"; fi
     if [ -n "$cp_bad" ]; then
       echo "HARNESS_ERROR the consumer proof is dead: no ok line for$cp_bad"
       return 2
@@ -6824,8 +6824,8 @@ stage_consumer_proof() {
 }
 
 # consumer-negatives (plan 11-06; D-261, D-278): the controls of the proof, each on a scratch copy of the shared prefix: the header removed, a wrong exact version, a header whose ABI macro is edited (exit 3, reason=abi_mismatch), the four broken ROMs (never outcome=pass),
-# a suppressed artifact (missing_artifact, exit 6), a planted source path, a debug archive without the prefix map, an extra file in the prefix, a pc file with a baked prefix, a dependency path outside the prefix and a wrong expected video literal. The tenth item of D-261 (a header edit without a re-pin) is the control
-# header-edit-no-repin of public-api-negatives. A matrix of fewer than thirteen CONSUMER_NEG lines, or without the abi-mismatch and io-video-bad-literal lines, is dead and a harness error, never a pass. Output: build/gate/consumer-neg.out.
+# a suppressed artifact (missing_artifact, exit 6), a planted source path, a debug archive without the prefix map, an extra file in the prefix, a pc file with a baked prefix, a dependency path outside the prefix, a wrong expected video literal and a checkpoint proof with its restore left out. The tenth item of D-261 (a header edit without a re-pin) is the control
+# header-edit-no-repin of public-api-negatives. A matrix of fewer than fourteen CONSUMER_NEG lines, or without the abi-mismatch, io-video-bad-literal and checkpoint-skip-restore lines, is dead and a harness error, never a pass. Output: build/gate/consumer-neg.out.
 stage_consumer_negatives() {
   fixture_build_run || return $?
   pkg_build_once || return $?
@@ -6834,8 +6834,9 @@ stage_consumer_negatives() {
   cat build/gate/consumer-neg.out
   if [ "$cn_r" -eq 0 ]; then
     cn_n=$(awk '$1 == "CONSUMER_NEG" { n++ } END { print n + 0 }' build/gate/consumer-neg.out)
-    if [ "$cn_n" -lt 13 ] || ! grep -qx 'CONSUMER_NEG abi-mismatch ok exit=3 reason=abi_mismatch' build/gate/consumer-neg.out || ! grep -qx 'CONSUMER_NEG io-video-bad-literal ok exit=1 reason=video_literal' build/gate/consumer-neg.out; then
-      echo "HARNESS_ERROR the consumer-negatives matrix is dead: $cn_n CONSUMER_NEG lines (wanted 13 or more, with abi-mismatch and io-video-bad-literal)"
+    if [ "$cn_n" -lt 14 ] || ! grep -qx 'CONSUMER_NEG abi-mismatch ok exit=3 reason=abi_mismatch' build/gate/consumer-neg.out || ! grep -qx 'CONSUMER_NEG io-video-bad-literal ok exit=1 reason=video_literal' build/gate/consumer-neg.out ||
+      ! grep -qx 'CONSUMER_NEG checkpoint-skip-restore ok exit=1 reason=checkpoint_diverged' build/gate/consumer-neg.out; then
+      echo "HARNESS_ERROR the consumer-negatives matrix is dead: $cn_n CONSUMER_NEG lines (wanted 14 or more, with abi-mismatch, io-video-bad-literal and checkpoint-skip-restore)"
       return 2
     fi
   fi

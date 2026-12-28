@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The seal, the epoch and the stream of a checkpoint (SEAM-02; T-73-08): a flipped host, stream or seal byte and an unsealed epoch byte are damaged; another behaviour epoch, resealed, is epoch; hostile edits of the stream inside, resealed, are refused with the codes of ds_restore. A refusal leaves the target
+# byte-identical. The unchanged checkpoint, and one captured right after boot with no run, are accepted. The seal detects damage only; it is not authentication. Evidence tier E0; the checkpoint is untrusted input.
+id = "checkpoint_refusal_seal"
+kind = "checkpoint_refuse"
+fixture = "authored:ds-proto"
+request = "bind.powerup_policy=seeded-prng-v2;seed=3"
+expect = "unchanged=accept|after-boot=accept|flip-host=damaged|flip-stream=damaged|flip-seal=damaged|epoch-unsealed=damaged|epoch-other=epoch|inner-profile=profile|inner-content=content|inner-version=version|inner-speed=field|inner-time=time"
+meaning = "A damaged checkpoint, one of another behaviour epoch and one with a hostile stream inside are refused with their own reason; a capture restores, right after boot too"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 100000

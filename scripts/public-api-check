@@ -12,7 +12,7 @@
 #   manifest   api/duospool.api holds comment lines (#), blank lines, exactly one pin line  abi N sha256 H  (API_PIN_MISSING) and the lines  function NAME  in
 #              strictly sorted order (API_MANIFEST_MALFORMED for any other line, a bad hash form or an unsorted or repeated name)
 #   pin        the sha256 of the header equals H (API_HEADER_CHANGED); the macro DUOSPOOL_ABI_VERSION is N, compared as an exact number (API_ABI_MISMATCH)
-#   functions  at most nine function lines, and the names equal the declarations of the header: the lines that start with DUOSPOOL_API (API_FUNC_COUNT)
+#   functions  at most twelve function lines, and the names equal the declarations of the header: the lines that start with DUOSPOOL_API (API_FUNC_COUNT)
 #   tokens     a word-boundary grep of the raw header, comments included: the two internal prefixes, the inline keyword, the floating types and the
 #              boolean type (API_TOKEN); an include other than stddef.h and stdint.h (API_INCLUDE); no extern C guard (API_NO_EXTERN_C); a function-pointer
 #              declarator, which is an opening parenthesis followed by an asterisk, so no callback (API_CALLBACK); the head comment (the lines before the first
@@ -155,8 +155,8 @@ sed -n 's/^DUOSPOOL_API [^(]*[ *]\(duospool_[A-Za-z0-9_]*\)(.*/\1/p' "$hdr" | so
 decl_n=$(grep -c '^DUOSPOOL_API ' "$hdr" || true)
 man_n=$(sed -n '$=' "$tmp/man.fn")
 man_n=${man_n:-0}
-if [ "$man_n" -gt 9 ]; then # rule-count
-  addv "$api_rel" API_FUNC_COUNT 0 "the manifest lists $man_n functions, at most nine are allowed in Phase 6 (D-241)" # rule-count
+if [ "$man_n" -gt 12 ]; then # rule-count
+  addv "$api_rel" API_FUNC_COUNT 0 "the manifest lists $man_n functions, at most twelve are allowed (D-241)" # rule-count
 fi # rule-count
 if [ "$decl_n" -ne "$man_n" ] || ! cmp -s "$tmp/hdr.fn" "$tmp/man.fn"; then # rule-count
   addv "$hdr_rel" API_FUNC_COUNT 0 "the header declares $decl_n DUOSPOOL_API functions, the manifest lists $man_n, or the names differ" # rule-count
