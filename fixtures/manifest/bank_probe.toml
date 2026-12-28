@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Fixture manifest entry (plan 60-02; DIFF-05; LED-LOAD-0003): the 256 KiB image of the authored bank-read probe fixtures/src/bank_probe.s. The bytes are
+# assembled in the gate by ca65 and ld65 and are never committed. scripts/fixture-check compares size and sha256 below with the bytes scripts/fixture-build
+# wrote, as hashed by the host sha tool, so a changed source, library or toolchain output turns the gate red. The pin was measured on the Homebrew cc65
+# 2.19 bottle (see fixtures/lib/TOOLS.md); it proves the build is repeatable, nothing more. The image maps the first bank above the file (bank $20) into
+# MPR3 through the CPU and reads file bank 0's first byte $78, then paints a white field when the byte is $78 and black otherwise.
+id = "bank_probe"
+kind = "authored"
+source = "fixtures/src/bank_probe.s"
+recipe = "bank-probe: ca65 --cpu huc6280 -D ROMBANKS=32 -I fixtures/lib -o build/gate/fx/bank-probe.o fixtures/src/bank_probe.s; ld65 -C fixtures/lib/hucard.cfg -D ROMBANKS=32 -o build/gate/fixtures/bank-probe.pce build/gate/fx/bank-probe.o"
+toolchain = "cc65 V2.19 (ca65 prints V2.18; identity by encoding-matrix bytes, plan 03-08), Homebrew bottle 2.19 locally, hashed by sha256sum or shasum -a 256"
+size = 262144
+sha256 = "89318bc34083d32e217a09b085e044490109c1514d44ada3179a7978f8c18b93"
+licence = "0BSD"
+notices = "none: assembled at gate time from the project-owned sources fixtures/src/bank_probe.s and fixtures/lib/*.inc and hucard.cfg (0BSD); no HuC, PCEAS or cc65 library or startup code, no emulator code, no game content"
+redistribution = "generated-not-committed"
+meaning = "The 256 KiB image of the authored bank-read probe: the guest maps bank $20 (the first bank above the file, file bank 0 under the 256K mirror rule) into MPR3, reads its first byte $78 through the CPU and MPR, stores it as the one observe-only DSV1 row and paints a white field when the byte is $78 and black otherwise. A pass is not a support claim."
+verdict_source = "spec-literal:LED-LOAD-0003"

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The baseline corpus entries the gate judges (REC-01, CORP-02): one id per line, the used-list
+# image name (build/gate/fixtures/<id>.pce). This list is the closed judged set: a listed id with
+# no corpus row is missing (BASELINE_CORPUS_UNLISTED) and a corpus row not listed here is
+# undeclared (BASELINE_CORPUS_UNDECLARED); both are red. Add an id here in the same change that
+# adds its corpus row and its baseline row. An emptied list is BASELINE_REQUIRED_EMPTY, never a
+# pass.
+spr-basic
+psg-tone
+consumer-io
+black-twin
+io-probe
+kaiju-siege-manhattan

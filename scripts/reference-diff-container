@@ -1,0 +1,168 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# reference-diff-container - the on-demand entry to the E4 reference differential (plan 60-01).
+# Usage: sh scripts/reference-diff-container [SCRATCH] [--scene NAME[,NAME...]] [--content PATH] [--max-frames N] [--analyze SCRIPT]
+# Builds the pinned pair (RetroArch v1.22.2, Beetle PCE Fast 2e08e70, the .info at 949b1ff),
+# the DuoSpool module, the native runner and the authored fixtures in a throwaway
+# ubuntu:24.04 container, disconnects the network, then runs scripts/reference-diff.py once
+# per scene. Every scene's report is concatenated to SCRATCH/report.tsv and to the fixed path
+# .local/reference-diff/report.tsv (plan 60-05 reads that path). A comma list runs several
+# scenes against one build.
+# Every run writes into a new SCRATCH/run.XXXXXX and removes nothing SCRATCH already held.
+# A SCRATCH that already holds a built retroarch/retroarch reuses that build. Needs docker
+# (linux/arm64), git and network access. Not a CI job, never a product dependency.
+set -eu
+
+commit=69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576
+beetle_commit=2e08e70fdb558ad865b738d48ffab5b03c4716e7
+info_commit=949b1ff9db5ff6790e78c874c6a16dbe5cf3bb21
+scenes=bg-basic
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+
+proof_arg=""
+content_arg=""
+max_frames_arg=""
+analyze_arg=""
+fixed_start_arg=""
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        --scene) [ "$#" -ge 2 ] || { echo "usage: sh scripts/reference-diff-container [SCRATCH] [--scene NAME[,NAME...]]" >&2; exit 2; }; scenes=$2; shift 2 ;;
+        --content) [ "$#" -ge 2 ] || { echo "usage: sh scripts/reference-diff-container [SCRATCH] [--scene NAME] [--content PATH] [--max-frames N]" >&2; exit 2; }; content_arg=$2; shift 2 ;;
+        --max-frames) [ "$#" -ge 2 ] || { echo "usage: sh scripts/reference-diff-container [SCRATCH] [--scene NAME] [--max-frames N]" >&2; exit 2; }; max_frames_arg=$2; shift 2 ;;
+        --analyze) [ "$#" -ge 2 ] || { echo "usage: sh scripts/reference-diff-container [SCRATCH] [--analyze SCRIPT]" >&2; exit 2; }; analyze_arg=$2; shift 2 ;;
+        --fixed-start) [ "$#" -ge 2 ] || { echo "usage: sh scripts/reference-diff-container [SCRATCH] [--fixed-start N]" >&2; exit 2; }; fixed_start_arg=$2; shift 2 ;;
+        -*) echo "usage: sh scripts/reference-diff-container [SCRATCH] [--scene NAME[,NAME...]]" >&2; exit 2 ;;
+        *) [ -z "$proof_arg" ] || { echo "usage: sh scripts/reference-diff-container [SCRATCH] [--scene NAME[,NAME...]]" >&2; exit 2; }; proof_arg=$1; shift ;;
+    esac
+done
+if [ -n "$proof_arg" ]; then
+    mkdir -p -- "$proof_arg"
+    proof=$(CDPATH='' cd -- "$proof_arg" && pwd -P)
+else
+    proof=$(mktemp -d)
+    proof=$(CDPATH='' cd -- "$proof" && pwd -P)
+fi
+
+container=
+cleanup() {
+    if [ -n "$container" ]; then
+        # the setup step writes as root; on a Linux host the bind mounts would stay root-owned and block reuse or removal
+        docker exec "$container" chown -R "$(id -u):$(id -g)" /proof /proof/retroarch /proof/beetle /proof/core-info >/dev/null 2>&1 || true
+        docker stop "$container" >/dev/null 2>&1 || true
+        container=
+    fi
+    printf 'Reference differential scratch: %s\n' "$proof" >&2
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+revision=$(git -C "$root" rev-parse HEAD)
+printf 'REFDIFF_SOURCE revision=%s scenes=%s\n' "$revision" "$scenes"
+# SCRATCH is a user-supplied directory: everything this run builds goes into its own new directory, so nothing is ever removed
+out=$(mktemp -d "$proof/run.XXXXXX")
+mkdir "$out/duospool" "$out/retroarch" "$out/beetle" "$out/core-info" "$out/observations"
+git -C "$root" archive --output="$out/duospool.tar" "$revision"
+tar -xf "$out/duospool.tar" -C "$out/duospool"
+rm -- "$out/duospool.tar"
+# the new harness and the event lists may be uncommitted at the time this runs, so copy them over the archive
+mkdir -p "$out/duospool/tests/reference/inputs"
+cp "$root/scripts/reference-diff.py" "$out/duospool/scripts/"
+cp "$root/scripts/lib/retroarch_capture.py" "$out/duospool/scripts/lib/"
+if [ -f "$root/scripts/lib/reference-diff-lint.awk" ]; then
+    cp "$root/scripts/lib/reference-diff-lint.awk" "$out/duospool/scripts/lib/"
+fi
+cp "$root/tests/reference/inputs/"*.toml "$out/duospool/tests/reference/inputs/"
+
+if [ ! -d "$proof/retroarch/.git" ]; then
+    git clone --single-branch --depth 1 --branch v1.22.2 https://github.com/libretro/RetroArch.git "$proof/retroarch"
+fi
+if [ "$(git -C "$proof/retroarch" rev-parse HEAD)" != "$commit" ]; then
+    echo "reference-diff-container: RetroArch checkout is not at $commit" >&2
+    exit 1
+fi
+if [ ! -d "$proof/beetle/.git" ]; then
+    git clone https://github.com/libretro/beetle-pce-fast-libretro.git "$proof/beetle"
+fi
+git -C "$proof/beetle" checkout -q "$beetle_commit"
+if [ ! -d "$proof/core-info/.git" ]; then
+    git clone https://github.com/libretro/libretro-core-info.git "$proof/core-info"
+fi
+git -C "$proof/core-info" checkout -q "$info_commit"
+
+content_mount=""
+content_name=""
+if [ -n "$content_arg" ]; then
+    [ -f "$content_arg" ] || { echo "reference-diff-container: --content is not a file: $content_arg" >&2; exit 2; }
+    content_name=$(basename -- "$content_arg")
+    content_mount="-v"
+fi
+container=$(docker run -d --rm --platform linux/arm64 \
+    --mount "type=bind,source=$out,target=/proof" \
+    --mount "type=bind,source=$proof/retroarch,target=/proof/retroarch" \
+    --mount "type=bind,source=$proof/beetle,target=/proof/beetle" \
+    --mount "type=bind,source=$proof/core-info,target=/proof/core-info" \
+    ${content_arg:+-v "$content_arg:/content/$content_name:ro"} \
+    ubuntu:24.04 sleep infinity)
+
+docker exec "$container" sh -ec '
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq
+    apt-get install -qy build-essential cmake ninja-build pkg-config cc65 git python3 \
+        libsdl2-dev ffmpeg libavcodec-dev libavformat-dev libavdevice-dev libswscale-dev \
+        libswresample-dev libavutil-dev zlib1g-dev
+    git config --global --add safe.directory /proof/retroarch
+    git config --global --add safe.directory /proof/beetle
+    git config --global --add safe.directory /proof/core-info
+    cd /proof/duospool
+    cmake --preset preview
+    cmake --build build/preview --target duospool_libretro ds_headless --parallel 4
+    sh scripts/fixture-build --out /proof/fixtures
+    sh scripts/fixture-check --partial --root /proof/duospool --used /proof/fixtures/fixtures-authored.used
+    cd /proof/beetle
+    make -j 8
+    if [ ! -x /proof/retroarch/retroarch ]; then
+        cd /proof/retroarch
+        ./configure --enable-ffmpeg --enable-command --enable-test_drivers \
+            --enable-sdl2 --enable-rgui --disable-x11 --disable-wayland --disable-vulkan \
+            --disable-opengl --disable-alsa --disable-pulse --disable-qt --disable-udev
+        make -j 6
+    fi
+'
+docker network disconnect bridge "$container"
+report="$out/report.tsv"
+: > "$report"
+old_ifs=$IFS
+IFS=,
+for sc in $scenes; do
+    IFS=$old_ifs
+    docker exec --user "$(id -u):$(id -g)" -w /proof "$container" \
+        python3 -B /proof/duospool/scripts/reference-diff.py \
+        --scene "$sc" \
+        --retroarch /proof/retroarch/retroarch \
+        --duospool-core /proof/duospool/build/preview/hosts/libretro/duospool_libretro.so \
+        --beetle-core /proof/beetle/mednafen_pce_fast_libretro.so \
+        --info /proof/core-info/mednafen_pce_fast_libretro.info \
+        --fixtures /proof/fixtures/fixtures \
+        --runner /proof/duospool/build/preview/duospool-run \
+        --out "/proof/observations/$sc" \
+        --duospool-commit "$revision" \
+        ${content_name:+--content "/content/$content_name"} \
+        ${max_frames_arg:+--max-frames "$max_frames_arg"} \
+        ${fixed_start_arg:+--fixed-start "$fixed_start_arg"} > "$out/report.$sc"
+    cat "$out/report.$sc" >> "$report"
+    IFS=,
+done
+IFS=$old_ifs
+if [ -n "$analyze_arg" ]; then
+    [ -f "$analyze_arg" ] || { echo "reference-diff-container: --analyze is not a file: $analyze_arg" >&2; exit 2; }
+    cp "$analyze_arg" "$out/analyze.py"
+    first_scene=${scenes%%,*}
+    docker exec --user "$(id -u):$(id -g)" -w /proof "$container" \
+        python3 -B /proof/analyze.py "/proof/observations/$first_scene" || true
+fi
+# the fixed report path plan 60-05 reads; .local/ is gitignored and never committed
+mkdir -p "$root/.local/reference-diff"
+cp "$report" "$root/.local/reference-diff/report.tsv"
+cat "$report"

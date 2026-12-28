@@ -74,7 +74,7 @@ implementation are E0 repeatability only.
 | `PROVENANCE.md` | Register of code copied from other projects |
 | `THIRD-PARTY-NOTICES.txt` | The MIT notice of the libretro API header compiled into the module |
 | `SHA256SUMS` | SHA-256 of every other asset (the copy inside the tarball has no tarball line) |
-| `REVISION` | Tag, full commit, build environment, build stamp, compiler, flags, scope, evidence tier |
+| `REVISION` | Tag, full commit, build environment, build stamp, module SHA-256, the preview digest and time results, compiler, flags, scope, evidence tier |
 | `PREVIEW.md` | Release notes and fixture test card |
 | `duospool-<version>-linux-x86_64.tar.gz` | All of the above in one file |
 
@@ -124,6 +124,40 @@ and includes no game content.
   RetroArch run. The RetroArch evidence is
   [retroarch-save-slots.md](evidence/v1.19/retroarch-save-slots.md), from a
   linux/arm64 container (E0).
+
+## Deck session
+
+`scripts/deck-session` turns a downloaded preview into one verified install with a
+receipt. It is a host-side helper: installing on a Deck and publishing a preview
+remain owner actions.
+
+```
+sh scripts/deck-session --release DIR --dry-run
+sh scripts/deck-session --release DIR --core-dir DIR --info-dir DIR --backup-dir DIR \
+    --state FILE --log FILE [--receipt FILE]
+```
+
+- `--dry-run` verifies the exact eleven-name asset set, every `SHA256SUMS` line, the
+  tarball member list (listed, never extracted) and the same-build binding, and writes
+  nothing. The device paths are ignored.
+- The same-build binding is a hash, not a name. The module's SHA-256 must equal
+  `module_sha256:` in `REVISION` and its `SHA256SUMS` entry, `REVISION` must carry
+  `PREVIEW_DIGEST ok` and `LIBRETRO_TIME ok` lines, and the module must name
+  `<version>+<short commit>`. The release claims those results and the module hash is
+  self-consistent; nothing is signed, so the lines are not proof of provenance.
+- A real session backs up the installed module, the `.info`, the core-info cache and
+  each `--state` slot into the backup directory, stages both files in their destination
+  directories, verifies the staged bytes, and renames the module and then the `.info`.
+  If the second rename fails, both files are restored from the backups.
+- The receipt records the release tag, both hashes, a UTC timestamp, the cache state,
+  the number of state backups and the `duospool` lines from `--log`. It contains no
+  path. `--receipt FILE` writes it elsewhere; the default is `BACKUP_DIR/receipt.txt`.
+- The core-info cache is backed up and not invalidated, so a running RetroArch must be
+  restarted to see the new `.info`; the receipt records
+  `core_info: backed-up, not invalidated`. When upgrading from a build without save
+  states, delete `core_info.cache` in the info directory as `PREVIEW.md` says.
+- Nothing is published, pushed or uploaded, and no device path is discovered: every
+  directory is supplied by the caller.
 
 ## Required CI runs
 

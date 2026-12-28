@@ -365,7 +365,8 @@ struct refusal_case {
 };
 
 static const struct refusal_case refusal_cases[] = {
-    {"envelope", EDIT_ADD, DS_STATE_OFF_ENVELOPE, 1u, 0, 0u, 0, 1, "reason=format detail=-"},
+    {"envelope", EDIT_ADD, DS_STATE_OFF_ENVELOPE, 1u, 0, 0u, 0, 1, "reason=format detail=newer"},
+    {"envelope-older", EDIT_SET, DS_STATE_OFF_ENVELOPE, 1u, 0, 0u, 0, 1, "reason=format detail=older"},
     {"serial", EDIT_ADD, DS_STATE_OFF_SERIAL, 1u, 0, 0u, 0, 1, "reason=emulator detail=serial"},
     {"epoch", EDIT_ADD, DS_STATE_OFF_EPOCH, 1u, 0, 0u, 0, 1, "reason=emulator detail=epoch"},
     {"serial-other-size", EDIT_ADD, DS_STATE_OFF_SERIAL, 1u, 1, 0u, 1, 1, "reason=emulator detail=serial"},
@@ -656,7 +657,7 @@ static int full_proof(int argc, char **argv)
     }
 
     printf("STATE_PROOF_PASS bytes=%zu carry=%zu frames=%u guest=held-release refusals=%zu "
-           "cases=resealed-accept,envelope,serial,epoch,serial-other-size,same-version-other-size,profile,content,reserved,"
+           "cases=resealed-accept,envelope,envelope-older,serial,epoch,serial-other-size,same-version-other-size,profile,content,reserved,"
            "damaged,magic,length-7,length-12,truncated,trailing,other-content,other-console,unloaded "
            "continuation=video-pcm-time-input mismatch_control=detected oversized_buffer=bounded\n",
            state_size, carry_len, TRAJECTORY_FRAMES, REFUSAL_CASES + 3u);

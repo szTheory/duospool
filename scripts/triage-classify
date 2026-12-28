@@ -1,0 +1,181 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# triage-classify - the owner-local triage wrapper (plan 61-01; TRIAGE-01). It reads the private SWEEP_REPORT of
+# scripts/sweep-library and the private LIBRARY_MANIFEST, checks that the manifest is the one the report was
+# produced from, builds the archive-member size table with the project's unzip-member.pl, and pipes the report and
+# the sizes to the pure classifier scripts/lib/triage-rules.awk. The wrapper assigns no class itself; it owns only
+# the size table, the optional probe, the private detail file and the privacy linter.
+#
+# usage: triage-classify --report FILE --manifest FILE --root DIR [--probe FILE] [--detail FILE] [--out FILE]
+#   --report FILE   the SWEEP_REPORT (one tab-separated row per title, WITH file names); read only
+#   --manifest FILE the LIBRARY_MANIFEST the report was produced from; its sha256 must match the report header
+#   --root DIR      the content root the manifest paths are relative to
+#   --probe FILE    a probe artifact that reproduces one row. Its first line is id<TAB>full-unmodelled-signature,
+#                   so a one-line token cannot match several rows; only then can that row be real_divergence
+#   --detail FILE   per-row detail (class and id), written mode 0600; refused under docs/ and on a tracked path
+#   --out FILE      the counts-only output, written mode 0600; refused under docs/ and on a tracked path. Default: stdout
+# stdout: the counts-only TRIAGE_CLASS lines and the completion line, never an id, path, size or 64-hex hash
+# exit  : 0 a complete classification | 2 usage, a missing input, a refusal or a classifier harness error
+set -eu
+umask 077
+LC_ALL=C; export LC_ALL
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/.." && pwd)
+
+die() { printf 'TRIAGE_REFUSED reason=%s evidence=none\n' "$1"; exit 2; }
+is_uint() { case $1 in ''|*[!0-9]*) return 1 ;; esac; return 0; }
+sha_file() {
+  if command -v sha256sum > /dev/null 2>&1; then
+    sha256sum "$1" | awk '{ print $1 }'
+  else
+    shasum -a 256 "$1" | awk '{ print $1 }'
+  fi
+}
+
+report=""
+manifest=""
+rootdir=""
+probe=""
+detail=""
+out=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --report) [ $# -ge 2 ] || die usage; report=$2; shift 2 ;;
+    --manifest) [ $# -ge 2 ] || die usage; manifest=$2; shift 2 ;;
+    --root) [ $# -ge 2 ] || die usage; rootdir=$2; shift 2 ;;
+    --probe) [ $# -ge 2 ] || die usage; probe=$2; shift 2 ;;
+    --detail) [ $# -ge 2 ] || die usage; detail=$2; shift 2 ;;
+    --out) [ $# -ge 2 ] || die usage; out=$2; shift 2 ;;
+    *) die usage ;;
+  esac
+done
+[ -n "$report" ] && [ -n "$manifest" ] && [ -n "$rootdir" ] || die usage
+[ -f "$report" ] || die report_missing
+[ -f "$manifest" ] || die manifest_missing
+[ -d "$rootdir" ] || die root_missing
+
+# private_path PATH LABEL: resolve PATH and refuse a path inside a work tree that would be tracked. Names, detail
+# rows and counts are owner data: the same guard the report and the aggregate carry. Sets pp_path.
+private_path() {
+  pp_dir=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || die "${2}_directory"
+  pp_path=$pp_dir/$(basename "$1")
+  [ ! -L "$pp_path" ] || die symlink
+  pp_top=$(git -C "$pp_dir" rev-parse --show-toplevel 2>/dev/null || true)
+  if [ -n "$pp_top" ] && ! git -C "$pp_dir" check-ignore -q "$pp_path"; then die would_be_tracked; fi
+}
+
+if [ -n "$out" ]; then
+  out_dir=$(cd "$(dirname "$out")" 2>/dev/null && pwd -P) || die out_directory
+  out=$out_dir/$(basename "$out")
+  case $out in "$root"/docs/*) die docs_path ;; esac
+  private_path "$out" out
+  out=$pp_path
+fi
+if [ -n "$detail" ]; then
+  detail_dir=$(cd "$(dirname "$detail")" 2>/dev/null && pwd -P) || die detail_directory
+  detail=$detail_dir/$(basename "$detail")
+  case $detail in "$root"/docs/*) die docs_path ;; esac
+  private_path "$detail" detail
+  detail=$pp_path
+fi
+
+if ! head -n 1 "$report" | grep -q '^# SWEEP_REPORT format=1 '; then die report_header; fi
+[ "$(sed -n '1p' "$manifest")" = 'LIBRARY_MANIFEST format=1 evidence=none' ] || die manifest_header
+# the report header carries the manifest hash the report was produced from; a stale or mismatched manifest would
+# silently change the harness_watchdog / content_refused partition, so refuse it like sweep-library does
+report_manifest_sha=$(awk 'NR == 1 { for (i = 1; i <= NF; i++) if ($i ~ /^manifest_sha256=/) print substr($i, 17) }' "$report")
+[ -n "$report_manifest_sha" ] || die report_header
+manifest_sha=$(sha_file "$manifest") || die manifest_hash
+[ -n "$manifest_sha" ] || die manifest_hash
+[ "$report_manifest_sha" = "$manifest_sha" ] || die manifest_mismatch
+
+tmp=$(mktemp -d)
+cleanup() { find "$tmp" -depth -delete 2>/dev/null || true; }
+trap 'rc=$?; cleanup; exit $rc' EXIT
+trap 'exit 2' HUP INT TERM
+
+tab=$(printf '\t')
+sed '1d' "$manifest" > "$tmp/manifest.body"
+awk -F'\t' 'NF >= 3 { print $1 "\t" $3 }' "$tmp/manifest.body" > "$tmp/pathmap"
+awk -F'\t' 'NR > 2 { print $8 }' "$report" | sort -u > "$tmp/ids"
+while IFS= read -r id; do
+  [ -n "$id" ] || continue
+  path=$(awk -F'\t' -v id="$id" '$1 == id { print $2; exit }' "$tmp/pathmap")
+  [ -n "$path" ] || die manifest_id
+  printf '%s\t%s\n' "$id" "$path"
+done < "$tmp/ids" > "$tmp/idpaths"
+
+# member_size ARCHIVE MEMBER: the uncompressed size of one archive member from the project's unzip-member.pl.
+# --list prints name<TAB>size<TAB>type, so the member name is matched exactly, including spaces and names that
+# are prefixes of other members, and no external unzip dependency is added.
+member_size() {
+  perl "$here/lib/unzip-member.pl" --list "$1" 2>/dev/null | awk -F'\t' -v m="$2" '
+    $1 == m && $3 == "regular" { print $2; found = 1; exit }
+    END { if (!found) exit 1 }
+  '
+}
+
+: > "$tmp/sizes"
+while IFS="$tab" read -r id path; do
+  case $path in
+    *::*)
+      archive="$rootdir/${path%%::*}"
+      member="${path#*::}"
+      [ -f "$archive" ] || die archive_missing
+      size=$(member_size "$archive" "$member") || die member_size
+      ;;
+    *)
+      [ -f "$rootdir/$path" ] || die member_missing
+      size=$(wc -c < "$rootdir/$path" | tr -d ' ')
+      ;;
+  esac
+  is_uint "$size" || die member_size
+  printf '%s\t%s\n' "$id" "$size" >> "$tmp/sizes"
+done < "$tmp/idpaths"
+
+probe_flag=0
+probe_id=""
+probe_sig=""
+if [ -n "$probe" ]; then
+  [ -f "$probe" ] || die probe_missing
+  # a probe must name the row and its full unmodelled signature, so a one-line token cannot flip several rows
+  probe_id=$(awk -F'\t' 'NR == 1 { print $1; exit }' "$probe")
+  probe_sig=$(awk -F'\t' 'NR == 1 { print $2; exit }' "$probe")
+  printf '%s\n' "$probe_id" | grep -Eq '^[ts][0-9]+$' || die probe_format
+  [ -n "$probe_sig" ] || die probe_signature
+  case $probe_sig in */*) die probe_signature ;; esac
+  probe_flag=1
+fi
+
+if [ -n "$detail" ]; then
+  if awk -v probe="$probe_flag" -v probe_id="$probe_id" -v probe_sig="$probe_sig" -v detail=1 \
+      -f "$here/lib/triage-rules.awk" "$report" "$tmp/sizes" > "$tmp/raw" 2> "$tmp/err"; then :; else
+    cat "$tmp/err" >&2
+    exit 2
+  fi
+  rm -f "$detail"
+  sed -n '/^TRIAGE_ROW /p' "$tmp/raw" > "$detail"
+  sed -n '/^TRIAGE_CLASS/p' "$tmp/raw" > "$tmp/counts"
+else
+  if awk -v probe="$probe_flag" -v probe_id="$probe_id" -v probe_sig="$probe_sig" \
+      -f "$here/lib/triage-rules.awk" "$report" "$tmp/sizes" > "$tmp/counts" 2> "$tmp/err"; then :; else
+    cat "$tmp/err" >&2
+    exit 2
+  fi
+fi
+
+# the counts must pass the privacy linter before they leave this script
+if awk -v lint=1 -f "$here/lib/triage-rules.awk" < "$tmp/counts" > "$tmp/lint" 2>&1; then :; else
+  cat "$tmp/lint" >&2
+  die counts_privacy
+fi
+
+if [ -n "$out" ]; then
+  # remove first so a pre-existing file's mode cannot survive the umask-077 create
+  rm -f "$out"
+  cp "$tmp/counts" "$out"
+else
+  cat "$tmp/counts"
+fi

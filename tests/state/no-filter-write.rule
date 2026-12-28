@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A save that writes a different filter accumulator (DC-02, T-52-06): the codec's save comparison must refuse the save, so the
+# state proof fails on its oversized-buffer save. A different accumulator is written, so the refusal does not depend on the live
+# value being non-zero.
+tag=rule-state-no-filter-write
+file=hosts/libretro/ds_state.c
+anchor=put_u32(file + DS_STATE_OFF_FILTER + 0u, (uint32_t)adapter->dc_l.acc);
+replace=put_u32(file + DS_STATE_OFF_FILTER + 0u, (uint32_t)adapter->dc_l.acc ^ 1u);

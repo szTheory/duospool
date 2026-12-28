@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# One logical event list for the E4 reference differential (plan 60-01).
+# Rendered two ways: a DuoSpool .dsin (mclk = frame x 358995) and a per-core
+# RetroArch joypad JSON (I/II map to opposite RetroPad buttons). bg-basic is a
+# static background scene: no input, so both renderings are empty.
+scene = "bg-basic"
+events = []

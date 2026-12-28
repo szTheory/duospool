@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The fault-sweep companion of plan 53-01 (LEVEL-01, LEVEL-02; kind psg_level_sweep_faults of psgkinds.c). It fills the same matrix from the live core, asserts it passes the shared ls_judge, then applies 12 in-memory faults to a copy and requires each to flip exactly its declared assertion
+# groups: a silent matrix flips TOP|ANCHOR|EQUIV|ASYM; one AL-10 point flips ANCHOR; a swapped asymmetric probe flips ASYM; an AL-8-over-AL-9 row copy flips STRICT; a MAL-6-over-MAL-7 row copy flips STRICT|EQUIV; a zeroed AL-21 point flips MONOTONE; an interior att-30 point set to 1 flips
+# ZERO|EQUIV; one AL-31 point flips EQUIV; one right sample flips SYMMETRY; and the chON, level-0 and six-channel scalars flip CHON, LEVEL0 and SIX. It also proves the AL-9 plateau passes with the loops off and fails LS_STRICT with them on. Evidence tier E0.
+id = "psg_level_sweep_faults"
+kind = "psg_level_sweep_faults"
+fixture = "plain-256k"
+request = ""
+expect = "faults=all"
+meaning = "The fault companion: the same judge over a copy of the captured matrix, with 12 in-memory faults each required to flip exactly its declared groups (TOP|ANCHOR|EQUIV|ASYM, ANCHOR, ASYM, STRICT, STRICT|EQUIV, MONOTONE, ZERO|EQUIV, EQUIV, SYMMETRY, CHON, LEVEL0, SIX), plus the proof that the AL-9 plateau passes with the loops off and fails STRICT with them on (E0)"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []

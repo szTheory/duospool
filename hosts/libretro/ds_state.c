@@ -34,6 +34,31 @@ static void put_u32(uint8_t *p, uint32_t value)
     p[3] = (uint8_t)(value >> 24u);
 }
 
+static void put_u16(uint8_t *p, uint16_t value)
+{
+    p[0] = (uint8_t)value;
+    p[1] = (uint8_t)(value >> 8u);
+}
+
+/* a signed read goes through memcpy of the same-width unsigned value: the bit pattern is reinterpreted, never an out-of-range cast */
+static int16_t get_i16(const uint8_t *p)
+{
+    uint16_t value = (uint16_t)get_u16(p);
+    int16_t out;
+
+    memcpy(&out, &value, sizeof out);
+    return out;
+}
+
+static int32_t get_i32(const uint8_t *p)
+{
+    uint32_t value = get_u32(p);
+    int32_t out;
+
+    memcpy(&out, &value, sizeof out);
+    return out;
+}
+
 size_t ds_state_size(void)
 {
     return (size_t)DS_STATE_OFF_CORE + ds_snapshot_size() + (size_t)DS_STATE_HASH_BYTES;
@@ -77,6 +102,7 @@ static enum ds_state_result admit(const struct ds_instance *live, const struct d
         return DS_STATE_LENGTH;
     }
     if (get_u32(in + DS_STATE_OFF_ENVELOPE) != DS_STATE_ENVELOPE_VERSION) {
+        *detail = get_u32(in + DS_STATE_OFF_ENVELOPE) < DS_STATE_ENVELOPE_VERSION ? "older" : "newer";
         return DS_STATE_FORMAT;
     }
     size = ds_state_size();
@@ -151,6 +177,10 @@ static enum ds_state_result admit(const struct ds_instance *live, const struct d
             return DS_STATE_INVALID;
         }
     }
+    derived->dc_l.acc = get_i32(in + DS_STATE_OFF_FILTER + 0u);
+    derived->dc_l.prev = get_i16(in + DS_STATE_OFF_FILTER + 4u);
+    derived->dc_r.acc = get_i32(in + DS_STATE_OFF_FILTER + 6u);
+    derived->dc_r.prev = get_i16(in + DS_STATE_OFF_FILTER + 10u);
     if (scratch->input_count != 0u) {
         *detail = "input_queue";
         return DS_STATE_INVALID;
@@ -233,6 +263,10 @@ enum ds_state_result ds_state_save(const struct ds_instance *live, const struct 
         memcpy(file + DS_STATE_OFF_CONTENT, live->content_id, sizeof live->content_id);
         put_u32(file + DS_STATE_OFF_CARRY_LEN, (uint32_t)adapter->carry_len);
         memcpy(file + DS_STATE_OFF_CARRY, adapter->carry, adapter->carry_len);
+        put_u32(file + DS_STATE_OFF_FILTER + 0u, (uint32_t)adapter->dc_l.acc);
+        put_u16(file + DS_STATE_OFF_FILTER + 4u, (uint16_t)adapter->dc_l.prev);
+        put_u32(file + DS_STATE_OFF_FILTER + 6u, (uint32_t)adapter->dc_r.acc);
+        put_u16(file + DS_STATE_OFF_FILTER + 10u, (uint16_t)adapter->dc_r.prev);
         if (ds_snapshot(live, file + DS_STATE_OFF_CORE, ds_snapshot_size(), NULL) != (uint32_t)DS_SNAPREF_NONE) {
             token = "snapshot";
             result = DS_STATE_INVALID;
@@ -241,10 +275,15 @@ enum ds_state_result ds_state_save(const struct ds_instance *live, const struct 
             result = admit(live, env, file, size, &derived, &token);
         }
     }
-    /* a save the adapter could not resume from is refused (a run without usable video keeps an old carry) */
+    /* a save the adapter could not resume from is refused (a run without usable video keeps an old carry). The carry is compared only
+     * up to carry_len: its tail is stale by design. The filter fields are compared one by one, never a memcmp of the struct, whose
+     * padding is uninitialised. */
     if (result == DS_STATE_OK &&
         (derived.frame_index != adapter->frame_index || derived.machine_time != adapter->machine_time ||
-         (derived.have_last_mask ? derived.last_mask : 0u) != (adapter->have_last_mask ? adapter->last_mask : 0u))) {
+         (derived.have_last_mask ? derived.last_mask : 0u) != (adapter->have_last_mask ? adapter->last_mask : 0u) ||
+         derived.carry_len != adapter->carry_len || memcmp(derived.carry, adapter->carry, adapter->carry_len) != 0 ||
+         derived.dc_l.acc != adapter->dc_l.acc || derived.dc_l.prev != adapter->dc_l.prev ||
+         derived.dc_r.acc != adapter->dc_r.acc || derived.dc_r.prev != adapter->dc_r.prev)) {
         token = "adapter";
         result = DS_STATE_INVALID;
     }

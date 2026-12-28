@@ -20,8 +20,14 @@
 #   Allowlist: only fixtures/manifest/*.toml (a missing directory is an empty allowlist). An entry with redistribution = committed
 #   excuses the ROMLIKE_BINARY hits of its source path, and only while all of these hold, else the entry is itself a violation:
 #     RIGHTS_MISSING_ARTIFACT  the source path is not a file          RIGHTS_HASH_MISMATCH  its sha256 differs from the entry
-#     RIGHTS_BAD_ALLOW         kind is not authored, licence is not an SPDX id, the source path is unsafe, or the entry cannot be parsed
-#   An excuse never applies to a file that holds a NUL byte.
+#     RIGHTS_BAD_ALLOW         kind is not authored or homebrew, the source path is unsafe, the entry cannot be parsed, or a homebrew
+#                              size is missing or not a positive integer
+#     RIGHTS_SIZE_MISMATCH     a homebrew entry's size differs from the source file's byte count
+#     RIGHTS_BAD_LICENCE       a homebrew entry's licence is outside the fixture allowlist
+#     RIGHTS_HOMEBREW_DECISION a homebrew entry does not name decision 0014 (the key that admits it)
+#     RIGHTS_HOMEBREW_COUNT    more than one kind = homebrew entry (decision 0014 admits exactly one title)
+#   An authored entry's excuse never applies to a file that holds a NUL byte. A homebrew entry's excuse (decision 0014) applies
+#   only after its exact path, size and SHA-256 match the manifest, which is how one reviewed NUL-bearing image is admitted.
 # Residual risk (D-56, D-76): this is detection, not prevention. A ROM re-encoded into printable text with short lines evades the
 #   shape rule; the strict non-text default makes that costly. An add-then-delete commit still publishes the blob through
 #   refs/pull/N/head; scripts/audit-history --range BASE..HEAD and the full-history audit are the pre-release checks for that.
@@ -214,6 +220,7 @@ done < "$tmp/nonpure"
 
 # ---- allowlist: fixtures/manifest/*.toml, parsed by the same strict TOML-subset reader as the other records (stage 1, no pipeline)
 : > "$tmp/allow"
+: > "$tmp/allow_nul"
 # bad MANIFEST CODE DETAIL
 bad() {
   printf '%s\t%s\t0\t%s\n' "$1" "$2" "$3" >> "$viol0"
@@ -221,6 +228,10 @@ bad() {
 # mval KEY : the string value of a root key of the manifest being read
 mval() {
   awk -F'\t' -v k="$1" '$1 == "" && $2 == k && $3 == "s" { print $4; exit }' "$tmp/m.flat"
+}
+# mvali KEY : the integer value of a root key of the manifest being read (size is type i)
+mvali() {
+  awk -F'\t' -v k="$1" '$1 == "" && $2 == k && $3 == "i" { print $4; exit }' "$tmp/m.flat"
 }
 manifest_entry() {
   m=$1
@@ -254,8 +265,31 @@ manifest_entry() {
     return 0
   fi
   lic=$(mval licence)
-  if [ "$(mval kind)" != authored ]; then
-    bad "$m" RIGHTS_BAD_ALLOW "kind is not authored: $src"
+  kind=$(mval kind)
+  case $kind in
+    authored) ;;
+    homebrew) ;;
+    *) bad "$m" RIGHTS_BAD_ALLOW "kind is not authored or homebrew: $src"; return 0 ;;
+  esac
+  if [ "$kind" = homebrew ]; then
+    # a homebrew entry is admitted only while its exact path, size and SHA-256 match (decision 0014) and it names that
+    # decision. The decision key binds the manifest to the recorded owner exception, so a homebrew entry with no such key
+    # is refused rather than silently admitted.
+    dec=$(mval decision)
+    case $dec in
+      '') bad "$m" RIGHTS_HOMEBREW_DECISION "homebrew entry names no decision: $src"; return 0 ;;
+      0014) ;;
+      *) bad "$m" RIGHTS_HOMEBREW_DECISION "homebrew entry names decision $dec, not 0014: $src"; return 0 ;;
+    esac
+    # the size is an integer record (type i), so it is read with mvali; a missing or non-positive value is a violation,
+    # never a skip.
+    size=$(mvali size)
+    case $size in
+      '' | *[!0-9]* | 0) bad "$m" RIGHTS_BAD_ALLOW "size is missing or not a positive integer: $src"; return 0 ;;
+    esac
+    [ "$size" = "$(wc -c < "$src" | tr -d ' ')" ] || { bad "$m" RIGHTS_SIZE_MISMATCH "$src"; return 0; }  # rule-homebrew-size
+    if ! printf '%s\n' "$lic" | grep -Eq '^(0BSD|MIT|Apache-2\.0|BSD-2-Clause|BSD-3-Clause|ISC|Zlib|CC0-1\.0)$'; then bad "$m" RIGHTS_BAD_LICENCE "licence is not in the fixture allowlist: $src"; return 0; fi  # rule-homebrew-licence
+    printf '%s\n' "$src" >> "$tmp/allow_nul"  # rule-homebrew-excuse
     return 0
   fi
   if ! printf '%s\n' "$lic" | grep -Eq '^[A-Za-z0-9.+-]+( (AND|OR|WITH) [A-Za-z0-9.+-]+)*$' || [ "$lic" = NONE ] || [ "$lic" = NOASSERTION ]; then
@@ -264,19 +298,33 @@ manifest_entry() {
   fi
   printf '%s\n' "$src" >> "$tmp/allow"
 }
+homebrew_n=0
 if [ -d fixtures/manifest ]; then
   for m in fixtures/manifest/*.toml; do
     [ -f "$m" ] || continue
+    # count every kind = homebrew entry from a successful parse, so a second title is refused even when its own fields are
+    # valid. decision 0014 admits exactly one; a cap of one (not exactly one) keeps an authored-only tree valid.
+    if awk -f "$here/lib/toml-subset.awk" "$m" > "$tmp/m.count" 2> /dev/null \
+       && [ "$(tail -n 1 "$tmp/m.count" | cut -c 1-3)" = END ] \
+       && ! grep -q '^ERR' "$tmp/m.count" \
+       && [ "$(awk -F'\t' '$1 == "" && $2 == "kind" && $3 == "s" { print $4; exit }' "$tmp/m.count")" = homebrew ]; then
+      homebrew_n=$((homebrew_n + 1))
+    fi
     manifest_entry "$m"
   done
 fi
+if [ "$homebrew_n" -gt 1 ]; then
+  bad "fixtures/manifest" RIGHTS_HOMEBREW_COUNT "more than one kind = homebrew entry ($homebrew_n): decision 0014 admits one title"
+fi
 
-# an allowed path loses its ROMLIKE_BINARY hits, unless the file holds a NUL byte
-awk -F'\t' -v allowf="$tmp/allow" -v nulf="$tmp/nulfiles" '
+# an authored allowed path loses its ROMLIKE_BINARY hits, unless the file holds a NUL byte. A homebrew source is excused
+# only after its size and SHA-256 matched, so the NUL rule is deliberately not applied to the second set.
+awk -F'\t' -v allowf="$tmp/allow" -v alownulf="$tmp/allow_nul" -v nulf="$tmp/nulfiles" '
   FILENAME == allowf { ok[$0] = 1; next }
+  FILENAME == alownulf { ok_nul[$0] = 1; next }
   FILENAME == nulf { nul[$0] = 1; next }
-  { if ($2 == "ROMLIKE_BINARY" && ($1 in ok) && !($1 in nul)) next; print }
-' "$tmp/allow" "$tmp/nulfiles" "$viol0" > "$tmp/viol1" || { echo "HARNESS_AWK failed (allowlist)" >&2; exit 2; }
+  { if ($2 == "ROMLIKE_BINARY" && (($1 in ok_nul) || (($1 in ok) && !($1 in nul)))) next; print }
+' "$tmp/allow" "$tmp/allow_nul" "$tmp/nulfiles" "$viol0" > "$tmp/viol1" || { echo "HARNESS_AWK failed (allowlist)" >&2; exit 2; }
 mv "$tmp/viol1" "$viol0"
 
 sort -u "$viol0" > "$viol"

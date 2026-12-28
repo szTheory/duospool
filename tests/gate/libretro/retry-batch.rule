@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The retry mutant of the partial-audio-batch control (phase 51; BATCH-02): the
+# adapter's one-call-per-run send is replaced by a retry until the callback
+# accepts every frame. The mode must then fail on `calls == runs`, because the
+# short-return pass makes more calls than runs. The retry breaks on a zero
+# return, so it over-counts across runs instead of spinning inside retro_run
+# (the gate has no per-stage timeout). The anchor occurs exactly once in
+# hosts/libretro/libretro.c.
+tag=rule-libretro-audio-batch-retry
+file=hosts/libretro/libretro.c
+anchor=(void)ds_audio_batch(g.pcm_buf, (size_t)pcm_frames);
+replace={ size_t lr_sent = 0u; size_t lr_got; while (lr_sent < (size_t)pcm_frames && (lr_got = ds_audio_batch(g.pcm_buf + 2u * lr_sent, (size_t)pcm_frames - lr_sent)) > 0u) { lr_sent += lr_got; } }

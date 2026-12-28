@@ -1,0 +1,406 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# deck-session - verify a downloaded libretro preview and install it on a device with a receipt (phase 54; SESSION-01, SESSION-02).
+# usage: deck-session --release DIR [--dry-run] [--core-dir DIR] [--info-dir DIR] [--backup-dir DIR]
+#                     [--state FILE]... [--log FILE] [--receipt FILE]
+#   --release DIR    the downloaded release directory (required)
+#   --dry-run        verify the release and the build binding, then stop; it writes nothing and ignores the device paths
+#   --core-dir DIR   the directory that holds duospool_libretro.so (required for a real install)
+#   --info-dir DIR   the directory that holds duospool_libretro.info and core_info.cache (required for a real install)
+#   --backup-dir DIR the directory that keeps the old files, the state slots and the receipt (required for a real install)
+#   --state FILE     a save-state slot to back up before the install (repeatable; the file must exist)
+#   --log FILE       a RetroArch log whose duospool lines go into the receipt (optional)
+#   --receipt FILE   where the receipt is written (default: BACKUP_DIR/receipt.txt)
+# Verification, in order and before any write: the exact eleven-name asset set; every SHA256SUMS line by manual hash (never -c);
+# the tarball member list, which is listed and never extracted; the same-build proof (module hash plus the PREVIEW_DIGEST ok and
+# LIBRETRO_TIME ok lines in REVISION); and the module's embedded release id. A real session backs up the old module, the .info, the
+# core-info cache and each named state, stages both files in their destination directories, verifies the staged bytes, renames the
+# module and then the .info, and restores both from the backups if the second rename fails. The core-info cache is backed up only;
+# it is never deleted, emptied or invalidated, so a running RetroArch must be restarted to see the new .info.
+# The receipt is built from fixed keys and fixed duospool log markers only; a caller path, a home directory, a /Users/, /home/ or
+# /tmp/ string, or any slash, backslash or drive letter in an extracted log line is a refusal, never a redaction. Nothing is
+# published and no device path is discovered: every directory is supplied. Staging files are created with mktemp inside their
+# destination directory, so a predictable name cannot be pre-created as a symlink; a second run against a backup directory that
+# already holds a backup set is refused rather than clobbering the first run's rollback copy.
+# stdout: one ok line naming the release tag, the module hash and evidence=E0; with --dry-run the same line names assets=11 instead
+#         of the info hash and carries the dry-run word after the ok marker
+# exit  : 0 clean | 1 a refusal (a missing or unexpected asset, a bad sum, a missing proof, a hash or id mismatch, a missing state,
+#         a log or receipt that carries a path, an occupied backup directory, a failed install) | 2 a usage or harness error (a
+#         missing flag, a missing directory, a missing or unreadable log, a missing receipt directory, a missing hash tool or tar).
+#         A receipt that cannot be placed after a successful swap exits 1 with DECK_SESSION_INSTALLED, which says the install
+#         happened: it is never reported as a failed install.
+# Everything is E0 repeatability on the caller's directories; it is not a statement about the emulator or any frontend.
+set -eu
+LC_ALL=C; export LC_ALL
+
+usage() {
+  echo "usage: deck-session --release DIR [--dry-run] [--core-dir DIR] [--info-dir DIR] [--backup-dir DIR]" >&2
+  echo "                    [--state FILE]... [--log FILE] [--receipt FILE]" >&2
+  echo "  --release DIR    the downloaded release directory (required)" >&2
+  echo "  --dry-run        verify the release and the build binding, then stop; writes nothing" >&2
+  echo "  --core-dir DIR   the directory that holds duospool_libretro.so (required for a real install)" >&2
+  echo "  --info-dir DIR   the directory that holds duospool_libretro.info and core_info.cache (required for a real install)" >&2
+  echo "  --backup-dir DIR the directory that keeps the old files, the state slots and the receipt (required for a real install)" >&2
+  echo "  --state FILE     a save-state slot to back up before the install (repeatable)" >&2
+  echo "  --log FILE       a RetroArch log whose duospool lines go into the receipt" >&2
+  echo "  --receipt FILE   where the receipt is written (default: BACKUP_DIR/receipt.txt)" >&2
+  exit 2
+}
+
+# the hash tool is probed before any scratch directory: with neither tool on PATH this is exit 2, never a pass
+if command -v sha256sum >/dev/null 2>&1; then
+  hash_cmd="sha256sum"
+elif command -v shasum >/dev/null 2>&1; then
+  hash_cmd="shasum -a 256"
+else
+  echo "DECK_SESSION_NO_HASH_TOOL neither sha256sum nor shasum is on PATH" >&2
+  exit 2
+fi
+command -v tar >/dev/null 2>&1 || { echo "DECK_SESSION_NO_TAR tar is not on PATH" >&2; exit 2; }
+
+hash_file() { $hash_cmd "$1" | awk '{ print $1 }'; }
+# a release is untrusted content: every asset must be a regular file, never a symlink, FIFO or device
+regular_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
+
+# the repeated --state paths accumulate one per line, so a path with a space survives; the list is read with IFS= read -r
+work=$(mktemp -d "${TMPDIR:-/tmp}/duospool-deck-session.XXXXXX") || { echo "DECK_SESSION_NO_SCRATCH cannot create a scratch directory" >&2; exit 2; }
+trap 'rm -rf "$work"' EXIT
+: > "$work/states"
+
+release_dir=""
+have_release=0
+dry_run=0
+core_dir=""
+info_dir=""
+backup_dir=""
+log_file=""
+receipt_file=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --release) [ $# -ge 2 ] || usage; release_dir=$2; have_release=1; shift 2 ;;
+    --dry-run) dry_run=1; shift ;;
+    --core-dir) [ $# -ge 2 ] || usage; core_dir=$2; shift 2 ;;
+    --info-dir) [ $# -ge 2 ] || usage; info_dir=$2; shift 2 ;;
+    --backup-dir) [ $# -ge 2 ] || usage; backup_dir=$2; shift 2 ;;
+    --state) [ $# -ge 2 ] || usage; printf '%s\n' "$2" >> "$work/states"; shift 2 ;;
+    --log) [ $# -ge 2 ] || usage; log_file=$2; shift 2 ;;
+    --receipt) [ $# -ge 2 ] || usage; receipt_file=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[ "$have_release" -eq 1 ] || usage
+[ -d "$release_dir" ] || { echo "DECK_SESSION_NO_RELEASE the --release directory does not exist or is not a directory" >&2; exit 2; }
+
+# resolve every supplied directory once to an absolute, symlink-free form, so the leak guard compares the form a log line would
+# carry; a path that cannot be resolved (a dry-run device path) keeps its supplied value
+canon() { ( cd "$1" 2>/dev/null && pwd -P ) || printf '%s' "$1"; }
+release_dir=$(canon "$release_dir")
+[ -z "$core_dir" ] || core_dir=$(canon "$core_dir")
+[ -z "$info_dir" ] || info_dir=$(canon "$info_dir")
+[ -z "$backup_dir" ] || backup_dir=$(canon "$backup_dir")
+
+# ---- verification: every check that can refuse runs before the first write ----
+
+revision="$release_dir/REVISION"
+regular_file "$revision" || { echo "DECK_SESSION_NO_REVISION the release has no regular REVISION file" >&2; exit 1; }
+tag=$(sed -n 's/^tag: \(.*\)$/\1/p' "$revision" | head -n 1)
+case $tag in
+  v[0-9]*-preview.[0-9]*) ;;
+  *) echo "DECK_SESSION_TAG the tag is not a vX.Y-preview.N tag" >&2; exit 1 ;;
+esac
+case $tag in *[!A-Za-z0-9.-]*) echo "DECK_SESSION_TAG the tag holds a character outside [A-Za-z0-9.-]" >&2; exit 1 ;; esac
+short=$(sed -n 's/^short: \(.*\)$/\1/p' "$revision" | head -n 1)
+case $short in
+  [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+  *) echo "DECK_SESSION_BINDING the short revision is not 12 lowercase hex" >&2; exit 1 ;;
+esac
+module_sha256=$(sed -n 's/^module_sha256: \(.*\)$/\1/p' "$revision" | head -n 1)
+case $module_sha256 in *[!0-9a-f]*) echo "DECK_SESSION_BINDING the module_sha256 is not lowercase hex" >&2; exit 1 ;; esac
+[ ${#module_sha256} -eq 64 ] || { echo "DECK_SESSION_BINDING the module_sha256 is not 64 hex digits" >&2; exit 1; }
+
+# the exact eleven-name asset set, derived from the tag
+packed="LICENSE-0BSD LICENSE-APACHE PREVIEW.md PROVENANCE.md REVISION THIRD-PARTY-NOTICES.txt consumer-io.pce duospool_libretro.info duospool_libretro.so"
+tarball="duospool-$tag-linux-x86_64.tar.gz"
+expected="$packed SHA256SUMS $tarball"
+name_list() { printf '%s\n' "$@" | sort; }
+if [ "$(ls -A "$release_dir" | sort)" != "$(name_list $expected)" ]; then
+  echo "DECK_SESSION_ASSET the release does not hold exactly the eleven expected assets" >&2
+  exit 1
+fi
+
+# every SHA256SUMS line is parsed and hashed by hand; -c is never used because it echoes names and has no shasum equivalent.
+# SHA256SUMS must be a regular file before it is opened: a FIFO would block the reader forever
+sums_file="$release_dir/SHA256SUMS"
+regular_file "$sums_file" || { echo "DECK_SESSION_SUM SHA256SUMS is missing, not a regular file, or a symlink" >&2; exit 1; }
+: > "$work/sum.names"
+while IFS= read -r sum_line || [ -n "$sum_line" ]; do
+  [ -n "$sum_line" ] || continue
+  case $sum_line in
+    *'  '*) ;;
+    *) echo "DECK_SESSION_SUM a SHA256SUMS line is not '<64 hex>  <name>'" >&2; exit 1 ;;
+  esac
+  sum=${sum_line%%  *}
+  name=${sum_line#*  }
+  case $sum in *[!0-9a-f]*) echo "DECK_SESSION_SUM a SHA256SUMS hash is not lowercase hex" >&2; exit 1 ;; esac
+  [ ${#sum} -eq 64 ] || { echo "DECK_SESSION_SUM a SHA256SUMS hash is not 64 hex digits" >&2; exit 1; }
+  case $name in '' | */* | ..*) echo "DECK_SESSION_SUM a SHA256SUMS name is empty, has a slash or a dot-dot" >&2; exit 1 ;; esac
+  if grep -qxF "$name" "$work/sum.names"; then
+    echo "DECK_SESSION_SUM SHA256SUMS names $name twice" >&2
+    exit 1
+  fi
+  printf '%s\n' "$name" >> "$work/sum.names"
+  regular_file "$release_dir/$name" || { echo "DECK_SESSION_ASSET the release asset $name is missing, not a regular file, or a symlink" >&2; exit 1; }
+  [ "$(hash_file "$release_dir/$name")" = "$sum" ] || { echo "DECK_SESSION_SUM the hash of $name does not match SHA256SUMS" >&2; exit 1; }
+done < "$sums_file"
+if [ "$(sort "$work/sum.names")" != "$(name_list $packed $tarball)" ]; then
+  echo "DECK_SESSION_SUM SHA256SUMS does not name exactly the ten expected files" >&2
+  exit 1
+fi
+
+# the tarball is listed, never extracted: a dot-dot or an absolute member is refused, and the members are the packed set plus
+# SHA256SUMS. It must be a regular file before tar opens it: a FIFO tarball would block the lister forever
+regular_file "$release_dir/$tarball" || { echo "DECK_SESSION_TARBALL the tarball is missing, not a regular file, or a symlink" >&2; exit 1; }
+tar -tzf "$release_dir/$tarball" > "$work/tar.members" 2>/dev/null || { echo "DECK_SESSION_TARBALL the tarball cannot be listed" >&2; exit 1; }
+if grep -Eq '(^/|(^|/)\.\.(/|$))' "$work/tar.members"; then
+  echo "DECK_SESSION_TARBALL the tarball holds an absolute or dot-dot member" >&2
+  exit 1
+fi
+if [ "$(sed 's#^\./##' "$work/tar.members" | sed '/^$/d' | sort)" != "$(name_list $packed SHA256SUMS)" ]; then
+  echo "DECK_SESSION_TARBALL the tarball members are not the packed set plus SHA256SUMS" >&2
+  exit 1
+fi
+
+# the same-build proof: both ok lines are in REVISION, written by the container that built the module
+grep -q '^PREVIEW_DIGEST ok ' "$revision" || { echo "DECK_SESSION_PROOF the release has no passed digest result" >&2; exit 1; }
+grep -q '^LIBRETRO_TIME ok ' "$revision" || { echo "DECK_SESSION_PROOF the release has no passed time result" >&2; exit 1; }
+
+# the binding: the module hash equals REVISION's module_sha256 and its SHA256SUMS entry, and the module names the tag plus short id
+module="$release_dir/duospool_libretro.so"
+module_hash=$(hash_file "$module")
+[ "$module_hash" = "$module_sha256" ] || { echo "DECK_SESSION_BINDING the module hash does not match REVISION's module_sha256" >&2; exit 1; }
+grep -qxF "$module_hash  duospool_libretro.so" "$sums_file" || { echo "DECK_SESSION_BINDING the module hash is not its SHA256SUMS entry" >&2; exit 1; }
+grep -a -q -F "duospool-release id=$tag+$short;" "$module" || { echo "DECK_SESSION_BINDING the module does not name $tag+$short" >&2; exit 1; }
+info_hash=$(hash_file "$release_dir/duospool_libretro.info")
+
+if [ "$dry_run" -eq 1 ]; then
+  echo "DECK_SESSION ok dry-run release=$tag assets=11 module_sha256=$module_hash evidence=E0"
+  exit 0
+fi
+
+# ---- a real install: caller-supplied directories, backups, staged rename, receipt ----
+
+[ -n "$core_dir" ] || { echo "DECK_SESSION_USAGE --core-dir is required for an install (use --dry-run to verify only)" >&2; exit 2; }
+[ -n "$info_dir" ] || { echo "DECK_SESSION_USAGE --info-dir is required for an install (use --dry-run to verify only)" >&2; exit 2; }
+[ -n "$backup_dir" ] || { echo "DECK_SESSION_USAGE --backup-dir is required for an install (use --dry-run to verify only)" >&2; exit 2; }
+for d in "$core_dir" "$info_dir" "$backup_dir"; do
+  [ -d "$d" ] || { echo "DECK_SESSION_DIR a required directory does not exist or is not a directory" >&2; exit 2; }
+done
+
+nstates=0
+while IFS= read -r st; do
+  [ -n "$st" ] || continue
+  [ -f "$st" ] || { echo "DECK_SESSION_STATE a named --state file does not exist" >&2; exit 1; }
+  nstates=$((nstates + 1))
+done < "$work/states"
+
+# the receipt's log lines come from fixed duospool markers only; the text is data and is never interpolated into a command.
+# grep -a forces text mode: without it a NUL byte makes grep print "Binary file <path> matches" instead of the lines, which both
+# leaks the caller's log path into the receipt and drops the evidence. An unreadable log is a refusal, never "log: none".
+: > "$work/log.lines"
+if [ -n "$log_file" ]; then
+  [ -f "$log_file" ] || { echo "DECK_SESSION_LOG the --log file does not exist or is not a regular file" >&2; exit 2; }
+  [ -r "$log_file" ] || { echo "DECK_SESSION_LOG the --log file cannot be read" >&2; exit 2; }
+  : > "$work/log.markers"
+  for marker in 'duospool-release id=' 'duospool-build id=' 'duospool: console=' 'duospool: first frame' 'duospool: first record' 'duospool: first display record' 'duospool: frame 60' 'duospool: black screen' 'duospool: run failed' 'duospool: state ' 'duospool: load refused'; do
+    printf '%s\n' "$marker" >> "$work/log.markers"
+  done
+  if grep -a -F -f "$work/log.markers" "$log_file" > "$work/log.raw" 2>/dev/null; then
+    :
+  else
+    log_rc=$?
+    [ "$log_rc" -eq 1 ] || { echo "DECK_SESSION_LOG the --log file cannot be read as text" >&2; exit 2; }
+  fi
+  head -n 50 "$work/log.raw" > "$work/log.lines" || true
+fi
+
+# path_leak FILE: 0 when FILE holds a caller path, the home directory, a known home/scratch prefix, or any slash, backslash or
+# drive letter. The last rule is the general one: a fixed prefix list can never know every mount point (/run/media, /mnt, /Volumes),
+# so anything path-shaped is refused rather than allow-listed. Only absolute supplied values are compared, so a short relative value
+# cannot over-refuse an ordinary log line.
+path_leak() {
+  for p in "$release_dir" "$core_dir" "$info_dir" "$backup_dir" "${HOME:-}"; do
+    [ -n "$p" ] || continue
+    [ "$p" != "/" ] || continue
+    case $p in /*) ;; *) continue ;; esac
+    if grep -qF -e "$p" "$1"; then return 0; fi
+  done
+  if grep -qE '/Users/|/home/|/tmp/|/media/|/mnt/|/run/|/Volumes/' "$1"; then return 0; fi
+  if grep -qE '[/\\]|[A-Za-z]:\\' "$1"; then return 0; fi
+  return 1
+}
+if path_leak "$work/log.lines"; then
+  echo "DECK_SESSION_LOG_PATH a duospool log line carries a path; the receipt would leak it" >&2
+  exit 1
+fi
+
+# the receipt destination is validated before the first write: a receipt that cannot be placed must not be discovered after the swap
+if [ -n "$receipt_file" ]; then
+  receipt=$receipt_file
+else
+  receipt="$backup_dir/receipt.txt"
+fi
+case $receipt in
+  */*) receipt_dir=${receipt%/*}; [ -n "$receipt_dir" ] || receipt_dir=/ ;;
+  *) receipt_dir=. ;;
+esac
+[ -d "$receipt_dir" ] || { echo "DECK_SESSION_RECEIPT the receipt directory does not exist" >&2; exit 2; }
+[ -w "$receipt_dir" ] || { echo "DECK_SESSION_RECEIPT the receipt directory is not writable" >&2; exit 2; }
+[ ! -d "$receipt" ] || { echo "DECK_SESSION_RECEIPT the receipt path is a directory" >&2; exit 2; }
+
+# a second run must not destroy the first run's rollback copy: refuse an existing or symlinked backup destination, before any write
+backup_conflict() {
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    echo "DECK_SESSION_BACKUP the backup directory already holds a backup set; use a new directory" >&2
+    exit 1
+  fi
+}
+backup_conflict "$backup_dir/module.old"
+backup_conflict "$backup_dir/info.old"
+backup_conflict "$backup_dir/core_info.cache.old"
+state_i=0
+while IFS= read -r st; do
+  [ -n "$st" ] || continue
+  state_i=$((state_i + 1))
+  backup_conflict "$backup_dir/state-$state_i.old"
+done < "$work/states"
+backup_conflict "$receipt"
+
+had_module=0
+had_info=0
+old_module_hash=""
+old_info_hash=""
+if [ -f "$core_dir/duospool_libretro.so" ]; then
+  old_module_hash=$(hash_file "$core_dir/duospool_libretro.so")
+  cp "$core_dir/duospool_libretro.so" "$backup_dir/module.old" || { echo "DECK_SESSION_BACKUP cannot back up the old module" >&2; exit 1; }
+  [ "$(hash_file "$backup_dir/module.old")" = "$old_module_hash" ] || { echo "DECK_SESSION_BACKUP the module backup does not match the installed module" >&2; exit 1; }
+  had_module=1
+fi
+if [ -f "$info_dir/duospool_libretro.info" ]; then
+  old_info_hash=$(hash_file "$info_dir/duospool_libretro.info")
+  cp "$info_dir/duospool_libretro.info" "$backup_dir/info.old" || { echo "DECK_SESSION_BACKUP cannot back up the old .info" >&2; exit 1; }
+  [ "$(hash_file "$backup_dir/info.old")" = "$old_info_hash" ] || { echo "DECK_SESSION_BACKUP the .info backup does not match the installed .info" >&2; exit 1; }
+  had_info=1
+fi
+core_info=absent
+if [ -f "$info_dir/core_info.cache" ]; then
+  cp "$info_dir/core_info.cache" "$backup_dir/core_info.cache.old" || { echo "DECK_SESSION_BACKUP cannot back up the core-info cache" >&2; exit 1; }
+  core_info=backed-up
+fi
+state_i=0
+while IFS= read -r st; do
+  [ -n "$st" ] || continue
+  state_i=$((state_i + 1))
+  cp "$st" "$backup_dir/state-$state_i.old" || { echo "DECK_SESSION_BACKUP cannot back up a named state" >&2; exit 1; }
+done < "$work/states"
+
+stage_module=""
+stage_info=""
+receipt_tmp=""
+restoring=0
+
+# cleanup_stage removes the staged files and the staged receipt; it never touches an installed file
+cleanup_stage() {
+  [ -z "$stage_module" ] || rm -f "$stage_module"
+  [ -z "$stage_info" ] || rm -f "$stage_info"
+  [ -z "$receipt_tmp" ] || rm -f "$receipt_tmp"
+}
+# restore both files from the backups with cp (never mv, so a stubbed mv cannot block the restore) and verify the restored bytes;
+# the destination is unlinked first so a symlink there is replaced, not written through. A file with no backup is removed.
+restore() {
+  ok=0
+  if [ "$had_module" -eq 1 ]; then
+    rm -f "$core_dir/duospool_libretro.so" 2>/dev/null || ok=1
+    [ "$ok" -ne 0 ] || cp "$backup_dir/module.old" "$core_dir/duospool_libretro.so" 2>/dev/null || ok=1
+    [ "$ok" -ne 0 ] || [ "$(hash_file "$core_dir/duospool_libretro.so")" = "$old_module_hash" ] || ok=1
+  else
+    rm -f "$core_dir/duospool_libretro.so" 2>/dev/null || ok=1
+  fi
+  if [ "$had_info" -eq 1 ]; then
+    rm -f "$info_dir/duospool_libretro.info" 2>/dev/null || ok=1
+    [ "$ok" -ne 0 ] || cp "$backup_dir/info.old" "$info_dir/duospool_libretro.info" 2>/dev/null || ok=1
+    [ "$ok" -ne 0 ] || [ "$(hash_file "$info_dir/duospool_libretro.info")" = "$old_info_hash" ] || ok=1
+  else
+    rm -f "$info_dir/duospool_libretro.info" 2>/dev/null || ok=1
+  fi
+  return "$ok"
+}
+# fail_install is the one exit after a write: it removes the staged files, restores, and says honestly whether the restore verified.
+# The restoring guard makes it idempotent, so a signal during the restore cannot recurse.
+fail_install() {
+  [ "$restoring" -eq 0 ] || return 0
+  restoring=1
+  cleanup_stage
+  if restore; then
+    echo "DECK_SESSION_INSTALL the install failed; the previous files were restored" >&2
+  else
+    echo "DECK_SESSION_RESTORE_FAILED the install failed and the previous files could not be restored; the backup directory holds the old files" >&2
+  fi
+  exit 1
+}
+
+# mktemp creates each staging file atomically inside its destination directory, so a pre-created predictable name cannot be a symlink
+# that cp or a redirection writes through, and the final rename stays on one filesystem. Distinct templates keep --core-dir and
+# --info-dir usable even when they are the same directory.
+stage_module=$(mktemp "$core_dir/.duospool-module.XXXXXX") || { echo "DECK_SESSION_INSTALL cannot stage the module" >&2; exit 1; }
+stage_info=$(mktemp "$info_dir/.duospool-info.XXXXXX") || { rm -f "$stage_module"; stage_module=""; echo "DECK_SESSION_INSTALL cannot stage the .info" >&2; exit 1; }
+# a signal between the two renames must restore, not leave a mixed pair
+trap 'fail_install' INT TERM HUP
+
+# the receipt is built before the renames, so a receipt that would carry a path is refused while the old files are still installed
+receipt_tmp=$(mktemp "$receipt_dir/.duospool-receipt.XXXXXX") || { cleanup_stage; echo "DECK_SESSION_RECEIPT cannot create the receipt" >&2; exit 1; }
+{
+  printf 'release: %s\n' "$tag"
+  printf 'module_sha256: %s\n' "$module_hash"
+  printf 'info_sha256: %s\n' "$info_hash"
+  printf 'installed: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if [ "$core_info" = backed-up ]; then
+    printf 'core_info: backed-up, not invalidated\n'
+  else
+    printf 'core_info: absent\n'
+  fi
+  printf 'state_backups: %s\n' "$nstates"
+  if [ -s "$work/log.lines" ]; then
+    while IFS= read -r log_line; do printf 'log: %s\n' "$log_line"; done < "$work/log.lines"
+  else
+    printf 'log: none\n'
+  fi
+} > "$receipt_tmp" || { cleanup_stage; echo "DECK_SESSION_RECEIPT cannot write the receipt" >&2; exit 1; }
+if path_leak "$receipt_tmp"; then
+  cleanup_stage
+  echo "DECK_SESSION_RECEIPT_PATH the receipt would carry a path" >&2
+  exit 1
+fi
+
+cp -p "$module" "$stage_module" || fail_install
+cp -p "$release_dir/duospool_libretro.info" "$stage_info" || fail_install
+[ "$(hash_file "$stage_module")" = "$module_hash" ] || fail_install
+[ "$(hash_file "$stage_info")" = "$info_hash" ] || fail_install
+[ ! -d "$core_dir/duospool_libretro.so" ] || fail_install
+[ ! -d "$info_dir/duospool_libretro.info" ] || fail_install
+mv "$stage_module" "$core_dir/duospool_libretro.so" || fail_install
+mv "$stage_info" "$info_dir/duospool_libretro.info" || fail_install
+[ "$(hash_file "$core_dir/duospool_libretro.so")" = "$module_hash" ] || fail_install
+[ "$(hash_file "$info_dir/duospool_libretro.info")" = "$info_hash" ] || fail_install
+# the swap is complete and verified: a later signal must not roll a finished install back
+trap - INT TERM HUP
+
+# a receipt that cannot be placed after a successful swap is reported as an install that happened, never as a failed install
+if ! mv "$receipt_tmp" "$receipt"; then
+  rm -f "$receipt_tmp"
+  echo "DECK_SESSION_INSTALLED the module and .info were installed, but the receipt could not be written" >&2
+  exit 1
+fi
+
+echo "DECK_SESSION ok release=$tag module_sha256=$module_hash info_sha256=$info_hash states=$nstates core_info=$core_info evidence=E0"

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The accumulator clamp (DC-02): this rule disables the upper clamp, so a crafted int32_t accumulator past the int16 Q16 bound is
+# stored truncated instead of pinned. The unit test's clamp case must then fail.
+tag=rule-state-dc-block-no-clamp
+file=hosts/libretro/dc_block.h
+anchor=if (acc > (int64_t)32767 * 65536) {
+replace=if (0) {

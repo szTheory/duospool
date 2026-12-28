@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Fixture manifest entry (FIX-02, D-59, decision 0014): one MIT homebrew HuCard image, Kaiju Siege: Manhattan,
+# admitted as exact committed bytes under the per-title exception recorded in
+# docs/decisions/0014-third-party-homebrew-exception.md. The bytes are committed at the source path below and the gate
+# never rebuilds or fetches them; scripts/fixture-check compares this entry's size and sha256 with the committed file,
+# and scripts/rights-check, scripts/audit-history and scripts/baseline-check bind the same path, size and hash. A changed
+# byte turns the gate red.
+id = "kaiju_siege_manhattan"
+kind = "homebrew"
+decision = "0014"
+source = "tests/baseline/homebrew/kaiju_siege_manhattan.pce"
+recipe = "upstream build: https://github.com/xenocide21/Kaiju-Siege-Manhattan at commit 63996ed202fd0c8a0ef93887700ca11a5993981a, rom/kaiju_siege_manhattan.pce; build.sh invokes hucc -O2 -fno-recursive on src/kaiju.c; the committed image is the exact upstream artifact and is never rebuilt here"
+toolchain = "upstream HuC toolchain at commit 63996ed202fd0c8a0ef93887700ca11a5993981a (hucc); the committed bytes are hashed by sha256sum or shasum -a 256, not rebuilt in the gate"
+size = 262144
+sha256 = "bcbe1c0881e858750dd8cf16e437fe6b47801069b55d29bd857f6f3934ce8a09"
+licence = "MIT"
+notices = "MIT: Copyright (c) 2026 Xenocide21; source https://github.com/xenocide21/Kaiju-Siege-Manhattan at commit 63996ed202fd0c8a0ef93887700ca11a5993981a; the image links HuC startup and library code, a generated part whose terms are not an SPDX licence and whose redistribution is covered only by decision 0014"
+redistribution = "committed"
+meaning = "Homebrew baseline entry (E0, repeatability of one build on one input, not a support claim): one MIT HuCard title judged by the same producer and classifier as the authored corpus."
+verdict_source = "independent-script"

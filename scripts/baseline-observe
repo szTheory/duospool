@@ -1,0 +1,965 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# baseline-observe - the observation producer of the Phase 56 baseline ladder (plan 56-01; BASE-01, BASE-05, BASE-07).
+# One HuCard image at one machine-time bound, two fresh per-run directories (run A with no input, run B under the fixed
+# press script of scripts/sweep-library), one record on stdout:
+#   BASELINE format=1 ladder_version=1 source_rev=<40 hex> epoch=<uint|none> profile=<id>:<rev> console=<tg16|pce>
+#            build_id=<token|none> script_sha256=<64 hex> bound_mclk=<uint> stop=<token> outcome=<bounded|refused|error>
+#            reason=<token> evidence=none
+#   BIND name=<binding> value=<value> evidence=none        the seven open bindings
+#   OBS name=<observation> value=<value> [numbers...] evidence=none   the six observations in the declared order
+#                                                          admitted vdc_programmed first_scene responds audio_enabled
+#                                                          bounded_deterministic, each with its numbers (plan 56-04)
+#   DESC name=<descriptor> ... evidence=none               informational; never judged
+#   DIGEST name=video|pcm|psg|trace|state sha256=<64 hex|none> evidence=none
+# This stage observes only: it never judges and never exits non-zero for a title's behaviour. A boot refusal (stop=none
+# with a load.* reason) is an outcome in the record: every observation 0, epoch=none build_id=none and every digest none.
+# A non-loader early exit is a tool failure, not a title outcome. A run that reached the loop (stop=until) without
+# trace.dev, with a trace.dev whose byte count is not a multiple of 24, or without identity.record or time.txt is refused
+# before any observation. stdout carries counts and observations only: never a path, a file name, a title or a verdict word.
+#
+# The observations are computed from the run artifacts, never from --summary's 120-frame window: vdc_programmed reads the
+# widened trace.dev VDCW/VCEW rows and the whole-stream video.dsvr BFRAME rows; audio_enabled replays the PSGW rows per
+# channel on run A and run B; first_scene walks every BFRAME row; responds compares the two runs' video frames, PCM frames
+# and PSG events on either side of press_mclk; bounded_deterministic compares a third fresh no-input run A' with run A.
+# pcm_varies is a descriptor read from the PCM frames (0.25 s buckets), never a clause of audio_enabled.
+#
+# usage: baseline-observe [--runner PATH] [--until-mclk N] [--press FILE] [--profile ID:REV] [--mapper NAME]
+#          [--byte-order NAME] [--header NAME] [--bind NAME=VALUE]... [--console tg16|pce] [--timeout S] ROM
+#   --until-mclk N  machine time of each run (default 644318100, thirty seconds)
+#   --press FILE    the press script of run B (default: the script scripts/sweep-library generates)
+#   --console C     must equal the console derived from io_1000_d6_value (0 tg16, 1 pce) when given
+# exit  : 0 a complete record | 2 usage, a refusal or a harness error
+set -eu
+LC_ALL=C; export LC_ALL
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+
+die() { printf 'BASELINE_REFUSED reason=%s evidence=none\n' "$1"; exit 2; }
+is_uint() { case $1 in ''|*[!0-9]*) return 1 ;; esac; return 0; }
+
+runner=$root/build/gate/duospool-run
+until=644318100     # thirty seconds of machine time
+limit=360           # wall seconds per run
+profile=pce-hucard-2btn:1
+mapper=plain
+byte_order=pce
+header=none
+console_opt=""
+press=""
+bind_d6=1
+bind_d7=1
+bind_lpf=263
+bind_ptd=6
+bind_pup=zero
+bind_cbo=pce
+bind_cch=refuse
+extra_binds=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --runner) [ $# -ge 2 ] || die usage; runner=$2; shift 2 ;;
+    --until-mclk) [ $# -ge 2 ] || die usage; until=$2; shift 2 ;;
+    --press) [ $# -ge 2 ] || die usage; press=$2; shift 2 ;;
+    --profile) [ $# -ge 2 ] || die usage; profile=$2; shift 2 ;;
+    --mapper) [ $# -ge 2 ] || die usage; mapper=$2; shift 2 ;;
+    --byte-order) [ $# -ge 2 ] || die usage; byte_order=$2; shift 2 ;;
+    --header) [ $# -ge 2 ] || die usage; header=$2; shift 2 ;;
+    --bind)
+      [ $# -ge 2 ] || die usage
+      case $2 in
+        io_1000_d6_value=*) bind_d6=${2#*=} ;;
+        io_1000_d7_value=*) bind_d7=${2#*=} ;;
+        lines_per_frame=*) bind_lpf=${2#*=} ;;
+        psg_tick_divisor=*) bind_ptd=${2#*=} ;;
+        powerup_policy=*) bind_pup=${2#*=} ;;
+        content_byte_order=*) bind_cbo=${2#*=} ;;
+        content_copier_header=*) bind_cch=${2#*=} ;;
+        *=*) extra_binds="$extra_binds $2" ;;
+        *) die usage ;;
+      esac
+      shift 2
+      ;;
+    --console) [ $# -ge 2 ] || die usage; console_opt=$2; shift 2 ;;
+    --timeout) [ $# -ge 2 ] || die usage; limit=$2; shift 2 ;;
+    -*) die usage ;;
+    *) break ;;
+  esac
+done
+[ $# -eq 1 ] || die usage
+rom=$1
+is_uint "$until" || die usage
+is_uint "$limit" || die usage
+# the artifact budget: the runner's own worst-case estimate (two trace streams, PSG and PCM at one record per six clocks;
+# video is not estimated) plus headroom, floored at the previous 2 GiB so the small gate bounds are unchanged and capped
+# at the runner's MAX_BOUND (1 << 40). The fixed 2 GiB default failed budget_estimate at the shipped thirty-second bound
+# before any record existed; deriving the cap from the bound keeps that default usable.
+max_recs=$(( until / 6 + 1 ))
+max_bytes=$(( 3 * max_recs * 24 + (until / 192 + 1) * 8 + 50 + 268435456 ))
+[ "$max_bytes" -ge 2147483648 ] || max_bytes=2147483648
+[ "$max_bytes" -le 1099511627776 ] || max_bytes=1099511627776
+# the profile is ID:REV with exactly one colon and both sides non-empty; the classifier requires that shape
+case $profile in
+  :*|*:|*:*:*) die profile ;;
+  *:*) : ;;
+  *) die profile ;;
+esac
+# the console is derived, never chosen: the one open binding that changes it is io_1000_d6_value
+case $bind_d6 in
+  0) console=tg16 ;;
+  1) console=pce ;;
+  *) die console_value ;;
+esac
+if [ -n "$console_opt" ] && [ "$console_opt" != "$console" ]; then die console_mismatch; fi
+
+[ -d "$(dirname "$rom")" ] || die no_directory
+[ -f "$rom" ] || die no_rom
+[ -x "$runner" ] || die no_runner
+if [ -n "$press" ] && [ ! -f "$press" ]; then die no_press; fi
+rom=$(cd "$(dirname "$rom")" && pwd)/$(basename "$rom")
+runner=$(cd "$(dirname "$runner")" && pwd)/$(basename "$runner")
+
+if command -v sha256sum > /dev/null 2>&1; then
+  sha_cmd="sha256sum"
+elif command -v shasum > /dev/null 2>&1; then
+  sha_cmd="shasum -a 256"
+else
+  die no_sha_tool
+fi
+
+# the provenance commit: 40 lowercase hex, the classifier's shape, taken from the tree this script belongs to
+source_rev=$(git -C "$root" rev-parse HEAD 2>/dev/null) || die source_rev
+case $source_rev in *[!0-9a-f]*) die source_rev ;; esac
+[ ${#source_rev} -eq 40 ] || die source_rev
+
+tmp=$(mktemp -d)
+cleanup() { find "$tmp" -depth -delete 2>/dev/null || true; }
+trap 'rc=$?; cleanup; exit $rc' EXIT
+trap 'exit 2' HUP INT TERM
+
+# the fixed press script: one press in each thirtieth of the bound from the third on (one a second at the default), held
+# for half of it. RUN at 3, 7 and 11, every other press is I
+press_script() {
+  awk -v until="$1" 'BEGIN {
+    print "duospool-input 1"; step = int(until / 30)
+    for (k = 3; k < 30; k++) {
+      b = (k == 3 || k == 7 || k == 11) ? "run" : "i"
+      printf "%.0f 1 %s\n%.0f 1 none\n", k * step, b, k * step + int(step / 2)
+    }
+    print "end"
+  }'
+}
+if [ -z "$press" ]; then
+  press="$tmp/press.dsin"
+  press_script "$until" > "$press"
+fi
+script_sha256=$($sha_cmd "$press" | awk '{ print $1 }') || die press_unreadable
+case $script_sha256 in *[!0-9a-f]*) die press_unreadable ;; esac
+[ ${#script_sha256} -eq 64 ] || die press_unreadable
+
+# the observation defaults: a refusal or an error leaves every observation 0 and every number none or 0
+a_stop=""
+obs_vdc=0
+cr_enable_mclk=none
+programmed_active_w=0
+vdc_write_count=0
+vce_palette_writes=0
+obs_scene=0
+first_scene_frame=none
+longest_run=0
+scene_min_nonblack=0
+scene_min_colours=0
+max_colours=0
+obs_responds=0
+press_mclk=none
+prefix_equal=0
+responds_kind=none
+first_change_frame=none
+first_change_mclk=none
+obs_audio=0
+first_channel_on_mclk=none
+channels_on=0
+max_volume=0
+audio_requires_input=0
+obs_bounded=0
+machine_time=none
+reproducible=none
+pcm_varies=0
+pcm_changes_max=0
+pcm_peak=0
+
+# press_mclk: the at field of the first press-script event whose button token is not none (a release is none)
+press_at=$(awk 'NR == 1 { next } $1 == "end" { exit } $3 != "none" { print $1; exit }' "$press")
+if [ -n "$press_at" ]; then
+  is_uint "$press_at" || die press_unreadable
+  press_mclk=$press_at
+fi
+
+# run_one OUT INPUT: one process, its own directory as cwd, HOME and TMPDIR, under the sweep-library watchdog; sets
+# run_class to ok, refused or error, run_reason to "" or the refusal or error reason, and run_stop to the log token
+run_one() {
+  rm -f "$tmp/timed_out"
+  mkdir "$1" "$1/home"
+  # the extra bindings are a list of words by construction
+  # shellcheck disable=SC2086
+  (
+    cd "$1/home"
+    HOME=$1/home TMPDIR=$1/home exec "$runner" --rom "$rom" --profile "$profile" --mapper "$mapper" --byte-order "$byte_order" --header "$header" \
+      --bind io_1000_d6_value="$bind_d6" --bind io_1000_d7_value="$bind_d7" --bind lines_per_frame="$bind_lpf" --bind psg_tick_divisor="$bind_ptd" --bind powerup_policy="$bind_pup" \
+      --bind content_byte_order="$bind_cbo" --bind content_copier_header="$bind_cch" $extra_binds ${2:+--input "$2"} \
+      --until-mclk "$until" --max-bytes "$max_bytes" --verdict none --expect time,video,pcm,psg,trace --count-unmodelled --out "$1/out"
+  ) > "$1/log" 2>&1 &
+  rp=$!
+  ( i=0; while [ "$i" -lt $((limit * 5)) ]; do sleep 0.2; kill -0 "$rp" 2>/dev/null || exit 0; i=$((i + 1)); done; : > "$tmp/timed_out"; kill -9 "$rp" 2>/dev/null ) > /dev/null 2>&1 &
+  wp=$!
+  if wait "$rp"; then :; else :; fi
+  kill "$wp" 2>/dev/null || true
+  wait "$wp" 2>/dev/null || true
+  run_stop=$(sed -n 's/^outcome=[a-z_]* reason=[^ ]* stop=\([a-z_]*\) .*$/\1/p' "$1/log")
+  run_reason=$(sed -n 's/^outcome=[a-z_]* reason=\([A-Za-z0-9._:-]*\) .*$/\1/p' "$1/log")
+  if [ -f "$tmp/timed_out" ]; then run_class=error; run_reason=watchdog
+  elif [ "$run_stop" = until ]; then run_class=ok; run_reason=""
+  elif [ "$run_stop" = none ]; then run_class=refused
+  else run_class=error; run_reason=${run_reason:-no_outcome}
+  fi
+}
+
+# man_get FILE TABLE KEY: the value of one manifest key, or empty (the manifest is read as key/value text only)
+man_get() {
+  awk -F'\t' -v t="$2" -v k="$3" '$1 == "MAN" && $2 == t && $3 == k { print $4; exit }' "$1"
+}
+
+# ident_field FILE TABLE KEY: the value of one identity.record key, with one pair of surrounding double quotes stripped
+ident_field() {
+  awk -v t="$2" -v k="$3" '
+    $0 == "[" t "]" { m = 1; next }
+    /^\[/ { m = 0; next }
+    m {
+      p = index($0, " = ")
+      if (p > 0) {
+        kk = substr($0, 1, p - 1)
+        if (kk == k) { v = substr($0, p + 3); sub(/^"/, "", v); sub(/"$/, "", v); print v; exit }
+      }
+    }
+  ' "$1"
+}
+
+# digest_or_none FILE: the sha256 hex of the whole file, or none when the optional artifact is absent
+digest_or_none() {
+  if [ -f "$1" ]; then
+    # sha_cmd carries its own argument
+    # shellcheck disable=SC2086
+    $sha_cmd "$1" | awk '{ print $1 }'
+  else
+    echo none
+  fi
+}
+
+# read_dev DIR OUT: the widened trace.dev rows of one run; a reader refusal or a missing closing row is a harness error
+read_dev() {
+  od -An -v -tu1 "$1/out/trace.dev" | awk -f "$here/lib/baseline-dev.awk" > "$2" || die reader_bad
+  grep -q '^END' "$2" || die reader_bad
+}
+
+# read_dsvr DIR OUT: the whole-stream video.dsvr per-frame rows of one run
+read_dsvr() {
+  od -An -v -tu1 "$1/out/video.dsvr" | awk -f "$here/lib/baseline-dsvr.awk" > "$2" || die reader_bad
+  grep -q '^END' "$2" || die reader_bad
+}
+
+# read_psg DIR OUT: the stamped PSG event rows of one run
+read_psg() {
+  od -An -v -tu1 "$1/out/psg.dspe" | awk -f "$here/lib/baseline-psg.awk" > "$2" || die reader_bad
+  grep -q '^END' "$2" || die reader_bad
+}
+
+# obs_vdc DEVF DSVRF: the vdc_programmed predicate from the VDCW/VCEW rows and the whole-stream BFRAME rows.
+# value 1 only when a CR write sets BB or SB, a display frame at or after that stamp has active_w_max > 8, and a VDW or
+# VCR write exists. Sets obs_vdc, cr_enable_mclk, programmed_active_w, vdc_write_count, vce_palette_writes.
+obs_vdc() {
+  line=$(awk '
+    function field(n, k,   i, kv) {
+      for (i = 2; i <= n; i++) { split($i, kv, "="); if (kv[1] == k) return kv[2] }
+      return ""
+    }
+    FILENAME == ARGV[1] {
+      if ($1 == "VDCW") {
+        vdcn++
+        nm = field(NF, "name")
+        vv = field(NF, "value") + 0
+        st = field(NF, "stamp") + 0
+        if (nm == "CR" && !have_cr && (int(vv / 128) % 2 == 1 || int(vv / 64) % 2 == 1)) { have_cr = 1; cr = st }
+        if (nm == "VDW" || nm == "VCR") have_vdw = 1
+      } else if ($1 == "VCEW") vcen++
+      next
+    }
+    FILENAME == ARGV[2] && $1 == "BFRAME" {
+      aw = field(NF, "active_w_max") + 0
+      og = field(NF, "origin") + 0
+      if (have_cr && og >= cr && aw > pamax) pamax = aw
+      next
+    }
+    END {
+      val = (have_cr && pamax > 8 && have_vdw) ? 1 : 0
+      if (have_cr) printf "%d %.0f %d %d %d\n", val, cr, pamax, vdcn + 0, vcen + 0
+      else printf "%d none %d %d %d\n", val, pamax, vdcn + 0, vcen + 0
+    }
+  ' "$1" "$2") || die reader_bad
+  [ -n "$line" ] || die reader_bad
+  # the line is a fixed list of number and token words; splitting is intended
+  # shellcheck disable=SC2086
+  set -- $line
+  obs_vdc=$1
+  cr_enable_mclk=$2
+  programmed_active_w=$3
+  vdc_write_count=$4
+  vce_palette_writes=$5
+}
+
+# obs_scene DSVRF CRENABLE: the first_scene predicate over every BFRAME row. A frame qualifies at the declared 256-dot
+# active width with at least 8 non-black dots and at least two colours; a scene is the first run of at least 30
+# consecutive frame ids whose first frame starts at or after the CR enable (no CR enable means no scene). Sets obs_scene,
+# first_scene_frame, longest_run, scene_min_nonblack, scene_min_colours and max_colours.
+obs_scene() {
+  line=$(awk -v cren="$2" '
+    function field(n, k,   i, kv) {
+      for (i = 2; i <= n; i++) { split($i, kv, "="); if (kv[1] == k) return kv[2] }
+      return ""
+    }
+    function close_run() {
+      if (runlen > 0) {
+        if (runlen > longest) longest = runlen
+        if (runlen >= 30 && cren != "none" && runorigin >= cren + 0 && !found) {
+          found = 1
+          sf = runstart
+          sminnb = rminnb
+          sminco = rminco
+        }
+        runlen = 0
+      }
+    }
+    $1 == "BFRAME" {
+      f = field(NF, "frame") + 0
+      og = field(NF, "origin") + 0
+      aw = field(NF, "active_w_max") + 0
+      nb = field(NF, "nonblack") + 0
+      co = field(NF, "colours") + 0
+      if (co > maxcol) maxcol = co
+      q = (aw >= 256 && nb >= 8 && co >= 2)
+      if (q && runlen > 0 && f == lastf + 1) {
+        runlen++
+        if (nb < rminnb) rminnb = nb
+        if (co < rminco) rminco = co
+      } else {
+        close_run()
+        if (q) {
+          runlen = 1
+          runstart = f
+          runorigin = og
+          rminnb = nb
+          rminco = co
+        }
+      }
+      lastf = f
+      next
+    }
+    END {
+      close_run()
+      if (found) printf "1 %d %d %d %d %d\n", sf, longest, sminnb, sminco, maxcol
+      else printf "0 none %d 0 0 %d\n", longest, maxcol
+    }
+  ' "$1") || die reader_bad
+  [ -n "$line" ] || die reader_bad
+  # the line is a fixed list of number and token words; splitting is intended
+  # shellcheck disable=SC2086
+  set -- $line
+  obs_scene=$1
+  first_scene_frame=$2
+  longest_run=$3
+  scene_min_nonblack=$4
+  scene_min_colours=$5
+  max_colours=$6
+}
+
+# obs_audio DEVF: the audio_enabled predicate replayed from the PSGW rows of one run. A channel qualifies when R4 bit 7
+# (chON) is set, its volume R4 % 32 is non-zero, its balance R5 is non-zero on a side, it has a frequency (R2 or R3) or
+# DDA (R4 bit 6), and the global main balance R1 is non-zero. R1 is one register (src/core/psg.c psg_main_bal), not a
+# per-channel array: only R2-R5 are indexed by the selected channel. Sets audio_ok, audio_first, audio_ch, audio_vol.
+obs_audio() {
+  line=$(awk '
+    function field(n, k,   i, kv) {
+      for (i = 2; i <= n; i++) { split($i, kv, "="); if (kv[1] == k) return kv[2] }
+      return ""
+    }
+    function qualifies(c,   r4, bal, main) {
+      r4 = R4[c] + 0
+      bal = R5[c] + 0
+      main = main_bal + 0
+      if (int(r4 / 128) % 2 != 1) return 0
+      if (r4 % 32 == 0) return 0
+      if (int(bal / 16) % 16 == 0 && bal % 16 == 0) return 0
+      if (!(R2[c] + 0 != 0 || R3[c] + 0 != 0 || int(r4 / 64) % 2 == 1)) return 0
+      if (int(main / 16) % 16 == 0 && main % 16 == 0) return 0
+      return 1
+    }
+    $1 == "PSGW" {
+      reg = field(NF, "reg") + 0
+      vv = field(NF, "value") + 0
+      c = field(NF, "chan") + 0
+      st = field(NF, "stamp") + 0
+      if (reg == 1) main_bal = vv
+      else if (reg == 2) R2[c] = vv
+      else if (reg == 3) R3[c] = vv
+      else if (reg == 4) R4[c] = vv
+      else if (reg == 5) R5[c] = vv
+      if (reg == 4 && int(vv / 128) % 2 == 1 && vv % 32 > maxvol) maxvol = vv % 32
+      if (reg == 1) {
+        # R1 is the one global main balance; a change can make any already-configured channel audible,
+        # so re-evaluate every channel (the core applies psg_main_bal to all channels continuously).
+        for (c2 = 0; c2 <= 5; c2++) {
+          if (!on[c2] && qualifies(c2)) {
+            on[c2] = 1
+            nch++
+            if (!have_first) { have_first = 1; first = st }
+          }
+        }
+      } else if (reg >= 2 && reg <= 5 && !on[c] && qualifies(c)) {
+        on[c] = 1
+        nch++
+        if (!have_first) { have_first = 1; first = st }
+      }
+      next
+    }
+    END {
+      if (have_first) printf "1 %.0f %d %d\n", first, nch, maxvol
+      else printf "0 none 0 %d\n", maxvol
+    }
+  ' "$1") || die reader_bad
+  [ -n "$line" ] || die reader_bad
+  # the line is a fixed list of number and token words; splitting is intended
+  # shellcheck disable=SC2086
+  set -- $line
+  audio_ok=$1
+  audio_first=$2
+  audio_ch=$3
+  audio_vol=$4
+}
+
+# obs_pcm DIR: the pcm_varies descriptor from the PCM frames: the largest count of frames that differ from their
+# predecessor in any 0.25 s bucket (27,965 samples at 192 mclk per sample) and the peak-to-peak level. value 1 when the
+# largest bucket has at least 20 changes or the peak-to-peak is at least 64. Sets pcm_varies, pcm_changes_max, pcm_peak.
+obs_pcm() {
+  line=$(od -An -v -tu1 "$1/out/pcm.dspa" | awk '
+    function le32(o) { return b[o] + 256 * b[o + 1] + 65536 * b[o + 2] + 16777216 * b[o + 3] }
+    BEGIN { n = 0; phase = 0; nf = 0; bucket = 27965; maxchg = 0; hi = 0; lo = 0; have = 0 }
+    {
+      for (i = 1; i <= NF; i++) {
+        b[n] = $i + 0
+        n++
+        if (phase == 0 && n == 33) {
+          hdr = ""
+          for (j = 0; j < 12; j++) hdr = hdr sprintf("%c", b[j])
+          if (hdr != "duospool-pcm" || b[12] != 0 || le32(13) != 1 || b[21] + 256 * b[22] != 2 || b[23] != 1 || b[24] != 0) exit 2
+          phase = 1
+          n = 0
+        } else if (phase == 1 && n == 8) {
+          l = le32(0)
+          r = le32(4)
+          nf++
+          if (have) {
+            if (l != prevl || r != prevr) {
+              bi = int((nf - 1) / bucket)
+              cnt[bi]++
+              if (cnt[bi] > maxchg) maxchg = cnt[bi]
+            }
+          }
+          if (nf == 1) {
+            hi = l; lo = l
+            if (r > hi) hi = r
+            if (r < lo) lo = r
+          } else {
+            if (l > hi) hi = l
+            if (l < lo) lo = l
+            if (r > hi) hi = r
+            if (r < lo) lo = r
+          }
+          prevl = l
+          prevr = r
+          have = 1
+          n = 0
+        }
+      }
+    }
+    END {
+      if (phase == 0 || n != 0) exit 2
+      pp = have ? hi - lo : 0
+      val = (maxchg >= 20 || pp >= 64) ? 1 : 0
+      printf "%d %d %d\n", val, maxchg, pp
+    }
+  ') || die reader_bad
+  [ -n "$line" ] || die reader_bad
+  # the line is a fixed list of number and token words; splitting is intended
+  # shellcheck disable=SC2086
+  set -- $line
+  pcm_varies=$1
+  pcm_changes_max=$2
+  pcm_peak=$3
+}
+
+# digest_range FILE OFF LEN: the sha256 hex of the LEN bytes at byte offset OFF, or a non-zero status when the read is
+# short or the hash is empty or not 64 hex. The caller turns that status into reader_bad: an empty digest must never read
+# as a real difference between the two runs.
+digest_range() {
+  dr_range="$tmp/dig.range"
+  dr_hex="$tmp/dig.hex"
+  tail -c +$(( $2 + 1 )) "$1" | head -c "$3" > "$dr_range" || return 1
+  dr_got=$(wc -c < "$dr_range" | tr -d ' ')
+  is_uint "$dr_got" && [ "$dr_got" -eq "$3" ] || return 1
+  # sha_cmd carries its own argument
+  # shellcheck disable=SC2086
+  $sha_cmd "$dr_range" > "$dr_hex" || return 1
+  dr_sum=$(awk '{ print $1 }' "$dr_hex")
+  case $dr_sum in ''|*[!0-9a-f]*) return 1 ;; esac
+  [ ${#dr_sum} -eq 64 ] || return 1
+  printf '%s\n' "$dr_sum"
+}
+
+# first_diff_offset A B SKIP: the 0-based byte offset of the first difference between A and B after SKIP bytes, or none
+# when the compared regions are identical. A shorter file differs at its first missing byte. A read or cmp failure is a
+# non-zero status (the caller turns it into reader_bad), never a fabricated offset.
+first_diff_offset() {
+  fda="$tmp/fda"
+  fdb="$tmp/fdb"
+  fdc="$tmp/fdc"
+  fdo="$tmp/fdo"
+  tail -c +$(( $3 + 1 )) "$1" > "$fda" 2>/dev/null || return 1
+  tail -c +$(( $3 + 1 )) "$2" > "$fdb" 2>/dev/null || return 1
+  la=$(wc -c < "$fda" | tr -d ' ')
+  lb=$(wc -c < "$fdb" | tr -d ' ')
+  is_uint "$la" && is_uint "$lb" || return 1
+  if [ "$la" -lt "$lb" ]; then m=$la; else m=$lb; fi
+  head -c "$m" "$fda" > "$fdc" || return 1
+  # cmp exits 0 when equal, 1 when different (a position line per difference) and 2 on error; an error must not read as
+  # "no difference"
+  if cmp -l "$fdc" "$fdb" > "$fdo" 2>/dev/null; then
+    cmp_rc=0
+  else
+    cmp_rc=$?
+  fi
+  case $cmp_rc in
+    0)
+      if [ "$la" -ne "$lb" ]; then echo "$m"; else echo none; fi
+      ;;
+    1)
+      pos=$(head -n 1 "$fdo" | awk '{ print $1 }')
+      if is_uint "$pos"; then
+        echo $(( pos - 1 ))
+      elif [ "$la" -ne "$lb" ]; then
+        # one file is a prefix of the other: cmp reports EOF on stderr, so the first missing byte is the difference
+        echo "$m"
+      else
+        return 1
+      fi
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# frame_tsv DSVRF: the FRAME rows as frame<TAB>origin<TAB>offset<TAB>len, one line per frame
+frame_tsv() {
+  awk '$1 == "FRAME" {
+    f = ""; o = ""; off = ""; l = ""
+    for (i = 2; i <= NF; i++) {
+      split($i, kv, "=")
+      if (kv[1] == "frame") f = kv[2]
+      else if (kv[1] == "origin") o = kv[2]
+      else if (kv[1] == "offset") off = kv[2]
+      else if (kv[1] == "len") l = kv[2]
+    }
+    print f "\t" o "\t" off "\t" l
+  }' "$1"
+}
+
+# obs_responds ADIR BDIR AFRAMES BFRAMES APSG BPSG: prefix equality at press_mclk over the video frames wholly before the
+# press, the PCM frames before it and the PSG events before it, then the first difference at or after it. The frame that
+# straddles the press belongs to the response window. A prefix difference is unknown, never a true response.
+obs_responds() {
+  adir=$1
+  bdir=$2
+  aframes=$3
+  bframes=$4
+  apsg=$5
+  bpsg=$6
+  obs_responds=0
+  prefix_equal=1
+  responds_kind=none
+  first_change_frame=none
+  first_change_mclk=none
+  if [ "$press_mclk" = none ]; then
+    obs_responds=unknown
+    prefix_equal=0
+    return 0
+  fi
+  frame_span=$(( bind_lpf * 1365 ))
+  # video: each frame wholly before the press must have an equal digest; the straddling frame and later are the response
+  if ! cmp -s "$adir/out/video.dsvr" "$bdir/out/video.dsvr"; then
+    frames=$(awk -F'\t' '{ print $1 }' "$aframes" "$bframes" | sort -n -u)
+    for fr in $frames; do
+      a=$(awk -F'\t' -v f="$fr" '$1 + 0 == f + 0 { print $2 " " $3 " " $4; exit }' "$aframes")
+      b=$(awk -F'\t' -v f="$fr" '$1 + 0 == f + 0 { print $2 " " $3 " " $4; exit }' "$bframes")
+      aog=""; aoff=""; alen=""; bog=""; boff=""; blen=""
+      # the row is a fixed list of number words; splitting is intended
+      # shellcheck disable=SC2086
+      if [ -n "$a" ]; then set -- $a; aog=$1; aoff=$2; alen=$3; fi
+      # shellcheck disable=SC2086
+      if [ -n "$b" ]; then set -- $b; bog=$1; boff=$2; blen=$3; fi
+      og=$aog
+      [ -z "$og" ] && og=$bog
+      wholly=0
+      if [ -n "$og" ] && [ $(( og + frame_span )) -le "$press_mclk" ]; then wholly=1; fi
+      if [ -n "$aoff" ]; then asha=$(digest_range "$adir/out/video.dsvr" "$aoff" "$alen") || die reader_bad; else asha=absent; fi
+      if [ -n "$boff" ]; then bsha=$(digest_range "$bdir/out/video.dsvr" "$boff" "$blen") || die reader_bad; else bsha=absent; fi
+      if [ "$asha" != "$bsha" ]; then
+        if [ "$wholly" = 1 ]; then
+          prefix_equal=0
+          break
+        elif [ "$responds_kind" = none ]; then
+          responds_kind=video
+          first_change_frame=$fr
+          break
+        fi
+      fi
+    done
+  fi
+  # PCM: the first int(press_mclk / sample_mclk) 8-byte frames are the prefix; the first differing later frame is a response
+  if ! cmp -s "$adir/out/pcm.dspa" "$bdir/out/pcm.dspa"; then
+    npre=$(( press_mclk / pcm_sample_mclk ))
+    prefix_len=$(( npre * 8 ))
+    tail -c +34 "$adir/out/pcm.dspa" | head -c "$prefix_len" > "$tmp/pcm.pre.a"
+    tail -c +34 "$bdir/out/pcm.dspa" | head -c "$prefix_len" > "$tmp/pcm.pre.b"
+    pre_a=$(wc -c < "$tmp/pcm.pre.a" | tr -d ' ')
+    pre_b=$(wc -c < "$tmp/pcm.pre.b" | tr -d ' ')
+    { is_uint "$pre_a" && [ "$pre_a" -eq "$prefix_len" ]; } || die reader_bad
+    { is_uint "$pre_b" && [ "$pre_b" -eq "$prefix_len" ]; } || die reader_bad
+    if ! cmp -s "$tmp/pcm.pre.a" "$tmp/pcm.pre.b"; then
+      prefix_equal=0
+    elif [ "$prefix_equal" = 1 ] && [ "$responds_kind" = none ]; then
+      if ! pos=$(first_diff_offset "$adir/out/pcm.dspa" "$bdir/out/pcm.dspa" $(( 33 + npre * 8 ))); then die reader_bad; fi
+      if [ "$pos" != none ]; then
+        fi=$(( npre + pos / 8 ))
+        responds_kind=pcm
+        first_change_mclk=$(( fi * pcm_sample_mclk ))
+      fi
+    fi
+  fi
+  # PSG: the PEVENT records with stamp < press_mclk are the prefix; the first differing record at or after it is a response
+  if ! cmp -s "$adir/out/psg.dspe" "$bdir/out/psg.dspe"; then
+    awk -v p="$press_mclk" '
+      function field(n, k,   i, kv) {
+        for (i = 2; i <= n; i++) { split($i, kv, "="); if (kv[1] == k) return kv[2] }
+        return ""
+      }
+      $1 == "PEVENT" && field(NF, "stamp") + 0 < p { print field(NF, "stamp") " " field(NF, "reg") " " field(NF, "value") " " field(NF, "chan") }
+    ' "$apsg" > "$tmp/psg.pre.a"
+    awk -v p="$press_mclk" '
+      function field(n, k,   i, kv) {
+        for (i = 2; i <= n; i++) { split($i, kv, "="); if (kv[1] == k) return kv[2] }
+        return ""
+      }
+      $1 == "PEVENT" && field(NF, "stamp") + 0 < p { print field(NF, "stamp") " " field(NF, "reg") " " field(NF, "value") " " field(NF, "chan") }
+    ' "$bpsg" > "$tmp/psg.pre.b"
+    if ! cmp -s "$tmp/psg.pre.a" "$tmp/psg.pre.b"; then
+      prefix_equal=0
+    elif [ "$prefix_equal" = 1 ] && [ "$responds_kind" = none ]; then
+      stamp=$(awk -v p="$press_mclk" '
+        function field(n, k,   i, kv) {
+          for (i = 2; i <= n; i++) { split($i, kv, "="); if (kv[1] == k) return kv[2] }
+          return ""
+        }
+        FILENAME == ARGV[1] {
+          if ($1 == "PEVENT" && field(NF, "stamp") + 0 >= p) {
+            na++
+            ast[na] = field(NF, "stamp")
+            a[na] = ast[na] " " field(NF, "reg") " " field(NF, "value") " " field(NF, "chan")
+          }
+          next
+        }
+        FILENAME == ARGV[2] {
+          if ($1 == "PEVENT" && field(NF, "stamp") + 0 >= p) {
+            nb++
+            bst[nb] = field(NF, "stamp")
+            b[nb] = bst[nb] " " field(NF, "reg") " " field(NF, "value") " " field(NF, "chan")
+          }
+          next
+        }
+        END {
+          n = (na < nb) ? na : nb
+          for (i = 1; i <= n; i++) if (a[i] != b[i]) { print ast[i]; exit }
+          if (na != nb) { if (na > nb) print ast[n + 1]; else print bst[n + 1] }
+        }
+      ' "$apsg" "$bpsg")
+      if [ -n "$stamp" ]; then responds_kind=psg; fi
+    fi
+  fi
+  if [ "$prefix_equal" = 0 ]; then
+    obs_responds=unknown
+  elif [ "$responds_kind" = none ]; then
+    obs_responds=0
+  else
+    obs_responds=1
+  fi
+}
+
+# guard_loop DIR: the framing and completeness guards of a run that reached the loop, before any observation is read.
+# A malformed trace, a missing identity or time file, an unreadable manifest and an incomplete artifact set are refusals.
+guard_loop() {
+  [ -f "$1/out/trace.dev" ] || die trace_absent
+  dev_wc=$(wc -c < "$1/out/trace.dev" | tr -d ' ')
+  is_uint "$dev_wc" || die trace_dev_framing
+  [ $((dev_wc % 24)) -eq 0 ] || die trace_dev_framing
+  [ -f "$1/out/identity.record" ] || die identity_absent
+  [ -f "$1/out/time.txt" ] || die time_absent
+  awk -f "$here/lib/pair-manifest.awk" "$1/out/run.manifest" > "$1/man" 2> "$1/man.err" || die manifest_unreadable
+  grep -q '^END' "$1/man" || die manifest_unreadable
+  "$runner" --summary "$1/out" > "$1/sum" 2>&1 || die summary_incomplete
+}
+
+# load_loop DIR: the record fields of a run that reached the loop; sets outcome, reason, admitted, epoch, build_id,
+# state_digest, unmod, first, first_bank, dig_video, dig_pcm, dig_psg, dig_trace
+load_loop() {
+  man_outcome=$(man_get "$1/man" outcome outcome)
+  man_reason=$(man_get "$1/man" outcome reason)
+  man_stop=$(man_get "$1/man" outcome stop)
+  time_mt=$(sed -n 's/^machine_time = \([0-9][0-9]*\)$/\1/p' "$1/out/time.txt")
+  time_stop=$(sed -n 's/^stop = "\([a-z][a-z]*\)"$/\1/p' "$1/out/time.txt")
+  is_uint "$time_mt" || die time_field
+  [ "$time_stop" = "$run_stop" ] || die time_stop_mismatch
+  [ "$man_stop" = "$run_stop" ] || die manifest_stop_mismatch
+  if [ "$man_outcome" = pass ]; then
+    outcome=bounded
+    reason=none
+    admitted=1
+  else
+    case $man_reason in
+      ''|*[!A-Za-z0-9._:-]*) die manifest_field ;;
+    esac
+    outcome=error
+    reason=$man_reason
+    admitted=0
+  fi
+  epoch=$(ident_field "$1/out/identity.record" core behaviour_epoch)
+  build_id=$(ident_field "$1/out/identity.record" core build_id)
+  state_digest=$(ident_field "$1/out/identity.record" machine digest)
+  is_uint "$epoch" || die identity_field
+  case $build_id in
+    ''|*[!A-Za-z0-9._:-]*) die identity_field ;;
+  esac
+  case $state_digest in *[!0-9a-f]*) die identity_field ;; esac
+  [ ${#state_digest} -eq 64 ] || die identity_field
+  dig_video=$(digest_or_none "$1/out/video.dsvr")
+  dig_pcm=$(digest_or_none "$1/out/pcm.dspa")
+  dig_psg=$(digest_or_none "$1/out/psg.dspe")
+  dig_trace=$(digest_or_none "$1/out/trace.dev")
+  unmod=$(sed -n 's/^UNMODELLED \(.*\) evidence=[A-Za-z0-9-]*$/\1/p' "$1/log")
+  first=none
+  first_bank=none
+  if [ -n "$unmod" ]; then
+    first=$(printf '%s\n' "$unmod" | sed -n 's/.* first=\([^ ]*\) .*/\1/p')
+    first_bank=$(printf '%s\n' "$unmod" | sed -n 's/.* first_bank=\([^ ]*\) .*/\1/p')
+    first=${first:-none}
+    first_bank=${first_bank:-none}
+  fi
+}
+
+# load_stopped DIR: the record fields of a refusal or an error. An identity record may exist (an error after the loop);
+# without it epoch, build_id, the state digest and every artifact digest are none.
+load_stopped() {
+  admitted=0
+  epoch=none
+  build_id=none
+  state_digest=none
+  dig_video=none
+  dig_pcm=none
+  dig_psg=none
+  dig_trace=none
+  unmod=""
+  first=none
+  first_bank=none
+  if [ -f "$1/out/identity.record" ]; then
+    epoch=$(ident_field "$1/out/identity.record" core behaviour_epoch)
+    build_id=$(ident_field "$1/out/identity.record" core build_id)
+    state_digest=$(ident_field "$1/out/identity.record" machine digest)
+    is_uint "$epoch" || die identity_field
+    case $build_id in
+      ''|*[!A-Za-z0-9._:-]*) die identity_field ;;
+    esac
+    case $state_digest in *[!0-9a-f]*) die identity_field ;; esac
+    [ ${#state_digest} -eq 64 ] || die identity_field
+    dig_video=$(digest_or_none "$1/out/video.dsvr")
+    dig_pcm=$(digest_or_none "$1/out/pcm.dspa")
+    dig_psg=$(digest_or_none "$1/out/psg.dspe")
+    dig_trace=$(digest_or_none "$1/out/trace.dev")
+    unmod=$(sed -n 's/^UNMODELLED \(.*\) evidence=[A-Za-z0-9-]*$/\1/p' "$1/log")
+    if [ -n "$unmod" ]; then
+      first=$(printf '%s\n' "$unmod" | sed -n 's/.* first=\([^ ]*\) .*/\1/p')
+      first_bank=$(printf '%s\n' "$unmod" | sed -n 's/.* first_bank=\([^ ]*\) .*/\1/p')
+      first=${first:-none}
+      first_bank=${first_bank:-none}
+    fi
+  fi
+}
+
+# emit_record: the one record, one fact per line
+emit_record() {
+  printf 'BASELINE format=1 ladder_version=1 source_rev=%s epoch=%s profile=%s console=%s build_id=%s script_sha256=%s bound_mclk=%s stop=%s outcome=%s reason=%s evidence=none\n' \
+    "$source_rev" "$epoch" "$profile" "$console" "$build_id" "$script_sha256" "$until" "$a_stop" "$outcome" "$reason"
+  printf 'BIND name=io_1000_d6_value value=%s evidence=none\n' "$bind_d6"
+  printf 'BIND name=io_1000_d7_value value=%s evidence=none\n' "$bind_d7"
+  printf 'BIND name=lines_per_frame value=%s evidence=none\n' "$bind_lpf"
+  printf 'BIND name=psg_tick_divisor value=%s evidence=none\n' "$bind_ptd"
+  printf 'BIND name=powerup_policy value=%s evidence=none\n' "$bind_pup"
+  printf 'BIND name=content_byte_order value=%s evidence=none\n' "$bind_cbo"
+  printf 'BIND name=content_copier_header value=%s evidence=none\n' "$bind_cch"
+  printf 'OBS name=admitted value=%s evidence=none\n' "$admitted"
+  printf 'OBS name=vdc_programmed value=%s cr_enable_mclk=%s programmed_active_w=%s vdc_write_count=%s vce_palette_writes=%s evidence=none\n' \
+    "$obs_vdc" "$cr_enable_mclk" "$programmed_active_w" "$vdc_write_count" "$vce_palette_writes"
+  printf 'OBS name=first_scene value=%s first_scene_frame=%s longest_qualifying_run=%s scene_min_nonblack=%s scene_min_colours=%s max_colours=%s evidence=none\n' \
+    "$obs_scene" "$first_scene_frame" "$longest_run" "$scene_min_nonblack" "$scene_min_colours" "$max_colours"
+  printf 'OBS name=responds value=%s press_mclk=%s prefix_equal=%s responds_kind=%s first_change_frame=%s first_change_mclk=%s script_sha256=%s evidence=none\n' \
+    "$obs_responds" "$press_mclk" "$prefix_equal" "$responds_kind" "$first_change_frame" "$first_change_mclk" "$script_sha256"
+  printf 'OBS name=audio_enabled value=%s first_channel_on_mclk=%s channels_on=%s max_volume=%s evidence=none\n' \
+    "$obs_audio" "$first_channel_on_mclk" "$channels_on" "$max_volume"
+  printf 'OBS name=bounded_deterministic value=%s machine_time=%s digest_video=%s digest_pcm=%s digest_psg=%s digest_state=%s evidence=none\n' \
+    "$obs_bounded" "$machine_time" "$dig_video" "$dig_pcm" "$dig_psg" "$state_digest"
+  if [ -n "$unmod" ]; then
+    printf 'DESC name=unmodelled %s evidence=none\n' "$unmod"
+    printf 'DESC name=first_unmodelled first=%s first_bank=%s evidence=none\n' "$first" "$first_bank"
+  else
+    printf 'DESC name=unmodelled value=none evidence=none\n'
+    printf 'DESC name=first_unmodelled value=none evidence=none\n'
+  fi
+  printf 'DESC name=active_width value=256 evidence=none\n'
+  printf 'DESC name=pcm_varies value=%s pcm_changes_max_250ms=%s pcm_peak=%s evidence=none\n' "$pcm_varies" "$pcm_changes_max" "$pcm_peak"
+  printf 'DESC name=audio_requires_input value=%s evidence=none\n' "$audio_requires_input"
+  printf 'DESC name=reproducible value=%s evidence=none\n' "$reproducible"
+  if [ "$reproducible" = 0 ]; then
+    printf 'DESC name=fault value=project evidence=none\n'
+  fi
+  printf 'DIGEST name=video sha256=%s evidence=none\n' "$dig_video"
+  printf 'DIGEST name=pcm sha256=%s evidence=none\n' "$dig_pcm"
+  printf 'DIGEST name=psg sha256=%s evidence=none\n' "$dig_psg"
+  printf 'DIGEST name=trace sha256=%s evidence=none\n' "$dig_trace"
+  printf 'DIGEST name=state sha256=%s evidence=none\n' "$state_digest"
+}
+
+run_one "$tmp/a" ""
+a_stop=$run_stop
+if [ "$run_class" = ok ]; then
+  guard_loop "$tmp/a"
+  load_loop "$tmp/a"
+  # the geometry and audio predicates read run A's trace.dev and whole-stream video.dsvr; pcm_varies reads its PCM frames
+  read_dev "$tmp/a" "$tmp/dev.a"
+  read_dsvr "$tmp/a" "$tmp/dsvr.a"
+  obs_vdc "$tmp/dev.a" "$tmp/dsvr.a"
+  obs_scene "$tmp/dsvr.a" "$cr_enable_mclk"
+  obs_audio "$tmp/dev.a"
+  a_audio_ok=$audio_ok
+  a_audio_first=$audio_first
+  a_audio_ch=$audio_ch
+  a_audio_vol=$audio_vol
+  obs_pcm "$tmp/a"
+  # the sample grid of the PCM stream: the prefix length is press_mclk / sample_mclk frames
+  pcm_sample_mclk=$(od -An -v -tu1 -j 17 -N 4 "$tmp/a/out/pcm.dspa" | awk 'NF { print $1 + 256 * $2 + 65536 * $3 + 16777216 * $4; exit }')
+  is_uint "$pcm_sample_mclk" && [ "$pcm_sample_mclk" -gt 0 ] || die pcm_header
+  # run B proves the two-run shape and passes the same guards; its PSG channel state is the second half of audio_enabled
+  run_one "$tmp/b" "$press"
+  [ "$run_class" = ok ] || die "press_run_${run_class}"
+  guard_loop "$tmp/b"
+  read_dev "$tmp/b" "$tmp/dev.b"
+  # the response comparison reads the second stream only when it differs: an identical stream has an identical prefix and
+  # no first difference, so the per-frame and per-event readers would repeat run A's rows for nothing
+  if ! cmp -s "$tmp/a/out/video.dsvr" "$tmp/b/out/video.dsvr"; then
+    read_dsvr "$tmp/b" "$tmp/dsvr.b"
+    frame_tsv "$tmp/dsvr.a" > "$tmp/frames.a"
+    frame_tsv "$tmp/dsvr.b" > "$tmp/frames.b"
+  else
+    : > "$tmp/frames.a"
+    : > "$tmp/frames.b"
+  fi
+  if ! cmp -s "$tmp/a/out/psg.dspe" "$tmp/b/out/psg.dspe"; then
+    read_psg "$tmp/a" "$tmp/psg.a"
+    read_psg "$tmp/b" "$tmp/psg.b"
+  else
+    : > "$tmp/psg.a"
+    : > "$tmp/psg.b"
+  fi
+  obs_responds "$tmp/a" "$tmp/b" "$tmp/frames.a" "$tmp/frames.b" "$tmp/psg.a" "$tmp/psg.b"
+  obs_audio "$tmp/dev.b"
+  if [ "$a_audio_ok" = 1 ]; then
+    obs_audio=1
+    first_channel_on_mclk=$a_audio_first
+    channels_on=$a_audio_ch
+    max_volume=$a_audio_vol
+    audio_requires_input=0
+  elif [ "$audio_ok" = 1 ]; then
+    obs_audio=1
+    first_channel_on_mclk=$audio_first
+    channels_on=$audio_ch
+    max_volume=$audio_vol
+    audio_requires_input=1
+  else
+    obs_audio=0
+    first_channel_on_mclk=$a_audio_first
+    channels_on=$a_audio_ch
+    max_volume=$a_audio_vol
+    audio_requires_input=0
+  fi
+  # run A' is a third fresh no-input process at the same bound: the determinism clause compares two separate processes.
+  # A' must reach the loop and the bound, or the comparison is a tool failure (exit 2), never a title fault
+  run_one "$tmp/ap" ""
+  [ "$run_class" = ok ] || die "repro_run_${run_class}"
+  guard_loop "$tmp/ap"
+  ap_outcome=$(man_get "$tmp/ap/man" outcome outcome)
+  ap_time_mt=$(sed -n 's/^machine_time = \([0-9][0-9]*\)$/\1/p' "$tmp/ap/out/time.txt")
+  [ "$ap_outcome" = pass ] || die repro_run_not_bounded
+  is_uint "$ap_time_mt" || die time_field
+  [ "$ap_time_mt" -ge "$until" ] || die repro_run_short
+  if [ "$outcome" = bounded ]; then
+    machine_time=$time_mt
+  fi
+  if [ "$outcome" = bounded ] && [ "$time_mt" -ge "$until" ]; then
+    ap_video=$(digest_or_none "$tmp/ap/out/video.dsvr")
+    ap_pcm=$(digest_or_none "$tmp/ap/out/pcm.dspa")
+    ap_psg=$(digest_or_none "$tmp/ap/out/psg.dspe")
+    ap_state=none
+    if [ -f "$tmp/ap/out/identity.record" ]; then
+      ap_state=$(ident_field "$tmp/ap/out/identity.record" machine digest)
+      ap_state=${ap_state:-none}
+    fi
+    if [ "$dig_video" = "$ap_video" ] && [ "$dig_pcm" = "$ap_pcm" ] && [ "$dig_psg" = "$ap_psg" ] && [ "$state_digest" = "$ap_state" ]; then
+      reproducible=1
+      obs_bounded=1
+    else
+      reproducible=0
+      obs_bounded=0
+    fi
+  fi
+else
+  case $run_class in
+    refused)
+      # only a loader refusal is a title outcome; any other early exit is a tool or configuration failure
+      case $run_reason in
+        load.*) : ;;
+        *) die "harness_${run_reason:-no_outcome}" ;;
+      esac
+      outcome=refused
+      reason=$run_reason
+      ;;
+    *) outcome=error; reason=${run_reason:-no_outcome} ;;
+  esac
+  load_stopped "$tmp/a"
+fi
+
+emit_record
+exit 0

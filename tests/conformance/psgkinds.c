@@ -1227,6 +1227,548 @@ void kind_psg_pure_function(const struct kase *k, struct ctx *c, char *got, size
     release_boot(&b);
 }
 
+/* ---- plan 53-01: psg_level_sweep and psg_level_sweep_faults (LEVEL-01, LEVEL-02) ---- */
+
+#define LS_AL 32u
+#define LS_MAL 16u
+#define LS_LAL 16u
+#define LS_POINTS (LS_AL * LS_MAL * LS_LAL)
+#define LS_SAMPLES (2u * LS_POINTS)
+
+/* the captured matrix: mat[ls_idx(al, mal, lal)] holds the uint32 L then R samples; the six asymmetric probes, and the chON-0, level-0 and six-channel scalars */
+struct ls_cap {
+    uint32_t mat[LS_SAMPLES];
+    uint32_t asym[6][2];
+    uint32_t six;
+    uint32_t chon;
+    uint32_t level0;
+};
+
+/* the assertion groups; the judge returns their OR */
+enum {
+    LS_ZERO = 1u << 0,
+    LS_MONOTONE = 1u << 1,
+    LS_STRICT = 1u << 2,
+    LS_EQUIV = 1u << 3,
+    LS_SYMMETRY = 1u << 4,
+    LS_TOP = 1u << 5,
+    LS_ANCHOR = 1u << 6,
+    LS_ASYM = 1u << 7,
+    LS_CHON = 1u << 8,
+    LS_LEVEL0 = 1u << 9,
+    LS_SIX = 1u << 10
+};
+#define LS_GROUP_COUNT 11u
+
+/* the documented attenuation formula, written here from ds_psg.h's prose and never from the core's side_att: 2 x (15 - MAL) + (31 - AL) + 2 x (15 - LAL) */
+static uint32_t ls_att(uint32_t mal, uint32_t al, uint32_t lal)
+{
+    return 2u * (15u - mal) + (31u - al) + 2u * (15u - lal);
+}
+
+static size_t ls_idx(uint32_t al, uint32_t mal, uint32_t lal)
+{
+    return (((size_t)al * 16u + (size_t)mal) * 16u + (size_t)lal) * 2u;
+}
+
+/* the expected contribution of one point: level 31 x VOL[att] while att is below psg_silence_att = 30, else 0 (psg_vol.def, LED-AUD-0009) */
+static uint32_t ls_expected(uint32_t mal, uint32_t al, uint32_t lal)
+{
+    uint32_t att = ls_att(mal, al, lal);
+
+    return att < 30u ? 31u * pk_vol[att] : 0u;
+}
+
+/* record a failed group and the first failure's text */
+static void ls_fail(unsigned *bad, char *why, size_t cap, unsigned bit, const char *msg)
+{
+    *bad |= bit;
+    if (why[0] == '\0') {
+        snprintf(why, cap, "%s", msg);
+    }
+}
+
+/* fill the whole matrix from the live core: channel 2 selected once, R4 (chON + DDA + AL) before R6 (the DDA latch), and the right nibbles of R1/R5 mirroring the left */
+static void ls_fill(struct ds_instance *w, struct ls_cap *cap)
+{
+    static const uint32_t probes[6][4] = {
+        {15u, 14u, 15u, 15u}, {14u, 15u, 15u, 15u}, {15u, 15u, 15u, 0u},
+        {15u, 15u, 0u, 15u}, {15u, 0u, 15u, 15u}, {0u, 15u, 15u, 15u},
+    };
+    struct ds_psg_write_info info;
+    uint32_t al;
+    uint32_t mal;
+    uint32_t lal;
+    uint32_t l = 0u;
+    uint32_t r = 0u;
+    unsigned i;
+
+    pk_reset(w);
+    (void)ds_psg_write(w, 0u, 2u, 0u, &info);
+    for (al = 0u; al < LS_AL; al++) {
+        for (mal = 0u; mal < LS_MAL; mal++) {
+            for (lal = 0u; lal < LS_LAL; lal++) {
+                size_t at = ls_idx(al, mal, lal);
+
+                (void)ds_psg_write(w, 4u, 0x80u | 0x40u | al, 0u, &info);
+                (void)ds_psg_write(w, 6u, 31u, 0u, &info);
+                (void)ds_psg_write(w, 1u, (mal << 4) | mal, 0u, &info);
+                (void)ds_psg_write(w, 5u, (lal << 4) | lal, 0u, &info);
+                ds_psg_sample(w, &l, &r);
+                cap->mat[at] = l;
+                cap->mat[at + 1u] = r;
+            }
+        }
+    }
+    /* (a) six channels at level 31, AL 31, MAL 15, LAL 15: both sides read 6 x 1,015,808 = 6,094,848 */
+    pk_reset(w);
+    (void)ds_psg_write(w, 1u, 0xFFu, 0u, &info);
+    for (i = 0u; i < 6u; i++) {
+        (void)ds_psg_write(w, 0u, i, 0u, &info);
+        (void)ds_psg_write(w, 4u, 0xC0u | 31u, 0u, &info);
+        (void)ds_psg_write(w, 6u, 31u, 0u, &info);
+        (void)ds_psg_write(w, 5u, 0xFFu, 0u, &info);
+    }
+    ds_psg_sample(w, &l, &r);
+    cap->six = l == r ? l : 0u; /* an asymmetric sum is a failure of the same scalar */
+    /* (b) chON 0: the channel contributes 0 whatever DDA and the latch hold */
+    pk_reset(w);
+    (void)ds_psg_write(w, 0u, 2u, 0u, &info);
+    (void)ds_psg_write(w, 4u, 0x40u | 31u, 0u, &info);
+    (void)ds_psg_write(w, 6u, 31u, 0u, &info);
+    (void)ds_psg_write(w, 1u, 0xFFu, 0u, &info);
+    (void)ds_psg_write(w, 5u, 0xFFu, 0u, &info);
+    ds_psg_sample(w, &l, &r);
+    cap->chon = l | r;
+    /* (c) level 0: the latch 0 contributes 0 */
+    pk_reset(w);
+    (void)ds_psg_write(w, 0u, 2u, 0u, &info);
+    (void)ds_psg_write(w, 4u, 0xC0u | 31u, 0u, &info);
+    (void)ds_psg_write(w, 6u, 0u, 0u, &info);
+    (void)ds_psg_write(w, 1u, 0xFFu, 0u, &info);
+    (void)ds_psg_write(w, 5u, 0xFFu, 0u, &info);
+    ds_psg_sample(w, &l, &r);
+    cap->level0 = l | r;
+    /* (d) six asymmetric probes at AL 31: the high nibble of R1/R5 is the left balance, the low nibble the right */
+    for (i = 0u; i < 6u; i++) {
+        pk_reset(w);
+        (void)ds_psg_write(w, 0u, 2u, 0u, &info);
+        (void)ds_psg_write(w, 4u, 0xC0u | 31u, 0u, &info);
+        (void)ds_psg_write(w, 6u, 31u, 0u, &info);
+        (void)ds_psg_write(w, 1u, (probes[i][0] << 4) | probes[i][1], 0u, &info);
+        (void)ds_psg_write(w, 5u, (probes[i][2] << 4) | probes[i][3], 0u, &info);
+        ds_psg_sample(w, &l, &r);
+        cap->asym[i][0] = l;
+        cap->asym[i][1] = r;
+    }
+}
+
+/* the shared pure judge: fixed points always, the per-axis loops only when full is 1; returns the OR of the failed group bits and the first failure in why */
+static unsigned ls_judge(const struct ls_cap *cap, int full, char *why, size_t cap_len)
+{
+    static const struct {
+        uint32_t al;
+        uint32_t mal;
+        uint32_t lal;
+        uint32_t want;
+    } anchor[] = {
+        {2u, 15u, 15u, 6789u},     {10u, 15u, 15u, 27032u},  {27u, 15u, 15u, 509113u}, {30u, 15u, 15u, 854701u},
+        {31u, 15u, 15u, 1015808u}, {31u, 14u, 15u, 719138u}, {31u, 13u, 15u, 509113u}, {31u, 1u, 15u, 8060u},
+        {31u, 15u, 14u, 719138u},  {31u, 15u, 13u, 509113u}, {31u, 15u, 1u, 8060u},
+    };
+    static const struct {
+        uint32_t al;
+        uint32_t mal;
+        uint32_t lal;
+    } zero[] = {{0u, 15u, 15u}, {1u, 15u, 15u}, {31u, 0u, 15u}, {31u, 15u, 0u}};
+    static const struct {
+        uint32_t l;
+        uint32_t r;
+    } asym_want[6] = {
+        {1015808u, 719138u}, {719138u, 1015808u}, {1015808u, 0u},
+        {0u, 1015808u},      {1015808u, 0u},      {0u, 1015808u},
+    };
+    unsigned bad = 0u;
+    char msg[220];
+    uint32_t al;
+    uint32_t mal;
+    uint32_t lal;
+    unsigned i;
+
+    why[0] = '\0';
+    /* LS_TOP: the non-zero-at-the-top assertion, which fails a silent matrix */
+    {
+        size_t at = ls_idx(31u, 15u, 15u);
+
+        if (cap->mat[at] != 1015808u || cap->mat[at + 1u] != 1015808u) {
+            snprintf(msg, sizeof msg, "LS_TOP: AL 31 / MAL 15 / LAL 15 reads L %u R %u, not 1,015,808 on both sides", (unsigned)cap->mat[at], (unsigned)cap->mat[at + 1u]);
+            ls_fail(&bad, why, cap_len, LS_TOP, msg);
+        }
+    }
+    /* LS_ANCHOR: each expected value comes from ls_att and psg_vol.def, cross-checked against the hand literal, never from the sample */
+    for (i = 0u; i < (unsigned)(sizeof anchor / sizeof anchor[0]); i++) {
+        uint32_t want = ls_expected(anchor[i].mal, anchor[i].al, anchor[i].lal);
+        size_t at = ls_idx(anchor[i].al, anchor[i].mal, anchor[i].lal);
+
+        if (want != anchor[i].want) {
+            snprintf(msg, sizeof msg, "LS_ANCHOR: the formula gives %u at AL %u / MAL %u / LAL %u, not the hand literal %u", (unsigned)want, (unsigned)anchor[i].al, (unsigned)anchor[i].mal, (unsigned)anchor[i].lal, (unsigned)anchor[i].want);
+            ls_fail(&bad, why, cap_len, LS_ANCHOR, msg);
+        } else if (cap->mat[at] != anchor[i].want || cap->mat[at + 1u] != anchor[i].want) {
+            snprintf(msg, sizeof msg, "LS_ANCHOR: AL %u / MAL %u / LAL %u reads L %u R %u, not the hand literal %u", (unsigned)anchor[i].al, (unsigned)anchor[i].mal, (unsigned)anchor[i].lal, (unsigned)cap->mat[at], (unsigned)cap->mat[at + 1u], (unsigned)anchor[i].want);
+            ls_fail(&bad, why, cap_len, LS_ANCHOR, msg);
+        }
+    }
+    /* LS_ZERO fixed boundaries: AL 0, AL 1, MAL 0 and LAL 0 on both sides */
+    for (i = 0u; i < (unsigned)(sizeof zero / sizeof zero[0]); i++) {
+        size_t at = ls_idx(zero[i].al, zero[i].mal, zero[i].lal);
+
+        if (cap->mat[at] != 0u || cap->mat[at + 1u] != 0u) {
+            snprintf(msg, sizeof msg, "LS_ZERO: the boundary point AL %u / MAL %u / LAL %u reads L %u R %u, not 0", (unsigned)zero[i].al, (unsigned)zero[i].mal, (unsigned)zero[i].lal, (unsigned)cap->mat[at], (unsigned)cap->mat[at + 1u]);
+            ls_fail(&bad, why, cap_len, LS_ZERO, msg);
+        }
+    }
+    /* LS_EQUIV fixed pair: one MAL step and one LAL step are both 2x-weighted, so they are equal */
+    {
+        size_t a = ls_idx(31u, 14u, 15u);
+        size_t b = ls_idx(31u, 15u, 14u);
+
+        if (cap->mat[a] != 719138u || cap->mat[a + 1u] != 719138u || cap->mat[b] != 719138u || cap->mat[b + 1u] != 719138u) {
+            snprintf(msg, sizeof msg, "LS_EQUIV: (AL 31, MAL 14, LAL 15) and (AL 31, MAL 15, LAL 14) are not both 719,138 on both sides");
+            ls_fail(&bad, why, cap_len, LS_EQUIV, msg);
+        }
+    }
+    /* LS_ASYM: each asymmetric probe reads its own side's balance */
+    for (i = 0u; i < 6u; i++) {
+        if (cap->asym[i][0] != asym_want[i].l || cap->asym[i][1] != asym_want[i].r) {
+            snprintf(msg, sizeof msg, "LS_ASYM: probe %u reads L %u R %u, not L %u R %u", i + 1u, (unsigned)cap->asym[i][0], (unsigned)cap->asym[i][1], (unsigned)asym_want[i].l, (unsigned)asym_want[i].r);
+            ls_fail(&bad, why, cap_len, LS_ASYM, msg);
+        }
+    }
+    /* LS_CHON, LS_LEVEL0 and LS_SIX */
+    if (cap->chon != 0u) {
+        snprintf(msg, sizeof msg, "LS_CHON: a chON-0 channel reads %u, not 0", (unsigned)cap->chon);
+        ls_fail(&bad, why, cap_len, LS_CHON, msg);
+    }
+    if (cap->level0 != 0u) {
+        snprintf(msg, sizeof msg, "LS_LEVEL0: a level-0 channel reads %u, not 0", (unsigned)cap->level0);
+        ls_fail(&bad, why, cap_len, LS_LEVEL0, msg);
+    }
+    if (cap->six != 6094848u) {
+        snprintf(msg, sizeof msg, "LS_SIX: six channels at level 31 read %u, not 6,094,848", (unsigned)cap->six);
+        ls_fail(&bad, why, cap_len, LS_SIX, msg);
+    }
+    if (!full) {
+        return bad; /* the per-axis loops are the loop-disabled half's whole difference */
+    }
+    /* LS_ZERO: every swept point whose attenuation is 30 or more, including the interior combinations outside the named boundaries */
+    for (al = 0u; al < LS_AL; al++) {
+        for (mal = 0u; mal < LS_MAL; mal++) {
+            for (lal = 0u; lal < LS_LAL; lal++) {
+                size_t at = ls_idx(al, mal, lal);
+
+                if (ls_att(mal, al, lal) < 30u) {
+                    continue;
+                }
+                if (cap->mat[at] != 0u || cap->mat[at + 1u] != 0u) {
+                    snprintf(msg, sizeof msg, "LS_ZERO: the swept point AL %u / MAL %u / LAL %u (att %u) reads L %u R %u, not 0", (unsigned)al, (unsigned)mal, (unsigned)lal, (unsigned)ls_att(mal, al, lal), (unsigned)cap->mat[at], (unsigned)cap->mat[at + 1u]);
+                    ls_fail(&bad, why, cap_len, LS_ZERO, msg);
+                }
+            }
+        }
+    }
+    /* LS_MONOTONE and LS_STRICT along AL, MAL and LAL: non-decreasing everywhere, strictly increasing only where the higher level's output is non-zero */
+    for (al = 0u; al < LS_AL; al++) {
+        for (mal = 0u; mal < LS_MAL; mal++) {
+            for (lal = 0u; lal < LS_LAL; lal++) {
+                size_t at = ls_idx(al, mal, lal);
+                unsigned k;
+
+                for (k = 0u; k < 2u; k++) {
+                    uint32_t prev = cap->mat[at + k];
+
+                    if (al + 1u < LS_AL) {
+                        uint32_t next = cap->mat[ls_idx(al + 1u, mal, lal) + k];
+
+                        if (next < prev) {
+                            snprintf(msg, sizeof msg, "LS_MONOTONE: output falls from AL %u to AL %u at MAL %u / LAL %u (%s side)", (unsigned)al, (unsigned)(al + 1u), (unsigned)mal, (unsigned)lal, k == 0u ? "left" : "right");
+                            ls_fail(&bad, why, cap_len, LS_MONOTONE, msg);
+                        } else if (next != 0u && next <= prev) {
+                            snprintf(msg, sizeof msg, "LS_STRICT: output does not rise from AL %u to AL %u at MAL %u / LAL %u (%s side)", (unsigned)al, (unsigned)(al + 1u), (unsigned)mal, (unsigned)lal, k == 0u ? "left" : "right");
+                            ls_fail(&bad, why, cap_len, LS_STRICT, msg);
+                        }
+                    }
+                    if (mal + 1u < LS_MAL) {
+                        uint32_t next = cap->mat[ls_idx(al, mal + 1u, lal) + k];
+
+                        if (next < prev) {
+                            snprintf(msg, sizeof msg, "LS_MONOTONE: output falls from MAL %u to MAL %u at AL %u / LAL %u (%s side)", (unsigned)mal, (unsigned)(mal + 1u), (unsigned)al, (unsigned)lal, k == 0u ? "left" : "right");
+                            ls_fail(&bad, why, cap_len, LS_MONOTONE, msg);
+                        } else if (next != 0u && next <= prev) {
+                            snprintf(msg, sizeof msg, "LS_STRICT: output does not rise from MAL %u to MAL %u at AL %u / LAL %u (%s side)", (unsigned)mal, (unsigned)(mal + 1u), (unsigned)al, (unsigned)lal, k == 0u ? "left" : "right");
+                            ls_fail(&bad, why, cap_len, LS_STRICT, msg);
+                        }
+                    }
+                    if (lal + 1u < LS_LAL) {
+                        uint32_t next = cap->mat[ls_idx(al, mal, lal + 1u) + k];
+
+                        if (next < prev) {
+                            snprintf(msg, sizeof msg, "LS_MONOTONE: output falls from LAL %u to LAL %u at AL %u / MAL %u (%s side)", (unsigned)lal, (unsigned)(lal + 1u), (unsigned)al, (unsigned)mal, k == 0u ? "left" : "right");
+                            ls_fail(&bad, why, cap_len, LS_MONOTONE, msg);
+                        } else if (next != 0u && next <= prev) {
+                            snprintf(msg, sizeof msg, "LS_STRICT: output does not rise from LAL %u to LAL %u at AL %u / MAL %u (%s side)", (unsigned)lal, (unsigned)(lal + 1u), (unsigned)al, (unsigned)mal, k == 0u ? "left" : "right");
+                            ls_fail(&bad, why, cap_len, LS_STRICT, msg);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    /* LS_EQUIV: out(al, mal-1, lal) == out(al, mal, lal-1) for every mal, lal >= 1 */
+    for (al = 0u; al < LS_AL; al++) {
+        for (mal = 1u; mal < LS_MAL; mal++) {
+            for (lal = 1u; lal < LS_LAL; lal++) {
+                size_t a = ls_idx(al, mal - 1u, lal);
+                size_t b = ls_idx(al, mal, lal - 1u);
+
+                if (cap->mat[a] != cap->mat[b] || cap->mat[a + 1u] != cap->mat[b + 1u]) {
+                    snprintf(msg, sizeof msg, "LS_EQUIV: AL %u / MAL %u / LAL %u reads L %u R %u but AL %u / MAL %u / LAL %u reads L %u R %u", (unsigned)al, (unsigned)(mal - 1u), (unsigned)lal, (unsigned)cap->mat[a], (unsigned)cap->mat[a + 1u], (unsigned)al, (unsigned)mal, (unsigned)(lal - 1u), (unsigned)cap->mat[b], (unsigned)cap->mat[b + 1u]);
+                    ls_fail(&bad, why, cap_len, LS_EQUIV, msg);
+                }
+            }
+        }
+    }
+    /* LS_SYMMETRY: L == R at every mirrored point */
+    for (al = 0u; al < LS_AL; al++) {
+        for (mal = 0u; mal < LS_MAL; mal++) {
+            for (lal = 0u; lal < LS_LAL; lal++) {
+                size_t at = ls_idx(al, mal, lal);
+
+                if (cap->mat[at] != cap->mat[at + 1u]) {
+                    snprintf(msg, sizeof msg, "LS_SYMMETRY: AL %u / MAL %u / LAL %u reads L %u R %u", (unsigned)al, (unsigned)mal, (unsigned)lal, (unsigned)cap->mat[at], (unsigned)cap->mat[at + 1u]);
+                    ls_fail(&bad, why, cap_len, LS_SYMMETRY, msg);
+                }
+            }
+        }
+    }
+    return bad;
+}
+
+/* the expect grammar: rows=all (full 1) or rows=one (full 0) for the sweep, faults=all for the companion; 0 when accepted */
+static int ls_expect(const char *v, int *full, const char *want)
+{
+    if (strcmp(want, "rows") == 0) {
+        if (v != NULL && strcmp(v, "rows=all") == 0) {
+            if (full != NULL) {
+                *full = 1;
+            }
+            return 0;
+        }
+        if (v != NULL && strcmp(v, "rows=one") == 0) {
+            if (full != NULL) {
+                *full = 0;
+            }
+            return 0;
+        }
+    } else if (strcmp(want, "faults") == 0) {
+        if (v != NULL && strcmp(v, "faults=all") == 0) {
+            return 0;
+        }
+    }
+    return -1;
+}
+
+void kind_psg_level_sweep(const struct kase *k, struct ctx *c, char *got, size_t gotcap)
+{
+    static const char *const group[LS_GROUP_COUNT] = {
+        "the exact-zero group failed: a swept point with attenuation 30 or more is not 0, or a named boundary point is not 0",
+        "the monotone group failed: output decreased as a level rose",
+        "the strict group failed: output did not strictly increase where the higher level's output is non-zero",
+        "the equivalence group failed: out(al, mal-1, lal) != out(al, mal, lal-1), or the fixed pair is not 719,138",
+        "the symmetry group failed: left and right differ at a mirrored point",
+        "the top group failed: AL 31 / MAL 15 / LAL 15 is not 1,015,808 on both sides",
+        "the anchor group failed: a hand-derived anchor is wrong",
+        "the asym group failed: an asymmetric probe reads the wrong side",
+        "the chON-0 group failed: a channel with chON 0 contributed a non-zero sample",
+        "the level-0 group failed: a channel with level 0 contributed a non-zero sample",
+        "the six-channel group failed: six channels at level 31 do not sum to 6,094,848",
+    };
+    struct booted b;
+    struct ds_instance *w;
+    struct ls_cap *cap;
+    char why[256];
+    unsigned bad;
+    unsigned i;
+    int full = 0;
+
+    if (ls_expect(k->has[K_EXPECT] ? k->val[K_EXPECT] : NULL, &full, "rows") != 0) {
+        harness_error(c, "a psg_level_sweep case needs expect = rows=all or rows=one");
+        return;
+    }
+    w = pk_boot(c, k->val[K_FIXTURE], k->has[K_REQUEST] ? k->val[K_REQUEST] : "", &b);
+    if (w == NULL) {
+        return;
+    }
+    cap = (struct ls_cap *)calloc(1u, sizeof *cap);
+    if (cap == NULL) {
+        harness_error(c, "the psg_level_sweep matrix could not be allocated");
+        release_boot(&b);
+        return;
+    }
+    ls_fill(w, cap);
+    /* the detailed first failure goes first, so a red run names the point and the axis rather than only the group */
+    bad = ls_judge(cap, full, why, sizeof why);
+    check(c, bad == 0u, why[0] != '\0' ? why : "the sweep failed");
+    for (i = 0u; i < LS_GROUP_COUNT; i++) {
+        check(c, (bad & (1u << i)) == 0u, group[i]);
+    }
+    /* the kind never advances machine_time; assert it rather than only claiming it in the case meaning */
+    check(c, w->machine_time == 0u, "the sweep advanced machine_time; it must be a zero-time fixed-count loop");
+    if (full) {
+        snprintf(got, gotcap, "points=8192 groups=11");
+    } else {
+        snprintf(got, gotcap, "points=one groups=11");
+    }
+    free(cap);
+    release_boot(&b);
+}
+
+/* apply one of the 12 in-memory faults to a copy of the captured matrix; the live core is never touched */
+static void ls_fault(struct ls_cap *x, unsigned f)
+{
+    uint32_t al;
+    uint32_t mal;
+    uint32_t lal;
+
+    switch (f) {
+    case 0u: /* a silent matrix: zero the matrix and the six asymmetric probes */
+        memset(x->mat, 0, sizeof x->mat);
+        memset(x->asym, 0, sizeof x->asym);
+        break;
+    case 1u: /* one AL-10 point one count high */
+        x->mat[ls_idx(10u, 15u, 15u)] += 1u;
+        x->mat[ls_idx(10u, 15u, 15u) + 1u] += 1u;
+        break;
+    case 2u: { /* the first asymmetric probe's sides swapped */
+        uint32_t t = x->asym[0][0];
+
+        x->asym[0][0] = x->asym[0][1];
+        x->asym[0][1] = t;
+        break;
+    }
+    case 3u: /* the AL-8 row copied over the AL-9 row: an AL plateau */
+        for (mal = 0u; mal < LS_MAL; mal++) {
+            for (lal = 0u; lal < LS_LAL; lal++) {
+                size_t src = ls_idx(8u, mal, lal);
+                size_t dst = ls_idx(9u, mal, lal);
+
+                x->mat[dst] = x->mat[src];
+                x->mat[dst + 1u] = x->mat[src + 1u];
+            }
+        }
+        break;
+    case 4u: /* the MAL-6 row copied over the MAL-7 row: a balance plateau */
+        for (al = 0u; al < LS_AL; al++) {
+            for (lal = 0u; lal < LS_LAL; lal++) {
+                size_t src = ls_idx(al, 6u, lal);
+                size_t dst = ls_idx(al, 7u, lal);
+
+                x->mat[dst] = x->mat[src];
+                x->mat[dst + 1u] = x->mat[src + 1u];
+            }
+        }
+        break;
+    case 5u: /* one mid-AL point zeroed: a monotone drop */
+        x->mat[ls_idx(21u, 15u, 15u)] = 0u;
+        x->mat[ls_idx(21u, 15u, 15u) + 1u] = 0u;
+        break;
+    case 6u: /* an interior att-30 silence point set to 1: outside the named boundaries, its equivalence partner stays 0 */
+        x->mat[ls_idx(3u, 14u, 15u)] = 1u;
+        x->mat[ls_idx(3u, 14u, 15u) + 1u] = 1u;
+        break;
+    case 7u: /* one AL-31 point one count high: breaks the MAL/LAL equivalence */
+        x->mat[ls_idx(31u, 7u, 9u)] += 1u;
+        x->mat[ls_idx(31u, 7u, 9u) + 1u] += 1u;
+        break;
+    case 8u: /* one right sample one count high: an L/R asymmetry */
+        x->mat[ls_idx(21u, 15u, 15u) + 1u] += 1u;
+        break;
+    case 9u:
+        x->chon = 1u;
+        break;
+    case 10u:
+        x->level0 = 1u;
+        break;
+    default: /* 11: the six-channel sum one count low */
+        x->six -= 1u;
+        break;
+    }
+}
+
+void kind_psg_level_sweep_faults(const struct kase *k, struct ctx *c, char *got, size_t gotcap)
+{
+    static const unsigned declared[12] = {
+        LS_TOP | LS_ANCHOR | LS_EQUIV | LS_ASYM,
+        LS_ANCHOR,
+        LS_ASYM,
+        LS_STRICT,
+        LS_STRICT | LS_EQUIV,
+        LS_MONOTONE,
+        LS_ZERO | LS_EQUIV,
+        LS_EQUIV,
+        LS_SYMMETRY,
+        LS_CHON,
+        LS_LEVEL0,
+        LS_SIX,
+    };
+    struct booted b;
+    struct ds_instance *w;
+    struct ls_cap *live;
+    struct ls_cap *scratch;
+    char why[256];
+    char msg[220];
+    unsigned bad;
+    unsigned f;
+
+    if (ls_expect(k->has[K_EXPECT] ? k->val[K_EXPECT] : NULL, NULL, "faults") != 0) {
+        harness_error(c, "a psg_level_sweep_faults case needs expect = faults=all");
+        return;
+    }
+    w = pk_boot(c, k->val[K_FIXTURE], k->has[K_REQUEST] ? k->val[K_REQUEST] : "", &b);
+    if (w == NULL) {
+        return;
+    }
+    live = (struct ls_cap *)calloc(1u, sizeof *live);
+    scratch = (struct ls_cap *)calloc(1u, sizeof *scratch);
+    if (live == NULL || scratch == NULL) {
+        free(live);
+        free(scratch);
+        harness_error(c, "the psg_level_sweep_faults matrices could not be allocated");
+        release_boot(&b);
+        return;
+    }
+    ls_fill(w, live);
+    bad = ls_judge(live, 1, why, sizeof why);
+    check(c, bad == 0u, why[0] != '\0' ? why : "the live matrix failed the judge");
+    for (f = 0u; f < 12u; f++) {
+        unsigned flipped;
+
+        memcpy(scratch, live, sizeof *scratch);
+        ls_fault(scratch, f);
+        flipped = ls_judge(scratch, 1, why, sizeof why);
+        snprintf(msg, sizeof msg, "fault %u flipped 0x%X, not the declared 0x%X", f + 1u, flipped, declared[f]);
+        check(c, flipped == declared[f], msg);
+    }
+    /* the in-case meta-control: the AL-9 plateau survives with the loops off and fails only LS_STRICT with them on */
+    memcpy(scratch, live, sizeof *scratch);
+    ls_fault(scratch, 3u);
+    snprintf(msg, sizeof msg, "the AL-9 plateau passes with the loops off and fails LS_STRICT with them on");
+    check(c, ls_judge(scratch, 0, why, sizeof why) == 0u && ls_judge(scratch, 1, why, sizeof why) == LS_STRICT, msg);
+    snprintf(got, gotcap, "faults=12");
+    free(scratch);
+    free(live);
+    release_boot(&b);
+}
+
 /* ---- psg_random_regs (plan 05-07 Task 3; D-195, D-201, D-212, T-05-25; the kind_vdc_random_regs shape, E0) ---- */
 
 #define PR_PROGRAMS_MAX 64u

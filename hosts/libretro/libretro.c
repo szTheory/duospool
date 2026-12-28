@@ -13,6 +13,7 @@
 #include "libretro.h"
 #include "ds_libretro_limits.h"
 #include "ds_aligned.h"
+#include "dc_block.h"
 
 #include <duospool/duospool.h>
 
@@ -93,6 +94,8 @@ struct ds_libretro_state {
     uint8_t *pcm_sink;
     uint32_t frame[DS_LIBRETRO_WIDTH * DS_LIBRETRO_HEIGHT];
     int16_t pcm_buf[2u * DS_LIBRETRO_PCM_FRAMES];
+    struct ds_dc_state dc_l; /* the delivered stream's per-channel DC blocker, saved and restored with the state */
+    struct ds_dc_state dc_r;
     uint8_t carry[DS_LIBRETRO_CARRY_MAX];
     size_t carry_len;
     uint64_t frame_index;
@@ -102,6 +105,7 @@ struct ds_libretro_state {
     uint64_t frames_run;    /* completed retro_run calls since load/reset */
     uint32_t max_nonblack;  /* the maximum non-black pixels of a presented frame since load/reset */
     int black_warned;       /* one-shot: the black-screen ERROR has been emitted */
+    int black_notice_warned; /* one-shot: the black-screen player message has been shown */
     int run_fail_warned;    /* one-shot: the failed-run ERROR has been emitted */
     int first_frame_logged;       /* one-shot: the first-frame status line has been emitted */
     int frame60_logged;           /* one-shot: the frame-60 status line has been emitted */
@@ -208,7 +212,7 @@ static uint32_t ds_xrgb8888(uint16_t colour)
     return (r << 16u) | (gr << 8u) | b;
 }
 
-/* the unipolar integer map 0 -> 0, 6,094,848 -> 32767; DC removal and the high-pass stay with the frontend (integer-only here) */
+/* the unipolar integer map 0 -> 0, 6,094,848 -> 32767; the adapter then removes the DC offset with ds_dc_apply (integer-only here) */
 static int16_t ds_pcm_s16(uint32_t sample)
 {
     return (int16_t)(((uint64_t)sample * 32767u) / DS_LIBRETRO_PCM_MAX_AMPLITUDE);
@@ -548,6 +552,36 @@ void retro_set_input_state(retro_input_state_t cb)
     ds_input_state = cb;
 }
 
+/* the one player-facing message path: a state refusal and the two failure one-shots all come through here, so the two-call order
+ * lives once. Fixed literals only, nothing from a state file or a path enters a message. The extended message is preferred; a
+ * frontend without it, or one that refuses it, gets the basic one */
+static void ds_player_message(const char *text)
+{
+    struct retro_message_ext extended;
+    struct retro_message basic;
+    unsigned version = 0u;
+
+    if (ds_environ == NULL || text == NULL) {
+        return;
+    }
+    if (ds_environ(RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION, &version) && version >= 1u) {
+        memset(&extended, 0, sizeof extended);
+        extended.msg = text;
+        extended.duration = 4000u;
+        extended.priority = 2u;
+        extended.level = RETRO_LOG_WARN;
+        extended.target = RETRO_MESSAGE_TARGET_ALL;
+        extended.type = RETRO_MESSAGE_TYPE_NOTIFICATION;
+        extended.progress = -1;
+        if (ds_environ(RETRO_ENVIRONMENT_SET_MESSAGE_EXT, &extended)) {
+            return;
+        }
+    }
+    basic.msg = text;
+    basic.frames = 240u;
+    (void)ds_environ(RETRO_ENVIRONMENT_SET_MESSAGE, &basic);
+}
+
 #include "state.inc"
 
 /* ---- lifecycle ---- */
@@ -627,9 +661,14 @@ void retro_reset(void)
     g.frame_index = 1u;
     g.last_mask = 0u;
     g.have_last_mask = 0;
+    g.dc_l.acc = 0;
+    g.dc_l.prev = 0;
+    g.dc_r.acc = 0;
+    g.dc_r.prev = 0;
     g.frames_run = 0u;
     g.max_nonblack = 0u;
     g.black_warned = 0;
+    g.black_notice_warned = 0;
     g.run_fail_warned = 0;
     g.first_frame_logged = 0;
     g.frame60_logged = 0;
@@ -697,6 +736,7 @@ void retro_run(void)
         ds_logf(RETRO_LOG_ERROR, "duospool: run failed status=%u (%s) reason=%u frame=%llu time=%llu", (unsigned)status,
                 name != NULL ? name : "unknown", (unsigned)result.reason, (unsigned long long)g.frame_index,
                 (unsigned long long)g.machine_time);
+        ds_player_message("DuoSpool: the emulator stopped this run. See the log.");
         g.run_fail_warned = 1;
     }
     if (video_ok) {
@@ -768,16 +808,20 @@ void retro_run(void)
     if (ds_video != NULL) {
         ds_video(g.frame, DS_LIBRETRO_WIDTH, DS_LIBRETRO_HEIGHT, (size_t)DS_LIBRETRO_WIDTH * 4u);
     }
-    /* one s16 interleaved stereo batch per run; a short return is ignored, never retried in a loop (T-14-05) */
-    if (pcm_ok && ds_audio_batch != NULL) {
+    /* one s16 interleaved stereo batch per run; a short return is ignored, never retried in a loop (T-14-05). The DC blocker advances
+     * for every delivered frame whenever the PCM sink was read, even with no audio callback, so a frontend without one sees the same
+     * filter state as one with it. */
+    if (pcm_ok) {
         pcm_frames = sinks[1].count;
         for (i = 0u; i < pcm_frames; i++) {
             const uint8_t *frame = g.pcm_sink + (size_t)i * (size_t)DUOSPOOL_PCM_FRAME_BYTES;
 
-            g.pcm_buf[2u * i] = ds_pcm_s16(ds_u32(frame));
-            g.pcm_buf[2u * i + 1u] = ds_pcm_s16(ds_u32(frame + 4u));
+            g.pcm_buf[2u * i] = ds_dc_apply(&g.dc_l, ds_pcm_s16(ds_u32(frame)));
+            g.pcm_buf[2u * i + 1u] = ds_dc_apply(&g.dc_r, ds_pcm_s16(ds_u32(frame + 4u)));
         }
-        (void)ds_audio_batch(g.pcm_buf, (size_t)pcm_frames);
+        if (ds_audio_batch != NULL) {
+            (void)ds_audio_batch(g.pcm_buf, (size_t)pcm_frames);
+        }
     }
     if (status == DUOSPOOL_OK && result.reason == DUOSPOOL_RUN_UNTIL) {
         g.frame_index++;
@@ -839,6 +883,12 @@ void retro_run(void)
                 (unsigned long long)g.frame_index, (unsigned long long)g.machine_time, (unsigned)status, (unsigned)result.reason,
                 ds_video != NULL ? "present" : "absent");
         g.black_warned = 1;
+    }
+    /* the same fact reaches the player where they can see it, later than the 60-frame log line so a slow boot is not called a
+     * failure; the flag makes it one message per load, reset only by a load or a reset */
+    if (!g.black_notice_warned && !g.run_fail_warned && g.frames_run >= 300u && g.max_nonblack == 0u) {
+        ds_player_message("DuoSpool: no picture after five seconds. The game may not be starting. See the log.");
+        g.black_notice_warned = 1;
     }
 }
 
@@ -933,9 +983,14 @@ bool retro_load_game(const struct retro_game_info *game)
     g.frame_index = 1u;
     g.last_mask = 0u;
     g.have_last_mask = 0;
+    g.dc_l.acc = 0;
+    g.dc_l.prev = 0;
+    g.dc_r.acc = 0;
+    g.dc_r.prev = 0;
     g.frames_run = 0u;
     g.max_nonblack = 0u;
     g.black_warned = 0;
+    g.black_notice_warned = 0;
     g.run_fail_warned = 0;
     g.first_frame_logged = 0;
     g.frame60_logged = 0;

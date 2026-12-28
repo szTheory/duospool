@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The baseline corpus manifest (CORP-02): one row per authored image built by the gate from
+# fixtures/src (nothing is downloaded and no binary is committed). Every row is cross-checked at
+# gate time against fixtures/manifest/<stem>.toml and build/gate/fixtures-authored.used:
+#   id                    the used-list image name (build/gate/fixtures/<id>.pce)
+#   licence               the fixture-manifest licence; `unknown` and any value outside the
+#                         fixture allowlist is refused (BASELINE_CORPUS_LICENCE)
+#   provenance            the repo-relative fixture manifest that carries licence and identity
+#   content_sha256        the image digest, equal to the used-list SHA
+#   required              1 = a missing baseline row is red; 0 = admitted only
+#   console               tg16 or pce (the io_1000_d6_value binding: 0 or 1)
+#   expected_observations the six observations in the declared order, name=0|1, comma separated
+#   bound_mclk            machine time of the producer run
+#   script                the input script name (sweep-press: scripts/sweep-library --print-press)
+#   budget_mclk           the declared machine-time budget; bound_mclk plus a 4096 mclk slack for
+#                         the last instruction is the modelling choice (a bounded record over it
+#                         is BASELINE_BUDGET)
+# id	licence	provenance	content_sha256	required	console	expected_observations	bound_mclk	script	budget_mclk
+spr-basic	0BSD	fixtures/manifest/spr_basic.toml	45f8d170604de3b5fc58eab76482b7c6706cd7a678098d7d8d8761dc9d885fe3	1	tg16	admitted=1,vdc_programmed=1,first_scene=1,responds=0,audio_enabled=0,bounded_deterministic=1	30000000	sweep-press	30004096
+psg-tone	0BSD	fixtures/manifest/psg_tone.toml	744fbf6ed89f1771129267a1f33afcb603963d3d52b1f46af6cdb6846009fe8b	1	tg16	admitted=1,vdc_programmed=0,first_scene=0,responds=0,audio_enabled=1,bounded_deterministic=1	30000000	sweep-press	30004096
+consumer-io	0BSD	fixtures/manifest/consumer_io.toml	76abddfa1fef24c07df054c846b931eeccd2d71c65bb76f2e56e951c83fe69bb	1	tg16	admitted=1,vdc_programmed=1,first_scene=0,responds=1,audio_enabled=1,bounded_deterministic=1	11000000	sweep-press	11004096
+black-twin	0BSD	fixtures/manifest/black_twin.toml	50a36ecd7191638892378d3bf1667a86421bbceab9336be9751bf5a9a6367c7f	1	tg16	admitted=1,vdc_programmed=0,first_scene=0,responds=0,audio_enabled=0,bounded_deterministic=1	30000000	sweep-press	30004096
+io-probe	0BSD	fixtures/manifest/io_probe.toml	6bd914fafd978d4077cef0eb0d179aa6d767f3774a7f8c1b5023a676b96d7f3b	1	pce	admitted=1,vdc_programmed=0,first_scene=0,responds=0,audio_enabled=0,bounded_deterministic=1	30000000	sweep-press	30004096
+kaiju-siege-manhattan	MIT	fixtures/manifest/kaiju_siege_manhattan.toml	bcbe1c0881e858750dd8cf16e437fe6b47801069b55d29bd857f6f3934ce8a09	1	tg16	admitted=1,vdc_programmed=0,first_scene=0,responds=1,audio_enabled=1,bounded_deterministic=1	30000000	sweep-press	30004096

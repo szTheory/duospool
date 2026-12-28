@@ -1080,6 +1080,8 @@ static const struct {
     {"psg_restore_divisor", kind_psg_restore_divisor, 0},
     {"psg_vol_table", kind_psg_vol_table, 0},
     {"psg_pure_function", kind_psg_pure_function, 0},
+    {"psg_level_sweep", kind_psg_level_sweep, 0},
+    {"psg_level_sweep_faults", kind_psg_level_sweep_faults, 0},
     {"model_param_vdc", kind_model_param_vdc, 0},
     {"vdc_irq_agree", kind_vdc_irq_agree, 0},
     {"vdc_advance_pure", kind_vdc_advance_pure, 0},

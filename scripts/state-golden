@@ -4,15 +4,21 @@
 #
 # state-golden - compare the reference digests of tests/state/state_golden.c with the append-only table tests/state/golden.tsv
 # (SLOT-02; what each digest covers and when to record: tests/state/README.md).
-# usage: state-golden check|record --tool BIN --rom ROM [--rom ROM] [--file F] [--root DIR]
+# usage: state-golden check|record --tool BIN --rom ROM [--rom ROM] [--file F] [--floors F] [--root DIR]
 #   check   every computed row must be in the table with the same digest, and every row of every committed copy of the table
-#           must still be in the file, unchanged
+#           must still be in the file, unchanged; every floor observation must satisfy the flags of the floor table
 #   record  appends the rows whose key is missing; it never rewrites a line and does nothing when check would fail for another reason
 #   --file F    the table (default DIR/tests/state/golden.tsv)
+#   --floors F  the per-fixture floor flag table (default: tests/state/floors.tsv beside this script, never under --root)
 #   --root DIR  the git repository whose history protects the table (default: the root of this script)
 # A row is eight tab-separated columns: kind fixture console identity envelope serial epoch digest. All but the digest are its key.
+# A floor row is four tab-separated columns: fixture console property flag, where property is nonblank, video_varies, nonzero or
+# audio_varies and flag is 0 (not required) or 1 (required). The tool reports observations only; this checker owns the verdict.
 # stdout: one line per violation: GOLDEN_FIELDS_DRIFT, GOLDEN_LAYOUT_DRIFT, GOLDEN_OUTPUT_DRIFT, GOLDEN_STATE_DRIFT, GOLDEN_ADAPTER_DRIFT,
-#         GOLDEN_ROW_MISSING, GOLDEN_DUP_KEY, GOLDEN_BAD_ROW or GOLDEN_ROW_REWRITTEN
+#         GOLDEN_ROW_MISSING, GOLDEN_DUP_KEY, GOLDEN_BAD_ROW, GOLDEN_ROW_REWRITTEN, GOLDEN_FLOOR_BLIND, GOLDEN_FLOOR_FLAT,
+#         GOLDEN_FLOOR_SILENT, GOLDEN_FLOOR_CONSTANT or GOLDEN_FLOOR_UNDECLARED; on success GOLDEN_FLOOR_JUDGED then GOLDEN_OK.
+#         rows= is the table's data-row count (a comment or blank line is not a row) and judged= is the rows the tool printed; they
+#         differ because the table is append-only across envelope versions while the tool prints only the current version's rows.
 # exit  : 0 pass | 1 violation | 2 harness error (a git failure and a shallow repository are errors, never a pass)
 set -eu
 LC_ALL=C; export LC_ALL
@@ -21,7 +27,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 table=tests/state/golden.tsv
 
 usage() {
-  echo "usage: state-golden check|record --tool BIN --rom ROM [--rom ROM] [--file F] [--root DIR]" >&2
+  echo "usage: state-golden check|record --tool BIN --rom ROM [--rom ROM] [--file F] [--floors F] [--root DIR]" >&2
   exit 2
 }
 harness() {
@@ -37,6 +43,7 @@ tool=""
 rom_a=""
 rom_b=""
 file=""
+floors=""
 root=$(cd "$here/.." && pwd)
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] || usage
@@ -44,6 +51,7 @@ while [ $# -gt 0 ]; do
     --tool) tool=$2 ;;
     --rom) if [ -z "$rom_a" ]; then rom_a=$2; elif [ -z "$rom_b" ]; then rom_b=$2; else usage; fi ;;
     --file) file=$2 ;;
+    --floors) floors=$2 ;;
     --root) root=$2 ;;
     *) usage ;;
   esac
@@ -54,12 +62,86 @@ done
 [ -d "$root" ] || harness "the root is not a directory"
 [ -n "$file" ] || file="$root/$table"
 [ -f "$file" ] || harness "the table is missing"
+# the floor table is script-relative, never under --root: the history controls point --root at a throwaway repository
+[ -n "$floors" ] || floors="$here/../tests/state/floors.tsv"
+[ -f "$floors" ] || harness "the floor table is missing"
 
 work=$(mktemp -d) || harness "no scratch directory"
 trap 'rm -rf "$work"' EXIT
 
-"$tool" "$rom_a" ${rom_b:+"$rom_b"} > "$work/rows" || harness "the tool failed"
+"$tool" "$rom_a" ${rom_b:+"$rom_b"} > "$work/tool.out" || harness "the tool failed"
+# the floor observation lines are judged separately; they must never reach the row awk or the rows= count
+grep '^GOLDEN_FLOOR ' "$work/tool.out" > "$work/floors-obs" || true
+grep -v '^GOLDEN_FLOOR ' "$work/tool.out" > "$work/rows" || true
 [ -s "$work/rows" ] || harness "the tool printed no row"
+
+# the floor table shape, before any judgement: four columns, a known property, a 0/1 flag and no repeated key; fail closed (exit 2)
+awk -F '\t' '
+  $0 == "" || /^#/ { next }
+  {
+    if (NF != 4) { print "GOLDEN_FLOOR_TABLE line=" FNR " columns=" NF; next }
+    if ($3 !~ /^(nonblank|video_varies|nonzero|audio_varies)$/) { print "GOLDEN_FLOOR_TABLE line=" FNR " property=" $3; next }
+    if ($4 != "0" && $4 != "1") { print "GOLDEN_FLOOR_TABLE line=" FNR " flag=" $4; next }
+    key = $1 SUBSEP $2 SUBSEP $3
+    if (key in seen) { print "GOLDEN_FLOOR_TABLE line=" FNR " duplicate=" $1 "/" $2 "/" $3; next }
+    seen[key] = 1
+  }
+' "$floors" > "$work/floor-bad" || harness "awk failed"
+if [ -s "$work/floor-bad" ]; then
+  cat "$work/floor-bad" >&2
+  harness "the floor table is malformed"
+fi
+floor_props=$(awk -F '\t' '$0 != "" && $0 !~ /^#/ { n++ } END { print n + 0 }' "$floors") || harness "awk failed"
+floor_obs=$(awk 'END { print NR }' "$work/floors-obs") || harness "awk failed"
+
+# join the observations to the table: a missing table row or a table row with no observation is undeclared; a set flag is tested
+# with <= 0 (nonblank, nonzero) or < 2 (video_varies, peak-to-peak). Findings print in table order, then the dead-coverage pass.
+awk -F '\t' -v min_p2p=2 '
+  FILENAME == ARGV[1] {
+    if ($0 == "" || /^#/) next
+    n++
+    tf[n] = $1; tc[n] = $2; tp[n] = $3; tv[n] = $4
+    flag[$1 SUBSEP $2 SUBSEP $3] = $4
+    next
+  }
+  {
+    nf = split($0, tok, " ")
+    split("", ov)
+    for (i = 2; i <= nf; i++) { split(tok[i], pair, "="); ov[pair[1]] = pair[2] }
+    fx = ov["fixture"]; cx = ov["console"]
+    if (fx == "" || cx == "") next
+    seen[fx SUBSEP cx] = 1
+    np = split("nonblank video_varies nonzero audio_varies", props, " ")
+    for (i = 1; i <= np; i++) {
+      p = props[i]
+      if (!((fx SUBSEP cx SUBSEP p) in flag)) print "GOLDEN_FLOOR_UNDECLARED fixture=" fx " console=" cx " property=" p
+    }
+    k = fx SUBSEP cx
+    o_nonblank[k] = ov["video_nonblack"]
+    o_distinct[k] = ov["video_distinct"]
+    o_nonzero[k] = ov["pcm_nonzero"]
+    o_p2p[k] = ov["pcm_peak_to_peak"]
+    next
+  }
+  END {
+    for (i = 1; i <= n; i++) {
+      k = tf[i] SUBSEP tc[i]
+      if (!(k in seen)) continue
+      if (tv[i] != 1) continue
+      if (tp[i] == "nonblank" && o_nonblank[k] + 0 <= 0)
+        print "GOLDEN_FLOOR_BLIND fixture=" tf[i] " console=" tc[i] " video_nonblack=" o_nonblank[k]
+      if (tp[i] == "video_varies" && o_distinct[k] + 0 < 2)
+        print "GOLDEN_FLOOR_FLAT fixture=" tf[i] " console=" tc[i] " video_distinct=" o_distinct[k]
+      if (tp[i] == "nonzero" && o_nonzero[k] + 0 <= 0)
+        print "GOLDEN_FLOOR_SILENT fixture=" tf[i] " console=" tc[i] " pcm_nonzero=" o_nonzero[k]
+      if (tp[i] == "audio_varies" && o_p2p[k] + 0 < min_p2p)
+        print "GOLDEN_FLOOR_CONSTANT fixture=" tf[i] " console=" tc[i] " pcm_peak_to_peak=" o_p2p[k]
+    }
+    for (i = 1; i <= n; i++)
+      if (!((tf[i] SUBSEP tc[i]) in seen))
+        print "GOLDEN_FLOOR_UNDECLARED fixture=" tf[i] " console=" tc[i] " property=" tp[i] " direction=table"
+  }
+' "$floors" "$work/floors-obs" > "$work/floor-findings" || harness "awk failed"
 
 # the shape and the keys of the table, then every computed row against it
 awk -F '\t' -v table="$work/table-findings" -v missing="$work/missing" '
@@ -98,7 +180,7 @@ awk -F '\t' '
   !($0 in now) && !($0 in seen) { seen[$0] = 1; print "GOLDEN_ROW_REWRITTEN " $1 " " $2 " " $3 " envelope=" $5 " serial=" $6 " epoch=" $7 }
 ' "$file" "$work/history" >> "$work/table-findings" || harness "awk failed"
 
-rows=$(awk 'END { print NR }' "$work/rows")
+judged=$(awk 'END { print NR }' "$work/rows")
 if [ "$mode" = record ]; then
   # only missing keys may be added; anything else wrong with the table refuses the whole record
   if [ -s "$work/table-findings" ] || grep -q '_DRIFT ' "$work/row-findings"; then
@@ -110,11 +192,15 @@ if [ "$mode" = record ]; then
   if [ -s "$work/missing" ] && [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then echo >> "$file"; fi
   cat "$work/missing" >> "$file"
   added=$(awk 'END { print NR }' "$work/missing")
-  echo "GOLDEN_RECORDED added=$added rows=$rows"
+  # recomputed after the append: a comment or a blank line is not a data row
+  table_rows=$(awk -F '\t' '$0 != "" && $0 !~ /^#/ { n++ } END { print n + 0 }' "$file") || harness "awk failed"
+  echo "GOLDEN_RECORDED added=$added rows=$table_rows judged=$judged"
   exit 0
 fi
-if [ -s "$work/table-findings" ] || [ -s "$work/row-findings" ]; then
-  cat "$work/table-findings" "$work/row-findings"
+if [ -s "$work/table-findings" ] || [ -s "$work/row-findings" ] || [ -s "$work/floor-findings" ]; then
+  cat "$work/table-findings" "$work/row-findings" "$work/floor-findings"
   exit 1
 fi
-echo "GOLDEN_OK rows=$rows"
+table_rows=$(awk -F '\t' '$0 != "" && $0 !~ /^#/ { n++ } END { print n + 0 }' "$file") || harness "awk failed"
+echo "GOLDEN_FLOOR_JUDGED properties=$floor_props observations=$floor_obs"
+echo "GOLDEN_OK rows=$table_rows judged=$judged"

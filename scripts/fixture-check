@@ -12,10 +12,13 @@
 #                the tree). An empty or missing file is a harness error (exit 2): a check of nothing must never pass.
 #   Manifest: every ROOT/fixtures/manifest/ID.toml, two stages (scripts/lib/toml-subset.awk, then scripts/lib/fixture-rules.awk). The ID
 #   of a recipe NAME is NAME with each hyphen and colon replaced by an underscore (plain-256k is plain_256k, len:513 is len_513).
+#   A kind = homebrew entry is a committed file, not a build output: its ROOT/source is checked for size and SHA-256 against the
+#   entry and it is excluded from the used-list comparison, so a used line that names it is FIX_UNLISTED and it never goes FIX_STALE.
 #   Codes: FIX_MISSING_FIELD FIX_UNKNOWN_KEY FIX_BAD_ENUM FIX_ID_FILENAME_MISMATCH (per entry, scripts/lib/fixture-rules.awk) and, from the
 #   comparison of the used list with the manifest, FIX_UNLISTED (a used recipe with no entry) FIX_HASH_MISMATCH FIX_SIZE_MISMATCH and
-#   FIX_STALE (an entry that no used line names). Also per entry, FIX_BAD_LICENCE and FIX_BAD_VERDICT_SOURCE (the literal duospool-output
-#   is rejected: the emulator never judges itself, FIX-03).
+#   FIX_STALE (an entry that no used line names). Also per entry, FIX_BAD_LICENCE, FIX_BAD_VERDICT_SOURCE (the literal duospool-output
+#   is rejected: the emulator never judges itself, FIX-03) and FIX_HOMEBREW_MISSING (a homebrew source path that is not a
+#   regular file: a missing path or a symlink, which is not a committed file).
 #   --partial    the used list holds only some recipes (conformance-run fixtures --only passes it): FIX_STALE is not evaluated. The real
 #                stage never passes it, so a manifest entry that nothing emits is always caught there (D-85).
 # stdout: sorted violations  FILE<TAB>CODE<TAB>LINE<TAB>DETAIL , then (clean) a line  FIXTURES manifest=N used=M  and  STATUS fixtures ok
@@ -67,6 +70,15 @@ viol0="$tmp/viol0"
 viol="$tmp/viol"
 : > "$viol0"
 
+# sha_file FILE : the digest of a committed file, with the tool captured on its own (POSIX sh has no pipefail, so a dead
+# tool must be a harness error, never an empty hash that reads as a mismatch)
+if command -v sha256sum > /dev/null 2>&1; then sha_cmd="sha256sum"; else sha_cmd="shasum -a 256"; fi
+sha_file() {
+  # shellcheck disable=SC2086
+  sha_out=$($sha_cmd "$1" 2> /dev/null) || return 1
+  printf '%s\n' "${sha_out%% *}"
+}
+
 # the used list: NAME SIZE SHA256 per line (comments and blank lines are not allowed to hide an empty list: an entry-less file is exit 2)
 awk '/^[ \t]*$/ { next } { n++ } END { exit !(n > 0) }' "$used" || {
   echo "HARNESS_EMPTY_USED $used holds no line: a check of nothing never passes" >&2
@@ -81,6 +93,7 @@ fi
 
 # ---- manifest: stage 1 (toml-subset.awk, no pipeline: a failing stage 1 must not read as no violations) and stage 2 per file ----
 : > "$tmp/manifest.tsv"
+: > "$tmp/kinds.tsv"
 nman=0
 if [ -d "$root/fixtures/manifest" ]; then
   for m in "$root"/fixtures/manifest/*.toml; do
@@ -105,17 +118,48 @@ if [ -d "$root/fixtures/manifest" ]; then
       case $tag in
         V) printf '%s\t%s\t%s\t%s\n' "$rel" "$a" "$b" "$c" >> "$viol0" ;;
         M) printf '%s\t%s\t%s\n' "$a" "$b" "$c" >> "$tmp/manifest.tsv" ;;
+        K) printf '%s\t%s\t%s\n' "$a" "$b" "$c" >> "$tmp/kinds.tsv" ;;
         *) printf '%s\tSTAGE2_DEAD\t0\tunknown record %s\n' "$rel" "$tag" >> "$viol0" ;;
       esac
     done < "$tmp/stage2"
   done
 fi
 
+# ---- a homebrew entry is checked against the committed file, not the used list ----
+# Its source path must exist under the root and its size and SHA-256 must equal the entry's declared size and hash. The entry
+# is then excluded from the used-list comparison below, so a used line that names it is FIX_UNLISTED and it never goes FIX_STALE.
+awk -F'\t' '$2 == "homebrew" { print $1 }' "$tmp/kinds.tsv" > "$tmp/homebrew.keys" || { echo "HARNESS_AWK failed (homebrew keys)" >&2; exit 2; }
+while IFS="$tab" read -r kf kkind ksrc; do
+  [ "$kkind" = homebrew ] || continue
+  if [ -z "$ksrc" ]; then
+    printf 'fixtures/manifest/%s.toml\tFIX_HOMEBREW_MISSING\t0\tno source path\n' "$kf" >> "$viol0"  # rule-homebrew-missing
+    continue
+  fi
+  hf="$root/$ksrc"
+  # a symlink is not a committed file: -f follows it, so a link to an outside file with the declared bytes would pass. Reject
+  # the leaf the way rights-check does, before hashing.
+  if [ ! -f "$hf" ] || [ -L "$hf" ]; then
+    printf 'fixtures/manifest/%s.toml\tFIX_HOMEBREW_MISSING\t0\t%s\n' "$kf" "$ksrc" >> "$viol0"  # rule-homebrew-missing
+    continue
+  fi
+  ksize=$(wc -c < "$hf" | tr -d ' ')
+  ksha=$(sha_file "$hf") || { echo "HARNESS_SHA256_FAILED fixture-check ($ksrc)" >&2; exit 2; }
+  msz=$(awk -F'\t' -v k="$kf" '$1 == k { print $2; exit }' "$tmp/manifest.tsv")
+  msh=$(awk -F'\t' -v k="$kf" '$1 == k { print $3; exit }' "$tmp/manifest.tsv")
+  [ "$ksize" = "$msz" ] || printf 'fixtures/manifest/%s.toml\tFIX_SIZE_MISMATCH\t0\t%s: committed %s bytes, manifest %s\n' "$kf" "$ksrc" "$ksize" "$msz" >> "$viol0"  # rule-homebrew-identity
+  [ "$ksha" = "$msh" ] || printf 'fixtures/manifest/%s.toml\tFIX_HASH_MISMATCH\t0\t%s: committed %s, manifest %s\n' "$kf" "$ksrc" "$ksha" "$msh" >> "$viol0"  # rule-homebrew-hash
+done < "$tmp/kinds.tsv"
+
 # ---- the comparison: every used image needs its entry, and the entry's size and hash must be what the host tools measured ----
 # The key of an entry is its file stem; the key of a used NAME is NAME with hyphens and colons turned into underscores. Output: violation lines.
-awk -v mf="$tmp/manifest.tsv" -v usedf="$used" -v partial="$partial" '
+awk -v mf="$tmp/manifest.tsv" -v hbf="$tmp/homebrew.keys" -v usedf="$used" -v partial="$partial" '
   BEGIN {
-    while ((getline line < mf) > 0) { split(line, f, "\t"); msize[f[1]] = f[2]; msha[f[1]] = f[3]; inman[f[1]] = 1 }
+    while ((getline line < hbf) > 0) { split(line, f, "\t"); hb[f[1]] = 1 }
+    while ((getline line < mf) > 0) {
+      split(line, f, "\t")
+      if (f[1] in hb) continue  # rule-homebrew-excluded
+      msize[f[1]] = f[2]; msha[f[1]] = f[3]; inman[f[1]] = 1
+    }
     while ((getline line < usedf) > 0) {
       ln++
       if (line ~ /^[ \t]*$/) continue

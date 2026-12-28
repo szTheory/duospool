@@ -75,6 +75,12 @@ _Static_assert(DS_LIBRETRO_MAX_CONTENT == DS_ROM_CAP, "the libretro content cap 
 #define DS_SIZE_FRAMES 8u
 #define DS_TIME_REPEATS_MAX 99u
 #define DS_LATENCY_FRAMES_MAX 600u
+/* --audio-batch: the run-count cap (the most --frames the mode accepts, which also sizes the call arrays), a separate per-call
+ * delivered-frames bound equal to the adapter's DS_LIBRETRO_PCM_FRAMES cap (2048; a real batch is ~1870 frames), and the per-pass
+ * record-array bound. A batch above the per-call bound is fail-closed, never recorded past the array. */
+#define DS_BATCH_FRAMES_MAX 600u
+#define DS_BATCH_CALL_FRAMES_MAX 2048u
+#define DS_BATCH_CALLS_MAX (2u * DS_BATCH_FRAMES_MAX)
 #define DS_FIXTURE_I_PIXEL 0x00FF0000u
 #define DS_FIXTURE_OTHER_PIXEL 0x000000FFu
 
@@ -104,6 +110,29 @@ struct retro_api {
     unsigned (*get_region)(void);
     void *(*get_memory_data)(unsigned);
     size_t (*get_memory_size)(unsigned);
+};
+
+/* --audio-batch: the adapter's two log marks for one pass. The frame-60 mark only exists at exactly 60 runs in one load. */
+struct batch_mark {
+    int have_first;
+    int have_60;
+    int duplicate;
+    int malformed;
+    unsigned long long first_frame;
+    unsigned long long first_time;
+    unsigned long long frame60;
+    unsigned long long time60;
+};
+
+/* --audio-batch: one pass's observed calls, delivered total, single-sample count, cap state, digest and marks */
+struct batch_pass {
+    unsigned calls;
+    unsigned long long frames;
+    unsigned singles;
+    int cap_hit;
+    int overflow;
+    unsigned char digest[32];
+    struct batch_mark mark;
 };
 
 struct harness {
@@ -157,6 +186,21 @@ struct harness {
     uint32_t capture_pixel;
     struct ds_sha256 capture_hasher;
     int key[DS_HARNESS_KEYS];
+
+    /* the partial-audio-batch mode: two single-load passes in one process, the delivered call recorded before the return value
+     * is applied, and the adapter's own first-frame and frame-60 marks parsed per pass */
+    int batch;
+    unsigned batch_pass_index;
+    unsigned batch_call;
+    unsigned long long batch_frames_total;
+    unsigned batch_singles;
+    int batch_overflow;
+    int batch_cap_hit;
+    struct ds_sha256 batch_hasher;
+    struct batch_mark batch_mark;
+    struct batch_pass batch_pass[2];
+    unsigned long long batch_frames[2][DS_BATCH_CALLS_MAX];
+    unsigned long long batch_bytes[2][DS_BATCH_CALLS_MAX];
 };
 
 static struct harness h;
@@ -359,6 +403,61 @@ static void state_log_line(const char *text)
     }
 }
 
+/* --audio-batch: parse the adapter's own "duospool: first frame" and "duospool: frame 60" marks for the current pass. The line is
+ * long and many-fielded, so match the exact prefix, then find " frame=" and " time=" with strstr and parse each with strtoull. A
+ * missing, duplicated or unparsable mark is remembered and fails the mode; it is never silently skipped. */
+static void batch_log_mark(const char *text)
+{
+    int is_first = strncmp(text, "duospool: first frame ", 22u) == 0;
+    int is_60 = strncmp(text, "duospool: frame 60 ", 19u) == 0;
+    const char *frame_field;
+    const char *time_field;
+    unsigned long long frame;
+    unsigned long long time;
+    char *frame_end;
+    char *time_end;
+
+    if (!is_first && !is_60) {
+        return;
+    }
+    frame_field = strstr(text, " frame=");
+    time_field = strstr(text, " time=");
+    if (frame_field == NULL || time_field == NULL) {
+        h.batch_mark.malformed = 1;
+        return;
+    }
+    frame_field += 7u;
+    time_field += 6u;
+    if (*frame_field < '0' || *frame_field > '9' || *time_field < '0' || *time_field > '9') {
+        h.batch_mark.malformed = 1;
+        return;
+    }
+    frame = strtoull(frame_field, &frame_end, 10);
+    time = strtoull(time_field, &time_end, 10);
+    if (frame_end == frame_field || time_end == time_field ||
+        (*frame_end >= '0' && *frame_end <= '9') || (*time_end >= '0' && *time_end <= '9')) {
+        h.batch_mark.malformed = 1;
+        return;
+    }
+    if (is_first) {
+        if (h.batch_mark.have_first) {
+            h.batch_mark.duplicate = 1;
+            return;
+        }
+        h.batch_mark.have_first = 1;
+        h.batch_mark.first_frame = frame;
+        h.batch_mark.first_time = time;
+    } else {
+        if (h.batch_mark.have_60) {
+            h.batch_mark.duplicate = 1;
+            return;
+        }
+        h.batch_mark.have_60 = 1;
+        h.batch_mark.frame60 = frame;
+        h.batch_mark.time60 = time;
+    }
+}
+
 static void RETRO_CALLCONV harness_log(enum retro_log_level level, const char *fmt, ...)
 {
     char buffer[DS_HARNESS_LOG_MAX];
@@ -373,6 +472,9 @@ static void RETRO_CALLCONV harness_log(enum retro_log_level level, const char *f
     va_end(args);
     buffer[sizeof buffer - 1u] = '\0';
     (void)snprintf(h_last_log, sizeof h_last_log, "%s", buffer);
+    if (h.batch) {
+        batch_log_mark(buffer);
+    }
     if (strstr(buffer, "duospool: first frame") != NULL) {
         h.first_frame_logged = 1;
     }
@@ -534,6 +636,10 @@ static void video_cb(const void *data, unsigned width, unsigned height, size_t p
         latency_video(data, width, height, pitch);
         return;
     }
+    if (h.batch) {
+        /* the batch mode observes audio only: no LIBRETRO_FRAME line and no main counter */
+        return;
+    }
     if (h.timing) {
         if (data != NULL && width == DS_HARNESS_WIDTH && height == DS_HARNESS_HEIGHT && pitch == DS_HARNESS_PITCH) {
             h.timed_frames++;
@@ -597,10 +703,46 @@ static void audio_cb(int16_t left, int16_t right)
 {
     (void)left;
     (void)right;
+    if (h.batch) {
+        h.batch_singles++;
+    }
 }
 
 static size_t audio_batch_cb(const int16_t *data, size_t frames)
 {
+    if (h.batch) {
+        size_t bytes = frames * 2u * sizeof(int16_t);
+
+        h.batch_call++;
+        if ((data == NULL && frames > 0u) || frames > (size_t)DS_BATCH_CALL_FRAMES_MAX) {
+            /* the module is untrusted input: a NULL buffer with frames or a batch above the adapter's own cap is fail-closed */
+            h.batch_cap_hit = 1;
+        } else if (h.batch_call > DS_BATCH_CALLS_MAX) {
+            /* never write past the per-pass record arrays; the overflow is a typed FAIL */
+            h.batch_overflow = 1;
+        } else {
+            unsigned index = h.batch_call - 1u;
+
+            /* record and hash what the adapter delivered, before the return value is applied */
+            h.batch_frames[h.batch_pass_index][index] = (unsigned long long)frames;
+            h.batch_bytes[h.batch_pass_index][index] = (unsigned long long)bytes;
+            h.batch_frames_total += (unsigned long long)frames;
+            if (bytes > 0u) {
+                ds_sha256_update(&h.batch_hasher, (const uint8_t *)data, bytes);
+            }
+        }
+        if (h.batch_pass_index == 0u) {
+            return frames;
+        }
+        /* the short-return schedule: 0, then half the frames, then the full count, fixed and deterministic */
+        if (h.batch_call == 1u) {
+            return 0u;
+        }
+        if (h.batch_call == 2u) {
+            return frames / 2u;
+        }
+        return frames;
+    }
     if (latency.baseline != NULL) {
         return frames;
     }
@@ -628,6 +770,17 @@ static size_t audio_batch_cb(const int16_t *data, size_t frames)
         return frames;
     }
     if (h.quiet) {
+        /* the reset probe hashes the delivered audio, including the frame count, so a stale filter state changes the digest */
+        if (h.capture_hash && data != NULL && frames > 0u) {
+            uint8_t count[8];
+            size_t i;
+
+            for (i = 0u; i < 8u; i++) {
+                count[i] = (uint8_t)((uint64_t)frames >> (8u * i));
+            }
+            ds_sha256_update(&h.capture_hasher, count, sizeof count);
+            ds_sha256_update(&h.capture_hasher, (const uint8_t *)data, frames * 2u * sizeof(int16_t));
+        }
         return frames;
     }
     h.audio_batches++;
@@ -985,14 +1138,18 @@ static int check_input(struct retro_api *api, const struct retro_game_info *game
     return 0;
 }
 
-/* the reset probe: a separate load/run/reset/run/unload path; the first post-reset frame digest must equal the first post-load digest */
+/* the reset probe: a fresh-load reference and two different pre-reset play lengths. Each post-reset stream hashes video and audio
+ * for two frames; a filter state that leaks across retro_reset changes the audio and breaks the equality. */
 static int check_reset(struct retro_api *api, const struct retro_game_info *game)
 {
-    uint8_t first[32];
-    uint8_t again[32];
+    static const unsigned pre_reset[2] = {3u, 10u};
+    uint8_t reference[32];
+    uint8_t got[2][32];
+    unsigned k;
 
     h.quiet = 1;
     memset(h.key, 0, sizeof h.key);
+    /* the fresh-load reference: two frames from a cold start, filter state zero */
     if (api->load_game(game) != true) {
         printf("LIBRETRO_RESULT FAIL reason=reset_load\n");
         h.quiet = 0;
@@ -1001,17 +1158,36 @@ static int check_reset(struct retro_api *api, const struct retro_game_info *game
     h.capture_hash = 1;
     ds_sha256_init(&h.capture_hasher);
     harness_run(api);
-    ds_sha256_final(&h.capture_hasher, first);
-    api->reset();
-    ds_sha256_init(&h.capture_hasher);
     harness_run(api);
-    ds_sha256_final(&h.capture_hasher, again);
+    ds_sha256_final(&h.capture_hasher, reference);
     h.capture_hash = 0;
     api->unload_game();
+    for (k = 0u; k < 2u; k++) {
+        unsigned i;
+
+        if (api->load_game(game) != true) {
+            printf("LIBRETRO_RESULT FAIL reason=reset_load\n");
+            h.quiet = 0;
+            return 1;
+        }
+        for (i = 0u; i < pre_reset[k]; i++) {
+            harness_run(api);
+        }
+        api->reset();
+        h.capture_hash = 1;
+        ds_sha256_init(&h.capture_hasher);
+        harness_run(api);
+        harness_run(api);
+        ds_sha256_final(&h.capture_hasher, got[k]);
+        h.capture_hash = 0;
+        api->unload_game();
+    }
     h.quiet = 0;
-    if (memcmp(first, again, 32u) != 0) {
-        printf("LIBRETRO_RESULT FAIL reason=reset_digest\n");
-        return 1;
+    for (k = 0u; k < 2u; k++) {
+        if (memcmp(reference, got[k], 32u) != 0) {
+            printf("LIBRETRO_RESULT FAIL reason=reset_digest\n");
+            return 1;
+        }
     }
     printf("LIBRETRO_RESET ok digest_match=1\n");
     return 0;
@@ -1161,8 +1337,142 @@ static int run_digest(struct retro_api *api, const struct retro_game_info *game,
     return 0;
 }
 
-#define DS_STATE_FRAMES 4u
+/* --audio-batch: two single-load passes in one process. Pass 0 returns the full frame count; pass 1 returns 0, then frames / 2,
+ * then frames. Each call is recorded and hashed as the adapter delivered it, before the return value is applied, so a buffering
+ * or retrying adapter changes the mapping instead of hiding behind the accepted total. The adapter is never deinit'd between
+ * passes: retro_deinit clears the registered callbacks, so the second pass would run with no audio and pass vacuously. */
+static int run_audio_batch(struct retro_api *api, const struct retro_game_info *game, unsigned frames)
+{
+    char short_hex[65];
+    char full_hex[65];
+    unsigned marks = 0u;
+    unsigned pass;
+    unsigned i;
+    int calls_match;
+    int map_match;
+    int frame_match;
+    int time_match;
+    int digest_match;
 
+    for (pass = 0u; pass < 2u; pass++) {
+        h.batch = 1;
+        h.batch_pass_index = pass;
+        h.batch_call = 0u;
+        h.batch_frames_total = 0u;
+        h.batch_singles = 0u;
+        h.batch_overflow = 0;
+        h.batch_cap_hit = 0;
+        memset(&h.batch_mark, 0, sizeof h.batch_mark);
+        ds_sha256_init(&h.batch_hasher);
+        if (api->load_game(game) != true) {
+            h.batch = 0;
+            printf("LIBRETRO_AUDIO_BATCH FAIL reason=load\n");
+            return 1;
+        }
+        for (i = 0u; i < frames; i++) {
+            api->run();
+        }
+        api->unload_game();
+        ds_sha256_final(&h.batch_hasher, h.batch_pass[pass].digest);
+        h.batch_pass[pass].calls = h.batch_call;
+        h.batch_pass[pass].frames = h.batch_frames_total;
+        h.batch_pass[pass].singles = h.batch_singles;
+        h.batch_pass[pass].cap_hit = h.batch_cap_hit;
+        h.batch_pass[pass].overflow = h.batch_overflow;
+        h.batch_pass[pass].mark = h.batch_mark;
+    }
+    h.batch = 0;
+    /* the two mappings, pass 1 (full) then pass 2 (short), in call order */
+    for (pass = 0u; pass < 2u; pass++) {
+        unsigned n;
+
+        for (n = 0u; n < h.batch_pass[pass].calls && n < DS_BATCH_CALLS_MAX; n++) {
+            printf("LIBRETRO_AUDIO_BATCH_CALL pass=%u call=%u frames=%llu bytes=%llu\n", pass + 1u, n + 1u,
+                   h.batch_frames[pass][n], h.batch_bytes[pass][n]);
+        }
+    }
+    /* the cap reason is checked first, so an oversized or over-counted batch reports its own cause, not a downstream mismatch */
+    if (h.batch_pass[0].cap_hit || h.batch_pass[0].overflow || h.batch_pass[1].cap_hit || h.batch_pass[1].overflow) {
+        printf("LIBRETRO_AUDIO_BATCH FAIL reason=cap\n");
+        return 1;
+    }
+    calls_match = h.batch_pass[0].calls == frames && h.batch_pass[1].calls == frames;
+    if (!calls_match) {
+        printf("LIBRETRO_AUDIO_BATCH FAIL reason=calls\n");
+        return 1;
+    }
+    /* a run of zero-frame batches satisfies calls == runs but proves nothing about the delivered stream: fail closed */
+    if (h.batch_pass[0].frames == 0u) {
+        printf("LIBRETRO_AUDIO_BATCH FAIL reason=empty\n");
+        return 1;
+    }
+    if (h.batch_pass[0].frames != h.batch_pass[1].frames) {
+        printf("LIBRETRO_AUDIO_BATCH FAIL reason=frames\n");
+        return 1;
+    }
+    map_match = 1;
+    for (i = 0u; i < frames; i++) {
+        if (h.batch_frames[0][i] != h.batch_frames[1][i] || h.batch_bytes[0][i] != h.batch_bytes[1][i]) {
+            map_match = 0;
+        }
+    }
+    if (!map_match) {
+        printf("LIBRETRO_AUDIO_BATCH FAIL reason=map\n");
+        return 1;
+    }
+    digest_match = memcmp(h.batch_pass[0].digest, h.batch_pass[1].digest, 32u) == 0;
+    if (!digest_match) {
+        printf("LIBRETRO_AUDIO_BATCH FAIL reason=digest\n");
+        return 1;
+    }
+    frame_match = h.batch_pass[0].mark.first_frame == h.batch_pass[1].mark.first_frame &&
+                  h.batch_pass[0].mark.frame60 == h.batch_pass[1].mark.frame60;
+    if (!frame_match) {
+        printf("LIBRETRO_AUDIO_BATCH FAIL reason=frame_index\n");
+        return 1;
+    }
+    time_match = h.batch_pass[0].mark.first_time == h.batch_pass[1].mark.first_time &&
+                 h.batch_pass[0].mark.time60 == h.batch_pass[1].mark.time60;
+    if (!time_match) {
+        printf("LIBRETRO_AUDIO_BATCH FAIL reason=machine_time\n");
+        return 1;
+    }
+    if (h.batch_pass[0].mark.malformed || h.batch_pass[1].mark.malformed) {
+        printf("LIBRETRO_AUDIO_BATCH FAIL reason=mark_malformed\n");
+        return 1;
+    }
+    if (h.batch_pass[0].mark.duplicate || h.batch_pass[1].mark.duplicate) {
+        printf("LIBRETRO_AUDIO_BATCH FAIL reason=mark_duplicate\n");
+        return 1;
+    }
+    if (!h.batch_pass[0].mark.have_first || !h.batch_pass[0].mark.have_60 ||
+        !h.batch_pass[1].mark.have_first || !h.batch_pass[1].mark.have_60) {
+        printf("LIBRETRO_AUDIO_BATCH FAIL reason=mark_missing note=frame60_mark_requires_exactly_60_runs_in_one_load\n");
+        return 1;
+    }
+    if (h.batch_pass[0].singles != 0u || h.batch_pass[1].singles != 0u) {
+        printf("LIBRETRO_AUDIO_BATCH FAIL reason=singles\n");
+        return 1;
+    }
+    if (h.batch_pass[0].mark.have_first && h.batch_pass[1].mark.have_first) {
+        marks++;
+    }
+    if (h.batch_pass[0].mark.have_60 && h.batch_pass[1].mark.have_60) {
+        marks++;
+    }
+    hex32(h.batch_pass[1].digest, short_hex);
+    hex32(h.batch_pass[0].digest, full_hex);
+    printf("LIBRETRO_AUDIO_BATCH ok calls=%u runs=%u frames=%llu baseline_calls=%u baseline_frames=%llu calls_match=%d map_match=%d "
+           "frame_match=%d time_match=%d digest_match=%d singles=%u marks=%u first_frame=%llu first_time=%llu frame60=%llu "
+           "time60=%llu audio_digest=%s baseline_audio_digest=%s evidence=E0-repeatability-only\n",
+           h.batch_pass[1].calls, frames, h.batch_pass[1].frames, h.batch_pass[0].calls, h.batch_pass[0].frames,
+           calls_match ? 1 : 0, map_match ? 1 : 0, frame_match ? 1 : 0, time_match ? 1 : 0, digest_match ? 1 : 0,
+           h.batch_pass[0].singles + h.batch_pass[1].singles, marks, h.batch_pass[1].mark.first_frame,
+           h.batch_pass[1].mark.first_time, h.batch_pass[1].mark.frame60, h.batch_pass[1].mark.time60, short_hex, full_hex);
+    return 0;
+}
+
+#define DS_STATE_FRAMES 4u
 /* hash the video and audio of exactly DS_STATE_FRAMES frames with only the button held (DS_HARNESS_KEYS: none); 0 when a frame was not
  * hashed */
 static int state_window(struct retro_api *api, unsigned held, uint8_t video[32], uint8_t audio[32])
@@ -1688,7 +1998,11 @@ static void usage(void)
                     "--state-save|--state-resume --core PATH --rom PATH --state FILE --ref FILE [--no-load] [--option K=V] | --digest --core PATH --rom PATH [--frames N] [--option K=V] [--option-null K] "
                     "[--late-option K=V [--late-reset]] | "
                     "--time --core PATH --rom PATH --frames N --repeats R | "
-                    "--latency CALL none|I|II --core PATH --rom PATH [--frames N] [--option K=V]\n");
+                    "--latency CALL none|I|II --core PATH --rom PATH [--frames N] [--option K=V] | "
+                    "--audio-batch --core PATH --rom PATH [--frames N]\n");
+    fprintf(stderr, "   --audio-batch    runs a full-return pass and a short-return pass in one process and compares the per-call "
+                    "mapping, the delivered total, the frame index, the machine time and the audio digest; requires 60 <= --frames "
+                    "<= 600: the duospool frame-60 log mark only exists at exactly 60 runs in one load\n");
 }
 
 static unsigned parse_positive_count(const char *text, unsigned max)
@@ -1720,6 +2034,8 @@ int main(int argc, char **argv)
     int check_sizes = 0;
     int digest_mode = 0;
     int time_mode = 0;
+    int batch_mode = 0;
+    int cycles_set = 0;
     int state_mode = 0;
     int save_mode = 0;
     int resume_mode = 0;
@@ -1763,6 +2079,7 @@ int main(int argc, char **argv)
             unsigned long value = strtoul(next, NULL, 10);
 
             cycles = (unsigned)value;
+            cycles_set = 1;
             i++;
         } else if (strcmp(arg, "--dump-audio") == 0 && next != NULL) {
             dump_path = next;
@@ -1794,6 +2111,8 @@ int main(int argc, char **argv)
             digest_mode = 1;
         } else if (strcmp(arg, "--time") == 0) {
             time_mode = 1;
+        } else if (strcmp(arg, "--audio-batch") == 0) {
+            batch_mode = 1;
         } else if (strcmp(arg, "--state-roundtrip") == 0) {
             state_mode = 1;
         } else if (strcmp(arg, "--state-save") == 0) {
@@ -1852,6 +2171,20 @@ int main(int argc, char **argv)
         usage();
         return 2;
     }
+    if (batch_mode) {
+        /* the two passes are one load of 60+ runs each so both adapter log marks exist; every other mode and the cycle split
+         * are refused, because they change the pass shape or the dump path */
+        if (frames < 60u || frames > DS_BATCH_FRAMES_MAX) {
+            fprintf(stderr, "--audio-batch requires 60 <= --frames <= 600: the duospool frame-60 log mark only exists at exactly 60 runs in one load\n");
+            usage();
+            return 2;
+        }
+        if (check || check_sizes || digest_mode || time_mode || state_mode || save_mode || resume_mode ||
+            latency_call != 0u || dump_path != NULL || cycles_set || repeats != 0u) {
+            usage();
+            return 2;
+        }
+    }
     if ((digest_mode && (check || check_sizes)) || (time_mode && (check || check_sizes || digest_mode || repeats == 0u))) {
         usage();
         return 2;
@@ -1901,7 +2234,8 @@ int main(int argc, char **argv)
     }
     *(void **)(&ds_last_input_mask) = dlsym(handle, "duospool_libretro_last_input_mask");
     /* The input check needs the diagnostic. The measurement modes run on a product module. */
-    if (ds_last_input_mask == NULL && !digest_mode && !time_mode && !state_mode && !save_mode && !resume_mode && latency_call == 0u) {
+    if (ds_last_input_mask == NULL && !digest_mode && !time_mode && !state_mode && !save_mode && !resume_mode && !batch_mode &&
+        latency_call == 0u) {
         fprintf(stderr, "missing symbol duospool_libretro_last_input_mask\n");
         dlclose(handle);
         return 2;
@@ -1917,9 +2251,11 @@ int main(int argc, char **argv)
         code = check_sizes_run(&api, size_a, size_b);
         goto done;
     }
-    if (digest_mode || time_mode || state_mode || save_mode || resume_mode || latency_call != 0u) {
+    if (digest_mode || time_mode || state_mode || save_mode || resume_mode || batch_mode || latency_call != 0u) {
         if (!read_rom(rom_path, &rom, &rom_size)) {
-            const char *mode = latency_call != 0u ? "LIBRETRO_LATENCY" : state_mode ? "LIBRETRO_STATE" : time_mode ? "LIBRETRO_TIME" : "LIBRETRO_DIGEST";
+            const char *mode = batch_mode ? "LIBRETRO_AUDIO_BATCH" :
+                               latency_call != 0u ? "LIBRETRO_LATENCY" :
+                               state_mode ? "LIBRETRO_STATE" : time_mode ? "LIBRETRO_TIME" : "LIBRETRO_DIGEST";
 
             if (save_mode || resume_mode) {
                 fprintf(stderr, "cannot read the ROM\n");
@@ -1942,6 +2278,8 @@ int main(int argc, char **argv)
             code = run_state_roundtrip(&api, &game);
         } else if (latency_call != 0u) {
             code = run_latency(&api, &game, frames, latency_call, latency_button);
+        } else if (batch_mode) {
+            code = run_audio_batch(&api, &game, frames);
         } else {
             code = time_mode ? run_time(&api, &game, frames, repeats) : run_digest(&api, &game, frames);
         }

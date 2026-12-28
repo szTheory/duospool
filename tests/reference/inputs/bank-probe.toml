@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# One logical event list for the E4 reference differential (plan 60-04).
+# The default 256K (32-bank) image of the bootable bank-read probe
+# (fixtures/src/bank_probe.s). It boots on its own and paints one solid field:
+# white when the first bank above the file reads the expected file byte, black
+# otherwise. No input, so both renderings are empty.
+scene = "bank-probe"
+events = []

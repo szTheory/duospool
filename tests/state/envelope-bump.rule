@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A raised state envelope with no recorded row (DC-05, T-52-09): the golden check must report missing rows alone. The anchor holds
+# no number, so a future real envelope bump does not break this rule.
+tag=rule-state-golden-envelope
+file=hosts/libretro/ds_state.h
+anchor=#define DS_STATE_ENVELOPE_VERSION
+replace=#define DS_STATE_ENVELOPE_VERSION 1000u +

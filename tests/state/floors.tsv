@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# Per-fixture floor flags (FLOOR-01, FLOOR-02). This table is NOT append-only and NOT history-protected: edit it by hand from the
+# measured run recorded in docs/evidence/v1.20/floor-measurement.md. One explicit row per fixture times console times property;
+# there is no wildcard and no default. A flag of 1 requires the property; a flag of 0 means "not required", never "must be false".
+# fixture	console	property	flag
+consumer-io	tg16	nonblank	1
+consumer-io	tg16	video_varies	0
+consumer-io	tg16	nonzero	1
+consumer-io	tg16	audio_varies	1
+consumer-io	pce	nonblank	1
+consumer-io	pce	video_varies	0
+consumer-io	pce	nonzero	1
+consumer-io	pce	audio_varies	1
+spr-basic	tg16	nonblank	1
+spr-basic	tg16	video_varies	1
+spr-basic	tg16	nonzero	0
+spr-basic	tg16	audio_varies	0
+spr-basic	pce	nonblank	1
+spr-basic	pce	video_varies	1
+spr-basic	pce	nonzero	0
+spr-basic	pce	audio_varies	0

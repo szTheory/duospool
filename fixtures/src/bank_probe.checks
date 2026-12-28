@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# bank_probe.checks - one row per CHECK of fixtures/src/bank_probe.s (plan 60-02; DIFF-05; LED-LOAD-0003, LED-LOAD-0006, LED-LOAD-0008). Columns
+# separated by one TAB: check index (1-based), slug, class tag, meaning and the fifth column observe. The single check is a CHECK_OBSERVE row, so
+# the case supplies its expected byte (observe=IDX:VALUE): the byte the guest reads through the first bank above the file is the mapping rule under
+# test, and each case pins the ledger entry of its image size (LED-LOAD-0006 for 128K, LED-LOAD-0003 for 256K, LED-LOAD-0008 for 768K). The one
+# .checks file serves all three images, so the class tag names the base 256K rule and the per-case pins carry the size-specific reference.
+# A pass is not a support claim (ER-4).
+id=37
+checks=1
+1	bank-above-file-first-byte	ASSUMED:LED-LOAD-0003	The first byte of the first bank above the file, read through MPR3 (bank $10 for 128K, $20 for 256K, $60 for 768K): $78 (file bank 0's SEI) for 128K and 256K, $40 (file bank $40's tag) for 768K	observe

@@ -11,8 +11,9 @@
  * The frame contract mirrors hosts/libretro/libretro.c: one lf_advance(work_units = 1) advances to the next complete frame boundary
  * with a carry-over of the next frame's line-0 record; the core binds the pce-hucard-2btn r1 profile with lines_per_frame 263
  * (59.826 fps) and the adapter presents a fixed 256x240 RGB24 surface with the active DSVR window left-aligned at column 0 and the
- * rest black. The DSVR field offsets and the integer colour/PCM rules are duplicated here on purpose (see the comment on the
- * validator) so a bug in one host conversion cannot hide behind a shared helper.
+ * rest black. Audio leaves the adapter as 48000 Hz s16 stereo (ds_lf_resample.h); the native rate stays internal. The DSVR field
+ * offsets and the integer colour/PCM rules are duplicated here on purpose (see the comment on the validator) so a bug in one host
+ * conversion cannot hide behind a shared helper.
  */
 #if defined(DUOSPOOL_LIBFUTURO_NAMESPACED)
 #define lf_get_profile ds_lf_adapter_get_profile
@@ -31,12 +32,22 @@
 
 #include "libfuturo.h"
 #include "ds_libfuturo_limits.h"
+#include "ds_lf_resample.h"
 
 #include <duospool/duospool.h>
 
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* the build identifier a host records with its data. A provider build stamps the version and source revision with -DLF_BUILD_ID (the
+ * same definition stamps LibFuturo's bridge.c) and cannot be built without it; a native build says it is unstamped. */
+#if !defined(LF_BUILD_ID)
+#if defined(__EMSCRIPTEN__)
+#error "LF_BUILD_ID must be defined for a provider build"
+#endif
+#define LF_BUILD_ID "duospool-libfuturo-unstamped"
+#endif
 
 /* the fixed presented surface (a profile contract) */
 #define DS_LF_WIDTH 256u
@@ -56,19 +67,22 @@
 
 /* the RGB24 surface the adapter fills: DS_LF_WIDTH * 3 bytes per row, DS_LF_HEIGHT rows */
 #define DS_LF_FRAME_BYTES ((size_t)DS_LF_WIDTH * 3u * (size_t)DS_LF_HEIGHT)
-/* the scalar int16_t channel values one advance can produce (stereo frames = samples / 2) */
+/* the room of the scalar int16_t scratch buffer (stereo frames = samples / 2) */
 #define DS_LF_AUDIO_SAMPLES (2u * DS_LF_PCM_FRAMES)
-/* the profile's declared per-call ceiling: 2 * 1871, the safe top of one 263-line frame (1869 or 1870 PCM frames) */
-#define DS_LF_AUDIO_MAX_SAMPLES 3742u
+/* the native PCM frames one advance accepts: 1871, the safe top of one 263-line frame (1869 or 1870) */
+#define DS_LF_PCM_NATIVE_MAX 1871u
+/* the profile's declared per-call ceiling in scalar values: 2 * 803, the most 1871 native frames can give at 48000 Hz */
+#define DS_LF_AUDIO_MAX_SAMPLES 1606u
 /* the declared session bound (one guest unit per advance): ds_lf_fill_profile states it and lf_advance enforces it (WR-01) */
 #define DS_LF_MAX_GUEST_UNITS 1000000u
 /* the per-call audio ceiling must fit the scratch buffer, so the preflight bound and the copy bound agree (WR-01) */
 _Static_assert(DS_LF_AUDIO_MAX_SAMPLES <= DS_LF_AUDIO_SAMPLES, "the declared per-call audio max must fit the scratch buffer");
+_Static_assert((DS_LF_RS_DEN - 1 + (int64_t)DS_LF_PCM_NATIVE_MAX * DS_LF_RS_STEP) / DS_LF_RS_DEN <= DS_LF_AUDIO_MAX_SAMPLES / 2u,
+               "the native frames one advance accepts cannot exceed the declared per-call audio max after resampling");
 
 /* the profile and capability identifiers (static, read-only; the API is string-keyed) */
 static const char LF_PROFILE_ID[] = "duospool-pce-hucard-2btn-v1";
 static const char LF_CORE_ID[] = "duospool";
-static const char DS_LF_BUILD_ID[] = "duospool-libfuturo-fit-v1";
 static const char LF_CONFIG_TG16_ID[] = "duospool-hucard-default";
 static const char LF_CONFIG_PCE_ID[] = "duospool-hucard-pc-engine";
 
@@ -93,6 +107,7 @@ struct ds_lf_instance {
     int16_t *pcm_buf;
     uint8_t carry[DS_LF_CARRY_MAX];
     size_t carry_len;
+    struct ds_lf_resampler resampler; /* carries filter history and output phase across advances of one loaded session */
     uint64_t frame_index;
     uint64_t machine_time;
     uint64_t cumulative_units;
@@ -359,7 +374,7 @@ static void ds_lf_fill_profile(lf_profile *p, const char *configuration_id)
     p->struct_size = sizeof(lf_profile);
     p->profile_id = LF_PROFILE_ID;
     p->core_id = LF_CORE_ID;
-    p->build_id = DS_LF_BUILD_ID;
+    p->build_id = LF_BUILD_ID;
     p->api_revision = 1u;
     p->behavior_revision = 1u;
     p->input_mask = 0xFFu;
@@ -375,7 +390,7 @@ static void ds_lf_fill_profile(lf_profile *p, const char *configuration_id)
     p->video_width = DS_LF_WIDTH;
     p->video_height = DS_LF_HEIGHT;
     p->video_bytes_per_pixel = 3u;
-    p->audio_rate_numerator = 111862u;
+    p->audio_rate_numerator = DS_LF_RS_RATE;
     p->audio_rate_denominator = 1u;
     p->audio_channels = 2u;
     p->min_video_stride_bytes = (size_t)DS_LF_WIDTH * 3u;
@@ -633,6 +648,7 @@ lf_status lf_load(lf_instance *instance, const lf_load_request *request, lf_load
     st->machine = boot_result.machine;
     memcpy(st->carry, carry, carry_len);
     st->carry_len = carry_len;
+    memset(&st->resampler, 0, sizeof st->resampler);
     st->machine_time = machine_time;
     st->frame_index = 1u;
     st->cumulative_units = 0u;
@@ -658,6 +674,7 @@ lf_status lf_advance(lf_instance *instance, const lf_run_request *request, lf_ru
     uint64_t offset;
     uint32_t status;
     uint32_t pcm_frames;
+    uint32_t produced;
     uint32_t i;
     size_t row;
     size_t video_extent;
@@ -745,10 +762,10 @@ lf_status lf_advance(lf_instance *instance, const lf_run_request *request, lf_ru
     memset(st->frame, 0, DS_LF_FRAME_BYTES);
     video_ok = sinks[0].lost == 0u && sinks[0].bytes <= (uint64_t)DS_LF_VIDEO_CAP;
     pcm_frames = (uint32_t)sinks[1].count;
-    /* the copy bound must equal the preflight bound: the caller guarantees DS_LF_AUDIO_MAX_SAMPLES scalar
-     * values, so at most DS_LF_AUDIO_MAX_SAMPLES / 2 stereo frames may be written (WR-01) */
+    /* the native cap bounds the resampled count, so the copy cannot exceed the preflight bound: the caller guarantees
+     * DS_LF_AUDIO_MAX_SAMPLES scalar values (WR-01) */
     pcm_ok = sinks[1].lost == 0u && sinks[1].bytes == (uint64_t)pcm_frames * (uint64_t)DUOSPOOL_PCM_FRAME_BYTES &&
-             pcm_frames <= DS_LF_AUDIO_MAX_SAMPLES / 2u && sinks[1].seq == (uint64_t)pcm_frames + (uint64_t)sinks[1].lost;
+             pcm_frames <= DS_LF_PCM_NATIVE_MAX && sinks[1].seq == (uint64_t)pcm_frames + (uint64_t)sinks[1].lost;
     if (video_ok) {
         if (st->carry_len > 0u) {
             ds_lf_present_record(st->frame, (size_t)DS_LF_WIDTH * 3u, st->carry, st->carry_len);
@@ -786,19 +803,18 @@ lf_status lf_advance(lf_instance *instance, const lf_run_request *request, lf_ru
         memcpy(request->video_data + row * request->video_stride_bytes, st->frame + row * ((size_t)DS_LF_WIDTH * 3u),
                (size_t)DS_LF_WIDTH * 3u);
     }
-    /* one s16 interleaved stereo batch per run */
+    /* one 48000 Hz s16 interleaved stereo batch per run; an invalid PCM batch never reaches the resampler */
+    produced = 0u;
     if (pcm_ok) {
         for (i = 0u; i < pcm_frames; i++) {
             const uint8_t *pcm = st->pcm_sink + (size_t)i * (size_t)DUOSPOOL_PCM_FRAME_BYTES;
 
-            st->pcm_buf[2u * i] = ds_lf_pcm_s16(ds_lf_u32(pcm));
-            st->pcm_buf[2u * i + 1u] = ds_lf_pcm_s16(ds_lf_u32(pcm + 4u));
+            produced += ds_lf_rs_push(&st->resampler, ds_lf_pcm_s16(ds_lf_u32(pcm)), ds_lf_pcm_s16(ds_lf_u32(pcm + 4u)),
+                                      st->pcm_buf + 2u * produced);
         }
-    } else {
-        pcm_frames = 0u;
     }
-    if (pcm_frames > 0u) {
-        memcpy(request->audio_data, st->pcm_buf, (size_t)pcm_frames * 2u * sizeof(int16_t));
+    if (produced > 0u) {
+        memcpy(request->audio_data, st->pcm_buf, (size_t)produced * 2u * sizeof(int16_t));
     }
     st->cumulative_units++;
     st->frame_index++;
@@ -818,12 +834,12 @@ lf_status lf_advance(lf_instance *instance, const lf_run_request *request, lf_ru
     out->audio_layout = LF_AUDIO_INTERLEAVED;
     out->video_width = DS_LF_WIDTH;
     out->video_height = DS_LF_HEIGHT;
-    out->audio_rate_numerator = 111862u;
+    out->audio_rate_numerator = DS_LF_RS_RATE;
     out->audio_rate_denominator = 1u;
     out->audio_channels = 2u;
     out->video_stride_bytes = request->video_stride_bytes;
     out->video_extent_bytes = video_extent;
-    out->audio_produced_samples = (size_t)pcm_frames * 2u;
+    out->audio_produced_samples = (size_t)produced * 2u;
     return LF_OK;
 }
 

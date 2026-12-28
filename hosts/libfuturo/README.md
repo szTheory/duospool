@@ -14,13 +14,70 @@ I/O, never blocks, and spawns no thread.
 - Profile: `duospool-pce-hucard-2btn-v1`, configuration
   `duospool-hucard-default`.
 - Geometry: 256x240, RGB24, three bytes per pixel.
-- Timing: 59826/1000 fps and 111862/1 Hz native audio, both declared to the
-  host. One `lf_advance(work_units = 1)` advances exactly one frame boundary,
-  358995 master clocks. The master-clock frequency in Hz is not a repository
-  constant.
-- Audio: s16 native interleaved stereo; one PCM sample per 192 master clocks.
+- Timing: 59826/1000 fps, declared to the host. One
+  `lf_advance(work_units = 1)` advances exactly one frame boundary, 358995 master
+  clocks. The master-clock frequency in Hz is not a repository constant.
+- Audio: s16 native interleaved stereo at 48000/1 Hz, 801 to 803 stereo frames
+  per advance (at most 1606 values). The native stream stays inside the adapter:
+  one PCM sample per 192 master clocks, about 111862 Hz.
 - Input: one logical 8-bit mask sampled at each `lf_advance` start.
 - Not provided: media import and snapshots report `LF_UNSUPPORTED`.
+
+## Audio conversion
+
+`ds_lf_resample.h` converts the native stream to 48000 Hz with integer
+arithmetic only, in two stages:
+
+1. A fixed 63-tap low-pass FIR per channel at the native rate (windowed sinc,
+   Hamming window, 20000 Hz cutoff). The step down is about 2.33 to 1, and a
+   plain box average would leave aliases only about 4 to 6 dB down.
+2. Linear interpolation between consecutive filtered values at exact rational
+   output instants.
+
+The ratio is 9216000000 / 21477234870, derived from the declared 59826/1000
+frame rate and 358995 master clocks per frame. N native samples give exactly the
+floor of N times that ratio, so a host that paces at the declared frame rate
+does not drift. Filter history and output phase carry across advances; a
+successful load resets them and a refused load keeps them.
+
+The adapter applies no DC removal. The native mix is unipolar, so the output
+keeps its offset.
+
+## Build identifier
+
+The profile's `build_id` is the `LF_BUILD_ID` compile definition. A native build
+reports `duospool-libfuturo-unstamped`. An Emscripten build without the
+definition does not compile. The provider build sets
+`duospool-libfuturo-VERSION+REVISION` (the first 12 characters of the DuoSpool
+commit), and the same definition stamps LibFuturo's `bridge.c`.
+
+## Browser provider
+
+`web/build-provider.sh` builds the FuturoPlayer provider offline in the pinned
+Emscripten 7.0.0 image, which must already be present:
+
+```
+sh hosts/libfuturo/web/build-provider.sh VERSION LIBFUTURO_CHECKOUT NEW_OUTPUT [DUOSPOOL_REV]
+```
+
+`VERSION` has the form `vX.Y` or `vX.Y-suffix`. The script builds a committed
+revision (default `HEAD`), never the working tree. It reads LibFuturo at
+`e144643bdbc929c7bed134024d23a084b11b128b`, which the checkout must hold, checks
+the header and bridge hashes, and builds against that current header with the
+unpatched bridge. The output is `pce-module.mjs`, `facade.mjs`, `candidate.mjs`,
+`candidate.wasm`, `provider.json` and `PROVIDER-SHA256SUMS`. The module needs
+WebAssembly memory64.
+
+The headless proof drives the built files through LibFuturo's `fp run` at
+48000 Hz in both console configurations, and compares the module's audio with a
+native build of the same adapter. It needs `node`, `ca65`, `ld65` and `cc`:
+
+```
+sh hosts/libfuturo/web/proof.sh PROVIDER_DIR LIBFUTURO_CHECKOUT
+```
+
+The patches under `player-candidate/` still target the older contract that
+declared the native rate.
 
 ## Limits
 
@@ -35,6 +92,11 @@ stated here rather than hidden by narrowing the evidence.
 One content span up to 1 MiB (1048576 bytes), profile `pce-hucard-2btn` revision
 1. No disc, CD-ROM², SuperGrafx, firmware, or persistent media. Media import and
 snapshots report `LF_UNSUPPORTED`.
+
+### no saves
+
+Save states and save media are not provided, so a player loses its progress when
+it quits.
 
 ## Console default
 
@@ -67,6 +129,11 @@ against the matching header after any pin change.
 
 This adapter is a fit-check, not adoption.
 
+The gate keeps building against that vendored header. The provider build instead
+replaces it, in its scratch directory only, with the header of its own LibFuturo
+pin (`e144643b`), which adds the pixel-aspect profile fields. The adapter leaves
+them zero, which that header defines as undeclared.
+
 ## Build and gate
 
 The gate preset turns the target on:
@@ -77,7 +144,9 @@ sh scripts/check --stage libfuturo
 
 That stage builds the static adapter and its fit-check, re-verifies the
 vendored body hash, runs the fixture for 60 frames under a clean environment,
-and judges the log with `scripts/libfuturo-check`.
+and judges the log with `scripts/libfuturo-check`. It also checks the audio
+conversion alone on synthetic input (`libfuturo_fitcheck --check-resampler`).
+The gate does not build the browser provider.
 
 ## Fit-check CLI
 
@@ -86,7 +155,9 @@ build/gate/hosts/libfuturo/libfuturo_fitcheck \
   --rom build/gate/fixtures/consumer-io.pce --frames 60
 ```
 
-Exit 0 is a pass, 1 a failed check, 2 a usage or missing-artifact error.
+`--check-resampler` needs no ROM. `--dump-pcm FILE` writes the adapter's raw
+audio for 60 frames with no input. Exit 0 is a pass, 1 a failed check, 2 a usage
+or missing-artifact error.
 
 ## Evidence limit
 

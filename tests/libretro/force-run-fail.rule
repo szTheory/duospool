@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The run-failure branch is proven by a source mutation, never by manufacturing a real run failure. The duospool_run call itself
+# occurs twice (the boot frame and the per-frame path), so the anchor is the unique post-run fallback comment on the line after the
+# per-frame call; the replacement leaves `status = 1u; /* ... */` in place and forces the failure branch on every frame.
+tag=rule-libretro-force-run-fail
+file=hosts/libretro/libretro.c
+anchor=/* a black surface is the fallback:
+replace=status = 1u; /*

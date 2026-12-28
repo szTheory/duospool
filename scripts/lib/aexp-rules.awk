@@ -92,7 +92,7 @@ BEGIN {
   # the kinds of the ER-16 live-row rule (a MAN row needs S = 0 or S = 4) and of the lint's audible check
   aud3["live"] = 1; aud3["period"] = 1; aud3["cycle_order"] = 1
   # the case kinds of the audio domain: a toy of src/core/psg.c must kill one of these (AUDIO_TOY_NO_LITERAL, F-72, PR-15)
-  split("audio audio_fault_sweep aud_noninterference psg_dev_join snapshot_restore_audio aud_poweron_policy_diff psg_fold pcm_cadence", ak, " ")
+  split("audio audio_fault_sweep aud_noninterference psg_dev_join snapshot_restore_audio aud_poweron_policy_diff psg_fold pcm_cadence psg_level_sweep psg_level_sweep_faults", ak, " ")
   for (i = 1; i in ak; i++) audiokind[ak[i]] = 1
   watched["src/core/psg.c"] = 1
   # the closed keys: selector items and literal items (the judged keys of the runner kinds and the lint inputs; plan check 3 info 5; plan 05-07 adds bits, the noise_seq string, and ords, the dda_hold ordinals, as au_keys of audiokinds.c does)

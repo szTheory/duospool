@@ -14,7 +14,10 @@ file I/O, never blocks, and spawns no thread.
 - Geometry: 256x240, XRGB8888.
 - Timing: 59.826 fps and 111,862 Hz native audio, both declared to the frontend.
 - Audio: s16 interleaved stereo through the batch callback; resampling is the
-  frontend's job.
+  frontend's job. The adapter removes DC with an integer high-pass at about
+  10 Hz (K=37, Q16 accumulator) after the unipolar-to-s16 map. The cutoff and
+  coefficient are an E0 modelling choice, not a hardware measurement, and no
+  accuracy claim is made.
 - Input: a 2-button pad. D-pad, I, II, RUN, and SELECT map to the r1 pad; the
   pad is polled once per run and an absolute mask is pushed only when it
   changes, releasing to a zero mask.
@@ -28,6 +31,8 @@ file I/O, never blocks, and spawns no thread.
 
 ## Save states
 
+- A state saved before this version is refused as an older-format file, so
+  start a new slot.
 - A refused load leaves play unchanged and shows a message. RetroArch may still
   say that the slot was loaded; the core message is the answer.
 - With auto load and auto save both on, a refused auto state is replaced when

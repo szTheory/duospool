@@ -1,0 +1,14 @@
+# rule	code
+load-empty-nonempty	UNGUARDED_LINE_3
+zero-byte	UNGUARDED_LINE_4
+pass	RUNG_MISS_TITLES_3
+lead	LEAD_ABSENT
+lead-unique	SHARED_SIGNATURE_LEAD
+other-load	UNGUARDED_LINE_7
+non-load	UNGUARDED_LINE_8
+real-divergence	REAL_DIVERGENCE_ABSENT
+privacy	PRIVACY_UNGUARDED
+privacy-size	SIZE_UNGUARDED
+privacy-hash	HASH_EMBEDDED_UNGUARDED
+malformed-input	MALFORMED_STDOUT_EMPTY
+expect-oracle	EXPECT_NOT_LOAD_BEARING

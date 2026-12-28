@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Fixture manifest entry (FIX-02, D-59): a synthetic entry so the mini-root used list is non-empty.
+id = "dummy"
+kind = "synthetic"
+source = "tests/conformance/synth.c"
+recipe = "a one-byte synthetic control entry"
+toolchain = "none"
+size = 1
+sha256 = "1111111111111111111111111111111111111111111111111111111111111111"
+licence = "0BSD"
+notices = "none: a control entry"
+redistribution = "generated-not-committed"
+meaning = "Fixture-check used-list control (E0)."
+verdict_source = "spec-literal:LED-LOAD-0003"

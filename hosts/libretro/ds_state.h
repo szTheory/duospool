@@ -2,8 +2,9 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * ds_state.h - the save-state file of the libretro adapter (SLOT-01, SLOT-04). Private to this adapter: not a public API or ABI.
- * Layout, all integers little-endian: a 96-byte header, 2792 carry bytes (zero padded), the core snapshot (ds_snapshot.h), then the
- * SHA-256 of every preceding byte. The hash detects damage only; anyone can recompute it, so admission is the security boundary.
+ * Layout, all integers little-endian: a 96-byte header, 2792 carry bytes (zero padded), a 12-byte DC-blocker region (dc_block.h),
+ * the core snapshot (ds_snapshot.h), then the SHA-256 of every preceding byte. The hash detects damage only; anyone can recompute
+ * it, so admission is the security boundary.
  * A state loads only when envelope version, serial version, behaviour epoch, profile and content all match. No migration.
  * No build id, frame index or input mask is stored: the last two are derived from the restored machine. A change to the adapter's
  * frame-loop semantics must bump DS_STATE_ENVELOPE_VERSION.
@@ -14,10 +15,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "dc_block.h"
+
 struct ds_instance;
 
-#define DS_STATE_ENVELOPE_VERSION 1u
+#define DS_STATE_ENVELOPE_VERSION 2u
 #define DS_STATE_CARRY_BYTES 2792u
+#define DS_STATE_FILTER_BYTES 12u
 #define DS_STATE_HEADER_BYTES 96u
 #define DS_STATE_HASH_BYTES 32u
 /* a bound on any admitted length, well above the size of this build */
@@ -33,7 +37,8 @@ struct ds_instance;
 #define DS_STATE_OFF_CARRY_LEN 88u
 #define DS_STATE_OFF_RESERVED 92u
 #define DS_STATE_OFF_CARRY 96u
-#define DS_STATE_OFF_CORE 2888u
+#define DS_STATE_OFF_FILTER 2888u
+#define DS_STATE_OFF_CORE 2900u
 
 _Static_assert(DS_STATE_OFF_ENVELOPE == DS_STATE_OFF_MAGIC + 8u, "magic is eight bytes");
 _Static_assert(DS_STATE_OFF_SERIAL == DS_STATE_OFF_ENVELOPE + 4u, "envelope version is a u32");
@@ -44,7 +49,9 @@ _Static_assert(DS_STATE_OFF_CONTENT == DS_STATE_OFF_PROFILE + 32u, "profile hash
 _Static_assert(DS_STATE_OFF_CARRY_LEN == DS_STATE_OFF_CONTENT + 32u, "content id is 32 bytes");
 _Static_assert(DS_STATE_OFF_RESERVED == DS_STATE_OFF_CARRY_LEN + 4u, "carry length is a u32");
 _Static_assert(DS_STATE_OFF_CARRY == DS_STATE_OFF_RESERVED + 4u && DS_STATE_OFF_CARRY == DS_STATE_HEADER_BYTES, "header size");
-_Static_assert(DS_STATE_OFF_CORE == DS_STATE_HEADER_BYTES + DS_STATE_CARRY_BYTES, "core follows the carry");
+_Static_assert(DS_STATE_OFF_FILTER == DS_STATE_OFF_CARRY + DS_STATE_CARRY_BYTES, "the filter region follows the carry");
+_Static_assert(DS_STATE_OFF_CORE == DS_STATE_HEADER_BYTES + DS_STATE_CARRY_BYTES + DS_STATE_FILTER_BYTES,
+               "core follows the carry and the filter");
 
 /* named ranges as (name, offset, width); each list tiles its area with no gap, so a mutation test can walk every byte by name */
 #define DS_STATE_HEADER_FIELDS(X) \
@@ -57,6 +64,9 @@ _Static_assert(DS_STATE_OFF_CORE == DS_STATE_HEADER_BYTES + DS_STATE_CARRY_BYTES
     X(rec_other_18, 18u, 6u) X(rec_active_w, 24u, 2u) X(rec_other_26, 26u, 2u) X(rec_active_k, 28u, 2u) \
     X(rec_other_30, 30u, 5u) X(rec_version, 35u, 1u) X(rec_other_36, 36u, 20u) X(rec_reserved, 56u, 8u) \
     X(rec_payload, 64u, 2728u)
+/* offsets within the filter region: the two DC blockers, an int32 Q16 accumulator then an int16 previous input per channel */
+#define DS_STATE_FILTER_FIELDS(X) \
+    X(dc_l_acc, 0u, 4u) X(dc_l_prev, 4u, 2u) X(dc_r_acc, 6u, 4u) X(dc_r_prev, 10u, 2u)
 
 /* the refusals, in check order */
 enum ds_state_result {
@@ -80,6 +90,8 @@ struct ds_state_adapter {
     uint64_t machine_time;
     uint32_t last_mask;
     int have_last_mask;
+    struct ds_dc_state dc_l;
+    struct ds_dc_state dc_r;
 };
 
 /* what the adapter lends the codec: its frame length, its record validator and a scratch instance, so that neither a load nor the
