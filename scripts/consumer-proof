@@ -31,7 +31,7 @@
 #              then  CONSUMER_PROOF_RESULT ok steps=15 with the E0 label. scripts/check requires each counted proof marker; the headless stage extension prints HEADLESS_XOPT elsewhere.
 #   negatives  the controls, each on a scratch copy of the prefix, printing  CONSUMER_NEG NAME ok exit=N reason=TEXT  (the exit code observed and the reason the consumer printed, empty when none) when the control behaves, and
 #              CONTROL BROKEN NAME  when it does not. Controls: header-removed, wrong-exact-version, abi-mismatch (exit 3, reason=abi_mismatch), ds_proto_badsum, ds_proto_nodone, ds_proto_predone, ds_proto_wrongid,
-#              cli-suppressed-artifact, leak-planted, leak-no-prefix-map, allowlist-extra-file, reloc-baked-prefix, deps-outside-prefix. The tenth item of D-261, a header edit without a re-pin, is the control
+#              cli-suppressed-artifact, leak-planted, leak-no-prefix-map, allowlist-extra-file, reloc-baked-prefix, deps-outside-prefix, checkpoint-skip-restore (the checkpoint proof with its restore left out: exit 1, reason=checkpoint_diverged). The tenth item of D-261, a header edit without a re-pin, is the control
 #              header-edit-no-repin of the public-api-negatives stage (plan 06-01) and is not repeated here. --only NAME runs one control (the selftests use it).
 # exit  : 0 clean | 1 a step failed or a control is broken | 2 a harness error (a tool is missing, a usage error, a prefix that is not the one pkg-install made)
 # The checks of the installed package are the callable steps of scripts/pkg-install (check-files, check-reloc, check-leak), reached through this script's own directory, so a mutated copy of scripts/ uses its own.
@@ -1294,6 +1294,18 @@ if ctl io-video-bad-literal; then
     neg_ok io-video-bad-literal "$run_rc" video_literal
   else
     neg_broken io-video-bad-literal "wanted exit 1 with framed video verdict=wrong_literal and reason=video_literal, got exit $run_rc: $(sed -n '1p' "$tmp/run.out")"
+  fi
+fi
+
+if ctl checkpoint-skip-restore; then
+  neg_ran=1
+  need_good_bin
+  run_bin "$good_bin" --rom "$proj/roms/$io_rom" --fixture consumer_io --id "$io_id" --checks "$io_checks" --until "$io_until" --io-proof checkpoint-skip-restore
+  if [ "$run_rc" -eq 1 ] && grep -qx 'io-proof mode=checkpoint-skip-restore outcome=guest_failure reason=checkpoint_diverged evidence=E0-repeatability-only' "$tmp/run.out"; then
+    cat "$tmp/run.out"
+    neg_ok checkpoint-skip-restore "$run_rc" checkpoint_diverged
+  else
+    neg_broken checkpoint-skip-restore "wanted exit 1 with outcome=guest_failure reason=checkpoint_diverged, got exit $run_rc: $(sed -n '1p' "$tmp/run.out")"
   fi
 fi
 

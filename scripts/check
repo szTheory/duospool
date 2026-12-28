@@ -6824,8 +6824,8 @@ stage_consumer_proof() {
 }
 
 # consumer-negatives (plan 11-06; D-261, D-278): the controls of the proof, each on a scratch copy of the shared prefix: the header removed, a wrong exact version, a header whose ABI macro is edited (exit 3, reason=abi_mismatch), the four broken ROMs (never outcome=pass),
-# a suppressed artifact (missing_artifact, exit 6), a planted source path, a debug archive without the prefix map, an extra file in the prefix, a pc file with a baked prefix, a dependency path outside the prefix and a wrong expected video literal. The tenth item of D-261 (a header edit without a re-pin) is the control
-# header-edit-no-repin of public-api-negatives. A matrix of fewer than thirteen CONSUMER_NEG lines, or without the abi-mismatch and io-video-bad-literal lines, is dead and a harness error, never a pass. Output: build/gate/consumer-neg.out.
+# a suppressed artifact (missing_artifact, exit 6), a planted source path, a debug archive without the prefix map, an extra file in the prefix, a pc file with a baked prefix, a dependency path outside the prefix, a wrong expected video literal and a checkpoint proof with its restore left out. The tenth item of D-261 (a header edit without a re-pin) is the control
+# header-edit-no-repin of public-api-negatives. A matrix of fewer than fourteen CONSUMER_NEG lines, or without the abi-mismatch, io-video-bad-literal and checkpoint-skip-restore lines, is dead and a harness error, never a pass. Output: build/gate/consumer-neg.out.
 stage_consumer_negatives() {
   fixture_build_run || return $?
   pkg_build_once || return $?
@@ -6834,8 +6834,9 @@ stage_consumer_negatives() {
   cat build/gate/consumer-neg.out
   if [ "$cn_r" -eq 0 ]; then
     cn_n=$(awk '$1 == "CONSUMER_NEG" { n++ } END { print n + 0 }' build/gate/consumer-neg.out)
-    if [ "$cn_n" -lt 13 ] || ! grep -qx 'CONSUMER_NEG abi-mismatch ok exit=3 reason=abi_mismatch' build/gate/consumer-neg.out || ! grep -qx 'CONSUMER_NEG io-video-bad-literal ok exit=1 reason=video_literal' build/gate/consumer-neg.out; then
-      echo "HARNESS_ERROR the consumer-negatives matrix is dead: $cn_n CONSUMER_NEG lines (wanted 13 or more, with abi-mismatch and io-video-bad-literal)"
+    if [ "$cn_n" -lt 14 ] || ! grep -qx 'CONSUMER_NEG abi-mismatch ok exit=3 reason=abi_mismatch' build/gate/consumer-neg.out || ! grep -qx 'CONSUMER_NEG io-video-bad-literal ok exit=1 reason=video_literal' build/gate/consumer-neg.out ||
+      ! grep -qx 'CONSUMER_NEG checkpoint-skip-restore ok exit=1 reason=checkpoint_diverged' build/gate/consumer-neg.out; then
+      echo "HARNESS_ERROR the consumer-negatives matrix is dead: $cn_n CONSUMER_NEG lines (wanted 14 or more, with abi-mismatch, io-video-bad-literal and checkpoint-skip-restore)"
       return 2
     fi
   fi

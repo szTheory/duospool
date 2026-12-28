@@ -1244,6 +1244,233 @@ done:
     return ok;
 }
 
+/* ---- checkpoints ---- */
+
+#define CK_HOST 16u
+#define CK_INSIDE 64u /* an offset well inside the machine block */
+
+static int all_poison(const void *p, size_t n)
+{
+    const unsigned char *bytes = (const unsigned char *)p;
+    size_t i;
+
+    for (i = 0u; i < n; i++) {
+        if (bytes[i] != POISON) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* run m, then queue a press at the returned time and its release later, and run past the press: button I held and one event pending. The end time goes to *at */
+static int ck_hold_and_queue(duospool_machine *m, uint64_t *at)
+{
+    duospool_input_event ev[2] = {{0u, 1u, 0x01u}, {0u, 1u, 0x00u}};
+    duospool_run_result r;
+
+    if (run_to(m, RUN_SHORT, NULL, 0u, &r) != DUOSPOOL_OK) {
+        return 0;
+    }
+    ev[0].at = r.machine_time;
+    ev[1].at = r.machine_time + RUN_SHORT;
+    if (duospool_input_push(m, ev, 2u) != DUOSPOOL_OK || run_to(m, r.machine_time + 2000u, NULL, 0u, &r) != DUOSPOOL_OK) {
+        return 0;
+    }
+    *at = r.machine_time;
+    return 1;
+}
+
+static int t_checkpoint_size_bounds(char *why, size_t cap)
+{
+    const size_t empty = 56u + ds_snapshot_size();
+
+    REQUIRE(DUOSPOOL_SNAPSHOT_HOST_MAX == 8192u, "the host maximum is not 8192");
+    REQUIRE(duospool_snapshot_size(0u) == empty, "a checkpoint without host bytes is not 56 bytes more than a snapshot");
+    REQUIRE(duospool_snapshot_size(DUOSPOOL_SNAPSHOT_HOST_MAX) == empty + 8192u, "a checkpoint with the largest host block has another size");
+    REQUIRE(duospool_snapshot_size(DUOSPOOL_SNAPSHOT_HOST_MAX + 1u) == 0u && duospool_snapshot_size(0xffffffffu) == 0u, "a host count above the maximum has a size");
+    return 1;
+}
+
+static int t_checkpoint_capture_refusals(char *why, size_t cap)
+{
+    static uint8_t host[DUOSPOOL_SNAPSHOT_HOST_MAX + 1u];
+    struct mach k = mach_zero;
+    const size_t need = duospool_snapshot_size(CK_HOST);
+    uint8_t *out = (uint8_t *)malloc(need);
+    uint8_t *block = NULL;
+    uint8_t before[DUOSPOOL_DIGEST_BYTES];
+    uint8_t after[DUOSPOOL_DIGEST_BYTES];
+    size_t msize = 0u;
+    int ok = 0;
+
+    REQUIRE(out != NULL, "out of memory");
+    memset(out, (int)POISON, need);
+    if (mach_boot(&k, g_proto, g_proto_len) != DUOSPOOL_OK || duospool_digest(k.m, before) != DUOSPOOL_OK) {
+        FAIL("a boot or a digest was refused");
+    }
+    msize = duospool_machine_size();
+    block = (uint8_t *)malloc(msize);
+    if (block == NULL) {
+        FAIL("out of memory");
+    }
+    memcpy(block, k.mem, msize);
+    if (!status_is(duospool_snapshot(k.m, host, CK_HOST, out, need - 1u), "snapshot.capacity")) {
+        FAIL("a buffer one byte short was not refused as snapshot.capacity");
+    }
+    if (!status_is(duospool_snapshot(NULL, host, CK_HOST, out, need), "snapshot.argument") || !status_is(duospool_snapshot(k.m, host, CK_HOST, NULL, need), "snapshot.argument") ||
+        !status_is(duospool_snapshot(k.m, NULL, CK_HOST, out, need), "snapshot.argument") ||
+        !status_is(duospool_snapshot(k.m, host, DUOSPOOL_SNAPSHOT_HOST_MAX + 1u, out, need), "snapshot.argument")) {
+        FAIL("a NULL pointer or a host count above the maximum was not refused as snapshot.argument");
+    }
+    if (!status_is(duospool_snapshot(k.m, host, CK_HOST, k.mem + CK_INSIDE, need), "snapshot.overlap") ||
+        !status_is(duospool_snapshot(k.m, k.mem + CK_INSIDE, CK_HOST, out, need), "snapshot.overlap") ||
+        !status_is(duospool_snapshot(k.m, out + 8, CK_HOST, out, need), "snapshot.overlap")) {
+        FAIL("a buffer over the machine block or over another buffer was not refused as snapshot.overlap");
+    }
+    if (!all_poison(out, need) || memcmp(block, k.mem, msize) != 0 || duospool_digest(k.m, after) != DUOSPOOL_OK || memcmp(before, after, sizeof before) != 0) {
+        FAIL("a refused capture wrote the buffer or the machine");
+    }
+    ok = 1;
+done:
+    free(block);
+    free(out);
+    mach_free(&k);
+    return ok;
+}
+
+/* one round trip with host_bytes host bytes, NULL host pointers when it is 0 */
+static int ck_round_trip(uint32_t host_bytes, char *why, size_t cap)
+{
+    struct mach ks = mach_zero;
+    struct mach kt = mach_zero;
+    const size_t need = duospool_snapshot_size(host_bytes);
+    uint8_t *data = (uint8_t *)malloc(need);
+    uint8_t *host = host_bytes != 0u ? (uint8_t *)malloc(host_bytes) : NULL;
+    uint8_t *back = host_bytes != 0u ? (uint8_t *)malloc(host_bytes) : NULL;
+    duospool_restore_result res;
+    duospool_run_result r;
+    uint8_t ds[DUOSPOOL_DIGEST_BYTES];
+    uint8_t dt[DUOSPOOL_DIGEST_BYTES];
+    uint64_t at = 0u;
+    uint32_t i;
+    int ok = 0;
+
+    if (data == NULL || (host_bytes != 0u && (host == NULL || back == NULL))) {
+        FAIL("out of memory");
+    }
+    for (i = 0u; i < host_bytes; i++) {
+        host[i] = (uint8_t)(i * 7u + 3u);
+    }
+    if (host_bytes != 0u) {
+        memset(back, (int)POISON, host_bytes);
+    }
+    memset(&res, (int)POISON, sizeof res);
+    /* the target first runs to another time, so an equal digest afterwards is the restore's work */
+    if (mach_boot(&ks, g_proto, g_proto_len) != DUOSPOOL_OK || mach_boot(&kt, g_proto, g_proto_len) != DUOSPOOL_OK || run_to(kt.m, RUN_SHORT / 4u, NULL, 0u, &r) != DUOSPOOL_OK ||
+        !ck_hold_and_queue(ks.m, &at)) {
+        FAIL("a boot, a run or an input push was refused");
+    }
+    if (duospool_snapshot(ks.m, host, host_bytes, data, need) != DUOSPOOL_OK || duospool_digest(ks.m, ds) != DUOSPOOL_OK || duospool_digest(kt.m, dt) != DUOSPOOL_OK) {
+        FAIL("a capture or a digest was refused");
+    }
+    if (memcmp(ds, dt, sizeof ds) == 0) {
+        FAIL("source and target are equal before the restore: the case shows nothing");
+    }
+    if (duospool_restore(kt.m, data, need, back, host_bytes, &res) != DUOSPOOL_OK || duospool_digest(kt.m, dt) != DUOSPOOL_OK) {
+        FAIL("a restore or a digest was refused");
+    }
+    if (memcmp(ds, dt, sizeof ds) != 0 || res.machine_time != at || res.held_mask != 1u || res.pending_inputs != 1u ||
+        (host_bytes != 0u && memcmp(host, back, host_bytes) != 0)) {
+        FAIL("the restored digest, result or host bytes differ from the source");
+    }
+    ok = 1;
+done:
+    free(data);
+    free(host);
+    free(back);
+    mach_free(&ks);
+    mach_free(&kt);
+    return ok;
+}
+
+static int t_checkpoint_round_trip_host_bytes(char *why, size_t cap)
+{
+    return ck_round_trip(0u, why, cap) && ck_round_trip(DUOSPOOL_SNAPSHOT_HOST_MAX, why, cap);
+}
+
+static int t_checkpoint_restore_argument_overlap(char *why, size_t cap)
+{
+    struct mach ks = mach_zero;
+    struct mach kt = mach_zero;
+    const size_t need = duospool_snapshot_size(CK_HOST);
+    uint8_t *data = (uint8_t *)malloc(need);
+    uint8_t *data_was = (uint8_t *)malloc(need);
+    uint8_t *block = NULL;
+    uint8_t host[CK_HOST] = {0};
+    uint8_t back[CK_HOST];
+    uint64_t shared[4]; /* host_out and result in one 8-byte aligned place */
+    duospool_restore_result res;
+    duospool_run_result r;
+    uint8_t before[DUOSPOOL_DIGEST_BYTES];
+    uint8_t after[DUOSPOOL_DIGEST_BYTES];
+    uint64_t at = 0u;
+    size_t msize = 0u;
+    int ok = 0;
+
+    if (data == NULL || data_was == NULL) {
+        FAIL("out of memory");
+    }
+    if (mach_boot(&ks, g_proto, g_proto_len) != DUOSPOOL_OK || mach_boot(&kt, g_proto, g_proto_len) != DUOSPOOL_OK || !ck_hold_and_queue(ks.m, &at) ||
+        run_to(kt.m, RUN_SHORT / 4u, NULL, 0u, &r) != DUOSPOOL_OK || duospool_snapshot(ks.m, host, CK_HOST, data, need) != DUOSPOOL_OK ||
+        duospool_digest(kt.m, before) != DUOSPOOL_OK) {
+        FAIL("a boot, a run, a capture or a digest was refused");
+    }
+    msize = duospool_machine_size();
+    block = (uint8_t *)malloc(msize);
+    if (block == NULL) {
+        FAIL("out of memory");
+    }
+    memcpy(block, kt.mem, msize);
+    memcpy(data_was, data, need);
+    memset(back, (int)POISON, sizeof back);
+    memset(&res, (int)POISON, sizeof res);
+    memset(shared, (int)POISON, sizeof shared);
+
+    if (!status_is(duospool_restore(NULL, data, need, back, CK_HOST, &res), "snapshot.argument") ||
+        !status_is(duospool_restore(kt.m, NULL, need, back, CK_HOST, &res), "snapshot.argument") ||
+        !status_is(duospool_restore(kt.m, data, need, back, CK_HOST, NULL), "snapshot.argument") ||
+        !status_is(duospool_restore(kt.m, data, need, back, DUOSPOOL_SNAPSHOT_HOST_MAX + 1u, &res), "snapshot.argument") ||
+        !status_is(duospool_restore(kt.m, data, need, NULL, CK_HOST, &res), "snapshot.argument")) {
+        FAIL("a NULL pointer or a host count above the maximum was not refused as snapshot.argument");
+    }
+    if (!status_is(duospool_restore(kt.m, kt.mem + CK_INSIDE, need, back, CK_HOST, &res), "snapshot.overlap") ||
+        !status_is(duospool_restore(kt.m, data, need, kt.mem + CK_INSIDE, CK_HOST, &res), "snapshot.overlap") ||
+        !status_is(duospool_restore(kt.m, data, need, back, CK_HOST, (duospool_restore_result *)(void *)(kt.mem + CK_INSIDE)), "snapshot.overlap")) {
+        FAIL("a buffer or the result inside the machine block was not refused as snapshot.overlap");
+    }
+    if (!status_is(duospool_restore(kt.m, data, need, data + 100, CK_HOST, &res), "snapshot.overlap") ||
+        !status_is(duospool_restore(kt.m, data, need, back, CK_HOST, (duospool_restore_result *)(void *)(data + 32)), "snapshot.overlap") ||
+        !status_is(duospool_restore(kt.m, data, need, (uint8_t *)shared, CK_HOST, (duospool_restore_result *)(void *)&shared[1]), "snapshot.overlap")) {
+        FAIL("overlapping data, host_out or result was not refused as snapshot.overlap");
+    }
+    if (!all_poison(back, sizeof back) || !all_poison(&res, sizeof res) || !all_poison(shared, sizeof shared) || memcmp(data, data_was, need) != 0 ||
+        memcmp(block, kt.mem, msize) != 0 || duospool_digest(kt.m, after) != DUOSPOOL_OK || memcmp(before, after, sizeof before) != 0) {
+        FAIL("a refused restore wrote a buffer, the result or the target");
+    }
+    /* the same checkpoint and buffers are accepted once nothing overlaps: the refusals above had no other reason */
+    if (duospool_restore(kt.m, data, need, back, CK_HOST, &res) != DUOSPOOL_OK || res.machine_time != at) {
+        FAIL("the unchanged checkpoint was not accepted afterwards");
+    }
+    ok = 1;
+done:
+    free(block);
+    free(data);
+    free(data_was);
+    mach_free(&ks);
+    mach_free(&kt);
+    return ok;
+}
+
 static int t_refusal_names_round_trip(char *why, size_t cap)
 {
     static const uint32_t domain[4] = {DUOSPOOL_DOMAIN_LOAD, DUOSPOOL_DOMAIN_RUN, DUOSPOOL_DOMAIN_INPUT, DUOSPOOL_DOMAIN_SNAPSHOT};
@@ -1311,6 +1538,10 @@ static const struct tcase cases[] = {
     {"input_push_late_and_state", t_input_push_late_and_state},
     {"refusal_names_round_trip", t_refusal_names_round_trip},
     {"no_write_on_refusal", t_no_write_on_refusal},
+    {"checkpoint_size_bounds", t_checkpoint_size_bounds},
+    {"checkpoint_capture_refusals", t_checkpoint_capture_refusals},
+    {"checkpoint_round_trip_host_bytes", t_checkpoint_round_trip_host_bytes},
+    {"checkpoint_restore_argument_overlap", t_checkpoint_restore_argument_overlap},
 };
 
 int main(int argc, char **argv)
