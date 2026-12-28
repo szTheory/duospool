@@ -2684,7 +2684,7 @@ static const struct {
 };
 #define CKR_ROWS_N (sizeof ckr_rows / sizeof ckr_rows[0])
 
-/* the members that only boot sets (the list a bound restore compares): copied from the source over the poison, so that the target is a twin in them and a row is refused for its own reason */
+/* the members that only boot sets (the list a bound restore compares): copied over the poison from a machine booted with the same request and never run, so that the target holds what its own boot set and a row is refused for its own reason */
 static void ckr_boot_only(struct ds_instance *t, const struct ds_instance *s)
 {
     memcpy(t->irq_stim_at, s->irq_stim_at, sizeof t->irq_stim_at);
@@ -2832,7 +2832,7 @@ void kind_checkpoint_refuse(const struct kase *k, struct ctx *c, char *got, size
         }
         memcpy(edit_was, edit, total + 1u);
         snap_poison(t, 0xA5u);
-        ckr_boot_only(t, src);
+        ckr_boot_only(t, z);
         memcpy(base, capture ? (const void *)s : (const void *)t, ds_instance_size());
         memset(host_out, CKR_POISON, sizeof host_out);
         memset(&result, CKR_POISON, sizeof result);
