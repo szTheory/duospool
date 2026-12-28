@@ -37,3 +37,7 @@ checkpoint_size_bounds
 checkpoint_capture_refusals
 checkpoint_round_trip_host_bytes
 checkpoint_restore_argument_overlap
+checkpoint_restore_damage
+checkpoint_restore_foreign
+checkpoint_restore_other_seed
+checkpoint_restore_reports_queue

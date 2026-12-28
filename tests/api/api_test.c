@@ -88,24 +88,51 @@ static void mach_free(struct mach *k)
     k->m = NULL;
 }
 
-/* boot a fresh machine over the ROM; returns the status (0 = booted) */
-static uint32_t mach_boot(struct mach *k, const unsigned char *rom, size_t len)
+/* boot a fresh machine for the request; returns the status (0 = booted) */
+static uint32_t mach_boot_request(struct mach *k, const duospool_boot_request *rq)
 {
-    duospool_boot_request rq;
     duospool_boot_result res;
     uint32_t st;
 
     if (!mach_alloc(k)) {
         return 0xffffffffu;
     }
-    fill_request(&rq, rom, len);
     memset(&res, POISON, sizeof res);
-    st = duospool_boot(k->mem, k->size, &rq, &res);
+    st = duospool_boot(k->mem, k->size, rq, &res);
     k->m = st == DUOSPOOL_OK ? res.machine : NULL;
     if (st != DUOSPOOL_OK) {
         mach_free(k);
     }
     return st;
+}
+
+/* boot a fresh machine over the ROM; returns the status (0 = booted) */
+static uint32_t mach_boot(struct mach *k, const unsigned char *rom, size_t len)
+{
+    duospool_boot_request rq;
+
+    fill_request(&rq, rom, len);
+    return mach_boot_request(k, &rq);
+}
+
+/* mach_boot with one binding given another value, in a copy made here (the table above stays the one declaration), and a seed when has_seed is nonzero */
+static uint32_t mach_boot_with(struct mach *k, const unsigned char *rom, size_t len, const char *name, const char *value, uint32_t has_seed, uint64_t seed)
+{
+    duospool_binding bind[sizeof default_bind / sizeof default_bind[0]];
+    duospool_boot_request rq;
+    size_t i;
+
+    memcpy(bind, default_bind, sizeof bind);
+    for (i = 0u; i < sizeof bind / sizeof bind[0]; i++) {
+        if (strcmp(bind[i].name, name) == 0) {
+            bind[i].value = value;
+        }
+    }
+    fill_request(&rq, rom, len);
+    rq.bindings = bind;
+    rq.has_seed = has_seed;
+    rq.powerup_seed = seed;
+    return mach_boot_request(k, &rq);
 }
 
 /* the sink buffers and descriptors of one run */
@@ -1471,6 +1498,194 @@ done:
     return ok;
 }
 
+/* a restore of length bytes of data with CK_HOST host bytes asked for as host_bytes is refused as name in the snapshot domain, and writes nothing into the result, host_out or the machine */
+static int ck_refused(duospool_machine *m, const uint8_t *data, size_t length, uint32_t host_bytes, const char *name, char *why, size_t cap)
+{
+    uint8_t back[CK_HOST];
+    duospool_restore_result res;
+    uint8_t before[DUOSPOOL_DIGEST_BYTES];
+    uint8_t after[DUOSPOOL_DIGEST_BYTES];
+    uint32_t st;
+    const char *got;
+
+    memset(back, (int)POISON, sizeof back);
+    memset(&res, (int)POISON, sizeof res);
+    REQUIRE(duospool_digest(m, before) == DUOSPOOL_OK, "a digest was refused");
+    st = duospool_restore(m, data, length, back, host_bytes, &res);
+    got = duospool_refusal_name(st);
+    if (!status_is(st, name) || DUOSPOOL_STATUS_DOMAIN(st) != DUOSPOOL_DOMAIN_SNAPSHOT) {
+        snprintf(why, cap, "wanted %s, got %s", name, got != NULL ? got : "no refusal name");
+        return 0;
+    }
+    REQUIRE(all_poison(&res, sizeof res) && all_poison(back, sizeof back), "a refused restore wrote the result or host_out");
+    REQUIRE(duospool_digest(m, after) == DUOSPOOL_OK && memcmp(before, after, sizeof before) == 0, "a refused restore changed the target");
+    return 1;
+}
+
+static int t_checkpoint_restore_damage(char *why, size_t cap)
+{
+    struct mach ks = mach_zero;
+    struct mach kt = mach_zero;
+    const size_t need = duospool_snapshot_size(CK_HOST);
+    /* one bit flipped at a byte of the host block, of the stream, of the seal and of the magic (the layout: 24 head bytes, the host block, the stream, 32 bytes of SHA-256) */
+    const struct { size_t at; const char *name; } flips[] = {
+        {24u, "snapshot.damaged"}, {24u + CK_HOST + 1000u, "snapshot.damaged"}, {need - 1u, "snapshot.damaged"}, {0u, "snapshot.prefix"},
+    };
+    uint8_t *data = (uint8_t *)malloc(need);
+    uint8_t *bad = (uint8_t *)calloc(need + 1u, 1u);
+    uint8_t host[CK_HOST] = {0};
+    uint8_t back[CK_HOST];
+    duospool_restore_result res;
+    duospool_run_result r;
+    uint64_t at = 0u;
+    size_t i;
+    int ok = 0;
+
+    if (data == NULL || bad == NULL) {
+        FAIL("out of memory");
+    }
+    if (mach_boot(&ks, g_proto, g_proto_len) != DUOSPOOL_OK || mach_boot(&kt, g_proto, g_proto_len) != DUOSPOOL_OK || !ck_hold_and_queue(ks.m, &at) ||
+        run_to(kt.m, RUN_SHORT / 4u, NULL, 0u, &r) != DUOSPOOL_OK || duospool_snapshot(ks.m, host, CK_HOST, data, need) != DUOSPOOL_OK) {
+        FAIL("a boot, a run or a capture was refused");
+    }
+    for (i = 0u; i < sizeof flips / sizeof flips[0]; i++) {
+        memcpy(bad, data, need);
+        bad[flips[i].at] ^= 0x01u;
+        if (!ck_refused(kt.m, bad, need, CK_HOST, flips[i].name, why, cap)) {
+            goto done;
+        }
+    }
+    memcpy(bad, data, need); /* bad holds one byte more than the checkpoint */
+    if (!ck_refused(kt.m, bad, need - 1u, CK_HOST, "snapshot.truncated", why, cap) || !ck_refused(kt.m, bad, need + 1u, CK_HOST, "snapshot.trailing", why, cap) ||
+        !ck_refused(kt.m, bad, need, CK_HOST - 1u, "snapshot.host_size", why, cap)) {
+        goto done;
+    }
+    /* the undamaged checkpoint is accepted by the same target: the refusals had no other reason */
+    if (duospool_restore(kt.m, data, need, back, CK_HOST, &res) != DUOSPOOL_OK || res.machine_time != at) {
+        FAIL("the undamaged checkpoint was not accepted afterwards");
+    }
+    ok = 1;
+done:
+    free(data);
+    free(bad);
+    mach_free(&ks);
+    mach_free(&kt);
+    return ok;
+}
+
+static int t_checkpoint_restore_foreign(char *why, size_t cap)
+{
+    struct mach ks = mach_zero;
+    struct mach kc = mach_zero; /* other content */
+    struct mach kp = mach_zero; /* the other console */
+    struct mach kt = mach_zero;
+    const size_t need = duospool_snapshot_size(CK_HOST);
+    uint8_t *data = (uint8_t *)malloc(need);
+    uint8_t host[CK_HOST] = {0};
+    uint8_t back[CK_HOST];
+    duospool_restore_result res;
+    uint64_t at = 0u;
+    int ok = 0;
+
+    REQUIRE(data != NULL, "out of memory");
+    if (mach_boot(&ks, g_proto, g_proto_len) != DUOSPOOL_OK || mach_boot(&kc, g_tone, g_tone_len) != DUOSPOOL_OK ||
+        mach_boot_with(&kp, g_proto, g_proto_len, "io_1000_d6_value", "0", 0u, 0u) != DUOSPOOL_OK || mach_boot(&kt, g_proto, g_proto_len) != DUOSPOOL_OK ||
+        !ck_hold_and_queue(ks.m, &at) || duospool_snapshot(ks.m, host, CK_HOST, data, need) != DUOSPOOL_OK) {
+        FAIL("a boot, a run or a capture was refused");
+    }
+    if (!ck_refused(kc.m, data, need, CK_HOST, "snapshot.content", why, cap) || !ck_refused(kp.m, data, need, CK_HOST, "snapshot.profile", why, cap)) {
+        goto done;
+    }
+    if (duospool_restore(kt.m, data, need, back, CK_HOST, &res) != DUOSPOOL_OK || res.machine_time != at) {
+        FAIL("the checkpoint was not accepted by a machine of the same content and console");
+    }
+    ok = 1;
+done:
+    free(data);
+    mach_free(&ks);
+    mach_free(&kc);
+    mach_free(&kp);
+    mach_free(&kt);
+    return ok;
+}
+
+static int t_checkpoint_restore_other_seed(char *why, size_t cap)
+{
+    struct mach ks = mach_zero;
+    struct mach kt = mach_zero; /* another seed */
+    struct mach ku = mach_zero; /* the source's seed */
+    const size_t need = duospool_snapshot_size(CK_HOST);
+    uint8_t *data = (uint8_t *)malloc(need);
+    uint8_t host[CK_HOST] = {0};
+    uint8_t back[CK_HOST];
+    duospool_restore_result res;
+    uint64_t at = 0u;
+    int ok = 0;
+
+    REQUIRE(data != NULL, "out of memory");
+    if (mach_boot_with(&ks, g_proto, g_proto_len, "powerup_policy", "seeded-prng-v2", 1u, 3u) != DUOSPOOL_OK ||
+        mach_boot_with(&kt, g_proto, g_proto_len, "powerup_policy", "seeded-prng-v2", 1u, 4u) != DUOSPOOL_OK ||
+        mach_boot_with(&ku, g_proto, g_proto_len, "powerup_policy", "seeded-prng-v2", 1u, 3u) != DUOSPOOL_OK ||
+        !ck_hold_and_queue(ks.m, &at) || duospool_snapshot(ks.m, host, CK_HOST, data, need) != DUOSPOOL_OK) {
+        FAIL("a seeded boot, a run or a capture was refused");
+    }
+    if (!ck_refused(kt.m, data, need, CK_HOST, "snapshot.boot_state", why, cap)) {
+        goto done;
+    }
+    if (duospool_restore(ku.m, data, need, back, CK_HOST, &res) != DUOSPOOL_OK || res.machine_time != at) {
+        FAIL("the checkpoint was not accepted by a machine booted with the same seed");
+    }
+    ok = 1;
+done:
+    free(data);
+    mach_free(&ks);
+    mach_free(&kt);
+    mach_free(&ku);
+    return ok;
+}
+
+static int t_checkpoint_restore_reports_queue(char *why, size_t cap)
+{
+    struct mach ks = mach_zero;
+    struct mach kb = mach_zero; /* captured right after boot */
+    struct mach kt = mach_zero;
+    const size_t need = duospool_snapshot_size(0u);
+    uint8_t *data = (uint8_t *)malloc(need);
+    uint8_t *early = (uint8_t *)malloc(need);
+    duospool_restore_result res;
+    uint8_t db[DUOSPOOL_DIGEST_BYTES];
+    uint8_t dt[DUOSPOOL_DIGEST_BYTES];
+    uint64_t at = 0u;
+    int ok = 0;
+
+    if (data == NULL || early == NULL) {
+        FAIL("out of memory");
+    }
+    if (mach_boot(&ks, g_proto, g_proto_len) != DUOSPOOL_OK || mach_boot(&kb, g_proto, g_proto_len) != DUOSPOOL_OK || mach_boot(&kt, g_proto, g_proto_len) != DUOSPOOL_OK ||
+        !ck_hold_and_queue(ks.m, &at) || duospool_snapshot(ks.m, NULL, 0u, data, need) != DUOSPOOL_OK || duospool_snapshot(kb.m, NULL, 0u, early, need) != DUOSPOOL_OK) {
+        FAIL("a boot, a run or a capture was refused");
+    }
+    memset(&res, (int)POISON, sizeof res);
+    if (duospool_restore(kt.m, data, need, NULL, 0u, &res) != DUOSPOOL_OK || res.machine_time != at || res.held_mask != 1u || res.pending_inputs != 1u) {
+        FAIL("a capture with a held button and a queued event did not report held_mask 1 and pending_inputs 1");
+    }
+    memset(&res, (int)POISON, sizeof res);
+    if (duospool_restore(kt.m, early, need, NULL, 0u, &res) != DUOSPOOL_OK || res.machine_time != 0u || res.held_mask != 0u || res.pending_inputs != 0u) {
+        FAIL("a capture right after boot did not restore with a zero time, mask and queue");
+    }
+    if (duospool_digest(kb.m, db) != DUOSPOOL_OK || duospool_digest(kt.m, dt) != DUOSPOOL_OK || memcmp(db, dt, sizeof db) != 0) {
+        FAIL("the machine restored from the capture right after boot differs from a booted one");
+    }
+    ok = 1;
+done:
+    free(data);
+    free(early);
+    mach_free(&ks);
+    mach_free(&kb);
+    mach_free(&kt);
+    return ok;
+}
+
 static int t_refusal_names_round_trip(char *why, size_t cap)
 {
     static const uint32_t domain[4] = {DUOSPOOL_DOMAIN_LOAD, DUOSPOOL_DOMAIN_RUN, DUOSPOOL_DOMAIN_INPUT, DUOSPOOL_DOMAIN_SNAPSHOT};
@@ -1542,6 +1757,10 @@ static const struct tcase cases[] = {
     {"checkpoint_capture_refusals", t_checkpoint_capture_refusals},
     {"checkpoint_round_trip_host_bytes", t_checkpoint_round_trip_host_bytes},
     {"checkpoint_restore_argument_overlap", t_checkpoint_restore_argument_overlap},
+    {"checkpoint_restore_damage", t_checkpoint_restore_damage},
+    {"checkpoint_restore_foreign", t_checkpoint_restore_foreign},
+    {"checkpoint_restore_other_seed", t_checkpoint_restore_other_seed},
+    {"checkpoint_restore_reports_queue", t_checkpoint_restore_reports_queue},
 };
 
 int main(int argc, char **argv)
