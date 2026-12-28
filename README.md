@@ -93,6 +93,7 @@ To embed DuoSpool in your own program, start with the
 
 - [libretro core](hosts/libretro/README.md): video, audio, controls, save states and the test harness
 - [What has been checked](docs/status.md): each area, its evidence and its limits
+- [Baseline corpus](docs/compatibility-baseline.md): how the corpus works and how to add a title
 - [Claim inventory](docs/claim-inventory/pce-hucard-2btn-r1.md): every hardware claim and its state
 - [Development](docs/development.md): the local gate, tools, CI and the layout of the repository
 - [Host adapters](docs/host-adapters.md): libretro and LibFuturo
@@ -141,7 +142,8 @@ A change that touches only documentation can run `sh scripts/check --docs-only` 
 Exit code 0 means every stage passed, 1 means a check failed, and 2 means the gate could not run.
 
 The gate needs `cmake`, `ninja`, a C11 compiler as `cc`, `nm`, `perl`, `iconv`, `awk`, `git`,
-`sha256sum` or `shasum`, `pkgconf` or `pkg-config`, and `ca65` and `ld65` from cc65.
+`sha256sum` or `shasum`, `pkgconf` or `pkg-config`, `python3` (3.11 or later, for its `tomllib`
+module), and `ca65` and `ld65` from cc65.
 
 </details>
 

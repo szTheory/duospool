@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A palette write that records colour 0 for every dot. The golden check must report GOLDEN_FLOOR_BLIND for a fixture whose nonblank
+# floor is set (and GOLDEN_FLOOR_FLAT for a fixture whose video_varies floor is set); the output row drifts too, so the control is WITH.
+tag=rule-state-golden-floor-blind
+file=src/core/vid.c
+anchor=put_le(rec, (uint32_t)DS_VID_REC_HEADER_BYTES + 2u * aw + 2u * j, (uint64_t)pal_entry(inst, idx), 2u);
+replace=put_le(rec, (uint32_t)DS_VID_REC_HEADER_BYTES + 2u * aw + 2u * j, (uint64_t)0u, 2u);

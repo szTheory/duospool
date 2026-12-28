@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A black screen tells the player nothing. black_message must fail with reason=no-message.
+tag=rule-libretro-no-black-message
+file=hosts/libretro/libretro.c
+anchor=ds_player_message("DuoSpool: no picture after five seconds. The game may not be starting. See the log.");
+replace=(void)ds_player_message;

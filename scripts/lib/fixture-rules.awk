@@ -8,6 +8,8 @@
 #           V<TAB>CODE<TAB>line<TAB>detail     a violation
 #           M<TAB>fname<TAB>size<TAB>sha256    the entry's declared size and hash (empty when absent), always printed once, so that the
 #                                              wrapper can compare the entry with the used list even when the entry also has a schema fault
+#           K<TAB>fname<TAB>kind<TAB>source    the entry's kind and source path, always printed once, so the wrapper can treat a
+#                                              homebrew entry (a committed file) differently from an authored or synthetic one
 # If the stage-1 sentinel is missing, V NO_SENTINEL is emitted (with the violations that follow from the empty input): a dead stage 1 must not read as a pass.
 # Codes (a code is one rule, so a control can show it red and a selftest mutation can remove it):
 #   FIX_MISSING_FIELD            a required key is absent or empty
@@ -22,6 +24,8 @@
 #                                duospool-output (the emulator judging itself, FIX-03) is rejected as a form, in any list, as is any other value
 #   FIX_AUTHORED_REDIST          kind = authored with a redistribution other than generated-not-committed (D-123): an authored ROM is built in the
 #                                gate and never committed, so the only admitted value is the one that says so
+#   FIX_HOMEBREW_REDIST          kind = homebrew with a redistribution other than committed: a homebrew entry is a committed file under the
+#                                per-title exception of decision 0014, and the only admitted value is the one that says so
 # This check enforces structure, not truth: the bytes are judged by the hash comparison in scripts/fixture-check.
 BEGIN {
   FS = "\t"
@@ -29,6 +33,9 @@ BEGIN {
   nv = 0; sentinel = 0
   n = split("id kind source recipe toolchain size sha256 licence notices redistribution meaning verdict_source", fl, " ")
   for (i = 1; i <= n; i++) ftype[fl[i]] = "s"
+  # decision is allowed but never required here: a homebrew entry names the owner decision that admits it, and the rule that
+  # a homebrew entry must carry it (decision 0014) is enforced by scripts/rights-check, the first reader of every manifest.
+  ftype["decision"] = "s"
   ftype["size"] = "i"
   na = split("0BSD MIT Apache-2.0 BSD-2-Clause BSD-3-Clause ISC Zlib CC0-1.0", al, " ")
   for (i = 1; i <= na; i++) okl[al[i]] = 1
@@ -48,7 +55,7 @@ END {
   for (i = 1; i <= n; i++) if ((!(fl[i] in val) && !(fl[i] in bad)) || ((fl[i] in val) && ftype[fl[i]] == "s" && val[fl[i]] == "")) viol("FIX_MISSING_FIELD", 0, fl[i])  # rule-missing-field
   if ("id" in val && val["id"] != fname) viol("FIX_ID_FILENAME_MISMATCH", ln["id"], val["id"] " is not the file name " fname)
   v = val["kind"]
-  if (v != "" && v != "synthetic" && v != "authored" && v != "exception") viol("FIX_BAD_ENUM", ln["kind"], "kind " v)
+  if (v != "" && v != "synthetic" && v != "authored" && v != "exception" && v != "homebrew") viol("FIX_BAD_ENUM", ln["kind"], "kind " v)
   v = val["redistribution"]
   if (v != "" && v != "generated-not-committed" && v != "committed") viol("FIX_BAD_ENUM", ln["redistribution"], "redistribution " v)
   v = val["licence"]
@@ -64,6 +71,7 @@ END {
     if (vbad) viol("FIX_BAD_VERDICT_SOURCE", ln["verdict_source"], "verdict_source " v)
   }
   if (val["kind"] == "authored" && ("redistribution" in val) && val["redistribution"] != "generated-not-committed") viol("FIX_AUTHORED_REDIST", ln["redistribution"], "authored entry with redistribution " val["redistribution"])  # rule-authored-redist
+  if (val["kind"] == "homebrew" && ("redistribution" in val) && val["redistribution"] != "committed") viol("FIX_HOMEBREW_REDIST", ln["redistribution"], "homebrew entry with redistribution " val["redistribution"])  # rule-homebrew-redist
   v = val["sha256"]
   if (v != "" && (length(v) != 64 || v !~ /^[0-9a-f]+$/)) viol("FIX_BAD_ENUM", ln["sha256"], "sha256 is not 64 lowercase hex digits")
   if (("size" in val) && val["size"] + 0 < 0) viol("FIX_BAD_ENUM", ln["size"], "size is negative")
@@ -71,4 +79,5 @@ END {
   if (v != "" && (v ~ /^\// || v ~ /(^|\/)\.\.(\/|$)/)) viol("FIX_BAD_ENUM", ln["source"], "source path is not relative")
   for (i = 1; i <= nv; i++) print vbuf[i]
   printf "M\t%s\t%s\t%s\n", fname, ("size" in val) ? val["size"] : "", val["sha256"]
+  printf "K\t%s\t%s\t%s\n", fname, ("kind" in val) ? val["kind"] : "", ("source" in val) ? val["source"] : ""
 }

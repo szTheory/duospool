@@ -1,0 +1,197 @@
+#!/usr/bin/env perl
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# library-manifest - the deterministic owner-library denominator (plan 59-01; OWN-01; PITFALLS P16).
+# It walks a content root once and writes the private manifest that scripts/sweep-library runs and
+# scripts/baseline-check reconciles. One row per content file or archive member, one classified skip
+# row for every other file, neutral ids in sorted path order, and byte-identical output on a re-run.
+#
+# usage: library-manifest build --root DIR --manifest FILE [--console tg16|pce]
+#
+# A .pce file is a content row. A .zip is listed with scripts/lib/unzip-member.pl --list; each
+# regular .pce member becomes a content row with path=<archive>::<member>; a .zip with no .pce
+# member becomes a skip row no_pce_member; a hidden regular file becomes a skip row hidden; a symlink
+# becomes a skip row symlink; any other regular file becomes a skip row unsupported_extension; and
+# a FIFO, socket or device node becomes a skip row unsupported_type. Hidden files and symlinks are
+# classified, never silently omitted. Content ids are t001, t002, ... and skip ids are s001,
+# s002, ... in the sorted path order. '::' is reserved as the archive/member separator, so a direct
+# path containing it is refused rather than emitted as an ambiguous content row.
+#
+# A relative path containing a control character, a leading '-' or '::' is refused with exit 2 and
+#   MANIFEST_REFUSED reason=<token> evidence=none
+# as is an unsafe archive member (the helper's refusal reason), a manifest path inside a work tree
+# that is not git check-ignore'd (would_be_tracked), a manifest path under --root
+# (manifest_in_root), an unreadable root walk (find) and a malformed archive listing. --root and
+# the manifest directory are resolved physically, so a symlinked root walks its target.
+#
+# stdout: LIBRARY_MANIFEST_COMPLETE files=<f> content=<c> skipped=<s> evidence=none
+# exit  : 0 a complete manifest | 2 usage, a refusal or an I/O failure
+use strict;
+use warnings;
+use FindBin;
+use Cwd qw(abs_path);
+use File::Basename qw(basename dirname);
+use File::Spec;
+use File::Temp qw(tempfile);
+
+sub refuse {
+    my ($reason) = @_;
+    printf "MANIFEST_REFUSED reason=%s evidence=none\n", $reason;
+    exit 2;
+}
+
+sub usage { refuse('usage') }
+
+my $mode = shift @ARGV // '';
+usage() unless $mode eq 'build';
+
+my ($root, $manifest, $console) = ('', '', 'tg16');
+while (@ARGV) {
+    my $arg = shift @ARGV;
+    if    ($arg eq '--root')     { $root     = shift @ARGV // usage() }
+    elsif ($arg eq '--manifest') { $manifest = shift @ARGV // usage() }
+    elsif ($arg eq '--console')  { $console  = shift @ARGV // usage() }
+    else                         { usage() }
+}
+usage() unless $root ne '' && $manifest ne '';
+usage() unless $console eq 'tg16' || $console eq 'pce';
+
+$root = File::Spec->rel2abs($root);
+refuse('no_directory') unless -d $root;
+# resolve the operand physically so a symlinked root walks its target: find does not follow a
+# start-point symlink, and a lexical root would make the manifest-in-root guard miss a symlinked
+# manifest directory (WR-01)
+$root = abs_path($root) // $root;
+
+# the manifest is owner data: a path inside a work tree must be git check-ignore'd
+my $mdir = File::Spec->rel2abs(dirname($manifest));
+$mdir = abs_path($mdir) // $mdir;
+my $mpath = File::Spec->catfile($mdir, basename($manifest));
+# list-form open: the directory path is an argument, never a shell string, so a '$(' in the path
+# cannot execute (CR-01; T-59-04). The child's stderr is silenced for a non-repository directory.
+my $top = '';
+my $saved_err;
+my $redirected = open($saved_err, '>&', \*STDERR);
+open(STDERR, '>', File::Spec->devnull) if $redirected;
+if (open(my $git, '-|', 'git', '-C', $mdir, 'rev-parse', '--show-toplevel')) {
+    local $/ = "\n";
+    $top = <$git> // '';
+    close($git);
+    chomp $top;
+}
+if ($redirected) { open(STDERR, '>&', $saved_err); close($saved_err); }
+if ($top ne '') {
+    my $ignored = system('git', '-C', $mdir, 'check-ignore', '-q', $mpath);
+    refuse('would_be_tracked') unless $ignored == 0;
+}
+
+# the manifest must not sit under --root, or it would count itself and break the byte-identical re-run (WR-13).
+# Both sides are physical, so a manifest directory that is a symlink into the root cannot evade the guard (WR-01).
+my $croot = $root;
+$croot =~ s{/$}{} if $croot ne '/';
+my $cmpath = $mpath;
+if (-e $mpath) { my $rp = abs_path($mpath); $cmpath = $rp if defined $rp; }
+# --root / is degenerate: every absolute path is under it, so the old empty prefix refused every build as
+# manifest_in_root; with no meaningful prefix the guard is skipped rather than false-positived (WR-01)
+refuse('manifest_in_root') if $croot ne '/' && ($cmpath eq $croot || index($cmpath, $croot . '/') == 0);
+
+# list_zip ZIP: the helper's member rows, or a refusal carrying the helper's reason
+sub list_zip {
+    my ($zip) = @_;
+    my $helper = "$FindBin::Bin/lib/unzip-member.pl";
+    open(my $lh, '-|', 'perl', $helper, '--list', $zip) or refuse('unzip');
+    my @lines = <$lh>;
+    my $ok = close($lh);
+    unless ($ok) {
+        my $reason = 'unzip';
+        for my $line (@lines) {
+            $reason = $1 if $line =~ /^UNZIP_REFUSED reason=([A-Za-z0-9._:-]+)/;
+        }
+        refuse($reason);
+    }
+    my @members;
+    for my $line (@lines) {
+        chomp $line;
+        next if $line eq '';
+        my ($name, $size, $type) = split /\t/, $line, 3;
+        refuse('unzip_output') unless defined $type;
+        push @members, [$name, $size, $type];
+    }
+    return \@members;
+}
+
+# the sorted NUL-delimited entry list: a space or newline in a name cannot merge rows. find runs as
+# its own process so an unreadable subdirectory is a refusal, not a silent denominator shrink
+# (CR-03; T-59-05); '! -type d' keeps a hidden file and a symlink in the walk so each is classified
+# rather than dropped (WR-11). Sorting is bytewise; the script does not use locale.
+my @raw;
+open(my $find, '-|', 'find', $root, '!', '-type', 'd', '-print0') or refuse('find');
+{
+    local $/ = "\0";
+    while (my $p = <$find>) {
+        chomp $p;
+        push @raw, $p if length $p;
+    }
+}
+close($find) or refuse('find');
+my @paths = sort { $a cmp $b } @raw;
+
+my @rows;
+my ($files, $content, $skipped) = (0, 0, 0);
+for my $abs (@paths) {
+    my $rel = $abs;
+    $rel =~ s/^\Q$root\E\/?//;
+    refuse('path_token') if $rel =~ /[\x00-\x1f\x7f]/ || $rel =~ /^-/ || $rel =~ m{^/} || $rel =~ m{(?:^|/)\.\.(?:/|$)};
+    # '::' is the archive/member separator; a direct file whose name contains it must never be emitted as a
+    # content row, or the checker and the sweep would read its name as an archive reference (WR-04)
+    refuse('member_separator') if $rel =~ /::/;
+    $files++;
+    if (-l $abs) {
+        $skipped++;
+        push @rows, [sprintf('s%03d', $skipped), 'skip', $rel, '-', 'symlink'];
+    } elsif (! -f $abs) {
+        # a FIFO, socket or device node is neither content nor a missing file: classify it explicitly so the
+        # checker accepts the same tree and the sweep never hands a blocking descriptor to the runner (WR-02)
+        $skipped++;
+        push @rows, [sprintf('s%03d', $skipped), 'skip', $rel, '-', 'unsupported_type'];
+    } elsif (basename($rel) =~ /^\./) {
+        $skipped++;
+        push @rows, [sprintf('s%03d', $skipped), 'skip', $rel, '-', 'hidden'];
+    } elsif ($rel =~ /\.pce$/i) {
+        $content++;
+        push @rows, [sprintf('t%03d', $content), 'content', $rel, $console, '-'];
+    } elsif ($rel =~ /\.zip$/i) {
+        my $members = list_zip($abs);
+        my @pce = grep { $_->[2] eq 'regular' && $_->[0] =~ /\.pce$/i } @$members;
+        if (@pce) {
+            for my $member (@pce) {
+                my $name = $member->[0];
+                refuse('member_separator') if $name =~ /::/;
+                $content++;
+                push @rows, [sprintf('t%03d', $content), 'content', $rel . '::' . $name, $console, '-'];
+            }
+        } else {
+            $skipped++;
+            push @rows, [sprintf('s%03d', $skipped), 'skip', $rel, '-', 'no_pce_member'];
+        }
+    } else {
+        $skipped++;
+        push @rows, [sprintf('s%03d', $skipped), 'skip', $rel, '-', 'unsupported_extension'];
+    }
+}
+
+# tempfile croaks on an unwritable manifest directory; turn that into the documented exit-2 refusal (WR-14)
+my ($tfh, $tpath);
+eval { ($tfh, $tpath) = tempfile('library-manifest.XXXXXX', DIR => $mdir, UNLINK => 0); 1 }
+    or refuse('write');
+refuse('write') unless defined $tfh && defined $tpath;
+print {$tfh} "LIBRARY_MANIFEST format=1 evidence=none\n";
+for my $row (@rows) {
+    print {$tfh} join("\t", @$row), "\n";
+}
+close($tfh) or do { unlink $tpath; refuse('write') };
+rename($tpath, $mpath) or do { unlink $tpath; refuse('write') };
+
+printf "LIBRARY_MANIFEST_COMPLETE files=%d content=%d skipped=%d evidence=none\n", $files, $content, $skipped;
+exit 0;

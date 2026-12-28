@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The carry bytes are load-bearing in the save comparison (DC-02): admit restores one byte of the derived carry differently, and the
+# state proof's oversized-buffer save must be refused. The proof checks for a pending carry before that save, so the comparison has
+# bytes to compare.
+tag=rule-state-carry-bytes
+file=hosts/libretro/ds_state.c
+anchor=memcpy(derived->carry, carry, DS_STATE_CARRY_BYTES);
+replace=memcpy(derived->carry, carry, DS_STATE_CARRY_BYTES); derived->carry[0] ^= 1u;

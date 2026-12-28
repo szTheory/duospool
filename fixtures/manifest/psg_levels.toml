@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Fixture manifest entry (v1.21 follow-up): one authored HuCard image of fixtures/src/psg_levels.s.
+# The bytes are assembled in the gate by ca65 and ld65 and are never committed.
+id = "psg_levels"
+kind = "authored"
+source = "fixtures/src/psg_levels.s"
+recipe = "psg-levels: ca65 --cpu huc6280 -D ROMBANKS=32 -I fixtures/lib -o build/gate/fx/psg-levels.o fixtures/src/psg_levels.s; ld65 -C fixtures/lib/hucard.cfg -D ROMBANKS=32 -o build/gate/fixtures/psg-levels.pce build/gate/fx/psg-levels.o"
+toolchain = "cc65 V2.19 (ca65 prints V2.18; identity by encoding-matrix bytes), Homebrew bottle 2.19 locally, hashed by sha256sum or shasum -a 256"
+size = 262144
+sha256 = "e6135427b924d092cdd4ff3e90c3e67dbbd6b963c89ca58e1f29a9963d5b1dee"
+licence = "0BSD"
+notices = "none: assembled at gate time from the project-owned sources fixtures/src/psg_levels.s and fixtures/lib/*.inc and hucard.cfg (0BSD); no HuC, PCEAS or cc65 library or startup code, no emulator code, no game content"
+redistribution = "generated-not-committed"
+meaning = "Authored PSG level-sweep HuCard of 256 KiB: channel 0 at AL 31, 24, 16, 8, 4, 2 and 1 for 30 frames each, then channels 0+1, 0..2 and 0..5 at AL 16 for 30 frames each, all at F = $100 + 32c. It judges nothing; the DSPA stream is the evidence. An E4 triage aid, not a support claim."
+verdict_source = "manual-cite:H8-24+manual-cite:P8-3+manual-cite:P8-4"

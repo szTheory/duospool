@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The output rounding (DC-04): the output rounds half away from zero, and this rule replaces it with `acc >> 16`, which floors a
+# negative accumulator. The unit test's negative-step tail must then report a non-zero output instead of zero.
+tag=rule-state-dc-block-out-floor
+file=hosts/libretro/dc_block.h
+anchor=out = acc >= 0 ? (acc + 32768) / 65536 : (acc - 32768) / 65536;
+replace=out = acc >> 16;

@@ -11,6 +11,7 @@ run	target	ds_api_test
 run	target	ds_runner
 run	target	duospool_libretro
 run	target	libretro_harness
+run	target	dc_block_test
 run	target	state_golden
 skip	target	ds_headless	artifact.c relies on lstat symlink refusal and POSIX mkdir, so the headless runner is not claimed on Windows
 skip	target	ds_fuzz_replay	the fuzz corpus replay and its controls belong to the full gate, which does not run on Windows

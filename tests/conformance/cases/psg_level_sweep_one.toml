@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The loop-disabled half of the plan 53-01 meta-control (LEVEL-02; kind psg_level_sweep of psgkinds.c with expect rows=one). It fills the same 8,192-point matrix through the same ls_fill and calls the same ls_judge, but with full = 0: only the fixed points are judged
+# (the top, the named zero boundaries, the hand-derived anchors, the fixed equivalence pair, the six asymmetric probes, chON 0, level 0 and six channels) and none of the per-axis loops run. It reads no AL 9 point, so the AL-9 plateau the full sweep catches survives here; the fault companion
+# proves exactly that pair of outcomes in one case. Evidence tier E0, ASSUMED:LED-AUD-0009, ASSUMED:LED-AUD-0008.
+id = "psg_level_sweep_one"
+kind = "psg_level_sweep"
+fixture = "plain-256k"
+request = ""
+expect = "rows=one"
+meaning = "The loop-disabled half of the meta-control: the same judge and the same 8,192-point fill, but the per-axis loops are off, so only the fixed points are judged; it reads no AL 9 point, so the AL-9 plateau survives here while the full sweep catches it (E0, ASSUMED:LED-AUD-0009/0008)"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []

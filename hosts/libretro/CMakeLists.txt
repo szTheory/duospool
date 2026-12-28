@@ -49,4 +49,8 @@ if(DUOSPOOL_LIBRETRO_TEST)
   add_executable(state_golden ${PROJECT_SOURCE_DIR}/tests/state/state_golden.c ds_state.c)
   target_include_directories(state_golden PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core ${PROJECT_SOURCE_DIR}/tests/state)
   target_link_libraries(state_golden PRIVATE duospool)
+
+  # the DC blocker's coefficient, 1/e settle and Q16 residual: header-only, so the test links no library (phase 52; DC-01, DC-04)
+  add_executable(dc_block_test ${PROJECT_SOURCE_DIR}/tests/state/dc_block_test.c)
+  target_include_directories(dc_block_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 endif()

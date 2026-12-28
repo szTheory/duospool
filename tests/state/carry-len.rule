@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The carry length is load-bearing in the save comparison (DC-02): admit restores a zero length, which differs from the live one, and
+# the state proof's oversized-buffer save must be refused.
+tag=rule-state-carry-len
+file=hosts/libretro/ds_state.c
+anchor=derived->carry_len = carry_len;
+replace=derived->carry_len = 0u;

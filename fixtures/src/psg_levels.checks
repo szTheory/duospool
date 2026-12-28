@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# psg_levels.checks - one row per CHECK of fixtures/src/psg_levels.s (v1.21 follow-up; E4 triage aid).
+# Columns separated by one TAB: check index (1-based), slug, class tag, meaning. The single check reads the
+# fixture's own level table (GUEST); the sound is judged by the DSPA stream, not by a DSV check.
+# A pass is not a support claim (ER-4).
+id=90
+checks=1
+1	level-table-first-byte	GUEST:dsv-table	The first level byte is AL 31 with chON set: $9F

@@ -37,6 +37,9 @@ cmake --preset gate-windows
 cmake --build --preset gate-windows --target $targets
 echo "PLATFORM_WINDOWS built $(echo $targets)"
 
+# every run target row is exercised; the DC blocker is header-only and links nothing, so it runs directly
+step dc-block '^DC_BLOCK_PASS ' "$bd/hosts/libretro/dc_block_test"
+
 cases=$(awk '$0 !~ /^#/ && NF { n++ } END { print n + 0 }' tests/api/CASES)
 step api "^APITEST_TOTAL $cases\$" "$bd/ds_api_test" "$fx"
 passed=$(grep -c '^APITEST [A-Za-z0-9_]* PASS$' build/platform-step.txt || true)
@@ -46,7 +49,7 @@ step conformance '^STATUS platform ok n=' sh scripts/conformance-run platform --
 
 harness=$bd/hosts/libretro/libretro_harness
 module=$bd/hosts/libretro/duospool_libretro.dll
-step state-golden '^GOLDEN_OK rows=15$' sh scripts/state-golden check --tool "$bd/hosts/libretro/state_golden" --rom "$fx/consumer-io.pce" --rom "$fx/spr-basic.pce"
+step state-golden '^GOLDEN_OK rows=22 judged=15$' sh scripts/state-golden check --tool "$bd/hosts/libretro/state_golden" --rom "$fx/consumer-io.pce" --rom "$fx/spr-basic.pce"
 step libretro '^LIBRETRO_RESULT ok frames=60 cycles=2 ' "$harness" --core "$module" --rom "$fx/consumer-io.pce" --frames 60 --cycles 2
 step state-roundtrip '^LIBRETRO_STATE ok bytes=[1-9][0-9]* frames=4$' "$harness" --state-roundtrip --core "$module" --rom "$fx/consumer-io.pce"
 step digests '^PLATFORM_DIGEST ok rows=3 ' sh scripts/platform-digest "$harness" "$module" "$fx"

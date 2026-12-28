@@ -57,6 +57,8 @@ static void reset_live(void)
     g.machine_time = pristine_adapter.machine_time;
     g.last_mask = pristine_adapter.last_mask;
     g.have_last_mask = pristine_adapter.have_last_mask;
+    g.dc_l = pristine_adapter.dc_l;
+    g.dc_r = pristine_adapter.dc_r;
 }
 
 static void case_fail(const char *name, const char *got, const char *want)
@@ -65,14 +67,16 @@ static void case_fail(const char *name, const char *got, const char *want)
     failures++;
 }
 
-/* the player texts, written again here so that a changed or swapped text in the adapter is seen */
+/* the player texts, written again here so that a changed or swapped text in the adapter is seen. The format case is not keyed by
+ * reason alone: its two envelope directions have distinct texts, so they are judged separately below. */
+#define FORMAT_OLDER_TEXT "DuoSpool: state not loaded: saved by an older DuoSpool version. Nothing changed. Start a new slot."
+#define FORMAT_NEWER_TEXT "DuoSpool: state not loaded: saved by a newer DuoSpool version. Nothing changed. Update DuoSpool to load it."
 static const struct {
     const char *reason;
     const char *text;
 } messages[] = {
     {"not_ready", "DuoSpool: state not loaded. It cannot be loaded right now. Nothing changed."},
     {"not_state", "DuoSpool: state not loaded: not a DuoSpool state. Nothing changed."},
-    {"format", "DuoSpool: state not loaded: made by an incompatible DuoSpool version. Nothing changed. Use the version that saved it."},
     {"length", "DuoSpool: state not loaded: the file is damaged or invalid. Nothing changed."},
     {"damaged", "DuoSpool: state not loaded: the file is damaged or invalid. Nothing changed."},
     {"emulator", "DuoSpool: state not loaded: made by an incompatible DuoSpool version. Nothing changed. Use the version that saved it."},
@@ -82,6 +86,7 @@ static const struct {
 };
 #define MESSAGE_COUNT (sizeof messages / sizeof messages[0])
 static int message_seen[MESSAGE_COUNT];
+static int format_seen[2]; /* [0] the older direction, [1] the newer one */
 
 static void forget_messages(void)
 {
@@ -99,27 +104,44 @@ static void no_message(const char *name)
     }
 }
 
-/* one refused load asked for exactly one message, on the path this frontend offers, with the text of its reason */
+/* one refused load asked for exactly one message, on the path this frontend offers, with the text of its reason. The format reason
+ * carries a detail direction and two texts; every other reason is keyed by its reason alone. */
 static void judge_message(const char *name, const char *want)
 {
     const int basic = host_message_version == 0u || host_message_ext_refused;
+    const char *expected_text = NULL;
     size_t i;
 
-    for (i = 0u; i < MESSAGE_COUNT; i++) {
-        size_t len = strlen(messages[i].reason);
+    if (strncmp(want + 7, "format", 6u) == 0 && want[13] == ' ') {
+        const char *detail = strstr(want, " detail=");
 
-        if (strncmp(want + 7, messages[i].reason, len) == 0 && want[7u + len] == ' ') {
-            break;
+        if (detail != NULL && strcmp(detail + 8, "older") == 0) {
+            expected_text = FORMAT_OLDER_TEXT;
+            format_seen[0] = 1;
+        } else if (detail != NULL && strcmp(detail + 8, "newer") == 0) {
+            expected_text = FORMAT_NEWER_TEXT;
+            format_seen[1] = 1;
+        } else {
+            harness_stop("a format refusal without a direction");
+        }
+    } else {
+        for (i = 0u; i < MESSAGE_COUNT; i++) {
+            size_t len = strlen(messages[i].reason);
+
+            if (strncmp(want + 7, messages[i].reason, len) == 0 && want[7u + len] == ' ') {
+                expected_text = messages[i].text;
+                message_seen[i] = 1;
+                break;
+            }
+        }
+        if (expected_text == NULL) {
+            harness_stop("a refusal reason without an expected message");
         }
     }
-    if (i == MESSAGE_COUNT) {
-        harness_stop("a refusal reason without an expected message");
-    }
-    message_seen[i] = 1;
     if (host_ext_messages + host_basic_messages == 0u) {
         case_fail(name, "no-message", want);
     } else if (host_ext_messages != (basic ? 0u : 1u) || host_basic_messages != (basic ? 1u : 0u) ||
-               strcmp(host_message_text, messages[i].text) != 0 ||
+               strcmp(host_message_text, expected_text) != 0 ||
                (basic ? host_message_frames != 240u
                       : host_message.duration != 4000u || host_message.priority != 2u || host_message.level != RETRO_LOG_WARN ||
                             host_message.target != RETRO_MESSAGE_TARGET_ALL ||
@@ -177,7 +199,9 @@ struct range {
 
 #define HEADER_RANGE(n, o, w) {#n, (o), (w), 0},
 #define CARRY_RANGE(n, o, w) {#n, DS_STATE_OFF_CARRY + (o), (w), 0},
-static struct range ranges[] = {DS_STATE_HEADER_FIELDS(HEADER_RANGE) DS_STATE_CARRY_FIELDS(CARRY_RANGE)};
+#define FILTER_RANGE(n, o, w) {#n, DS_STATE_OFF_FILTER + (o), (w), 0},
+static struct range ranges[] = {DS_STATE_HEADER_FIELDS(HEADER_RANGE) DS_STATE_CARRY_FIELDS(CARRY_RANGE)
+                                    DS_STATE_FILTER_FIELDS(FILTER_RANGE)};
 #define RANGE_COUNT (sizeof ranges / sizeof ranges[0])
 
 static void cover(void)
@@ -262,7 +286,8 @@ static void envelope_cases(void)
     }
 
     flip_case("magic", DS_STATE_OFF_MAGIC, "reason=not_state detail=-");
-    envelope_case("envelope", DS_STATE_OFF_ENVELOPE, 4u, DS_STATE_ENVELOPE_VERSION + 1u, "reason=format detail=-");
+    envelope_case("envelope", DS_STATE_OFF_ENVELOPE, 4u, DS_STATE_ENVELOPE_VERSION + 1u, "reason=format detail=newer");
+    envelope_case("envelope-older", DS_STATE_OFF_ENVELOPE, 4u, DS_STATE_ENVELOPE_VERSION - 1u, "reason=format detail=older");
     envelope_case("serial", DS_STATE_OFF_SERIAL, 4u, DS_SERIAL_VERSION + 1u, "reason=emulator detail=serial");
     envelope_case("epoch", DS_STATE_OFF_EPOCH, 4u, DS_BEHAVIOUR_EPOCH + 1u, "reason=emulator detail=epoch");
     envelope_case("total", DS_STATE_OFF_TOTAL, 4u, state_size + 1u, "reason=length detail=-");
@@ -281,6 +306,11 @@ static void envelope_cases(void)
     envelope_case("rec_line", carry + 12u, 2u, 1u, "reason=invalid detail=carry_record");
     envelope_case("rec_reserved", carry + 56u, 8u, 1u, "reason=invalid detail=carry_record");
     flip_case("carry_padding", carry + pristine_adapter.carry_len, "reason=invalid detail=carry_padding");
+    /* the filter region: every byte is a value the load serializes back unchanged and the next frame continues from */
+    flip_case("dc_l_acc", DS_STATE_OFF_FILTER + 0u, "ok");
+    flip_case("dc_l_prev", DS_STATE_OFF_FILTER + 4u, "ok");
+    flip_case("dc_r_acc", DS_STATE_OFF_FILTER + 6u, "ok");
+    flip_case("dc_r_prev", DS_STATE_OFF_FILTER + 10u, "ok");
     /* the record bytes nothing reads: any value loads and a frame runs */
     flip_case("rec_other_0", carry + 0u, "ok");
     flip_case("rec_other_14", carry + 14u, "ok");
@@ -739,6 +769,15 @@ static void message_cases(void)
             failures++;
         }
     }
+    /* the two format directions have distinct texts, so each must be seen */
+    if (!format_seen[0]) {
+        printf("STATE_MESSAGE_UNCOVERED reason=format detail=older\n");
+        failures++;
+    }
+    if (!format_seen[1]) {
+        printf("STATE_MESSAGE_UNCOVERED reason=format detail=newer\n");
+        failures++;
+    }
 
     /* last: RetroArch calls retro_set_environment again with every query refused; the log and the message must survive it */
     host_ignored = 1;
@@ -791,9 +830,9 @@ int main(int argc, char **argv)
         harness_stop("could not boot and run the ROM");
     }
     state_size = ds_state_size();
-    if (state_size != (size_t)DS_STATE_HEADER_BYTES + DS_STATE_CARRY_BYTES + ds_snapshot_size() + DS_STATE_HASH_BYTES ||
+    if (state_size != (size_t)DS_STATE_HEADER_BYTES + DS_STATE_CARRY_BYTES + DS_STATE_FILTER_BYTES + ds_snapshot_size() + DS_STATE_HASH_BYTES ||
         state_size != retro_serialize_size()) {
-        harness_stop("the state size is not header, carry, snapshot and hash");
+        harness_stop("the state size is not header, carry, filter, snapshot and hash");
     }
     baseline = malloc(state_size);
     candidate = malloc(state_size);

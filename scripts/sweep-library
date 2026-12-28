@@ -2,19 +2,63 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
-# sweep-library - the owner-local compatibility sweep (quick task 261217-swp). It runs every *.pce file under DIR, one duospool-run process per run, each in a fresh temporary directory under a watchdog, and places it on the closed ladder
-#   refused(reason) > admitted > video > non-uniform > audio > responds
-# A rung needs every rung below it. video: at least --min-frames frames with a non-black dot. non-uniform: at least --min-frames frames whose display lines hold two colours. audio: at least --min-changes PCM frames differ from
-# the one before, on either of the two runs. responds: a second run under a fixed press script gives other video or other audio. The flag silent_without_input=1 says that the run without input stayed below the audio threshold,
-# so with audio=1 the sound was heard only under the press script. The press script sends RUN three times early (a later RUN can leave a game paused), then only I; --print-press prints it and runs nothing. A run that hangs, overruns or fails after boot is error(reason), outside the ladder. A title below audio is run again with the
-# other console value, and other=advances says that it then climbs higher. Failures are grouped by rung, reason, first unmodelled access and that flag.
+# sweep-library - the owner-local compatibility sweep (quick task 261217-swp), refactored by plan 56-05 onto the Phase 56
+# producer and classifier. It runs every *.pce file under DIR through scripts/baseline-observe, one observation record
+# per title, and places the record on the closed ladder of scripts/lib/baseline-ladder.awk:
+#   refused(reason) | error(reason) | bounded_deterministic | admitted | vdc_programmed | first_scene | responds | audio_enabled
+# The headline is the first gap in that order, never a rank, a percentage or a count, and every observation is printed
+# for every title. The producer owns the runs, the observations and their numbers; the classifier is pure; this driver
+# owns only the report and the console fallback. A producer or classifier exit 2 is a harness error (exit 2), never a
+# title verdict.
+#
+# The press script sends RUN three times early (a later RUN can leave a game paused), then only I; --print-press prints
+# it and runs nothing. A title whose headline is admitted, vdc_programmed or first_scene is observed again with the other
+# console value (io_1000_d6_value 1 -> 0 or 0 -> 1), and other=advances says that the second headline is later in the
+# declared order. Failures are grouped by headline, reason, first unmodelled access and the silent_without_input flag.
 # Every observation is E0 (repeatability of this implementation). No rung says a title works. DIR is only read.
 #
-# usage: sweep-library [--runner PATH] [--until-mclk N] [--timeout S] [--min-frames N] [--min-changes N] [--report FILE] DIR
+# Plan 59-01 adds the manifest lane: --manifest FILE --root DIR --records DIR runs one content row per record, extracts
+# an archive member into a fresh private temp directory, writes <records>/<id>.rec, and writes the report with the id,
+# the bound and the three digests appended after the file column. --aggregate FILE writes the counts-only public
+# aggregate through scripts/lib/aggregate-lint.awk before publishing. The manifest is the denominator: the checker
+# scripts/baseline-check manifest reconciles it with the records and the root.
+#
+# old -> new mapping (a rename is not accepted; PITFALLS P1). Each old rung, and what it did not prove:
+#   video        -> first_scene    old proved a non-black dot in --min-frames frames, not 30 consecutive frames at the
+#                                  declared 256-dot active width with at least 8 non-black dots and two colours.
+#   non-uniform  -> first_scene    old proved two colours somewhere in a frame, not the same two-colour frame held across
+#                                  a contiguous 30-frame window.
+#   audio        -> audio_enabled  old proved PCM moved on either run, not that a PSG channel was enabled (chON, volume,
+#                (+ pcm_varies)     balance, frequency or DDA, main balance), and it could not see an enabled channel that
+#                                  stays silent. pcm_varies is now a separate descriptor, never a rung.
+#   responds     -> responds       old proved the two runs' files differ, not that the change follows the press: the new
+#                                  observation requires prefix equality before press_mclk and a first difference at or
+#                                  after it.
+#   admitted     -> admitted       old proved the loader accepted the image, not that the guest programmed geometry;
+#                (+ vdc_programmed) vdc_programmed is the separate geometry observation.
+#   (none)       -> bounded_deterministic  new: the run reached the machine-time bound and two fresh processes produced
+#                                  identical video, PCM and PSG digests. The old ladder had no bound or determinism clause.
+# silent_without_input is NOT a rename. Old: the no-input run's PCM changes stayed below --min-changes. New: the
+# no-input run has audio_enabled=0 and the press run has audio_enabled=1 (the producer's audio_requires_input
+# descriptor). Its value changes for a-admitted, b-video, c-nonuniform and g-counts (all now 0, because neither run
+# enables a channel), and the FLAG count over the old nine gate probes drops from titles=5 to titles=1 (i-wake only).
+#
+# usage: sweep-library [--runner PATH] [--until-mclk N] [--timeout S] [--jobs N] [--report FILE]
+#          [--aggregate FILE] [--min-group N] [--manifest FILE --root DIR --records DIR]
+#          [--compare PREVIOUS_REPORT] [DIR]
 #   --until-mclk N  machine time of each run (default 644318100, thirty seconds)
+#   --jobs N        observations in flight at once (default 1); the records and their order do not depend on it
 #   --report FILE   one tab-separated row per title, WITH file names. Inside this work tree it must be a gitignored path.
+#                   With --compare it is the CURRENT report that is read, not written.
+#   --manifest FILE one content row per title: id kind path console reason (plan 59-01)
+#   --root DIR      the content root the manifest paths are relative to (manifest mode only)
+#   --records DIR   one producer record per content row, named <id>.rec (manifest mode only)
+#   --aggregate FILE  the counts-only public aggregate; refused under docs/ and on a tracked path
+#   --min-group N   the aggregate's minimum group size (default 3); 1 is refused
+#   --compare PREVIOUS_REPORT  read PREVIOUS and the --report CURRENT, run no title, and print one neutral-id
+#                   CHANGE line per difference; a different manifest_sha256 is refused (plan 59-02)
 # stdout: counts only, no file name and no path, every line ending evidence=none
-# exit  : 0 a complete sweep | 2 usage, no input or a harness error
+# exit  : 0 a complete sweep | 2 usage, no input, a refusal or a harness error
 set -eu
 LC_ALL=C; export LC_ALL
 here=$(cd "$(dirname "$0")" && pwd)
@@ -22,22 +66,39 @@ root=$(dirname "$here")
 
 die() { printf 'SWEEP_LADDER_REFUSED reason=%s evidence=none\n' "$1"; exit 2; }
 is_uint() { case $1 in ''|*[!0-9]*) return 1 ;; esac; return 0; }
+sha_file() {
+  if command -v sha256sum > /dev/null 2>&1; then
+    sha256sum "$1" | awk '{ print $1 }'
+  else
+    shasum -a 256 "$1" | awk '{ print $1 }'
+  fi
+}
 
 runner=$root/build/gate/duospool-run
 until=644318100     # thirty seconds of machine time
 limit=360           # wall seconds per run
-min_frames=30
-min_changes=1000
+jobs=1
 report=""
 print_press=0
+manifest=""
+rootdir=""
+records=""
+aggregate=""
+min_group=3
+compare=""
 while [ $# -gt 0 ]; do
   case $1 in
     --runner) [ $# -ge 2 ] || die usage; runner=$2; shift 2 ;;
     --until-mclk) [ $# -ge 2 ] || die usage; until=$2; shift 2 ;;
     --timeout) [ $# -ge 2 ] || die usage; limit=$2; shift 2 ;;
-    --min-frames) [ $# -ge 2 ] || die usage; min_frames=$2; shift 2 ;;
-    --min-changes) [ $# -ge 2 ] || die usage; min_changes=$2; shift 2 ;;
+    --jobs) [ $# -ge 2 ] || die usage; jobs=$2; shift 2 ;;
     --report) [ $# -ge 2 ] || die usage; report=$2; shift 2 ;;
+    --manifest) [ $# -ge 2 ] || die usage; manifest=$2; shift 2 ;;
+    --root) [ $# -ge 2 ] || die usage; rootdir=$2; shift 2 ;;
+    --records) [ $# -ge 2 ] || die usage; records=$2; shift 2 ;;
+    --aggregate) [ $# -ge 2 ] || die usage; aggregate=$2; shift 2 ;;
+    --min-group) [ $# -ge 2 ] || die usage; min_group=$2; shift 2 ;;
+    --compare) [ $# -ge 2 ] || die usage; compare=$2; shift 2 ;;
     --print-press) print_press=1; shift ;;
     -*) die usage ;;
     *) break ;;
@@ -59,20 +120,186 @@ if [ "$print_press" -eq 1 ]; then
   press_script "$until"
   exit 0
 fi
-[ $# -eq 1 ] || die usage
-dir=$1
-for v in "$until" "$limit" "$min_frames" "$min_changes"; do is_uint "$v" || die usage; done
-[ -d "$dir" ] || die no_directory
-[ -x "$runner" ] || die no_runner
-runner=$(cd "$(dirname "$runner")" && pwd)/$(basename "$runner")
-dir=$(cd "$dir" && pwd)
 
-if [ -n "$report" ]; then
-  rdir=$(cd "$(dirname "$report")" 2>/dev/null && pwd -P) || die report_directory
-  report=$rdir/$(basename "$report")
-  top=$(git -C "$rdir" rev-parse --show-toplevel 2>/dev/null || true)
-  # names are owner data: a report inside a work tree must be ignored by it
-  if [ -n "$top" ] && ! git -C "$rdir" check-ignore -q "$report"; then die report_would_be_tracked; fi
+# --compare PREVIOUS_REPORT --report CURRENT_REPORT: read two private reports, run no title, and print one neutral-id
+# CHANGE line per difference. The two reports must share a manifest_sha256, so a changed denominator is never compared
+# as if it were the same. Report content is parsed by awk only; no shell interpolation of a row.
+if [ -n "$compare" ]; then
+  [ $# -eq 0 ] || die usage
+  [ -n "$report" ] || die usage
+  [ -f "$compare" ] || { printf 'OWN_COMPARE_REFUSED reason=format evidence=none\n'; exit 2; }
+  [ -f "$report" ] || { printf 'OWN_COMPARE_REFUSED reason=format evidence=none\n'; exit 2; }
+  awk -F '\t' '
+    function hex64(s) { return length(s) == 64 && s ~ /^[0-9a-f]+$/ }
+    function digest_ok(s) { return s == "" || s == "none" || hex64(s) }
+    function flag_ok(t,   p) {
+      if (t !~ /=/) return 0
+      split(t, p, "=")
+      if (p[1] == "responds" && p[2] == "unknown") return 1
+      if (p[1] ~ /^(admitted|vdc_programmed|first_scene|responds|audio_enabled|bounded_deterministic|silent_without_input)$/ && p[2] ~ /^[01]$/) return 1
+      return 0
+    }
+    function emit(line) { print line; changes++ }
+    BEGIN {
+      fileidx = 0; format_bad = 0; ids_bad = 0
+      expected = "rung\treason\tfirst_unmodelled\tother_console\tflags\tunmodelled\tfile\tid\tbound_mclk\tdigest_video\tdigest_pcm\tdigest_psg"
+      split("admitted vdc_programmed first_scene responds audio_enabled bounded_deterministic silent_without_input", obsnames, " ")
+    }
+    FNR == 1 {
+      fileidx++
+      if ($0 !~ /^# SWEEP_REPORT format=1 /) { format_bad = 1; next }
+      n = split($0, w, " "); h = ""
+      for (i = 1; i <= n; i++) if (w[i] ~ /^manifest_sha256=/) h = substr(w[i], 17)
+      if (!(h == "none" || hex64(h))) { format_bad = 1; next }
+      mhash[fileidx] = h; seen_header[fileidx] = 1
+      next
+    }
+    FNR == 2 {
+      if ($0 != expected) format_bad = 1
+      seen_cols[fileidx] = 1
+      next
+    }
+    {
+      if (NF != 12) { format_bad = 1; next }
+      id = $8
+      # the id and every value copied into a CHANGE line are validated at the boundary, so a stale or
+      # hand-edited report cannot leak a path or arbitrary text (WR-03)
+      if (id !~ /^[ts][0-9][0-9]*$/) { ids_bad = 1; next }
+      if ($2 !~ /^[A-Za-z0-9._:-]*$/) { format_bad = 1; next }
+      if ($3 !~ /^[A-Za-z0-9._:@-]+$/) { format_bad = 1; next }
+      if ($4 !~ /^(-|same|advances)$/) { format_bad = 1; next }
+      if (index($6, "/") > 0) { format_bad = 1; next }
+      if ($9 !~ /^[0-9]+$/) { format_bad = 1; next }
+      if (!digest_ok($10) || !digest_ok($11) || !digest_ok($12)) { format_bad = 1; next }
+      nf = split($5, ft, " ")
+      okf = 1
+      for (i = 1; i <= nf; i++) if (!flag_ok(ft[i])) okf = 0
+      if (!okf) { format_bad = 1; next }
+      if (fileidx == 1) {
+        if (!(id in prev_seen)) { prev_order[++order_prev] = id; prev_seen[id] = 1 }
+        prev_flags[id] = $5; prev_bound[id] = $9
+        prev_dv[id] = $10; prev_dp[id] = $11; prev_dg[id] = $12
+        prev_reason[id] = $2; prev_first[id] = $3; prev_other[id] = $4; prev_unmod[id] = $6
+      } else if (fileidx == 2) {
+        if (!(id in cur_seen)) { cur_order[++order_cur] = id; cur_seen[id] = 1 }
+        cur_flags[id] = $5; cur_bound[id] = $9
+        cur_dv[id] = $10; cur_dp[id] = $11; cur_dg[id] = $12
+        cur_reason[id] = $2; cur_first[id] = $3; cur_other[id] = $4; cur_unmod[id] = $6
+      }
+    }
+    END {
+      if (fileidx != 2 || !(1 in seen_header) || !(2 in seen_header) || !(1 in seen_cols) || !(2 in seen_cols)) format_bad = 1
+      if (format_bad) { print "OWN_COMPARE_REFUSED reason=format evidence=none"; exit 2 }
+      if (ids_bad) { print "OWN_COMPARE_REFUSED reason=ids evidence=none"; exit 2 }
+      if (mhash[1] != mhash[2]) { print "OWN_COMPARE_REFUSED reason=manifest evidence=none"; exit 2 }
+      changes = 0
+      print "LIBRARY_COMPARE format=1 evidence=none"
+      for (i = 1; i <= order_prev; i++) {
+        id = prev_order[i]
+        if (!(id in cur_seen)) { emit("CHANGE kind=title id=" id " change=gone evidence=none"); continue }
+        n = split(prev_flags[id], pk, " ")
+        for (j = 1; j <= n; j++) { split(pk[j], p, "="); pv[id, p[1]] = p[2] }
+        n = split(cur_flags[id], ck, " ")
+        for (j = 1; j <= n; j++) { split(ck[j], p, "="); cv[id, p[1]] = p[2] }
+        for (j = 1; j <= 7; j++) {
+          name = obsnames[j]
+          a = ((id, name) in pv) ? pv[id, name] : "unknown"
+          b = ((id, name) in cv) ? cv[id, name] : "unknown"
+          if (a != b) emit("CHANGE kind=observation id=" id " name=" name " from=" a " to=" b " evidence=none")
+        }
+        if (prev_reason[id] != cur_reason[id]) emit("CHANGE kind=reason id=" id " change=changed evidence=none")
+        if (prev_first[id] != cur_first[id]) emit("CHANGE kind=first_unmodelled id=" id " change=changed evidence=none")
+        if (prev_other[id] != cur_other[id]) emit("CHANGE kind=other_console id=" id " change=changed evidence=none")
+        if (prev_unmod[id] != cur_unmod[id]) emit("CHANGE kind=unmodelled id=" id " change=changed evidence=none")
+        if (prev_dv[id] != cur_dv[id]) emit("CHANGE kind=digest id=" id " name=video change=changed evidence=none")
+        if (prev_dp[id] != cur_dp[id]) emit("CHANGE kind=digest id=" id " name=pcm change=changed evidence=none")
+        if (prev_dg[id] != cur_dg[id]) emit("CHANGE kind=digest id=" id " name=psg change=changed evidence=none")
+        if (prev_bound[id] != cur_bound[id]) emit("CHANGE kind=budget id=" id " from=" prev_bound[id] " to=" cur_bound[id] " evidence=none")
+      }
+      for (i = 1; i <= order_cur; i++) {
+        id = cur_order[i]
+        if (!(id in prev_seen)) emit("CHANGE kind=title id=" id " change=new evidence=none")
+      }
+      print "LIBRARY_COMPARE_COMPLETE changes=" changes " evidence=none"
+    }
+  ' "$compare" "$report"
+  exit 0
+fi
+
+for v in "$until" "$limit" "$jobs" "$min_group"; do is_uint "$v" || die usage; done
+[ "$jobs" -ge 1 ] || die usage
+[ "$min_group" -ge 2 ] || { printf 'OWN_AGGREGATE_REFUSED reason=min_group evidence=none\n'; exit 2; }
+
+# --aggregate with --report and neither --manifest nor a positional DIR reads the report and writes the aggregate only.
+aggregate_from_report=0
+if [ -z "$manifest" ] && [ $# -eq 0 ] && [ -n "$report" ] && [ -n "$aggregate" ]; then
+  aggregate_from_report=1
+fi
+
+manifest_mode=0
+if [ "$aggregate_from_report" -eq 0 ]; then
+  if [ -n "$manifest" ]; then
+    manifest_mode=1
+    [ $# -eq 0 ] || die usage
+    [ -n "$rootdir" ] || die usage
+    [ -n "$records" ] || die usage
+    [ -d "$rootdir" ] || die no_directory
+    [ -f "$manifest" ] || die manifest_missing
+  else
+    [ $# -eq 1 ] || die usage
+    dir=$1
+    [ -d "$dir" ] || die no_directory
+  fi
+  [ -x "$runner" ] || die no_runner
+  runner=$(cd "$(dirname "$runner")" && pwd)/$(basename "$runner")
+  if [ "$manifest_mode" -eq 1 ]; then
+    rootdir=$(cd "$rootdir" && pwd)
+    manifest=$(cd "$(dirname "$manifest")" && pwd -P)/$(basename "$manifest")
+  else
+    dir=$(cd "$dir" && pwd)
+  fi
+fi
+
+# private_path PATH LABEL [OWN_AGGREGATE]: resolve PATH and refuse a path inside a work tree that would be tracked.
+# Names, records and aggregates are owner data: the same guard the report has carried since the owner sweep. The optional
+# third argument selects the aggregate's own refusal code. Sets pp_path.
+private_path() {
+  pp_dir=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || die "${2}_directory"
+  pp_path=$pp_dir/$(basename "$1")
+  # a symlink at the final component could follow the write to a tracked target (WR-10)
+  if [ -L "$pp_path" ]; then
+    if [ "${3:-}" = own_aggregate ]; then printf 'OWN_AGGREGATE_REFUSED reason=symlink evidence=none\n'; exit 2; fi
+    die symlink
+  fi
+  pp_top=$(git -C "$pp_dir" rev-parse --show-toplevel 2>/dev/null || true)
+  if [ -n "$pp_top" ] && ! git -C "$pp_dir" check-ignore -q "$pp_path"; then
+    if [ "${3:-}" = own_aggregate ]; then printf 'OWN_AGGREGATE_REFUSED reason=would_be_tracked evidence=none\n'; exit 2; fi
+    die report_would_be_tracked
+  fi
+}
+
+if [ -n "$report" ] && [ "$aggregate_from_report" -eq 0 ]; then
+  private_path "$report" report
+  report=$pp_path
+fi
+if [ "$manifest_mode" -eq 1 ]; then
+  private_path "$manifest" manifest
+  manifest=$pp_path
+fi
+if [ -n "$records" ]; then
+  [ ! -L "$records" ] || die symlink
+  mkdir -p "$records" || die records_directory
+  private_path "$records" records
+  records=$pp_path
+fi
+if [ -n "$aggregate" ]; then
+  ag_dir=$(cd "$(dirname "$aggregate")" 2>/dev/null && pwd -P) || die aggregate_directory
+  aggregate=$ag_dir/$(basename "$aggregate")
+  case $aggregate in
+    "$root"/docs/*) printf 'OWN_AGGREGATE_REFUSED reason=docs_path evidence=none\n'; exit 2 ;;
+  esac
+  private_path "$aggregate" aggregate own_aggregate
+  aggregate=$pp_path
 fi
 
 tmp=$(mktemp -d)
@@ -80,103 +307,436 @@ cleanup() { find "$tmp" -depth -delete 2>/dev/null || true; }
 trap 'rc=$?; cleanup; exit $rc' EXIT
 trap 'exit 2' HUP INT TERM
 
-find "$dir" -type f ! -name '.*' | sort > "$tmp/all"
-grep -i '\.pce$' "$tmp/all" > "$tmp/list" || true
-titles=$(awk 'END { print NR }' "$tmp/list")
-skipped=$(($(awk 'END { print NR }' "$tmp/all") - titles))
+tab=$(printf '\t')
+if [ "$aggregate_from_report" -eq 0 ]; then
+if [ "$manifest_mode" -eq 1 ]; then
+  [ "$(sed -n '1p' "$manifest")" = 'LIBRARY_MANIFEST format=1 evidence=none' ] || die manifest_header
+  sed '1d' "$manifest" > "$tmp/manifest.body"
+  : > "$tmp/content"
+  : > "$tmp/skip"
+  while IFS="$tab" read -r m_id m_kind m_path m_console m_reason || [ -n "$m_id" ]; do
+    [ -n "$m_id" ] || continue
+    [ -n "$m_path" ] && [ -n "$m_reason" ] || die manifest_row
+    # the id names a record file and the path reaches a shell command: both are validated here, before any write
+    printf '%s' "$m_id" | grep -Eq '^[ts][0-9][0-9]*$' || die manifest_row
+    case $m_path in
+      /*|..|../*|*/..|*/../*) die manifest_row ;;
+    esac
+    case $m_kind in
+      content)
+        case $m_console in tg16|pce) : ;; *) die manifest_row ;; esac
+        printf '%s\t%s\t%s\n' "$m_id" "$m_path" "$m_console" >> "$tmp/content"
+        ;;
+      skip)
+        [ "$m_console" = "-" ] || die manifest_row
+        printf '%s\t%s\n' "$m_id" "$m_path" >> "$tmp/skip"
+        ;;
+      *) die manifest_row ;;
+    esac
+  done < "$tmp/manifest.body"
+  titles=$(awk 'END { print NR }' "$tmp/content")
+  skipped=$(awk 'END { print NR }' "$tmp/skip")
+  manifest_sha=$(sha_file "$manifest") || die manifest_hash
+else
+  find "$dir" -type f ! -name '.*' | sort > "$tmp/all"
+  grep -i '\.pce$' "$tmp/all" > "$tmp/list" || true
+  titles=$(awk 'END { print NR }' "$tmp/list")
+  skipped=$(($(awk 'END { print NR }' "$tmp/all") - titles))
+  manifest_sha=none
+fi
 [ "$titles" -gt 0 ] || die no_input
+fi
 
 press_script "$until" > "$tmp/press.dsin"
 
-# run_one ROM OUT D6 [INPUT]: one process, its own directory as cwd, HOME and TMPDIR; sets run_reason to "" (a complete run) or to the refusal or error reason, run_class to ok, refused or error
-run_one() {
-  rm -f "$tmp/timed_out"
-  mkdir "$2" "$2/home"
-  (
-    cd "$2/home"
-    HOME=$2/home TMPDIR=$2/home exec "$runner" --rom "$1" --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none \
-      --bind io_1000_d6_value="$3" --bind io_1000_d7_value=1 --bind lines_per_frame=263 --bind psg_tick_divisor=6 --bind powerup_policy=zero \
-      --bind content_byte_order=pce --bind content_copier_header=refuse ${4:+--input "$4"} \
-      --until-mclk "$until" --max-bytes 2147483648 --verdict none --expect time,video,pcm --count-unmodelled --out "$2/out"
-  ) > "$2/log" 2>&1 &
-  rp=$!
-  ( i=0; while [ "$i" -lt $((limit * 5)) ]; do sleep 0.2; kill -0 "$rp" 2>/dev/null || exit 0; i=$((i + 1)); done; : > "$tmp/timed_out"; kill -9 "$rp" 2>/dev/null ) > /dev/null 2>&1 &
-  wp=$!
-  if wait "$rp"; then :; else :; fi
-  kill "$wp" 2>/dev/null || true
-  wait "$wp" 2>/dev/null || true
-  stop=$(sed -n 's/^outcome=[a-z_]* reason=[^ ]* stop=\([a-z_]*\) .*$/\1/p' "$2/log")
-  run_reason=$(sed -n 's/^outcome=[a-z_]* reason=\([A-Za-z0-9._:-]*\) .*$/\1/p' "$2/log")
-  if [ -f "$tmp/timed_out" ]; then run_class=error; run_reason=watchdog
-  elif [ "$stop" = until ]; then run_class=ok; run_reason=""
-  elif [ "$stop" = none ]; then run_class=refused
-  else run_class=error; run_reason=${run_reason:-no_outcome}
+# observe ROM D6 REC: one producer run at this bound; its exit 2 is a harness error, never a title verdict.
+# The record and its stderr log are written through fresh files in the destination directory (created with
+# O_CREAT|O_EXCL by mktemp) and renamed into place, so a pre-planted symlink is replaced, never followed
+# (WR-07); the caller refuses a symlink before calling observe.
+observe() {
+  ob_rec=$3
+  ob_dir=$(dirname "$ob_rec")
+  ob_tmp=$(umask 077; mktemp "$ob_dir/.rec.XXXXXX") || return 2
+  ob_etmp=$(umask 077; mktemp "$ob_dir/.rec.XXXXXX") || { rm -f "$ob_tmp"; return 2; }
+  if sh "$here/baseline-observe" --runner "$runner" --until-mclk "$until" --timeout "$limit" --press "$tmp/press.dsin" \
+    --profile pce-hucard-2btn:1 --mapper plain --byte-order pce --header none \
+    --bind io_1000_d6_value="$2" --bind io_1000_d7_value=1 --bind lines_per_frame=263 --bind psg_tick_divisor=6 \
+    --bind powerup_policy=zero --bind content_byte_order=pce --bind content_copier_header=refuse "$1" > "$ob_tmp" 2> "$ob_etmp"; then
+    ob_rc=0
+  else
+    ob_rc=$?
   fi
+  mv "$ob_tmp" "$ob_rec" || { rm -f "$ob_tmp" "$ob_etmp"; return 2; }
+  mv "$ob_etmp" "$ob_rec.err" || { rm -f "$ob_etmp"; return 2; }
+  return "$ob_rc"
 }
 
-# pcm_changes OUT: the PCM frames that differ from the one before, counted up to the threshold. Raw audio is a 33-byte header, then 8-byte frames (two u32 words). The missing-file test stands in for od's status, which a pipe hides
-pcm_changes() {
-  [ -s "$1/pcm.dspa" ] || die audio_unreadable
-  od -An -v -j 33 -t x4 "$1/pcm.dspa" 2>/dev/null | awk -v want="$min_changes" '{
-    for (i = 1; i <= NF; i++) { frame = frame $i; if (++k % 2 == 0) { if (seen && frame != prev) n++; prev = frame; seen = 1; frame = "" } }
-    if (n >= want) exit
-  } END { print n + 0 }'
+# classify REC LAD: the pure classifier; its exit 2 is a harness error
+classify() {
+  awk -f "$here/lib/baseline-ladder.awk" "$1" > "$2" 2> "$2.err"
 }
 
-# climb ROM D6 TAG: sets rung, reason, video, nonuniform, audio, responds, silent (without input) and unmod (the UNMODELLED fields)
-climb() {
-  video=0; nonuniform=0; audio=0; responds=0; silent=0
-  unmod="io_r=0 io_w=0 bank_r=0 bank_w=0 rom_w=0 first=none first_bank=0x00 first_offset=0x0000 first_pc=0x0000"
-  run_one "$1" "$tmp/$3" "$2"
-  reason=${run_reason:--}
-  if [ "$run_class" != ok ]; then rung="$run_class($run_reason)"; rank=0; return 0; fi
-  unmod=$(sed -n 's/^UNMODELLED \(.*\) evidence=[A-Za-z0-9-]*$/\1/p' "$tmp/$3/log")
-  [ -n "$unmod" ] || die no_unmodelled_line
-  "$runner" --summary "$tmp/$3/out" > "$tmp/$3/sum" 2>&1 || die summary_incomplete
-  nb=$(sed -n 's/^VIDEO_ALL .* frames_nonblack=\([0-9]*\) .*$/\1/p' "$tmp/$3/sum")
-  nu=$(sed -n 's/^VIDEO_ALL .* frames_nonuniform=\([0-9]*\)$/\1/p' "$tmp/$3/sum")
-  is_uint "$nb" && is_uint "$nu" || die summary_incomplete
-  [ "$nb" -lt "$min_frames" ] || video=1
-  [ "$nu" -lt "$min_frames" ] || nonuniform=1
-  changes=$(pcm_changes "$tmp/$3/out")
-  if [ "$changes" -lt "$min_changes" ]; then silent=1; else audio=1; fi
-  run_one "$1" "$tmp/$3.in" "$2" "$tmp/press.dsin"
-  [ "$run_class" = ok ] || die "press_run_${run_class}"
-  if cmp -s "$tmp/$3/out/video.dsvr" "$tmp/$3.in/out/video.dsvr" && cmp -s "$tmp/$3/out/pcm.dspa" "$tmp/$3.in/out/pcm.dspa"; then :; else responds=1; fi
-  press_changes=$(pcm_changes "$tmp/$3.in/out")
-  [ "$press_changes" -lt "$min_changes" ] || audio=1   # audio from the pressed run
-  if [ "$video" -eq 0 ]; then rung=admitted; rank=1
-  elif [ "$nonuniform" -eq 0 ]; then rung=video; rank=2
-  elif [ "$audio" -eq 0 ]; then rung=non-uniform; rank=3
-  elif [ "$responds" -eq 0 ]; then rung=audio; rank=4
-  else rung=responds; rank=5
-  fi
+# obs_value LAD NAME: one observation value from the classifier's LADDER_OBS rows
+obs_value() {
+  awk -v want="$2" '
+    $1 == "LADDER_OBS" {
+      n = ""; v = ""
+      for (i = 2; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "name") n = kv[2]; else if (kv[1] == "value") v = kv[2] }
+      if (n == want) { print v; exit }
+    }' "$1"
 }
+
+# headline_rank HEADLINE: the position of a headline in the declared order (0 for the outcome layer)
+headline_rank() {
+  case $1 in
+    refused*|error*) echo 0 ;;
+    bounded_deterministic) echo 1 ;;
+    admitted) echo 2 ;;
+    vdc_programmed) echo 3 ;;
+    first_scene) echo 4 ;;
+    responds) echo 5 ;;
+    audio_enabled) echo 6 ;;
+    none) echo 7 ;;
+    *) echo 0 ;;
+  esac
+}
+
+# rec_digest REC NAME: one DIGEST sha256 from a producer record (video, pcm or psg)
+rec_digest() {
+  sed -n "s/^DIGEST name=$2 sha256=\(.*\) evidence=none$/\1/p" "$1"
+}
+
+# row_refuse IDX REASON: a harness failure for one title, written to its row so the parent can stop the sweep
+row_refuse() { printf 'SWEEP_LADDER_REFUSED reason=%s evidence=none\n' "$2" > "$tmp/row.$1"; }
+# own_row_refuse IDX ID REASON: the manifest lane's harness failure, named by the manifest id
+own_row_refuse() { printf 'OWN_RUN_REFUSED id=%s reason=%s evidence=none\n' "$2" "$3" > "$tmp/row.$1"; }
+
+# producer_refusal REC: the producer's BASELINE_REFUSED reason, or unknown
+producer_refusal() {
+  sed -n 's/^BASELINE_REFUSED reason=\([A-Za-z0-9._:-]*\) evidence=none$/\1/p' "$1"
+}
+
+# emit_row IDX FILE: observe, classify, apply the console fallback and write one report row to $tmp/row.IDX. Every
+# producer owns its own mktemp directory, so parallel rows share no scratch path; the row is indexed, so the parent
+# concatenates in the sorted input order whatever order the batches finish in.
+emit_row() {
+  er_idx=$1
+  er_file=$2
+  er_rec="$tmp/rec.$er_idx"
+  er_lad="$tmp/lad.$er_idx"
+  if ! observe "$er_file" 0 "$er_rec"; then
+    er_reason=$(producer_refusal "$er_rec")
+    row_refuse "$er_idx" "observe_${er_reason:-unknown}"
+    return 2
+  fi
+  if ! classify "$er_rec" "$er_lad"; then
+    row_refuse "$er_idx" ladder_harness
+    return 2
+  fi
+  er_head=$(sed -n 's/^LADDER_HEADLINE value=\(.*\) evidence=none$/\1/p' "$er_lad")
+  if [ -z "$er_head" ]; then row_refuse "$er_idx" ladder_harness; return 2; fi
+  er_reason=$(sed -n 's/^BASELINE .* reason=\([A-Za-z0-9._:-]*\) evidence=none$/\1/p' "$er_rec")
+  er_unmod=$(sed -n 's/^DESC name=unmodelled \(.*\) evidence=none$/\1/p' "$er_rec")
+  er_first=$(sed -n 's/^DESC name=first_unmodelled first=\([^ ]*\) first_bank=\([^ ]*\) evidence=none$/\1@\2/p' "$er_rec")
+  er_silent=0
+  if [ "$(sed -n 's/^DESC name=audio_requires_input value=\([0-9]*\) evidence=none$/\1/p' "$er_rec")" = 1 ]; then er_silent=1; fi
+  er_other=-
+  case $er_head in
+    admitted|vdc_programmed|first_scene)
+      # the console value is a setting, not a fault of the title: try the other one for a title that stops early
+      er_rank=$(headline_rank "$er_head")
+      if ! observe "$er_file" 1 "$er_rec.other"; then
+        er_reason2=$(producer_refusal "$er_rec.other")
+        row_refuse "$er_idx" "observe_${er_reason2:-unknown}"
+        return 2
+      fi
+      if ! classify "$er_rec.other" "$er_lad.other"; then
+        row_refuse "$er_idx" ladder_harness
+        return 2
+      fi
+      er_head2=$(sed -n 's/^LADDER_HEADLINE value=\(.*\) evidence=none$/\1/p' "$er_lad.other")
+      if [ -z "$er_head2" ]; then row_refuse "$er_idx" ladder_harness; return 2; fi
+      if [ "$(headline_rank "$er_head2")" -gt "$er_rank" ]; then er_other=advances; else er_other=same; fi
+      ;;
+  esac
+  er_flags="admitted=$(obs_value "$er_lad" admitted) vdc_programmed=$(obs_value "$er_lad" vdc_programmed) first_scene=$(obs_value "$er_lad" first_scene) responds=$(obs_value "$er_lad" responds) audio_enabled=$(obs_value "$er_lad" audio_enabled) bounded_deterministic=$(obs_value "$er_lad" bounded_deterministic) silent_without_input=$er_silent"
+  er_dv=$(rec_digest "$er_rec" video)
+  er_dp=$(rec_digest "$er_rec" pcm)
+  er_dg=$(rec_digest "$er_rec" psg)
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t-\t%s\t%s\t%s\t%s\n' \
+    "$er_head" "$er_reason" "${er_first:-none@none}" "$er_other" "$er_flags" "${er_unmod:-value=none}" "${er_file#"$dir"/}" \
+    "$until" "$er_dv" "$er_dp" "$er_dg" > "$tmp/row.$er_idx"
+}
+
+# emit_manifest_row IDX ID PATH CONSOLE: one manifest content row. An archive member is extracted into a fresh private
+# temp directory, the producer runs once on the extracted file, the record lands at <records>/<id>.rec, and the temp
+# directory is deleted after the row. A producer or extraction refusal is a harness error named by the id.
+emit_manifest_row() {
+  em_idx=$1
+  em_id=$2
+  em_path=$3
+  em_console=$4
+  case $em_console in
+    tg16) em_d6=0 ;;
+    pce) em_d6=1 ;;
+    *) own_row_refuse "$em_idx" "$em_id" manifest_console; return 2 ;;
+  esac
+  em_rec="$records/$em_id.rec"
+  # a symlink already planted at the record or its stderr log must be refused, never followed (WR-07)
+  if [ -L "$em_rec" ] || [ -L "$em_rec.err" ]; then
+    own_row_refuse "$em_idx" "$em_id" symlink
+    return 2
+  fi
+  em_lad="$tmp/lad.$em_idx"
+  em_rom=""
+  em_tmp=""
+  case $em_path in
+    *::*)
+      em_archive=${em_path%%::*}
+      em_member=${em_path#*::}
+      em_archive="$rootdir/$em_archive"
+      em_tmp=$(mktemp -d)
+      # the helper's stdout/stderr go to the row's own log, outside the extraction tree, so the ROM is
+      # the known member path and never "the first file" (CR-02)
+      em_out="$tmp/extract.$em_idx.out"
+      if ! perl "$here/lib/unzip-member.pl" --extract "$em_archive" --member "$em_member" --dest "$em_tmp" > "$em_out" 2>&1; then
+        em_reason=$(sed -n 's/^UNZIP_REFUSED reason=\([A-Za-z0-9._:-]*\).*$/\1/p' "$em_out")
+        own_row_refuse "$em_idx" "$em_id" "extract_${em_reason:-unknown}"
+        find "$em_tmp" -depth -delete 2>/dev/null || true
+        return 2
+      fi
+      em_rom="$em_tmp/$em_member"
+      if [ ! -f "$em_rom" ]; then
+        own_row_refuse "$em_idx" "$em_id" extract_missing
+        find "$em_tmp" -depth -delete 2>/dev/null || true
+        return 2
+      fi
+      ;;
+    *)
+      em_rom="$rootdir/$em_path"
+      ;;
+  esac
+  if ! observe "$em_rom" "$em_d6" "$em_rec"; then
+    em_reason=$(producer_refusal "$em_rec")
+    own_row_refuse "$em_idx" "$em_id" "observe_${em_reason:-unknown}"
+    [ -z "$em_tmp" ] || find "$em_tmp" -depth -delete 2>/dev/null || true
+    return 2
+  fi
+  if ! classify "$em_rec" "$em_lad"; then
+    own_row_refuse "$em_idx" "$em_id" ladder_harness
+    [ -z "$em_tmp" ] || find "$em_tmp" -depth -delete 2>/dev/null || true
+    return 2
+  fi
+  em_head=$(sed -n 's/^LADDER_HEADLINE value=\(.*\) evidence=none$/\1/p' "$em_lad")
+  if [ -z "$em_head" ]; then
+    own_row_refuse "$em_idx" "$em_id" ladder_harness
+    [ -z "$em_tmp" ] || find "$em_tmp" -depth -delete 2>/dev/null || true
+    return 2
+  fi
+  em_reason=$(sed -n 's/^BASELINE .* reason=\([A-Za-z0-9._:-]*\) evidence=none$/\1/p' "$em_rec")
+  em_unmod=$(sed -n 's/^DESC name=unmodelled \(.*\) evidence=none$/\1/p' "$em_rec")
+  em_first=$(sed -n 's/^DESC name=first_unmodelled first=\([^ ]*\) first_bank=\([^ ]*\) evidence=none$/\1@\2/p' "$em_rec")
+  em_silent=0
+  if [ "$(sed -n 's/^DESC name=audio_requires_input value=\([0-9]*\) evidence=none$/\1/p' "$em_rec")" = 1 ]; then em_silent=1; fi
+  em_flags="admitted=$(obs_value "$em_lad" admitted) vdc_programmed=$(obs_value "$em_lad" vdc_programmed) first_scene=$(obs_value "$em_lad" first_scene) responds=$(obs_value "$em_lad" responds) audio_enabled=$(obs_value "$em_lad" audio_enabled) bounded_deterministic=$(obs_value "$em_lad" bounded_deterministic) silent_without_input=$em_silent"
+  em_dv=$(rec_digest "$em_rec" video)
+  em_dp=$(rec_digest "$em_rec" pcm)
+  em_dg=$(rec_digest "$em_rec" psg)
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$em_head" "$em_reason" "${em_first:-none@none}" "-" "$em_flags" "${em_unmod:-value=none}" "$em_path" \
+    "$em_id" "$until" "$em_dv" "$em_dp" "$em_dg" > "$tmp/row.$em_idx"
+  [ -z "$em_tmp" ] || find "$em_tmp" -depth -delete 2>/dev/null || true
+}
+
+# write_aggregate: the fixed, counts-only public aggregate. Outcome groups in the declared ladder order, then the six
+# observation groups (value 0 then 1, responds also unknown), then the silent_without_input and other_console flags.
+# A group below --min-group is suppressed and counted; a value with no titles is not a group; a reason, a path, a size
+# and a hash are never printed. The linter runs on the temp file and the aggregate is published only on exit 0.
+write_aggregate() {
+  awk -F '\t' -v min="$min_group" -v counts="$tmp/agg.counts" '
+    {
+      r = $1
+      sub(/\(.*$/, "", r)
+      if (r == "") next
+      total++
+      out[r]++
+      nf = split($5, kv, " ")
+      for (i = 1; i <= nf; i++) {
+        split(kv[i], p, "=")
+        if (p[1] == "admitted" || p[1] == "vdc_programmed" || p[1] == "first_scene" || p[1] == "responds" || p[1] == "audio_enabled" || p[1] == "bounded_deterministic") obs[p[1], p[2]]++
+        else if (p[1] == "silent_without_input") fsilent[p[2]]++
+      }
+      if ($4 == "advances" || $4 == "same") fother[$4]++
+    }
+    END {
+      g = 0; s = 0
+      split("refused error bounded_deterministic admitted vdc_programmed first_scene responds audio_enabled none", order, " ")
+      for (i = 1; i <= 9; i++) {
+        k = order[i]; n = out[k] + 0
+        if (n == 0) continue
+        if (n < min) { s++; continue }
+        printf "GROUP kind=outcome name=%s titles=%d evidence=none\n", k, n
+        g++
+      }
+      split("admitted vdc_programmed first_scene responds audio_enabled bounded_deterministic", obsord, " ")
+      for (i = 1; i <= 6; i++) {
+        name = obsord[i]
+        for (j = 0; j <= 1; j++) {
+          n = obs[name, j] + 0
+          if (n == 0) continue
+          if (n < min) { s++; continue }
+          printf "GROUP kind=observation name=%s value=%d titles=%d evidence=none\n", name, j, n
+          g++
+        }
+        if (name == "responds") {
+          n = obs[name, "unknown"] + 0
+          if (n > 0) {
+            if (n < min) { s++ }
+            else { printf "GROUP kind=observation name=responds value=unknown titles=%d evidence=none\n", n; g++ }
+          }
+        }
+      }
+      for (j = 0; j <= 1; j++) {
+        n = fsilent[j] + 0
+        if (n == 0) continue
+        if (n < min) { s++; continue }
+        printf "GROUP kind=flag name=silent_without_input value=%d titles=%d evidence=none\n", j, n
+        g++
+      }
+      split("advances same", othord, " ")
+      for (i = 1; i <= 2; i++) {
+        k = othord[i]; n = fother[k] + 0
+        if (n == 0) continue
+        if (n < min) { s++; continue }
+        printf "GROUP kind=flag name=other_console value=%s titles=%d evidence=none\n", k, n
+        g++
+      }
+      printf "%d %d %d\n", g, total, s > counts
+    }
+  ' "$tmp/rows" > "$tmp/agg.groups"
+  if ! read -r ag_groups ag_titles ag_suppressed < "$tmp/agg.counts"; then
+    printf 'OWN_AGGREGATE_REFUSED reason=aggregate evidence=none\n'; exit 2
+  fi
+  # an empty denominator is a refusal, never a clean-looking titles=0 aggregate (WR-05)
+  [ "$ag_titles" -gt 0 ] || { printf 'OWN_AGGREGATE_REFUSED reason=no_input evidence=none\n'; exit 2; }
+  {
+    printf 'LIBRARY_AGGREGATE format=1 min_group=%s ladder_version=1 evidence=none\n' "$min_group"
+    cat "$tmp/agg.groups"
+    printf 'LIBRARY_AGGREGATE_COMPLETE groups=%s titles=%s suppressed=%s evidence=none\n' "$ag_groups" "$ag_titles" "$ag_suppressed"
+  } > "$tmp/aggregate.txt"
+  if awk -f "$here/lib/aggregate-lint.awk" "$tmp/aggregate.txt" > "$tmp/aggregate.lint" 2>&1; then :; else
+    cat "$tmp/aggregate.lint"
+    printf 'OWN_AGGREGATE_REFUSED reason=lint evidence=none\n'
+    exit 2
+  fi
+  mv "$tmp/aggregate.txt" "$aggregate"
+}
+
+# aggregate-from-report mode: the --report is the input; write the aggregate and exit without running a title.
+if [ "$aggregate_from_report" -eq 1 ]; then
+  [ -f "$report" ] || { printf 'OWN_AGGREGATE_REFUSED reason=report evidence=none\n'; exit 2; }
+  report_cols=$(printf 'rung\treason\tfirst_unmodelled\tother_console\tflags\tunmodelled\tfile\tid\tbound_mclk\tdigest_video\tdigest_pcm\tdigest_psg')
+  case $(sed -n '1p' "$report") in
+    '# SWEEP_REPORT format=1 '*) : ;;
+    *) printf 'OWN_AGGREGATE_REFUSED reason=report evidence=none\n'; exit 2 ;;
+  esac
+  [ "$(sed -n '2p' "$report")" = "$report_cols" ] || { printf 'OWN_AGGREGATE_REFUSED reason=report evidence=none\n'; exit 2; }
+  awk -F '\t' '!/^#/ && $1 != "rung"' "$report" > "$tmp/rows"
+  [ -s "$tmp/rows" ] || { printf 'OWN_AGGREGATE_REFUSED reason=no_input evidence=none\n'; exit 2; }
+  # a malformed row (wrong field count, a bad value, or a missing/duplicate flag) must refuse, not
+  # under-count silently: all seven names are required exactly once (WR-06)
+  if ! awk -F '\t' '
+    {
+      if (NF != 12) { bad = 1; next }
+      n = split($5, ft, " ")
+      a = v = f = r = au = b = s = 0
+      for (i = 1; i <= n; i++) {
+        t = ft[i]
+        if (t !~ /=/ || t ~ /=.*=/) { bad = 1; continue }
+        split(t, p, "=")
+        name = p[1]; val = p[2]
+        if (name == "responds" && val == "unknown") { r++; continue }
+        if (val !~ /^[01]$/) { bad = 1; continue }
+        if (name == "admitted") a++
+        else if (name == "vdc_programmed") v++
+        else if (name == "first_scene") f++
+        else if (name == "responds") r++
+        else if (name == "audio_enabled") au++
+        else if (name == "bounded_deterministic") b++
+        else if (name == "silent_without_input") s++
+        else bad = 1
+      }
+      if (a != 1 || v != 1 || f != 1 || r != 1 || au != 1 || b != 1 || s != 1) bad = 1
+    }
+    END { exit bad ? 1 : 0 }
+  ' "$tmp/rows"; then
+    printf 'OWN_AGGREGATE_REFUSED reason=format evidence=none\n'; exit 2
+  fi
+  write_aggregate
+  exit 0
+fi
+
+# up to $jobs observations in flight at once; every row is indexed, so the output order is the sorted input order
+idx=0
+running=0
+if [ "$manifest_mode" -eq 1 ]; then
+  while IFS="$tab" read -r m_id m_path m_console; do
+    idx=$((idx + 1))
+    ( emit_manifest_row "$idx" "$m_id" "$m_path" "$m_console" ) &
+    running=$((running + 1))
+    if [ "$running" -ge "$jobs" ]; then
+      wait
+      running=0
+    fi
+  done < "$tmp/content"
+else
+  while IFS= read -r file; do
+    idx=$((idx + 1))
+    ( emit_row "$idx" "$file" ) &
+    running=$((running + 1))
+    if [ "$running" -ge "$jobs" ]; then
+      wait
+      running=0
+    fi
+  done < "$tmp/list"
+fi
+wait
 
 : > "$tmp/rows"
-n=0
-while IFS= read -r file; do
-  n=$((n + 1))
-  climb "$file" 0 "a$n"
-  a_rung=$rung; a_rank=$rank; a_reason=$reason; a_flags="video=$video nonuniform=$nonuniform audio=$audio responds=$responds silent_without_input=$silent"; a_unmod=$unmod
-  other=-
-  find "$tmp" -mindepth 1 -maxdepth 1 -type d -exec find {} -depth -delete \;
-  # the console value is a setting, not a fault of the title: try the other one for a title that stops early
-  if [ "$a_rank" -ge 1 ] && [ "$a_rank" -le 3 ]; then
-    climb "$file" 1 "b$n"
-    if [ "$rank" -gt "$a_rank" ]; then other=advances; else other=same; fi
-    find "$tmp" -mindepth 1 -maxdepth 1 -type d -exec find {} -depth -delete \;
-  fi
-  first=$(printf '%s\n' "$a_unmod" | sed -n 's/^.* first=\([a-z_]*\) first_bank=\([0-9a-fx]*\) .*$/\1@\2/p')
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$a_rung" "$a_reason" "$first" "$other" "$a_flags" "$a_unmod" "${file#"$dir"/}" >> "$tmp/rows"
-done < "$tmp/list"
+i=1
+while [ "$i" -le "$idx" ]; do
+  if [ ! -s "$tmp/row.$i" ]; then die missing_row; fi
+  if grep -Eq '^(SWEEP_LADDER_REFUSED|OWN_RUN_REFUSED) ' "$tmp/row.$i"; then cat "$tmp/row.$i"; exit 2; fi
+  cat "$tmp/row.$i" >> "$tmp/rows"
+  i=$((i + 1))
+done
 
 if [ -n "$report" ]; then
-  { printf 'rung\treason\tfirst_unmodelled\tother_console\tflags\tunmodelled\tfile\n'; cat "$tmp/rows"; } > "$report"
+  # write through a temp file in the destination directory and rename, so the report never follows a
+  # symlink and lands with 0600 (WR-10)
+  rep_tmp=$(umask 077; mktemp "$(dirname "$report")/.sweep-report.XXXXXX") || die write
+  {
+    printf '# SWEEP_REPORT format=1 manifest_sha256=%s evidence=none\n' "$manifest_sha"
+    printf 'rung\treason\tfirst_unmodelled\tother_console\tflags\tunmodelled\tfile\tid\tbound_mclk\tdigest_video\tdigest_pcm\tdigest_psg\n'
+    cat "$tmp/rows"
+  } > "$rep_tmp" || { rm -f "$rep_tmp"; die write; }
+  mv "$rep_tmp" "$report" || { rm -f "$rep_tmp"; die write; }
+fi
+if [ -n "$aggregate" ]; then
+  write_aggregate
 fi
 
 printf 'SWEEP_LADDER format=1 until_mclk=%s evidence=none\n' "$until"
 awk -F '\t' '{ n[$1]++ } END { for (r in n) printf "RUNG name=%s titles=%d evidence=none\n", r, n[r] }' "$tmp/rows" | sort
-awk -F '\t' '$1 != "responds" { n["rung=" $1 " first_unmodelled=" $3 " other_console=" $4]++ } END { for (g in n) printf "%d\t%s\n", n[g], g }' "$tmp/rows" | sort -t "$(printf '\t')" -k1,1nr -k2 | awk -F '\t' '{ printf "GROUP titles=%d %s evidence=none\n", $1, $2 }'
+awk -F '\t' '$1 != "audio_enabled" { n["rung=" $1 " first_unmodelled=" $3 " other_console=" $4]++ } END { for (g in n) printf "%d\t%s\n", n[g], g }' "$tmp/rows" | sort -t "$(printf '\t')" -k1,1nr -k2 | awk -F '\t' '{ printf "GROUP titles=%d %s evidence=none\n", $1, $2 }'
 awk -F '\t' '$5 ~ / silent_without_input=1$/ { n++ } END { printf "FLAG name=silent_without_input titles=%d evidence=none\n", n }' "$tmp/rows"
+if [ "$manifest_mode" -eq 1 ]; then
+  if sh "$here/baseline-check" manifest --manifest "$manifest" --records "$records" --root "$rootdir" > "$tmp/check.out" 2>&1; then
+    check_rc=0
+  else
+    check_rc=$?
+  fi
+  cat "$tmp/check.out"
+  [ "$check_rc" -eq 0 ] || exit "$check_rc"
+fi
 printf 'SWEEP_LADDER_COMPLETE titles=%s skipped_files=%s evidence=none\n' "$titles" "$skipped"

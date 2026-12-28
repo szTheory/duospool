@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Deleting the max_nonblack == 0 condition turns the notice into "always at 300 runs", which would nag every working game. The
+# painted mode must then fail with reason=unexpected-message, so the non-black half of the policy is proven, not assumed.
+tag=rule-libretro-notice-any-frame
+file=hosts/libretro/libretro.c
+anchor=if (!g.black_notice_warned && !g.run_fail_warned && g.frames_run >= 300u && g.max_nonblack == 0u) {
+replace=if (!g.black_notice_warned && !g.run_fail_warned && g.frames_run >= 300u) {

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The bootable bank-read probe, 128 KiB image (plan 60-02; DIFF-05; LED-LOAD-0006). The authored fixture fixtures/src/bank_probe.s is assembled by ca65
+# with ROMBANKS=16 (scripts/fixture-build), booted on the core, run to the absolute deadline until_mclk and writes a DSV1 verdict block the runner judges
+# from raw RAM. The guest maps MPR0 to the hardware page, maps bank $10 (the first bank above the file) into MPR3 and reads logical $6000 through the CPU
+# and the MPR: under the 128K mirror rule bank $10 is file bank 0, whose first byte is the SEI $78 of the reset code. The one observe row carries that
+# byte, and the guest paints a white field when it is $78 and black otherwise, so plan 60-04 can read the same image from a DuoSpool and a Beetle capture
+# (the pinned reference's flat copy above the file returns $FF there, which paints black). Evidence tier E0: the mirror rule is an assumption
+# (LED-LOAD-0006), so this shows the core and the probe agree on the documented rule through the CPU, not that the rule matches hardware; the word pass is
+# not a support claim.
+id = "accept_bank_probe_128k"
+kind = "guest"
+fixture = "authored:bank-probe-128k"
+request = ""
+expect = "id=37;observe=1:120"
+meaning = "The 128 KiB bank-read probe maps bank $10 (the first bank above the file) into MPR3 and reads file bank 0's first byte $78 through the CPU and the MPR, as the 128K mirror rule b mod 16 gives it; observe row 1 is $78, E0"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 4000000
+checks = 1

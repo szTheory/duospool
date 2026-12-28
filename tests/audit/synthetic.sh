@@ -12,7 +12,7 @@
 set -eu
 LC_ALL=C; export LC_ALL
 here=$(cd "$(dirname "$0")" && pwd)
-audit="$here/../../scripts/audit-history"
+audit=${AUDIT_HISTORY:-$here/../../scripts/audit-history}
 [ -f "$audit" ] || { echo "HARNESS_NO_FILE $audit" >&2; exit 2; }
 
 work=$(mktemp -d)
@@ -36,6 +36,31 @@ empty_allow="$work/empty.allow"
 printf '# empty\n' > "$empty_allow"
 tab=$(printf '\t')
 
+# sha OF-FILE : the sha256 of a file, chosen the same way as the audit
+sha() {
+  if command -v sha256sum > /dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{ print $1 }'
+}
+
+# manifest_hb REPO ID SOURCE SHA SIZE LICENCE : write fixtures/manifest/ID.toml as a homebrew entry, redistribution committed
+# (decision 0014). The audit derives its allowance from this entry's path, integer size and SHA-256.
+manifest_hb() {
+  mkdir -p "$1/fixtures/manifest"
+  {
+    printf 'id = "%s"\n' "$2"
+    printf 'kind = "homebrew"\n'
+    printf 'source = "%s"\n' "$3"
+    printf 'recipe = "written by hand for this control"\n'
+    printf 'toolchain = "none"\n'
+    printf 'size = %s\n' "$5"
+    printf 'sha256 = "%s"\n' "$4"
+    printf 'licence = "%s"\n' "$6"
+    printf 'notices = "none"\n'
+    printf 'redistribution = "committed"\n'
+    printf 'meaning = "audit-history control"\n'
+    printf 'verdict_source = "independent-script"\n'
+  } > "$1/fixtures/manifest/$2.toml"
+}
+
 # ---- rom-blob: an 8192-byte zero-filled x.pce ----
 d=$(new rom-blob)
 dd if=/dev/zero of="$d/x.pce" bs=8192 count=1 2>/dev/null
@@ -44,6 +69,83 @@ audit "$d" "$empty_allow"
 ok=0
 if [ "$rc" -ne 0 ] && has NUL-BYTES && has ROM-SIZE-8K && has EXT; then ok=1; fi
 verdict rom-blob "$ok"
+
+# ---- homebrew-ok: an 8192-byte NUL-filled roms/k.pce and a matching homebrew manifest (decision 0014) are clean ----
+d=$(new homebrew-ok)
+mkdir -p "$d/roms"
+dd if=/dev/zero of="$d/roms/k.pce" bs=8192 count=1 2>/dev/null
+manifest_hb "$d" k roms/k.pce "$(sha "$d/roms/k.pce")" 8192 MIT
+commit "$d" homebrew
+audit "$d" "$empty_allow"
+ok=0
+if [ "$rc" -eq 0 ] && has 'audit-history: clean'; then ok=1; fi
+verdict homebrew-ok "$ok"
+
+# ---- homebrew-wrong-hash: the manifest hash differs, so the blob keeps every hit ----
+d=$(new homebrew-wrong-hash)
+mkdir -p "$d/roms"
+dd if=/dev/zero of="$d/roms/k.pce" bs=8192 count=1 2>/dev/null
+manifest_hb "$d" k roms/k.pce 0000000000000000000000000000000000000000000000000000000000000000 8192 MIT
+commit "$d" homebrew
+audit "$d" "$empty_allow"
+ok=0
+if [ "$rc" -eq 1 ] && has NUL-BYTES && has ROM-SIZE-8K && has EXT; then ok=1; fi
+verdict homebrew-wrong-hash "$ok"
+
+# ---- homebrew-wrong-size: the manifest size differs, so the blob keeps every hit ----
+d=$(new homebrew-wrong-size)
+mkdir -p "$d/roms"
+dd if=/dev/zero of="$d/roms/k.pce" bs=8192 count=1 2>/dev/null
+manifest_hb "$d" k roms/k.pce "$(sha "$d/roms/k.pce")" 8193 MIT
+commit "$d" homebrew
+audit "$d" "$empty_allow"
+ok=0
+if [ "$rc" -eq 1 ] && has NUL-BYTES && has ROM-SIZE-8K && has EXT; then ok=1; fi
+verdict homebrew-wrong-size "$ok"
+
+# ---- homebrew-mutated-blob: the allowance is bound to the blob hash, not the path. The matching blob is committed, then a
+# different 8192-byte blob that still holds a NUL byte is committed at the same path: exactly three hits, all from the second
+# blob, while the first stays excused. (An all-nonzero substitute would drop NUL-BYTES, so the 0xFF-then-NUL blob is used.) ----
+d=$(new homebrew-mutated-blob)
+mkdir -p "$d/roms"
+dd if=/dev/zero of="$d/roms/k.pce" bs=8192 count=1 2>/dev/null
+manifest_hb "$d" k roms/k.pce "$(sha "$d/roms/k.pce")" 8192 MIT
+commit "$d" "matching blob"
+{ printf '\377'; head -c 8191 /dev/zero; } > "$d/roms/k.pce"
+commit "$d" "mutated blob at the same path"
+audit "$d" "$empty_allow"
+ok=0
+if [ "$rc" -eq 1 ] && has NUL-BYTES && has ROM-SIZE-8K && has EXT && has 'audit-history: 3 hit(s)'; then ok=1; fi
+verdict homebrew-mutated-blob "$ok"
+
+# ---- homebrew-text-blob: a text file at the path with a manifest hash that does not match is refused by the extension rule ----
+d=$(new homebrew-text-blob)
+mkdir -p "$d/roms"
+printf 'not a rom image, only the admitted name\n' > "$d/roms/k.pce"
+manifest_hb "$d" k roms/k.pce 0000000000000000000000000000000000000000000000000000000000000000 8192 MIT
+commit "$d" homebrew
+audit "$d" "$empty_allow"
+ok=0
+if [ "$rc" -eq 1 ] && has EXT; then ok=1; fi
+verdict homebrew-text-blob "$ok"
+
+# ---- homebrew-malformed-manifest: a homebrew entry with no sha256 is a harness failure (exit 2), never a silent non-excuse ----
+d=$(new homebrew-malformed-manifest)
+mkdir -p "$d/roms" "$d/fixtures/manifest"
+dd if=/dev/zero of="$d/roms/k.pce" bs=8192 count=1 2>/dev/null
+{
+  printf 'id = "k"\n'
+  printf 'kind = "homebrew"\n'
+  printf 'source = "roms/k.pce"\n'
+  printf 'size = 8192\n'
+  printf 'licence = "MIT"\n'
+  printf 'redistribution = "committed"\n'
+} > "$d/fixtures/manifest/k.toml"
+commit "$d" "homebrew manifest without sha256"
+audit "$d" "$empty_allow"
+ok=0
+if [ "$rc" -eq 2 ] && ! has 'audit-history: clean'; then ok=1; fi
+verdict homebrew-malformed-manifest "$ok"
 
 # ---- missing-object: delete the loose object of a committed file ----
 d=$(new missing-object)

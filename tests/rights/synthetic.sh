@@ -67,6 +67,31 @@ manifest() {
   } > "$1/fixtures/manifest/$2.toml"
 }
 
+# manifest_hb REPO ID SOURCE SHA SIZE LICENCE : write fixtures/manifest/ID.toml as a homebrew entry, redistribution committed
+# (decision 0014). The size is an argument so the wrong-size case can declare one byte more than the planted file.
+manifest_hb() {
+  mkdir -p "$1/fixtures/manifest"
+  {
+    printf 'id = "%s"\n' "$2"
+    printf 'kind = "homebrew"\n'
+    printf 'decision = "0014"\n'
+    printf 'source = "%s"\n' "$3"
+    printf 'recipe = "written by hand for this control"\n'
+    printf 'toolchain = "none"\n'
+    printf 'size = %s\n' "$5"
+    printf 'sha256 = "%s"\n' "$4"
+    printf 'licence = "%s"\n' "$6"
+    printf 'notices = "none"\n'
+    printf 'redistribution = "committed"\n'
+    printf 'meaning = "rights-check control"\n'
+    printf 'verdict_source = "independent-script"\n'
+  } > "$1/fixtures/manifest/$2.toml"
+}
+
+# binhash: the sha256 of the 8192-byte all-zero blob that the homebrew cases plant, computed once from a scratch file
+dd if=/dev/zero of="$work/binref" bs=8192 count=1 2> /dev/null
+binhash=$(sha "$work/binref")
+
 # ---- negatives: each plants one file (or one manifest entry) in a throwaway repository, and must meet its exact code set ----
 
 # planted-pce: a printable text file whose only fault is its name, so only the extension rule can catch it
@@ -226,6 +251,88 @@ ok=$neg_ok
 has 'MAGIC zip' || ok=0
 verdict dash-name-magic "$ok"
 
+# ---- homebrew exception (decision 0014): one exact path is admitted by an exact size and SHA-256, and each refusal keeps its own code ----
+
+# homebrew-accept: an 8192-byte NUL-filled roms/k.pce with a matching homebrew manifest is excused
+d=$(new homebrew-accept)
+mkdir -p "$d/roms"
+dd if=/dev/zero of="$d/roms/k.pce" bs=8192 count=1 2> /dev/null
+manifest_hb "$d" k roms/k.pce "$binhash" 8192 MIT
+commit "$d" homebrew
+run_rights "$d"
+ok=0
+if [ "$rc" -eq 0 ] && ! has ROMLIKE_BINARY; then ok=1; fi
+verdict homebrew-accept "$ok"
+
+# homebrew-wrong-hash: the manifest hash differs, so the blob is not excused and keeps its ROMLIKE_BINARY hits
+d=$(new homebrew-wrong-hash)
+mkdir -p "$d/roms"
+dd if=/dev/zero of="$d/roms/k.pce" bs=8192 count=1 2> /dev/null
+manifest_hb "$d" k roms/k.pce 0000000000000000000000000000000000000000000000000000000000000000 8192 MIT
+commit "$d" homebrew
+negative "$d" RIGHTS_HASH_MISMATCH,ROMLIKE_BINARY
+verdict homebrew-wrong-hash "$neg_ok"
+
+# homebrew-wrong-size: the manifest size is one byte more than the planted file
+d=$(new homebrew-wrong-size)
+mkdir -p "$d/roms"
+dd if=/dev/zero of="$d/roms/k.pce" bs=8192 count=1 2> /dev/null
+manifest_hb "$d" k roms/k.pce "$binhash" 8193 MIT
+commit "$d" homebrew
+negative "$d" RIGHTS_SIZE_MISMATCH,ROMLIKE_BINARY
+verdict homebrew-wrong-size "$neg_ok"
+
+# homebrew-bad-licence: the licence is outside the fixture allowlist
+d=$(new homebrew-bad-licence)
+mkdir -p "$d/roms"
+dd if=/dev/zero of="$d/roms/k.pce" bs=8192 count=1 2> /dev/null
+manifest_hb "$d" k roms/k.pce "$binhash" 8192 GPL-3.0
+commit "$d" homebrew
+negative "$d" RIGHTS_BAD_LICENCE,ROMLIKE_BINARY
+verdict homebrew-bad-licence "$neg_ok"
+
+# homebrew-missing-provenance: an empty source is refused, and the planted blob stays flagged
+d=$(new homebrew-missing-provenance)
+mkdir -p "$d/roms"
+dd if=/dev/zero of="$d/roms/k.pce" bs=8192 count=1 2> /dev/null
+manifest_hb "$d" k "" "$binhash" 8192 MIT
+commit "$d" homebrew
+negative "$d" RIGHTS_BAD_ALLOW,ROMLIKE_BINARY
+verdict homebrew-missing-provenance "$neg_ok"
+
+# homebrew-text-blob: a text file at the admitted path with the binary hash in the manifest is still refused
+d=$(new homebrew-text-blob)
+mkdir -p "$d/roms"
+printf 'not a rom image, only the admitted name\n' > "$d/roms/k.pce"
+manifest_hb "$d" k roms/k.pce "$binhash" 8192 MIT
+commit "$d" homebrew
+negative "$d" RIGHTS_HASH_MISMATCH,ROMLIKE_BINARY
+verdict homebrew-text-blob "$neg_ok"
+
+# homebrew-second-title (WR-05): decision 0014 admits exactly one title. A second valid homebrew entry (its own committed
+# file, size, hash, licence and decision all correct) is refused by the manifest-side cap.
+d=$(new homebrew-second-title)
+mkdir -p "$d/roms"
+dd if=/dev/zero of="$d/roms/k.pce" bs=8192 count=1 2> /dev/null
+dd if=/dev/zero of="$d/roms/k2.pce" bs=8192 count=1 2> /dev/null
+manifest_hb "$d" k roms/k.pce "$binhash" 8192 MIT
+manifest_hb "$d" k2 roms/k2.pce "$binhash" 8192 MIT
+commit "$d" homebrew
+negative "$d" RIGHTS_HOMEBREW_COUNT
+verdict homebrew-second-title "$neg_ok"
+
+# homebrew-no-decision (WR-05): a homebrew entry that does not name decision 0014 is refused, so the blob is not excused
+# and keeps its ROMLIKE_BINARY hits.
+d=$(new homebrew-no-decision)
+mkdir -p "$d/roms"
+dd if=/dev/zero of="$d/roms/k.pce" bs=8192 count=1 2> /dev/null
+manifest_hb "$d" k roms/k.pce "$binhash" 8192 MIT
+grep -v '^decision = ' "$d/fixtures/manifest/k.toml" > "$d/fixtures/manifest/k.toml.new"
+mv "$d/fixtures/manifest/k.toml.new" "$d/fixtures/manifest/k.toml"
+commit "$d" homebrew
+negative "$d" RIGHTS_HOMEBREW_DECISION,ROMLIKE_BINARY
+verdict homebrew-no-decision "$neg_ok"
+
 # ---- positives: each must exit 0 ----
 
 # ok-listed-authored: an authored fixture with a 5000-byte line, listed with the right hash. Without its manifest entry the same
@@ -278,6 +385,23 @@ run_rights "$d"
 ok=0
 if [ "$size" -eq 16384 ] && [ "$rc" -eq 0 ] && has 'RECORDS 1'; then ok=1; fi
 verdict ok-ascii-16384 "$ok"
+
+# ---- gitignore-negation: the real .gitignore re-includes exactly the admitted path and keeps its siblings ignored ----
+d=$(new gitignore-negation)
+cp "$here/../../.gitignore" "$d/.gitignore"
+mkdir -p "$d/tests/baseline/homebrew"
+: > "$d/tests/baseline/homebrew/kaiju_siege_manhattan.pce"
+: > "$d/tests/baseline/homebrew/other.pce"
+: > "$d/tests/baseline/homebrew/other.sgx"
+if g "$d" check-ignore -q tests/baseline/homebrew/kaiju_siege_manhattan.pce; then admitted_rc=0; else admitted_rc=$?; fi
+if g "$d" check-ignore -q tests/baseline/homebrew/other.pce; then other_rc=0; else other_rc=$?; fi
+if g "$d" check-ignore -q tests/baseline/homebrew/other.sgx; then sgx_rc=0; else sgx_rc=$?; fi
+out="admitted=$admitted_rc other.pce=$other_rc other.sgx=$sgx_rc"
+ok=0
+if [ "$admitted_rc" -eq 1 ] && [ "$other_rc" -eq 0 ] && [ "$sgx_rc" -eq 0 ]; then ok=1; fi
+rc=0
+[ "$ok" -eq 1 ] || rc=1
+verdict gitignore-negation "$ok"
 
 [ "$failed" -eq 0 ] || exit 1
 exit 0

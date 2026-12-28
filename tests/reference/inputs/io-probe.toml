@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# One logical event list for the E4 reference differential (plan 60-04).
+# The authored $1000 bit-6 probe (fixtures/src/io_probe.s). It paints no field a
+# capture can read, so the report records each core's bit-6 value with its own
+# provenance: DuoSpool's observed natively, Beetle's source-derived. No input, so
+# both renderings are empty.
+scene = "io-probe"
+events = []

@@ -62,7 +62,8 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 2
 fi
 rev=$(git rev-parse HEAD)
-short=$(git rev-parse --short=12 HEAD)
+# exactly the first 12 hex digits, never a lengthened abbreviation: deck-session requires a 12-hex short in REVISION
+short=$(git rev-parse HEAD | cut -c1-12)
 if git rev-parse -q --verify "refs/tags/$version" >/dev/null 2>&1; then
   tag_rev=$(git rev-parse "$version^{commit}")
   [ "$tag_rev" = "$rev" ] || { echo "tag $version points at $tag_rev, not HEAD $rev" >&2; exit 2; }
@@ -107,6 +108,12 @@ docker run --rm --platform linux/amd64 -e DS_RELEASE_ID="$release_id" -v "$tmp/s
   cat build/preview/console.out
   build/gate/hosts/libretro/libretro_harness --state-roundtrip --core /out/duospool_libretro.so --rom build/gate/fixtures/consumer-io.pce > build/preview/state.out 2>&1 || { cat build/preview/state.out; exit 1; }
   cat build/preview/state.out
+  build/gate/hosts/libretro/libretro_harness --time --core /out/duospool_libretro.so --rom build/gate/fixtures/consumer-io.pce --frames 600 --repeats 5 > build/preview/time.out 2>&1 || { cat build/preview/time.out; exit 1; }
+  cat build/preview/time.out
+  {
+    printf "module_sha256: %s\n" "$(sha256sum /out/duospool_libretro.so | cut -c1-64)"
+    grep -m 1 "^LIBRETRO_TIME ok " build/preview/time.out
+  } > build/preview/proof.txt
   {
     printf "compiler: %s\n" "$(gcc --version | head -n 1)"
     printf "flags: %s %s\n" "$(sed -n "s/^DS_WARNING_FLAGS:[A-Z]*=//p" build/preview/CMakeCache.txt)" "$(sed -n "s/^DS_EXTRA_FLAGS:[A-Z]*=//p" build/preview/CMakeCache.txt)"
@@ -124,9 +131,27 @@ grep -q '^CONSOLE_RUNS ok roles=7 ' "$tmp/src/build/preview/console.out" 2>/dev/
 sh "$root/scripts/preview-guard" --elf-x86-64 "$module" # rule-preview-guard
 grep -q '^PREVIEW_DIGEST ok ' "$tmp/src/build/preview/digest.out" 2>/dev/null || { echo "PREVIEW_RELEASE_NO_DIGEST the shipped module was not compared with a gate build" >&2; exit 1; } # rule-preview-digest
 grep -q '^LIBRETRO_STATE ok bytes=[1-9][0-9]* frames=4$' "$tmp/src/build/preview/state.out" 2>/dev/null || { echo "PREVIEW_RELEASE_NO_STATE the shipped module did not pass the save-state round trip" >&2; exit 1; } # rule-preview-state
+# a missing hash tool is its own refusal, never an empty hash that reads as a proof mismatch
+if command -v sha256sum >/dev/null 2>&1; then
+  hash_cmd="sha256sum"
+elif command -v shasum >/dev/null 2>&1; then
+  hash_cmd="shasum -a 256"
+else
+  echo "PREVIEW_RELEASE_NO_HASH_TOOL neither sha256sum nor shasum is on PATH" >&2
+  exit 2
+fi
+hash_file() { $hash_cmd "$1" | awk '{ print $1 }'; }
+# the same-build proof: the container that built the module writes the module hash and the time result; the hash is checked here
+proof="$tmp/src/build/preview/proof.txt"
+[ -f "$proof" ] || { echo "PREVIEW_RELEASE_NO_PROOF the build did not write a same-build proof" >&2; exit 1; }
+module_sha256=$(sed -n 's/^module_sha256: \([0-9a-f]\{64\}\)$/\1/p' "$proof" | head -n 1)
+[ "$module_sha256" = "$(hash_file "$module")" ] || { echo "PREVIEW_RELEASE_PROOF_MISMATCH the proof's module hash does not name the shipped module" >&2; exit 1; }
+grep -q '^LIBRETRO_TIME ok ' "$proof" || { echo "PREVIEW_RELEASE_NO_TIME the shipped module has no time result from this build" >&2; exit 1; } # rule-preview-time
 grep -a -q -F "duospool-release id=$release_id;" "$module" || { echo "PREVIEW_RELEASE_NO_ID the shipped module does not name $release_id" >&2; exit 1; } # rule-preview-id
 console_check=$(sed -n 's/^STATUS console-check //p' "$tmp/src/build/preview/console.out" | head -n 1)
 stamp=$(grep -a -o 'duospool-build id=[a-z0-9._-]* opt=[01] test=[01]' "$module" | sort -u)
+digest_ok=$(grep '^PREVIEW_DIGEST ok ' "$tmp/src/build/preview/digest.out" | head -n 1)
+time_ok=$(grep '^LIBRETRO_TIME ok ' "$proof" | head -n 1)
 cp "$tmp/src/hosts/libretro/duospool_libretro.info" "$tmp/out/duospool_libretro.info"
 cp "$fixture" "$tmp/out/consumer-io.pce"
 for notice in LICENSE-0BSD LICENSE-APACHE PROVENANCE.md; do
@@ -147,7 +172,10 @@ built: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 build: ubuntu-24.04 linux/amd64, CMake/Ninja, preview preset
 image: $image
 build_stamp: $stamp
+module_sha256: $module_sha256
 $(cat "$build_info")
+$digest_ok
+$time_ok
 scope: plain HuCard only (128 KiB, 256 KiB, 384 KiB, 512 KiB, 768 KiB, 1 MiB); 256x240 XRGB8888; 59.826 fps; 111862 Hz s16 stereo; 2-button pad; console option (TurboGrafx-16 default, PC Engine) read at load and reset; save slots and auto states (same state format and emulator behaviour only); no rewind, run-ahead or netplay
 console_check: $console_check
 evidence: E0 integration/repeatability only; no accuracy, compatibility or support claim
@@ -171,6 +199,7 @@ At load, the RetroArch log shows a \`duospool-release id=$release_id;\` line, a 
 - The 128 KiB and 512 KiB sizes are exercised by deterministic synthetic images with a two-load digest comparison; this is E0 repeatability only, not a picture or an accuracy claim.
 - Fixed 256x240 XRGB8888 video, 59.826 fps.
 - s16 interleaved stereo audio at 111,862 Hz; the frontend resamples.
+- Sound uses an integer DC-removal high-pass at about 10 Hz; the cutoff and coefficient are an E0 modelling choice, not a hardware measurement.
 - 2-button pad: D-pad, I, II, RUN, SELECT.
 - Reset restarts the content from the saved copy and re-reads the console option.
 - Console option: one core option, Console, with TurboGrafx-16 (the default) and PC Engine. It sets what a guest reads from bit 6 of the input-port read, 0 for TurboGrafx-16 and 1 for PC Engine. It is read only when content loads or resets, so the choice applies when content loads or resets and never changes a running guest. The values are a modelling assumption, not a statement about hardware, and no region or compatibility claim is made. Images must be in PC Engine byte order; bit-reversed dumps are not detected or converted.
@@ -179,6 +208,7 @@ At load, the RetroArch log shows a \`duospool-release id=$release_id;\` line, a 
 ## Save states
 
 - RetroArch save slots and auto states work.
+- A state saved before this version is refused as an older-format file; start a new slot.
 - A state loads only in a build with the same state format and emulator behaviour, with the same console setting and the same content.
 - There is no rewind, run-ahead or netplay.
 - No cross-platform claim is made: a state is not promised to load on another platform.
@@ -189,6 +219,10 @@ At load, the RetroArch log shows a \`duospool-release id=$release_id;\` line, a 
 - Save states were qualified in a pinned, headless RetroArch on linux/arm64 with an earlier build (E0).
 - This x86_64 module is checked by a headless save-and-load round trip, not in RetroArch.
 - Steam Deck behaviour was not observed at publication.
+
+## Diagnostics
+
+- A failed run, or a screen that stays black for about five seconds, shows a message in RetroArch, not only in the log. The message names no cause.
 
 ## Install (RetroArch)
 
@@ -234,7 +268,6 @@ contains the MIT libretro API header. The assets and the tarball include
 \`THIRD-PARTY-NOTICES.txt\`.
 EOF
 
-if command -v sha256sum >/dev/null 2>&1; then hash_cmd="sha256sum"; else hash_cmd="shasum -a 256"; fi
 sums() {
   ( cd "$tmp/out" && find . -maxdepth 1 -type f ! -name SHA256SUMS -exec $hash_cmd {} \; | sed 's#  \./#  #' | sort -k2 > SHA256SUMS )
 }

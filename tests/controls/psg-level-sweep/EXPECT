@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Case ids that must come out guest_failure on the toy, one per line; a second column pass (a TAB and the word pass) marks a case that must STAY pass (F-4).
+# Audio cases only (F-72): the red case is the new exhaustive sweep, whose AL 8 -> 9 strict check the plateau breaks. The loop-disabled one-point case and the
+# two existing sample-point cases survive the mutant, which is what makes the sweep, not an unrelated assertion, the catcher.
+psg_level_sweep
+psg_level_sweep_one	pass
+psg_vol_table	pass
+audio_tone_atten	pass

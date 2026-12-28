@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Fixture manifest entry (FIX-02, D-59, decision 0014): one homebrew control source committed as
+# printable text at roms/kaiju.dat. scripts/fixture-check compares this entry size and sha256 with
+# the committed file; a changed byte is red. This control source is not a ROM image.
+id = "kaiju"
+kind = "homebrew"
+source = "roms/kaiju.dat"
+recipe = "a small printable-text control source, not a ROM image"
+toolchain = "none; the committed text is hashed by sha256sum or shasum -a 256"
+size = 2800
+sha256 = "15665c5570afd6bd7e35fa69cf41b1476c56603deaef6c52366cfbc928292e96"
+licence = "MIT"
+notices = "none: a printable-text control source written for this control"
+redistribution = "generated-not-committed"
+meaning = "Fixture-check homebrew control (E0): proves the committed-file identity branch, not a support claim."
+verdict_source = "independent-script"

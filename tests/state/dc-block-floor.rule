@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The signed-shift pitfall (DC-04): the feedback rounds half away from zero, and this rule replaces it with `product >> 16`, which
+# floors a negative product. The unit test must then fail on the Q16 accumulator residual of its negative-step case.
+tag=rule-state-dc-block-floor
+file=hosts/libretro/dc_block.h
+anchor=const int64_t feedback = product >= 0 ? (product + 32768) / 65536 : (product - 32768) / 65536;
+replace=const int64_t feedback = product >> 16;

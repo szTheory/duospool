@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Toy control (plan 53-02; LEVEL-02, D-194, MAN:P8-3+P8-4+P8-10): the AL-9 plateau. The one statement of side_att in the live src/core/psg.c is made from it by
+# scripts/control-mutate, so that an AL of 9 reads the AL 8 attenuation. The full psg_level_sweep case must come out guest_failure: its strict-increase check at
+# the AL 8 -> 9 step sees a non-zero next value equal to its predecessor and fails LS_STRICT. The loop-disabled psg_level_sweep_one case never reads AL 9, and the
+# two existing sample-point cases (psg_vol_table at AL 1/2, audio_tone_atten whose psg_tone.aexp has no AL 9) must STAY pass, so the full sweep is the only catcher.
+# The pass column is the meta-control: if the loop-off case or either sample-point case turns red, the toy's pass check fails and the control is broken.
+tag=rule-psg-level-sweep
+file=src/core/psg.c
+anchor=return 2u * (15u - mal) + (31u - al) + 2u * (15u - lal);
+replace=return 2u * (15u - mal) + (31u - (al == 9u ? 8u : al)) + 2u * (15u - lal);

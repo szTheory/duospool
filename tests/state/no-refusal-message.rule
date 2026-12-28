@@ -4,5 +4,5 @@
 # A refused load tells the player nothing. state_fields must fail with got=no-message.
 tag=rule-state-no-refusal-message
 file=hosts/libretro/state.inc
-anchor=ds_refusal_message(result);
+anchor=ds_refusal_message(result, detail);
 replace=(void)ds_refusal_message;

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The empty-batch mutant of the partial-audio-batch control (phase 51 review
+# WR-01): the adapter's one-call-per-run send is replaced by a zero-frame send,
+# so the callback still sees one call per run but no PCM is ever delivered. The
+# mode must fail closed with `reason=empty`, because calls == runs alone proves
+# nothing about the delivered stream. The anchor occurs exactly once in
+# hosts/libretro/libretro.c.
+tag=rule-libretro-audio-batch-empty
+file=hosts/libretro/libretro.c
+anchor=(void)ds_audio_batch(g.pcm_buf, (size_t)pcm_frames);
+replace=(void)ds_audio_batch(g.pcm_buf, (size_t)0u);

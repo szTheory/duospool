@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# The baseline observation ladder as a project definition (CORP-04). A statement about the project's own record format, not about hardware.
+id = "LED-TOOL-0002"
+statement = "The baseline observation ladder is a project definition: the six observations (admitted, vdc_programmed, first_scene, responds, audio_enabled, bounded_deterministic) and a recorded baseline row describe what this build did on this input and are not a support claim."
+profile = "pce-hucard-2btn"
+status = "assumed"
+sources = ["CODE|scripts/lib/baseline-ladder.awk|the pure classifier: six observations in a declared order and one headline, the first gap", "CODE|scripts/baseline-observe|the producer: one record per run, every line a TOKEN key=value ... evidence=none", "REPORT|v1.21 research|the authored fixtures plus the one admitted MIT homebrew title under decision 0014, every row E0 repeatability"]
+evidence = ["E0|scripts/check, gate stage baseline: six entries (five authored and the one admitted MIT homebrew title) reproduce their committed observation set and digests (entries=6 rows=6 judged=6); repeatability, not accuracy", "E0|scripts/check, gate stage baseline-negatives: 53 controls prove each failure class red (controls=53); repeatability of the checker, not a support claim"]
+disagreement = "none: the ladder is a project definition and no source is compared; an observation names what this build did, not what hardware does"
+pinning_test = "NONE:gate stage baseline (scripts/baseline-check) is the evidence, not a conformance case"
+updated = "2026-12-19"
+assumption = "The six observations and the headline are the project's own record of what one build did on one input; a recorded row is repeatability evidence only and never qualifies a claim for support. The corpus holds the authored fixtures plus the one admitted MIT homebrew title under decision 0014; any further third-party admission needs its own exception."
+revisit_phase = 57
+withheld = ["any accuracy claim", "any compatibility claim", "any playability claim", "any claim that a baseline row is a support claim", "any claim about third-party or commercial content"]
+origin = "57-CONTEXT Decision"

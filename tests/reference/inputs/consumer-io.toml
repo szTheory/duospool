@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# One logical event list for the E4 reference differential (plan 60-01).
+# consumer-io paints a static background and checks pad input; a press of I then
+# II exercises the input rendering without a per-core script copy. This scene is
+# the measured colour lead: its palette difference is an `unlisted` triage lead,
+# not a known class.
+scene = "consumer-io"
+
+[[events]]
+frame = 30
+buttons = ["i"]
+hold = 4
+
+[[events]]
+frame = 50
+buttons = ["ii"]
+hold = 4

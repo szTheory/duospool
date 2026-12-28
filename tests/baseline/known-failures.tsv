@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Known failures (REC-03): one row per (id, console, observation) that the gate suppresses, each
+# with a reason and a re-enable condition. A suppressed failure still prints KNOWN_FAILURE; when
+# the observation starts passing it prints KNOWN_FAILURE_FIXED and the gate fails until the row is
+# removed, so a stale suppression cannot hide a fix. `owner` is a role token (maintainer), never a
+# person or a path. Header only in plan 57-01; the suppression itself is added by plan 57-02.
+# id	console	observation	reason	owner	since	re-enable

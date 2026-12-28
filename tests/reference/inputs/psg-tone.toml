@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# One logical event list for the E4 reference differential (plan 60-01).
+# psg-tone is the authored audio scene; a RUN press starts the scripted tone. It
+# carries the audio comparison (RMS dBFS, DC mean, zero crossings and balance) and
+# the native-vs-frontend machine-time line.
+scene = "psg-tone"
+
+[[events]]
+frame = 20
+buttons = ["run"]
+hold = 2

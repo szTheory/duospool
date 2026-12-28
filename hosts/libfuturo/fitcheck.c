@@ -4,19 +4,24 @@
  * fitcheck.c - the project-owned LibFuturo fit-check (phase 15; LF-01, LF-02, LF-03). It runs the adapter path (lf_create,
  * lf_get_profile, lf_get_capability, lf_load, lf_set_input, lf_advance) and an independent direct duospool_* path on the same owned
  * 262,144-byte consumer_io fixture, the same machine time and the same fixed 60-frame input schedule (30 neutral, 10 holding I, 20
- * released), converts each path's raw DSVR video to RGB24 and raw PCM to interleaved S16 with its OWN copy of the documented rules,
- * and prints one typed marker per check. The two paths share no conversion helper on purpose, so a bug in the adapter cannot hide
+ * released), converts each path's raw DSVR video to RGB24 and raw PCM to 48000 Hz interleaved S16 with its OWN copy of the documented
+ * rules (the adapter converts per frame with a running phase; the direct path converts the whole native stream afterwards from
+ * absolute output indices), and prints one typed marker per check. The two paths share no conversion helper on purpose, so a bug in the adapter cannot hide
  * behind a shared implementation. The media and snapshot capabilities and operations are exercised so their refusals are observed,
  * never declared. Every result is E0 repeatability/integration evidence only, never an accuracy, compatibility or adoption claim.
  *
- * usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] | --check-sizes ROM_A ROM_B
+ * usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] [--dump-pcm FILE] | --check-sizes ROM_A ROM_B
+ *        | --check-resampler
  *   --check-contract  runs the boundary-refusal checks (profile struct_size, the lf_advance preflight including a wrapping
  *                     stride) instead of the 60-frame run
+ *   --dump-pcm FILE   advances 60 frames with no input and writes the adapter's raw s16 stereo to FILE, instead of the 60-frame run
  *   --check-sizes     runs two independent create/load/advance/destroy sequences per image and compares their frame and audio digests
+ *   --check-resampler checks the adapter's rate converter alone on synthetic input (counts, a constant, tones and a control)
  * exit : 0 pass | 1 a check failed | 2 usage or a missing artifact
  */
 #include "libfuturo.h"
 #include "ds_libfuturo_limits.h"
+#include "ds_lf_resample.h" /* only --check-resampler uses it; the direct path below keeps its own copy of the rules */
 #include "ds_core.h"
 #include "ds_sha256.h"
 
@@ -180,6 +185,64 @@ static void lf_direct_rgb24(uint16_t colour, uint8_t out[3])
 static int16_t lf_direct_pcm_s16(uint32_t sample)
 {
     return (int16_t)(((uint64_t)sample * 32767u) / LF_PCM_MAX_AMPLITUDE);
+}
+
+/* the direct path's own copy of the 48000 Hz conversion: the same ratio and 63 taps written again, applied to the whole native
+ * stream at once. Output m falls at time (m + 1) * den; n is the first native frame at or after it, and the value is the linear
+ * interpolation of the filtered values at n - 1 and n, with silence before the start. */
+#define LF_DIRECT_OUT_STEP INT64_C(9216000000)
+#define LF_DIRECT_OUT_DEN INT64_C(21477234870)
+#define LF_DIRECT_TAPS 63
+
+static const int16_t lf_direct_taps[LF_DIRECT_TAPS] = {
+    -7, 22, 29, 1, -40, -44, 13, 80, 65, -50, -147, -81, 126, 241, 71, -258, -356, -9, 469, 481, -146,
+    -793, -602, 473, 1323, 703, -1214, -2448, -770, 4026, 9372, 11708, 9372, 4026, -770, -2448, -1214, 703, 1323, 473, -602, -793,
+    -146, 481, 469, -9, -356, -258, 71, 241, 126, -81, -147, -50, 65, 80, 13, -44, -40, 1, 29, 22, -7,
+};
+
+static int64_t lf_direct_filtered(const int16_t *native, unsigned channel, int64_t n)
+{
+    int64_t sum = 0;
+    int j;
+
+    for (j = 0; j < LF_DIRECT_TAPS; j++) {
+        if (n - j >= 0) {
+            sum += (int64_t)lf_direct_taps[j] * (int64_t)native[2 * (n - j) + (int64_t)channel];
+        }
+    }
+    return sum / 32768;
+}
+
+static size_t lf_direct_output_frames(size_t native_frames)
+{
+    return (size_t)((uint64_t)native_frames * (uint64_t)LF_DIRECT_OUT_STEP / (uint64_t)LF_DIRECT_OUT_DEN);
+}
+
+/* out holds 2 * lf_direct_output_frames(native_frames) values */
+static void lf_direct_resample(const int16_t *native, size_t native_frames, int16_t *out)
+{
+    size_t count = lf_direct_output_frames(native_frames);
+    size_t m;
+
+    for (m = 0u; m < count; m++) {
+        int64_t at = ((int64_t)m + 1) * LF_DIRECT_OUT_DEN;
+        int64_t n = (at + LF_DIRECT_OUT_STEP - 1) / LF_DIRECT_OUT_STEP - 1;
+        int64_t phase = (n + 1) * LF_DIRECT_OUT_STEP - at;
+        unsigned channel;
+
+        for (channel = 0u; channel < 2u; channel++) {
+            int64_t before = lf_direct_filtered(native, channel, n - 1);
+            int64_t after = lf_direct_filtered(native, channel, n);
+            int64_t value = before + (after - before) * (LF_DIRECT_OUT_STEP - phase) / LF_DIRECT_OUT_STEP;
+
+            if (value > INT16_MAX) {
+                value = INT16_MAX;
+            } else if (value < INT16_MIN) {
+                value = INT16_MIN;
+            }
+            out[2u * m + channel] = (int16_t)value;
+        }
+    }
 }
 
 /* validate one DSVR v1 record with the same rules as the adapter, but written here independently. The field offsets (frame at 8,
@@ -704,11 +767,206 @@ static int lf_check_sizes(const char *a, const char *b)
     return 0;
 }
 
+/* ---- the raw PCM dump: the adapter's own 60-frame audio with no input, for a byte comparison with another build of the adapter ---- */
+
+static int lf_dump_pcm(const uint8_t *rom, size_t rom_size, const char *path)
+{
+    lf_instance *inst = NULL;
+    lf_load_request load_request;
+    lf_load_result load_result;
+    lf_run_request run_request;
+    lf_run_result run_result;
+    uint8_t video[LF_EXTENT];
+    int16_t audio[LF_AUDIO_CAP];
+    unsigned long long written = 0u;
+    FILE *file;
+    unsigned i;
+    int code = 1;
+
+    file = fopen(path, "wb");
+    if (file == NULL) {
+        fprintf(stderr, "libfuturo_fitcheck: cannot write %s\n", path);
+        return 2;
+    }
+    if (lf_create(LF_PROFILE_ID, NULL, &inst) != LF_OK) {
+        printf("LF_DUMP FAIL reason=create\n");
+        fclose(file);
+        return 1;
+    }
+    memset(&load_request, 0, sizeof load_request);
+    load_request.struct_size = sizeof load_request;
+    load_request.content_data = rom;
+    load_request.content_size_bytes = rom_size;
+    memset(&load_result, 0, sizeof load_result);
+    if (lf_load(inst, &load_request, &load_result) != LF_OK) {
+        printf("LF_DUMP FAIL reason=load\n");
+        goto done;
+    }
+    for (i = 0u; i < LF_SCHEDULE_FRAMES; i++) {
+        memset(&run_request, 0, sizeof run_request);
+        run_request.struct_size = sizeof run_request;
+        run_request.work_units = 1u;
+        run_request.video_data = video;
+        run_request.video_capacity_bytes = sizeof video;
+        run_request.video_stride_bytes = LF_STRIDE;
+        run_request.audio_data = audio;
+        run_request.audio_capacity_samples = LF_AUDIO_CAP;
+        memset(&run_result, 0, sizeof run_result);
+        if (lf_advance(inst, &run_request, &run_result) != LF_OK || run_result.audio_valid != 1u ||
+            fwrite(audio, sizeof audio[0], run_result.audio_produced_samples, file) != run_result.audio_produced_samples) {
+            printf("LF_DUMP FAIL reason=advance\n");
+            goto done;
+        }
+        written += (unsigned long long)run_result.audio_produced_samples;
+    }
+    printf("LF_DUMP ok frames=%u samples=%llu\n", LF_SCHEDULE_FRAMES, written);
+    code = 0;
+
+done:
+    lf_destroy(&inst);
+    if (fclose(file) != 0 && code == 0) {
+        code = 1;
+    }
+    return code;
+}
+
+/* ---- the converter alone, on synthetic input ---- */
+
+#define LF_RS_COUNT_INPUTS 100000000
+#define LF_RS_TONE_INPUTS 111862
+/* output frames skipped before measuring, past the filter's transient */
+#define LF_RS_SKIP 64u
+#define LF_RS_AMPLITUDE 16000.0
+
+/* The mean square of a tone after conversion divided by the mean square of the tone itself. cosine is cos(2 pi f / 111862); the tone
+ * comes from the recurrence s[n] = 2 c s[n-1] - s[n-2], so no libm is needed. filtered = 0 is the control: the same output instants,
+ * point-picking the newest native sample with no filter. A negative result means the output broke a structural rule. */
+static double lf_tone_power(double cosine, int filtered)
+{
+    struct ds_lf_resampler rs;
+    int64_t phase = 0;
+    double before = cosine;
+    double now = 1.0;
+    double sum_in = 0.0;
+    double sum_out = 0.0;
+    uint32_t produced = 0u;
+    uint32_t i;
+
+    memset(&rs, 0, sizeof rs);
+    for (i = 0u; i < LF_RS_TONE_INPUTS; i++) {
+        int16_t x = (int16_t)(LF_RS_AMPLITUDE * now);
+        double next = 2.0 * cosine * now - before;
+        int16_t out[2] = {0, 0};
+        uint32_t got;
+
+        before = now;
+        now = next;
+        sum_in += (double)x * (double)x;
+        if (filtered) {
+            /* the two channels carry opposite tones, so any leak between them breaks the exact negation */
+            got = ds_lf_rs_push(&rs, x, (int16_t)-x, out);
+            if (got != 0u && out[1] != (int16_t)-out[0]) {
+                return -1.0;
+            }
+        } else {
+            got = ds_lf_rs_clock(&phase) ? 1u : 0u;
+            out[0] = x;
+        }
+        if (got != 0u) {
+            if (produced >= LF_RS_SKIP) {
+                sum_out += (double)out[0] * (double)out[0];
+            }
+            produced++;
+        }
+    }
+    if (produced != lf_direct_output_frames(LF_RS_TONE_INPUTS)) {
+        return -1.0;
+    }
+    return (sum_out / (double)(produced - LF_RS_SKIP)) / (sum_in / (double)LF_RS_TONE_INPUTS);
+}
+
+static int lf_resample_fail(const char *reason)
+{
+    printf("LF_RESAMPLE FAIL reason=%s\n", reason);
+    return 1;
+}
+
+static int lf_check_resampler(void)
+{
+    /* cos(2 pi f / 111862) for 1, 5, 30 and 40 kHz */
+    const double c1k = 0.99842293208483279;
+    const double c5k = 0.96082146780131383;
+    const double c30k = -0.11402742808478536;
+    const double c40k = -0.62565177994821508;
+    struct ds_lf_resampler rs;
+    int64_t phase = 0;
+    int64_t count = 0;
+    int64_t i;
+    double p1k;
+    double p5k;
+    double p30k;
+    double p40k;
+    double control;
+
+    /* the output count is exactly floor(N * step / den), over a long run of the clock alone */
+    for (i = 0; i < LF_RS_COUNT_INPUTS; i++) {
+        count += ds_lf_rs_clock(&phase);
+    }
+    if (count != (int64_t)lf_direct_output_frames(LF_RS_COUNT_INPUTS) ||
+        phase != (int64_t)LF_RS_COUNT_INPUTS * LF_DIRECT_OUT_STEP - count * LF_DIRECT_OUT_DEN) {
+        return lf_resample_fail("count");
+    }
+    /* a constant settles to exactly the same constant, at both ends of the range */
+    memset(&rs, 0, sizeof rs);
+    for (i = 0; i < 1000; i++) {
+        int16_t out[2] = {0, 0};
+
+        if (ds_lf_rs_push(&rs, INT16_MAX, INT16_MIN, out) != 0u && i > 64 && (out[0] != INT16_MAX || out[1] != INT16_MIN)) {
+            return lf_resample_fail("constant");
+        }
+    }
+    /* passband power: 1 kHz within 0.5 dB, 5 kHz within 1 dB */
+    p1k = lf_tone_power(c1k, 1);
+    p5k = lf_tone_power(c5k, 1);
+    if (p1k < 0.891251 || p1k > 1.122018) {
+        return lf_resample_fail("tone_1k");
+    }
+    if (p5k < 0.794328 || p5k > 1.258925) {
+        return lf_resample_fail("tone_5k");
+    }
+    /* above the output's Nyquist frequency: at least 40 dB down, and the unfiltered control must not meet that */
+    p30k = lf_tone_power(c30k, 1);
+    p40k = lf_tone_power(c40k, 1);
+    control = lf_tone_power(c30k, 0);
+    if (p30k < 0.0 || p30k > 0.0001) {
+        return lf_resample_fail("stop_30k");
+    }
+    if (p40k < 0.0 || p40k > 0.0001) {
+        return lf_resample_fail("stop_40k");
+    }
+    if (control <= 0.0001) {
+        return lf_resample_fail("control_30k_unfiltered_passed");
+    }
+    printf("LF_RESAMPLE ok count_inputs=%d count_outputs=%lld constant=exact power_1k=%.4f power_5k=%.4f power_30k=%.2e "
+           "power_40k=%.2e control_30k_unfiltered=%.4f evidence=E0-repeatability-only\n",
+           LF_RS_COUNT_INPUTS, (long long)count, p1k, p5k, p30k, p40k, control);
+    return 0;
+}
+
+static const char lf_usage[] = "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] [--dump-pcm FILE] "
+                               "| --check-sizes ROM_A ROM_B | --check-resampler\n";
+
 int main(int argc, char **argv)
 {
     const char *rom_path = NULL;
     const char *size_a = NULL;
     const char *size_b = NULL;
+    const char *dump_path = NULL;
+    int check_resampler = 0;
+    int16_t *native = NULL;
+    int16_t *expected = NULL;
+    size_t native_frames = 0u;
+    size_t expected_frames = 0u;
     unsigned frames = LF_SCHEDULE_FRAMES;
     int check_contract = 0;
     int check_sizes = 0;
@@ -783,20 +1041,28 @@ int main(int argc, char **argv)
             size_b = argv[j + 2];
             check_sizes = 1;
             j += 2;
+        } else if (strcmp(arg, "--dump-pcm") == 0 && next != NULL) {
+            dump_path = next;
+            j++;
+        } else if (strcmp(arg, "--check-resampler") == 0) {
+            check_resampler = 1;
         } else {
-            fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] | --check-sizes ROM_A ROM_B\n");
+            fputs(lf_usage, stderr);
             return 2;
         }
     }
+    if (check_resampler) {
+        return lf_check_resampler();
+    }
     if (check_sizes) {
         if (size_a == NULL || size_b == NULL) {
-            fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] | --check-sizes ROM_A ROM_B\n");
+            fputs(lf_usage, stderr);
             return 2;
         }
         return lf_check_sizes(size_a, size_b);
     }
     if (rom_path == NULL) {
-        fprintf(stderr, "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] | --check-sizes ROM_A ROM_B\n");
+        fputs(lf_usage, stderr);
         return 2;
     }
     if (!read_rom(rom_path, &rom, &rom_size)) {
@@ -813,11 +1079,18 @@ int main(int argc, char **argv)
         free(rom);
         return code;
     }
+    if (dump_path != NULL) {
+        code = lf_dump_pcm(rom, rom_size, dump_path);
+        free(rom);
+        return code;
+    }
     memset(&direct, 0, sizeof direct);
     direct.video_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, (size_t)LF_VIDEO_CAP);
     direct.pcm_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, LF_PCM_BYTES);
-    if (direct.video_sink == NULL || direct.pcm_sink == NULL) {
+    native = (int16_t *)malloc((size_t)LF_SCHEDULE_FRAMES * 2u * LF_PCM_FRAMES * sizeof *native);
+    if (direct.video_sink == NULL || direct.pcm_sink == NULL || native == NULL) {
         fprintf(stderr, "libfuturo_fitcheck: out of memory\n");
+        free(native);
         lf_direct_release(&direct);
         free(rom);
         return 2;
@@ -1028,20 +1301,35 @@ int main(int argc, char **argv)
             }
         }
         ds_sha256_update(&adapter_audio_hasher, (const uint8_t *)audio_buf, adapter_samples * sizeof(int16_t));
-        ds_sha256_update(&direct_audio_hasher, (const uint8_t *)direct.pcm, (size_t)direct.pcm_frames * 2u * sizeof(int16_t));
-        if (adapter_samples != (size_t)direct.pcm_frames * 2u) {
+        /* the direct path keeps the native stream and converts it as a whole after the last frame */
+        memcpy(native + 2u * native_frames, direct.pcm, (size_t)direct.pcm_frames * 2u * sizeof(int16_t));
+        native_frames += (size_t)direct.pcm_frames;
+        if ((adapter_samples & 1u) != 0u) {
             printf("LF_RESULT FAIL reason=audio_samples\n");
             code = 1;
             goto done;
         }
-        if (direct.pcm_frames < min_frames || min_frames == 0u) {
-            min_frames = direct.pcm_frames;
+        if ((unsigned)(adapter_samples / 2u) < min_frames || min_frames == 0u) {
+            min_frames = (unsigned)(adapter_samples / 2u);
         }
-        if (direct.pcm_frames > max_frames) {
-            max_frames = direct.pcm_frames;
+        if ((unsigned)(adapter_samples / 2u) > max_frames) {
+            max_frames = (unsigned)(adapter_samples / 2u);
         }
-        total_frames += (unsigned long long)direct.pcm_frames;
+        total_frames += (unsigned long long)(adapter_samples / 2u);
     }
+    expected_frames = lf_direct_output_frames(native_frames);
+    expected = (int16_t *)malloc(expected_frames * 2u * sizeof *expected);
+    if (expected == NULL) {
+        fprintf(stderr, "libfuturo_fitcheck: out of memory\n");
+        goto done;
+    }
+    lf_direct_resample(native, native_frames, expected);
+    if (total_frames != (unsigned long long)expected_frames) {
+        printf("LF_RESULT FAIL reason=audio_samples\n");
+        code = 1;
+        goto done;
+    }
+    ds_sha256_update(&direct_audio_hasher, (const uint8_t *)expected, expected_frames * 2u * sizeof *expected);
     ds_sha256_final(&adapter_audio_hasher, adapter_audio_digest);
     ds_sha256_final(&direct_audio_hasher, direct_audio_digest);
     hex32(adapter_audio_digest, adapter_audio_hex);
@@ -1100,6 +1388,8 @@ done:
         lf_destroy(&unloaded);
     }
     lf_direct_release(&direct);
+    free(expected);
+    free(native);
     free(rom);
     return code;
 }

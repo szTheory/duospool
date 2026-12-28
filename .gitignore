@@ -14,9 +14,10 @@ fuzz/corpus/
 
 # ROM-like extensions, so such files cannot be staged by accident (T-01-12).
 # These patterns are active, not commented out. The Phase 2 FIX-05 tree check is the real gate.
-# Authored fixture ROMs (Phase 3) are assembled in the gate into the ignored build/ directory and are never committed (D-123, D-133),
-# so no !-prefixed allow rule exists and nothing ROM-like is tracked.
+# Authored fixture ROMs (Phase 3) are assembled in the gate into the ignored build/ directory and are never committed (D-123, D-133).
+# Exactly one !-prefixed negation exists, for the one admitted homebrew title under decision 0014; every other ROM-like path stays ignored.
 *.pce
+!tests/baseline/homebrew/kaiju_siege_manhattan.pce
 *.sgx
 *.iso
 *.cue
@@ -37,3 +38,7 @@ fuzz/corpus/
 
 # Per-machine Claude Code settings (local hooks, permissions).
 /.claude/settings.local.json
+
+# Python bytecode from on-demand tools (generated; never committed)
+__pycache__/
+*.pyc

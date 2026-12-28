@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The PSG level model swept exhaustively (plan 53-01; LEVEL-01; D-194, D-195; kind psg_level_sweep of psgkinds.c). One computed case, not a fixture and not .aexp rows: the 32 x 16 x 16 x 2 matrix (AL 0-31, MAL 0-15, LAL 0-15, both sides)
+# is filled from ds_psg_sample's uint32 L/R with the right nibbles mirrored. Every swept point whose attenuation is 30 or more reads 0 (the AL 0/1, MAL 0 and LAL 0 boundaries and the interior combinations alike); output is non-decreasing along each axis and strictly increases wherever the higher
+# level's output is non-zero; out(al, mal-1, lal) equals out(al, mal, lal-1) because both MAL and LAL are 2x-weighted (one main step equals one channel step and one AL step is half that, not a 2:1 main-to-channel ratio); L equals R at every mirrored point; the top point AL 31 / MAL 15 / LAL 15 reads
+# 1,015,808 so a silent build fails; and the hand-derived anchors hold without reading an expected value back from the core. The bound is a fixed 8,192-point loop with machine_time staying 0 and no until_mclk (RESEARCH Open Q3). Evidence tier E0, ASSUMED:LED-AUD-0009, ASSUMED:LED-AUD-0008.
+id = "psg_level_sweep"
+kind = "psg_level_sweep"
+fixture = "plain-256k"
+request = ""
+expect = "rows=all"
+meaning = "PSG level model over AL 0-31, MAL/LAL 0-15: zero at every point with attenuation 30 or more; non-decreasing; strict only where the next value is non-zero; out(al,mal-1,lal)=out(al,mal,lal-1) (both balances 2x-weighted: a main step equals a channel step, half an AL step); L=R; top 1,015,808; hand-derived anchors; fixed 8,192-point loop, machine_time 0 (E0, ASSUMED:LED-AUD-0009/0008)"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []

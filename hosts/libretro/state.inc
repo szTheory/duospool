@@ -29,6 +29,8 @@ static void ds_live_adapter(struct ds_state_adapter *adapter)
     adapter->machine_time = g.machine_time;
     adapter->last_mask = g.last_mask;
     adapter->have_last_mask = g.have_last_mask;
+    adapter->dc_l = g.dc_l;
+    adapter->dc_r = g.dc_r;
 }
 
 static bool ds_state_refuse(const char *action, enum ds_state_result result, const char *detail)
@@ -37,8 +39,9 @@ static bool ds_state_refuse(const char *action, enum ds_state_result result, con
     return false;
 }
 
-/* what the player is told. Fixed literals only: nothing from a state file or a path enters a message */
-static const char *ds_refusal_text(enum ds_state_result result)
+/* what the player is told. Fixed literals only: nothing from a state file or a path enters a message. The format case is split by the
+ * file's envelope direction, so a pre-milestone slot and a future one each get text that names the right action. */
+static const char *ds_refusal_text(enum ds_state_result result, const char *detail)
 {
     switch (result) {
         case DS_STATE_OK:
@@ -48,6 +51,13 @@ static const char *ds_refusal_text(enum ds_state_result result)
         case DS_STATE_NOT_STATE:
             return "DuoSpool: state not loaded: not a DuoSpool state. Nothing changed.";
         case DS_STATE_FORMAT:
+            if (detail != NULL && strcmp(detail, "older") == 0) {
+                return "DuoSpool: state not loaded: saved by an older DuoSpool version. Nothing changed. Start a new slot.";
+            }
+            if (detail != NULL && strcmp(detail, "newer") == 0) {
+                return "DuoSpool: state not loaded: saved by a newer DuoSpool version. Nothing changed. Update DuoSpool to load it.";
+            }
+            return "DuoSpool: state not loaded: made by an incompatible DuoSpool version. Nothing changed. Use the version that saved it.";
         case DS_STATE_EMULATOR:
             return "DuoSpool: state not loaded: made by an incompatible DuoSpool version. Nothing changed. Use the version that saved it.";
         case DS_STATE_LENGTH:
@@ -62,40 +72,17 @@ static const char *ds_refusal_text(enum ds_state_result result)
     return NULL;
 }
 
-/* RetroArch reports a slot as loaded before the core can refuse it, so the core says that it was not. The extended message is
- * preferred; a frontend without it, or one that refuses it, gets the basic one */
-static void ds_refusal_message(enum ds_state_result result)
+/* RetroArch reports a slot as loaded before the core can refuse it, so the core says that it was not. A refusal is shown through the
+ * shared player message, so it and a failure notice take the same two-call path */
+static void ds_refusal_message(enum ds_state_result result, const char *detail)
 {
-    const char *text = ds_refusal_text(result);
-    struct retro_message_ext extended;
-    struct retro_message basic;
-    unsigned version = 0u;
-
-    if (ds_environ == NULL || text == NULL) {
-        return;
-    }
-    if (ds_environ(RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION, &version) && version >= 1u) {
-        memset(&extended, 0, sizeof extended);
-        extended.msg = text;
-        extended.duration = 4000u;
-        extended.priority = 2u;
-        extended.level = RETRO_LOG_WARN;
-        extended.target = RETRO_MESSAGE_TARGET_ALL;
-        extended.type = RETRO_MESSAGE_TYPE_NOTIFICATION;
-        extended.progress = -1;
-        if (ds_environ(RETRO_ENVIRONMENT_SET_MESSAGE_EXT, &extended)) {
-            return;
-        }
-    }
-    basic.msg = text;
-    basic.frames = 240u;
-    (void)ds_environ(RETRO_ENVIRONMENT_SET_MESSAGE, &basic);
+    ds_player_message(ds_refusal_text(result, detail));
 }
 
 static bool ds_load_refuse(enum ds_state_result result, const char *detail)
 {
     (void)ds_state_refuse("load", result, detail);
-    ds_refusal_message(result);
+    ds_refusal_message(result, detail);
     return false;
 }
 
@@ -145,6 +132,8 @@ bool retro_unserialize(const void *data, size_t len)
     g.machine_time = adapter.machine_time;
     g.last_mask = adapter.last_mask;
     g.have_last_mask = adapter.have_last_mask;
+    g.dc_l = adapter.dc_l;
+    g.dc_r = adapter.dc_r;
     ds_logf(RETRO_LOG_INFO, "duospool: state restored bytes=%zu frame=%llu time=%llu", len,
             (unsigned long long)g.frame_index, (unsigned long long)g.machine_time);
     return true;

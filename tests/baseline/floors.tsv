@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The declared expected observation set (REC-02): one row per corpus id times console, hand-edited
+# from the measured producer record. This table is NOT append-only and NOT history-protected: edit
+# it by hand when the measurement changes. A row declares all six observations explicitly in the
+# declared order, name=0|1, comma separated; there is no wildcard, no default, no rank and no
+# percentage. A declared 1 requires the observation (a record with 0, or `unknown`, is
+# BASELINE_OBS_DROP); a declared 0 is the expected absence (a record with 1 is BASELINE_OBS_RISE).
+# A missing name, a renamed name or a row with no corpus entry is BASELINE_FLOOR_TABLE (a table
+# error, exit 2), never a default.
+# id	console	observations
+spr-basic	tg16	admitted=1,vdc_programmed=1,first_scene=1,responds=0,audio_enabled=0,bounded_deterministic=1
+psg-tone	tg16	admitted=1,vdc_programmed=0,first_scene=0,responds=0,audio_enabled=1,bounded_deterministic=1
+consumer-io	tg16	admitted=1,vdc_programmed=1,first_scene=0,responds=1,audio_enabled=1,bounded_deterministic=1
+black-twin	tg16	admitted=1,vdc_programmed=0,first_scene=0,responds=0,audio_enabled=0,bounded_deterministic=1
+io-probe	pce	admitted=1,vdc_programmed=0,first_scene=0,responds=0,audio_enabled=0,bounded_deterministic=1
+kaiju-siege-manhattan	tg16	admitted=1,vdc_programmed=0,first_scene=0,responds=1,audio_enabled=1,bounded_deterministic=1

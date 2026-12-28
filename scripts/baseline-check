@@ -1,0 +1,1281 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# baseline-check - the verdict owner of the baseline ladder (plan 56-01; BASE-05; plan 57-01; REC-01, REC-02, REC-04,
+# CORP-02). It reads the records written by scripts/baseline-observe, validates their shape itself, classifies them with
+# scripts/lib/baseline-ladder.awk, and judges them against the declared tables. This stage owns every verdict: the
+# producer observes and the classifier transforms, but only this checker passes or fails.
+# usage: baseline-check --record FILE [--floor FILE] [--root DIR]
+#          the Phase 56 single-record mode: one record, optionally one declared floor row
+#        baseline-check check|record --corpus FILE --required FILE --floors FILE --baseline FILE --known FILE
+#                       --records DIR --used FILE --press-dir DIR [--root DIR] [--provenance-root DIR]
+#                       [--table-rel PATH] [--reason TOKEN]
+#          the Phase 57 corpus table mode
+#   --record FILE  (single-record mode) the one per-title record to judge (required)
+#   --floor FILE   (single-record mode) the declared floor table; one row per line, whitespace separated:
+#                    id console bound_mclk [headline=<token>] [<observation>=0|1]...
+#                  the row whose console and bound_mclk equal the record's is judged; a declared observation of 1
+#                  must be observed as 1, and a declared headline must equal the classified headline
+#   --corpus FILE    the corpus manifest: id licence provenance content_sha256 required console
+#                    expected_observations bound_mclk script budget_mclk, tab separated
+#   --required FILE  the closed judged set, one id per line
+#   --floors FILE    the declared expected observation set: id console observations, tab separated
+#   --baseline FILE  the append-only rows: id console content_sha256 bound_mclk epoch observations digest_video
+#                    digest_pcm digest_psg digest_state source_rev script_sha256 previous reason, tab separated
+#   --known FILE     the known-failure table (id console observation reason owner since re-enable); validated only
+#   --records DIR    one producer record per corpus entry, named <id>.<content_sha256>.rec
+#   --used FILE      the gate's NAME SIZE SHA256 used list from scripts/fixture-build
+#   --press-dir DIR  the input scripts, named press.<bound_mclk>.dsin
+#   --root DIR       the append-only history root (default: this script's root); the history walk is plan 57-02
+#   --provenance-root DIR  the repository whose commit a record's source_rev must name (default: this script's root)
+#   --table-rel PATH the repo-relative table path the history walk reads under --root (default: tests/baseline/baseline.tsv)
+#   --reason TOKEN   the re-record reason (plan 57-02); an initial row carries `none`
+# stdout: one line per violation: BASELINE_BAD_ROW, BASELINE_SOURCE_UNKNOWN, BASELINE_RUNG_BELOW, BASELINE_RUNG_DROP,
+#         BASELINE_CORPUS_MISSING, BASELINE_CORPUS_BAD_ROW, BASELINE_CORPUS_LICENCE, BASELINE_CORPUS_HASH,
+#         BASELINE_CORPUS_PROVENANCE, BASELINE_CORPUS_MANIFEST, BASELINE_CORPUS_UNLISTED, BASELINE_CORPUS_UNDECLARED,
+#         BASELINE_CORPUS_COUNT, BASELINE_REQUIRED_EMPTY, BASELINE_FLOOR_TABLE, BASELINE_KNOWN_TABLE,
+#         BASELINE_KNOWN_UNDECLARED, BASELINE_ROW_MISSING, BASELINE_ROW_STALE, BASELINE_ROW_REWRITTEN, BASELINE_DUP_KEY,
+#         BASELINE_OBS_DROP, BASELINE_OBS_RISE, BASELINE_DIGEST_DRIFT, BASELINE_BUDGET, KNOWN_FAILURE,
+#         KNOWN_FAILURE_FIXED, BASELINE_RECORD_REFUSED or (record mode) BASELINE_APPEND, BASELINE_RERECORD; on success
+#         BASELINE_OK (check) or BASELINE_RECORDED (record). Every line ends evidence=none.
+# exit  : 0 pass | 1 violation | 2 harness error (a missing record, a missing table, a git failure, a shallow repository
+#         or a classifier exit 2 is an error, never a pass and never a violation)
+# The shape is validated here before the classifier runs, so a missing binding is BASELINE_BAD_ROW (a violation), not
+# the classifier's own exit-2 path. Extra key=value tokens on OBS/DESC lines are tolerated and ignored. This script
+# never writes a record; `record` appends rows to the baseline table and never rewrites one. A changed key is appended
+# only with --reason, with previous=<the prior row's source_rev>; a recorded 1 cannot become 0. `check` is read-only and
+# compares every committed copy of the table with the working file, so a committed row cannot be changed or removed.
+# A corpus row whose provenance manifest is kind = homebrew is a committed file (decision 0014), not a gate build: it has
+# no used line, and its identity is the committed file's byte count and SHA-256 against the manifest and the corpus row.
+set -eu
+LC_ALL=C; export LC_ALL
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/.." && pwd)
+
+usage() {
+  echo "usage: baseline-check --record FILE [--floor FILE] [--root DIR]" >&2
+  echo "       baseline-check check|record --corpus FILE --required FILE --floors FILE --baseline FILE --known FILE --records DIR --used FILE --press-dir DIR [--root DIR] [--provenance-root DIR] [--table-rel PATH] [--reason TOKEN]" >&2
+  echo "       baseline-check manifest --manifest FILE --records DIR --root DIR" >&2
+  exit 2
+}
+harness() {
+  echo "HARNESS_ERROR $*" >&2
+  exit 2
+}
+
+is_uint() { case $1 in '' | *[!0-9]*) return 1 ;; esac; return 0; }
+is_hex64() { case $1 in '' | *[!0-9a-f]*) return 1 ;; esac; [ ${#1} -eq 64 ]; }
+
+# obs_all_binary SET: 0 when every name=value part of a comma-separated observation set is name=0|1, else 1. The
+# baseline table accepts only 0/1, so `record` uses this to refuse a row its own table shape would reject.
+obs_all_binary() {
+  awk -v s="$1" 'BEGIN {
+    n = split(s, p, ",")
+    if (n == 0) exit 1
+    for (i = 1; i <= n; i++) {
+      q = index(p[i], "=")
+      if (q < 2) exit 1
+      v = substr(p[i], q + 1)
+      if (v != "0" && v != "1") exit 1
+    }
+    exit 0
+  }'
+}
+
+# obs_value SET NAME: the value of one name=value part of a comma-separated observation set
+obs_value() {
+  awk -v s="$1" -v want="$2" 'BEGIN {
+    n = split(s, p, ",")
+    for (i = 1; i <= n; i++) {
+      q = index(p[i], "=")
+      if (q > 1 && substr(p[i], 1, q - 1) == want) { print substr(p[i], q + 1); exit }
+    }
+  }'
+}
+
+# rec_digest REC NAME: the sha256 of one DIGEST row (video, pcm, psg, trace or state)
+rec_digest() {
+  awk -v want="$2" '
+    $1 == "DIGEST" {
+      n = ""; v = ""
+      for (i = 2; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "name") n = kv[2]; else if (kv[1] == "sha256") v = kv[2] }
+      if (n == want) { print v; exit }
+    }
+  ' "$1"
+}
+
+# rec_machine_time REC: the machine_time of the bounded_deterministic observation, or an empty string
+rec_machine_time() {
+  awk '
+    $1 == "OBS" {
+      n = ""; mt = ""
+      for (i = 2; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "name") n = kv[2]; else if (kv[1] == "machine_time") mt = kv[2] }
+      if (n == "bounded_deterministic") { print mt; exit }
+    }
+  ' "$1"
+}
+
+sha_file() {
+  if command -v sha256sum > /dev/null 2>&1; then
+    sha256sum "$1" | awk '{ print $1 }'
+  else
+    shasum -a 256 "$1" | awk '{ print $1 }'
+  fi
+}
+
+# man_get FILE KEY: one flat key/value of a fixture manifest (a quoted string or a bare number)
+man_get() {
+  awk -v k="$2" '
+    { line = $0; sub(/^[ \t]+/, "", line) }
+    index(line, k " = ") == 1 {
+      v = substr(line, length(k) + 4)
+      sub(/^"/, "", v)
+      sub(/"$/, "", v)
+      sub(/[ \t]+$/, "", v)
+      print v
+      exit
+    }
+  ' "$1"
+}
+
+# record_shape REC OUT: the shape, before any judgement: every BASE-07 field, the seven bindings and the six
+# observations, exactly once each, with the closed values of the record grammar. BAD <reason> is a shape violation
+# (exit 1 in the caller); FIELD/BIND/OBS/END are the validated facts the comparisons read.
+record_shape() {
+  awk '
+    BEGIN {
+      FS = " "
+      nbase = 0
+      nbad = 0
+      split("io_1000_d6_value io_1000_d7_value lines_per_frame psg_tick_divisor powerup_policy content_byte_order content_copier_header", bind_names, " ")
+      for (i = 1; i <= 7; i++) bind_seen[bind_names[i]] = 0
+      split("admitted vdc_programmed first_scene responds audio_enabled bounded_deterministic", obs_names, " ")
+      for (i = 1; i <= 6; i++) obs_seen[obs_names[i]] = 0
+      split("video pcm psg trace state", dig_names, " ")
+      for (i = 1; i <= 5; i++) dig_seen[dig_names[i]] = 0
+    }
+    function bad(msg) { print "BAD\t" msg; nbad++ }
+    function kvfill(nf,  i, p, k) {
+      split("", kv)
+      for (i = 2; i <= nf; i++) {
+        p = index($i, "=")
+        if (p < 2) return 0
+        k = substr($i, 1, p - 1)
+        if (k in kv) return 0
+        kv[k] = substr($i, p + 1)
+      }
+      return 1
+    }
+    function is_uint(s) { return s ~ /^[0-9]+$/ }
+    function is_hex40(s) { return length(s) == 40 && s ~ /^[0-9a-f]+$/ }
+    function is_hex64(s) { return length(s) == 64 && s ~ /^[0-9a-f]+$/ }
+    function is_token(s) { return s != "" && s !~ /[^A-Za-z0-9._:-]/ }
+
+    NF == 0 { next }
+
+    $1 == "BASELINE" {
+      if (nbase > 0) { bad("duplicate_baseline"); next }
+      if (!kvfill(NF)) { bad("malformed_row"); next }
+      for (k in kv) bkv[k] = kv[k]
+      nbase = 1
+      next
+    }
+    $1 == "BIND" {
+      if (!kvfill(NF) || !("name" in kv) || !("value" in kv) || kv["value"] == "") { bad("malformed_bind"); next }
+      n = kv["name"]
+      if (!(n in bind_seen)) { bad("unknown_bind"); next }
+      if (bind_seen[n]) { bad("duplicate_bind"); next }
+      bind_seen[n] = 1
+      bind_val[n] = kv["value"]
+      next
+    }
+    $1 == "OBS" {
+      if (!kvfill(NF) || !("name" in kv) || !("value" in kv)) { bad("malformed_obs"); next }
+      n = kv["name"]
+      if (!(n in obs_seen)) { bad("unknown_obs"); next }
+      if (obs_seen[n]) { bad("duplicate_obs"); next }
+      v = kv["value"]
+      if (n == "responds") {
+        if (v != "0" && v != "1" && v != "unknown") { bad("bad_responds"); next }
+        if (v == "1" && kv["prefix_equal"] != "1") { bad("bad_responds"); next }
+        if (v == "unknown" && kv["prefix_equal"] == "1") { bad("bad_responds"); next }
+      } else if (v != "0" && v != "1") {
+        bad("bad_obs_value")
+        next
+      }
+      obs_seen[n] = 1
+      obs_val[n] = v
+      next
+    }
+    $1 == "DESC" {
+      if (!kvfill(NF) || !("name" in kv) || kv["name"] == "") { bad("malformed_desc") }
+      next
+    }
+    $1 == "DIGEST" {
+      if (!kvfill(NF) || !("name" in kv) || !("sha256" in kv)) { bad("malformed_digest"); next }
+      n = kv["name"]
+      if (!(n in dig_seen)) { bad("unknown_digest"); next }
+      if (dig_seen[n]) { bad("duplicate_digest"); next }
+      if (kv["sha256"] != "none" && !is_hex64(kv["sha256"])) { bad("malformed_digest"); next }
+      dig_seen[n] = 1
+      next
+    }
+    { bad("malformed_row") }
+    END {
+      if (nbase < 1) bad("missing_baseline")
+      if (nbad == 0) {
+        if (bkv["format"] != "1") bad("unsupported_format")
+        if (bkv["ladder_version"] != "1") bad("unsupported_ladder_version")
+        oc = bkv["outcome"]
+        if (oc != "bounded" && oc != "refused" && oc != "error") bad("unknown_outcome")
+        if (!is_hex40(bkv["source_rev"])) bad("malformed_source_rev")
+        if (bkv["reason"] == "") bad("missing_reason")
+        if (bkv["epoch"] == "none") {
+          if (oc == "bounded") bad("missing_epoch")
+        } else if (!is_uint(bkv["epoch"])) {
+          bad("malformed_epoch")
+        }
+        np = split(bkv["profile"], pp, ":")
+        if (np != 2 || pp[1] == "" || pp[2] == "") bad("malformed_profile")
+        if (bkv["console"] != "tg16" && bkv["console"] != "pce") bad("unknown_console")
+        if (bkv["build_id"] == "none") {
+          if (oc == "bounded") bad("missing_build_id")
+        } else if (!is_token(bkv["build_id"])) {
+          bad("malformed_build_id")
+        }
+        if (bkv["script_sha256"] != "none" && !is_hex64(bkv["script_sha256"])) bad("malformed_script_sha256")
+        if (!is_uint(bkv["bound_mclk"])) bad("malformed_bound_mclk")
+        if (bkv["stop"] == "") bad("missing_stop")
+        for (i = 1; i <= 7; i++) if (!bind_seen[bind_names[i]]) bad("missing_bind")
+        for (i = 1; i <= 6; i++) if (!obs_seen[obs_names[i]]) bad("missing_obs")
+        for (i = 1; i <= 5; i++) if (!dig_seen[dig_names[i]]) bad("missing_digest")
+      }
+      if (nbad > 0) exit 0
+      print "END\t" nbase
+      for (k in bkv) print "FIELD\t" k "\t" bkv[k]
+      for (i = 1; i <= 7; i++) print "BIND\t" bind_names[i] "\t" bind_val[bind_names[i]]
+      for (i = 1; i <= 6; i++) print "OBS\t" obs_names[i] "\t" obs_val[obs_names[i]]
+    }
+  ' "$1" > "$2" || harness "the record reader failed"
+}
+
+# field SHAPE KEY: one validated record field from a shape file
+field() {
+  awk -F'\t' -v k="$2" '$1 == "FIELD" && $2 == k { print $3; exit }' "$1"
+}
+
+# known_reason FILE "ID CONSOLE OBS": the reason token of a known-failure row, or an empty string
+known_reason() {
+  awk -F'\t' -v k="$2" '$1 == k { print $2; exit }' "$1"
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# the Phase 56 single-record mode
+# ---------------------------------------------------------------------------------------------------------------------
+single_record_mode() {
+  [ -f "$record" ] || harness "the record is missing"
+  [ -z "$floor" ] || [ -f "$floor" ] || harness "the floor table is missing"
+
+  work=$(mktemp -d) || harness "no scratch directory"
+  trap 'rm -rf "$work"' EXIT
+
+  record_shape "$record" "$work/shape"
+
+  if grep -q '^BAD' "$work/shape"; then
+    reason=$(sed -n 's/^BAD\t\([a-z_]*\)$/\1/p' "$work/shape" | head -n 1)
+    printf 'BASELINE_BAD_ROW reason=%s evidence=none\n' "${reason:-malformed_row}"
+    exit 1
+  fi
+
+  # the provenance commit must exist in the checkout, never the --root history root; a git failure is a harness
+  # error, an unknown revision a violation
+  git -C "$provenance_root" rev-parse --git-dir > /dev/null 2>&1 || harness "not a git repository"
+  source_rev=$(field "$work/shape" source_rev)
+  if ! git -C "$provenance_root" cat-file -e "$source_rev^{commit}" > /dev/null 2>&1; then
+    printf 'BASELINE_SOURCE_UNKNOWN source_rev=%s evidence=none\n' "$source_rev"
+    exit 1
+  fi
+
+  # the classifier: its exit 2 is a harness error, never a pass
+  if awk -f "$here/lib/baseline-ladder.awk" "$record" > "$work/ladder" 2> "$work/ladder.err"; then :; else
+    if [ -s "$work/ladder.err" ]; then
+      cat "$work/ladder.err" >&2
+      exit 2
+    fi
+    harness "the classifier refused the record"
+  fi
+  headline=$(sed -n 's/^LADDER_HEADLINE value=\(.*\) evidence=none$/\1/p' "$work/ladder")
+  [ -n "$headline" ] || harness "the classifier printed no headline"
+
+  # the declared floor: the row whose console and bound_mclk equal the record's. A declared 1 must be observed as 1
+  # (unknown is not 1); a declared headline must equal the classified headline.
+  if [ -n "$floor" ]; then
+    console=$(field "$work/shape" console)
+    bound=$(field "$work/shape" bound_mclk)
+    if awk -F'\t' -v console="$console" -v bound="$bound" -v headline="$headline" '
+      BEGIN {
+        split("admitted vdc_programmed first_scene responds audio_enabled bounded_deterministic", names, " ")
+        for (i = 1; i <= 6; i++) known[names[i]] = 1
+        nsel = 0
+        bad = 0
+      }
+      FILENAME == ARGV[1] { if ($1 == "OBS") obs[$2] = $3; next }
+      {
+        line = $0
+        sub(/^[ \t]+/, "", line)
+        sub(/[ \t]+$/, "", line)
+        if (line == "" || line ~ /^#/) next
+        n = split(line, f, /[ \t]+/)
+        if (n < 3) { print "HARNESS_ERROR the floor row has fewer than three fields" > "/dev/stderr"; bad = 1; exit 2 }
+        if (f[2] != console || f[3] != bound) next
+        nsel++
+        for (i = 4; i <= n; i++) {
+          p = index(f[i], "=")
+          if (p < 2) { print "HARNESS_ERROR the floor row has a malformed key" > "/dev/stderr"; bad = 1; exit 2 }
+          k = substr(f[i], 1, p - 1)
+          v = substr(f[i], p + 1)
+          if (k == "headline") {
+            if (v == "") { print "HARNESS_ERROR the floor row has an empty headline" > "/dev/stderr"; bad = 1; exit 2 }
+            if (v != headline) print "BASELINE_RUNG_DROP headline=" headline " expected=" v " evidence=none"
+          } else if (k in known) {
+            if (v != "0" && v != "1") { print "HARNESS_ERROR the floor row declares " k "=" v " (want 0 or 1)" > "/dev/stderr"; bad = 1; exit 2 }
+            if (v == "1" && obs[k] != "1") print "BASELINE_RUNG_BELOW obs=" k " evidence=none"
+          } else {
+            print "HARNESS_ERROR the floor row has an unknown key " k > "/dev/stderr"
+            bad = 1
+            exit 2
+          }
+        }
+      }
+      END {
+        if (!bad && nsel == 0) { print "HARNESS_ERROR no floor row matches the record" > "/dev/stderr"; exit 2 }
+      }
+    ' "$work/shape" "$floor" > "$work/floor.out" 2> "$work/floor.err"; then :; else
+      cat "$work/floor.err" >&2
+      exit 2
+    fi
+    if [ -s "$work/floor.out" ]; then
+      cat "$work/floor.out"
+      exit 1
+    fi
+  fi
+
+  rows=$(awk -F'\t' '$1 == "END" { print $2; exit }' "$work/shape")
+  printf 'BASELINE_OK rows=%s judged=1 evidence=none\n' "${rows:-1}"
+  exit 0
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# the Phase 57 corpus table mode
+# ---------------------------------------------------------------------------------------------------------------------
+table_mode() {
+  [ -n "$corpus" ] && [ -n "$required" ] && [ -n "$floors" ] && [ -n "$baseline" ] && [ -n "$known" ] || usage
+  [ -n "$records" ] && [ -n "$used" ] && [ -n "$pressdir" ] || usage
+  [ -d "$records" ] || harness "the records directory is missing"
+  [ -f "$used" ] || harness "the used list is missing"
+  [ -d "$pressdir" ] || harness "the press directory is missing"
+  [ -f "$required" ] || harness "the required list is missing"
+  [ -f "$floors" ] || harness "the floors table is missing"
+  [ -f "$baseline" ] || harness "the baseline table is missing"
+  [ -f "$known" ] || harness "the known-failures table is missing"
+
+  work=$(mktemp -d) || harness "no scratch directory"
+  trap 'rm -rf "$work"' EXIT
+  tab=$(printf '\t')
+
+  # ---- the corpus must exist and hold a data row: a check of nothing never passes ----
+  if [ ! -f "$corpus" ]; then
+    printf 'BASELINE_CORPUS_MISSING evidence=none\n'
+    harness "the corpus table is missing"
+  fi
+  corpus_rows=$(awk -F'\t' '$0 != "" && $0 !~ /^#/ { n++ } END { print n + 0 }' "$corpus") || harness "the corpus reader failed"
+  if [ "$corpus_rows" -eq 0 ]; then
+    printf 'BASELINE_CORPUS_MISSING evidence=none\n'
+    harness "the corpus table has no data row"
+  fi
+
+  # ---- the corpus shape, before any judgement ----
+  awk -F'\t' '
+    BEGIN { split("admitted vdc_programmed first_scene responds audio_enabled bounded_deterministic", names, " ") }
+    /^#/ || $0 == "" { next }
+    {
+      if (NF != 10) { print "BAD\t" FNR "\tcolumns=" NF; next }
+      bad = 0
+      # id and console are already closed-set checked below; an empty script is the field that used to collapse
+      # under the tab-IFS read and shift the budget, so it is a table error here (an empty licence, hash, provenance
+      # or numeric field is caught by its own check and keeps its own verdict).
+      if ($1 == "" || $6 == "" || $9 == "") bad = 1
+      id = $1
+      if (id !~ /^[a-z0-9][a-z0-9-]*$/) bad = 1
+      if ($6 != "tg16" && $6 != "pce") bad = 1
+      if ($5 != "0" && $5 != "1") bad = 1
+      if ($8 !~ /^[0-9]+$/ || $10 !~ /^[0-9]+$/) bad = 1
+      if ($10 + 0 < $8 + 0) bad = 1
+      n = split($7, p, ",")
+      if (n != 6) bad = 1
+      else for (i = 1; i <= 6; i++) {
+        q = index(p[i], "=")
+        if (q < 2 || substr(p[i], 1, q - 1) != names[i]) { bad = 1; break }
+        v = substr(p[i], q + 1)
+        if (v != "0" && v != "1") { bad = 1; break }
+      }
+      if (id in seen) bad = 1
+      if (bad) { print "BAD\t" FNR; next }
+      seen[id] = 1
+      print "OK\t" $0
+    }
+  ' "$corpus" > "$work/corpus.shape" || harness "the corpus reader failed"
+  if grep -q '^BAD' "$work/corpus.shape"; then
+    grep '^BAD' "$work/corpus.shape" | while IFS="$tab" read -r tag line rest; do
+      printf 'BASELINE_CORPUS_BAD_ROW table=corpus line=%s evidence=none\n' "$line"
+    done
+    harness "the corpus table is malformed"
+  fi
+  awk -F'\t' '$1 == "OK" { print }' "$work/corpus.shape" > "$work/corpus.ok" || harness "the corpus reader failed"
+  corpus_count=$(awk -F'\t' '$1 == "OK" { n++ } END { print n + 0 }' "$work/corpus.shape") || harness "the corpus reader failed"
+
+  # ---- every corpus row against the fixture manifest and the emitted used list ----
+  while IFS="$tab" read -r tag id lic prov sha req con obs bound script budget; do
+    [ "$tag" = "OK" ] || continue
+    case $lic in
+      0BSD | MIT | Apache-2.0 | BSD-2-Clause | BSD-3-Clause | ISC | Zlib | CC0-1.0) ;;
+      *)
+        printf 'BASELINE_CORPUS_LICENCE id=%s licence=%s evidence=none\n' "$id" "$lic"
+        harness "the corpus licence of $id is not in the fixture allowlist"
+        ;;
+    esac
+    case $sha in
+      '' | *[!0-9a-f]*)
+        printf 'BASELINE_CORPUS_HASH id=%s evidence=none\n' "$id"
+        harness "the corpus content hash of $id is not 64 lowercase hex"
+        ;;
+    esac
+    if [ ${#sha} -ne 64 ]; then
+      printf 'BASELINE_CORPUS_HASH id=%s evidence=none\n' "$id"
+      harness "the corpus content hash of $id is not 64 lowercase hex"
+    fi
+    used_line=$(awk -v id="$id" '$1 == id { print; exit }' "$used")
+    case $prov in
+      fixtures/manifest/*.toml) ;;
+      *)
+        printf 'BASELINE_CORPUS_PROVENANCE id=%s evidence=none\n' "$id"
+        harness "the corpus provenance of $id is not a fixture manifest"
+        ;;
+    esac
+    man="$provenance_root/$prov"
+    if [ ! -f "$man" ]; then
+      printf 'BASELINE_CORPUS_PROVENANCE id=%s evidence=none\n' "$id"
+      harness "the provenance manifest of $id is missing"
+    fi
+    man_id=$(man_get "$man" id)
+    man_kind=$(man_get "$man" kind)
+    man_src=$(man_get "$man" source)
+    man_size=$(man_get "$man" size)
+    man_sha=$(man_get "$man" sha256)
+    man_lic=$(man_get "$man" licence)
+    if [ -z "$man_id" ] || [ -z "$man_src" ] || [ -z "$man_size" ] || [ -z "$man_sha" ] || [ -z "$man_lic" ]; then
+      printf 'BASELINE_CORPUS_PROVENANCE id=%s evidence=none\n' "$id"
+      harness "the provenance manifest of $id lacks licence or identity fields"
+    fi
+    want_id=$(printf '%s' "$id" | tr '-' '_')
+    if [ "$man_kind" = homebrew ]; then
+      # a homebrew entry is a committed file (decision 0014): it has no used line, and its identity is the committed
+      # file's byte count and SHA-256. The checks are ordered so the failure class is deterministic.
+      if [ "$(man_get "$man" redistribution)" != committed ]; then
+        printf 'BASELINE_CORPUS_PROVENANCE id=%s evidence=none\n' "$id"
+        harness "the provenance manifest of $id is not a committed homebrew entry"
+      fi
+      hf="$provenance_root/$man_src"
+      # a symlink is not the committed file: -f follows it, so a link to an outside copy of the same bytes would pass.
+      if [ ! -f "$hf" ] || [ -L "$hf" ]; then
+        printf 'BASELINE_CORPUS_PROVENANCE id=%s evidence=none\n' "$id"
+        harness "the committed homebrew source of $id is missing or a symlink"
+      fi
+      file_size=$(wc -c < "$hf" | tr -d ' ')
+      file_sha=$(sha_file "$hf") || harness "the sha256 of the committed homebrew source of $id failed"
+      [ "$file_sha" = "$sha" ] || { printf 'BASELINE_CORPUS_HASH id=%s evidence=none\n' "$id"; harness "the corpus content hash of $id differs from the committed homebrew file"; }  # rule-homebrew-identity
+      if [ "$man_id" != "$want_id" ] || [ "$man_sha" != "$sha" ] || [ "$man_size" != "$file_size" ]; then
+        printf 'BASELINE_CORPUS_MANIFEST id=%s evidence=none\n' "$id"
+        harness "the corpus row of $id disagrees with its homebrew manifest"
+      fi
+      if [ "$man_lic" != "$lic" ]; then
+        printf 'BASELINE_CORPUS_MANIFEST id=%s evidence=none\n' "$id"
+        harness "the corpus licence of $id disagrees with its homebrew manifest"
+      fi
+    else
+      if [ -z "$used_line" ]; then
+        printf 'BASELINE_CORPUS_HASH id=%s evidence=none\n' "$id"
+        harness "the used list has no line for $id"
+      fi
+      used_size=$(printf '%s\n' "$used_line" | awk '{ print $2 }')
+      used_sha=$(printf '%s\n' "$used_line" | awk '{ print $3 }')
+      if [ "$sha" != "$used_sha" ]; then
+        printf 'BASELINE_CORPUS_HASH id=%s evidence=none\n' "$id"
+        harness "the corpus content hash of $id differs from the emitted image"
+      fi
+      case $man_src in
+        fixtures/src/*) ;;
+        *)
+          printf 'BASELINE_CORPUS_PROVENANCE id=%s evidence=none\n' "$id"
+          harness "the provenance manifest of $id names no authored source"
+          ;;
+      esac
+      if [ "$man_id" != "$want_id" ] || [ "$man_sha" != "$sha" ] || [ "$man_size" != "$used_size" ] || [ "$man_lic" != "$lic" ]; then
+        printf 'BASELINE_CORPUS_MANIFEST id=%s evidence=none\n' "$id"
+        harness "the corpus row of $id disagrees with its fixture manifest"
+      fi
+    fi
+  done < "$work/corpus.ok"
+
+  # ---- REQUIRED: the closed judged set, never empty ----
+  req_n=$(awk '$0 != "" && $0 !~ /^#/ { n++ } END { print n + 0 }' "$required") || harness "the required reader failed"
+  if [ "$req_n" -eq 0 ]; then
+    printf 'BASELINE_REQUIRED_EMPTY evidence=none\n'
+    exit 1
+  fi
+  awk '
+    { line = $0; sub(/^[ \t]+/, "", line); sub(/[ \t]+$/, "", line) }
+    line == "" || line ~ /^#/ { next }
+    {
+      if (line !~ /^[a-z0-9][a-z0-9-]*$/) { print "BAD\t" FNR; next }
+      if (line in seen) { print "DUP\t" FNR; next }
+      seen[line] = 1
+    }
+  ' "$required" > "$work/required.shape" || harness "the required reader failed"
+  if [ -s "$work/required.shape" ]; then
+    harness "the required list has a malformed or repeated id"
+  fi
+
+  # ---- the floors table: all six observations declared, no wildcard, no duplicate, a row per corpus entry ----
+  awk -F'\t' '
+    BEGIN { split("admitted vdc_programmed first_scene responds audio_enabled bounded_deterministic", names, " ") }
+    /^#/ || $0 == "" { next }
+    {
+      if (NF != 3) { print "BAD\t" FNR "\tcolumns=" NF; next }
+      bad = 0
+      n = split($3, p, ",")
+      if (n != 6) bad = 1
+      else for (i = 1; i <= 6; i++) {
+        q = index(p[i], "=")
+        if (q < 2 || substr(p[i], 1, q - 1) != names[i]) { bad = 1; break }
+        v = substr(p[i], q + 1)
+        if (v != "0" && v != "1") { bad = 1; break }
+      }
+      key = $1 SUBSEP $2
+      if (key in seen) bad = 1
+      if (bad) { print "BAD\t" FNR; next }
+      seen[key] = 1
+      print "OK\t" $1 "\t" $2 "\t" $3
+    }
+  ' "$floors" > "$work/floors.shape" || harness "the floors reader failed"
+  if grep -q '^BAD' "$work/floors.shape"; then
+    grep '^BAD' "$work/floors.shape" | while IFS="$tab" read -r tag line rest; do
+      printf 'BASELINE_FLOOR_TABLE line=%s evidence=none\n' "$line"
+    done
+    harness "the floors table is malformed"
+  fi
+  awk -F'\t' '
+    FILENAME == ARGV[1] {
+      if ($1 != "OK") next
+      key = $2 SUBSEP $7
+      cobs[key] = $8
+      cid[key] = $2
+      ccon[key] = $7
+      have[key] = 1
+      next
+    }
+    {
+      if ($1 != "OK") next
+      key = $2 SUBSEP $3
+      fobs[key] = $4
+      fseen[key] = 1
+      if (!(key in have)) print "EXTRA\t" $2 "\t" $3
+    }
+    function same_names(a, b,   na, nb, pa, pb, i) {
+      na = split(a, pa, ",")
+      nb = split(b, pb, ",")
+      if (na != nb) return 0
+      for (i = 1; i <= na; i++) {
+        sub(/=.*$/, "", pa[i])
+        sub(/=.*$/, "", pb[i])
+        if (pa[i] != pb[i]) return 0
+      }
+      return 1
+    }
+    END {
+      for (key in have) {
+        if (!(key in fseen)) { print "MISSING\t" cid[key] "\t" ccon[key]; continue }
+        if (!same_names(cobs[key], fobs[key])) print "NAMES\t" cid[key] "\t" ccon[key]
+      }
+    }
+  ' "$work/corpus.ok" "$work/floors.shape" > "$work/floor.findings" || harness "the floors reader failed"
+  if [ -s "$work/floor.findings" ]; then
+    while IFS="$tab" read -r how id con rest; do
+      printf 'BASELINE_FLOOR_TABLE id=%s console=%s evidence=none\n' "$id" "$con"
+    done < "$work/floor.findings"
+    harness "the floors table does not declare the corpus set"
+  fi
+
+  # ---- the known-failure table: seven columns, a closed observation, a reason, an owner, a date and a re-enable ----
+  awk -F'\t' '
+    BEGIN {
+      split("admitted vdc_programmed first_scene responds audio_enabled bounded_deterministic", names, " ")
+      for (i = 1; i <= 6; i++) obsname[names[i]] = 1
+    }
+    /^#/ || $0 == "" { next }
+    {
+      if (NF != 7) { print "BAD\t" FNR "\tcolumns=" NF; next }
+      bad = 0
+      if ($2 != "tg16" && $2 != "pce") bad = 1
+      if (!($3 in obsname)) bad = 1
+      if ($4 !~ /^[A-Za-z0-9._:-]+$/) bad = 1
+      if ($5 !~ /^[A-Za-z0-9._:-]+$/) bad = 1
+      if ($6 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) bad = 1
+      if ($7 !~ /^[A-Za-z0-9._:-]+$/) bad = 1
+      key = $1 SUBSEP $2 SUBSEP $3
+      if (key in seen) bad = 1
+      if (bad) { print "BAD\t" FNR; next }
+      seen[key] = 1
+      print "OK\t" $1 "\t" $2 "\t" $3 "\t" $4
+    }
+  ' "$known" > "$work/known.shape" || harness "the known reader failed"
+  if grep -q '^BAD' "$work/known.shape"; then
+    grep '^BAD' "$work/known.shape" | while IFS="$tab" read -r tag line rest; do
+      printf 'BASELINE_KNOWN_TABLE line=%s evidence=none\n' "$line"
+    done
+    harness "the known-failures table is malformed"
+  fi
+  awk -F'\t' '$1 == "OK" { print $2 " " $3 " " $4 "\t" $5 }' "$work/known.shape" > "$work/known.ok" || harness "the known reader failed"
+
+  # a known row whose key names no corpus entry is undeclared (a violation, not a table error)
+  awk -F'\t' '
+    FILENAME == ARGV[1] { if ($1 == "OK") have[$2 SUBSEP $7] = 1; next }
+    /^#/ || $0 == "" { next }
+    { if (!(($1 SUBSEP $2) in have)) print "UNDECLARED\t" $1 "\t" $2 }
+  ' "$work/corpus.ok" "$known" > "$work/known.undeclared" || harness "the known reader failed"
+  if [ -s "$work/known.undeclared" ]; then
+    while IFS="$tab" read -r how id con rest; do
+      printf 'BASELINE_KNOWN_UNDECLARED id=%s console=%s evidence=none\n' "$id" "$con"
+    done < "$work/known.undeclared"
+    exit 1
+  fi
+
+  # ---- REQUIRED and corpus are one bidirectional inventory ----
+  awk -F'\t' -v req="$required" '
+    FILENAME == ARGV[1] { if ($1 != "OK") next; have[$2] = 1; next }
+    {
+      line = $0
+      sub(/^[ \t]+/, "", line)
+      sub(/[ \t]+$/, "", line)
+      if (line == "" || line ~ /^#/) next
+      if (!(line in have)) print "UNLISTED\t" line
+      else seen[line] = 1
+    }
+    END { for (id in have) if (!(id in seen)) print "UNDECLARED\t" id }
+  ' "$work/corpus.ok" "$required" > "$work/inventory" || harness "the inventory reader failed"
+  if [ -s "$work/inventory" ]; then
+    while IFS="$tab" read -r how id rest; do
+      if [ "$how" = UNLISTED ]; then
+        printf 'BASELINE_CORPUS_UNLISTED id=%s evidence=none\n' "$id"
+      else
+        printf 'BASELINE_CORPUS_UNDECLARED id=%s evidence=none\n' "$id"
+      fi
+    done < "$work/inventory"
+    exit 1
+  fi
+  if [ "$req_n" -ne "$corpus_count" ]; then
+    printf 'BASELINE_CORPUS_COUNT required=%s corpus=%s evidence=none\n' "$req_n" "$corpus_count"
+    exit 1
+  fi
+
+  # ---- the baseline table shape, before any judgement ----
+  awk -F'\t' '
+    BEGIN { split("admitted vdc_programmed first_scene responds audio_enabled bounded_deterministic", names, " ") }
+    function fail(r) { print "BAD\t" FNR "\t" r }
+    /^#/ || $0 == "" { next }
+    {
+      rows++
+      if (NF != 14) { print "BAD\t" FNR "\tcolumns\tcolumns=" NF; next }
+      reason = ""
+      if ($2 != "tg16" && $2 != "pce") reason = "unknown_console"
+      if (reason == "" && (length($3) != 64 || $3 ~ /[^0-9a-f]/)) reason = "malformed_content_sha256"
+      if (reason == "" && $4 !~ /^[0-9]+$/) reason = "malformed_bound_mclk"
+      if (reason == "" && $5 !~ /^[0-9]+$/) reason = "malformed_epoch"
+      if (reason == "") {
+        n = split($6, p, ",")
+        if (n != 6) reason = "malformed_observations"
+        else for (i = 1; i <= 6; i++) {
+          q = index(p[i], "=")
+          if (q < 2 || substr(p[i], 1, q - 1) != names[i]) { reason = "malformed_observations"; break }
+          v = substr(p[i], q + 1)
+          if (v != "0" && v != "1") { reason = "malformed_observations"; break }
+        }
+      }
+      if (reason == "") {
+        for (i = 7; i <= 10; i++) if (length($i) != 64 || $i ~ /[^0-9a-f]/) { reason = "malformed_digest"; break }
+      }
+      if (reason == "" && (length($11) != 40 || $11 ~ /[^0-9a-f]/)) reason = "malformed_source_rev"
+      if (reason == "" && (length($12) != 64 || $12 ~ /[^0-9a-f]/)) reason = "malformed_script_sha256"
+      if (reason == "" && $13 != "-" && (length($13) != 40 || $13 ~ /[^0-9a-f]/)) reason = "malformed_previous"
+      if (reason == "" && $14 !~ /^[a-z][a-z0-9_]*$/) reason = "malformed_reason"
+      # an initial row is previous=- with reason=none; a re-record is previous=<rev> with a real reason
+      if (reason == "") {
+        if ($13 == "-") { if ($14 != "none") reason = "malformed_reason" }
+        else if ($14 == "none") reason = "malformed_reason"
+      }
+      if (reason != "") { fail(reason); next }
+      # an exact duplicate row is a duplicate key
+      if ($0 in exact) { print "DUP\t" FNR "\t" $1 "\t" $2 "\t" $4; next }
+      exact[$0] = 1
+      key = $1 SUBSEP $2 SUBSEP $3 SUBSEP $4 SUBSEP $5
+      # the previous link: an initial row opens the key; a re-record must name the immediately preceding source_rev
+      # for that key, so a bogus or out-of-order previous is a malformed row, not a silent accept.
+      if ($13 == "-") {
+        if (key in seenkey) { print "DUP\t" FNR "\t" $1 "\t" $2 "\t" $4; next }
+      } else if (!(key in lastrev) || $13 != lastrev[key]) {
+        fail("bogus_previous"); next
+      }
+      lastrev[key] = $11
+      seenkey[key] = 1
+    }
+    END { print "ROWS\t" rows + 0 }
+  ' "$baseline" > "$work/baseline.shape" || harness "the baseline reader failed"
+  if grep -q '^BAD' "$work/baseline.shape"; then
+    grep '^BAD' "$work/baseline.shape" | while IFS="$tab" read -r tag line reason detail; do
+      if [ -n "$detail" ]; then
+        printf 'BASELINE_BAD_ROW reason=%s line=%s %s evidence=none\n' "$reason" "$line" "$detail"
+      else
+        printf 'BASELINE_BAD_ROW reason=%s line=%s evidence=none\n' "$reason" "$line"
+      fi
+    done
+    exit 1
+  fi
+  if grep -q '^DUP' "$work/baseline.shape"; then
+    grep '^DUP' "$work/baseline.shape" | while IFS="$tab" read -r tag line id con bound; do
+      printf 'BASELINE_DUP_KEY id=%s console=%s bound_mclk=%s line=%s evidence=none\n' "$id" "$con" "$bound" "$line"
+    done
+    exit 1
+  fi
+  table_rows=$(awk -F'\t' '$1 == "ROWS" { print $2; exit }' "$work/baseline.shape") || harness "the baseline reader failed"
+
+  # ---- a row whose key names no corpus entry is stale ----
+  awk -F'\t' '
+    FILENAME == ARGV[1] { if ($1 == "OK") have[$2 SUBSEP $7 SUBSEP $5 SUBSEP $9] = 1; next }
+    /^#/ || $0 == "" { next }
+    { if (!(($1 SUBSEP $2 SUBSEP $3 SUBSEP $4) in have)) print "STALE\t" $1 "\t" $2 "\t" $4 }
+  ' "$work/corpus.ok" "$baseline" > "$work/stale" || harness "the baseline reader failed"
+  if [ -s "$work/stale" ]; then
+    while IFS="$tab" read -r how id con bound rest; do
+      printf 'BASELINE_ROW_STALE id=%s console=%s bound_mclk=%s evidence=none\n' "$id" "$con" "$bound"
+    done < "$work/stale"
+    exit 1
+  fi
+
+  # ---- one producer record per corpus entry, judged per title and per observation ----
+  findings="$work/findings"
+  missing_rows="$work/missing"
+  record_rows="$work/record-rows"
+  record_notes="$work/record-notes"
+  refuse="$work/refuse"
+  suppressed="$work/suppressed"
+  : > "$findings"
+  : > "$missing_rows"
+  : > "$record_rows"
+  : > "$record_notes"
+  : > "$refuse"
+  : > "$suppressed"
+  judged=0
+  git -C "$provenance_root" rev-parse --git-dir > /dev/null 2>&1 || harness "the provenance root is not a git repository"
+  # a shallow provenance root cannot resolve the records' source_rev, so it is a harness error here, before the
+  # per-record source_rev check would misreport it as BASELINE_SOURCE_UNKNOWN (a violation).
+  prov_shallow=$(git -C "$provenance_root" rev-parse --is-shallow-repository 2> "$work/git.err") || harness "git failed"
+  [ "$prov_shallow" = false ] || harness "a shallow provenance repository hides the records' source_rev"
+  while IFS="$tab" read -r tag id lic prov sha req con obs bound script budget; do
+    [ "$tag" = "OK" ] || continue
+    # the budget guard below is a numeric comparison: a non-uint budget is a table error, never a skipped check
+    is_uint "$bound" && is_uint "$budget" || harness "the corpus bound or budget of $id is not an integer"
+    rec="$records/$id.$sha.rec"
+    if [ ! -f "$rec" ]; then
+      harness "the record for $id is missing"
+    fi
+    record_shape "$rec" "$work/shape.$id"
+    if grep -q '^BAD' "$work/shape.$id"; then
+      reason=$(sed -n 's/^BAD\t\([a-z_]*\)$/\1/p' "$work/shape.$id" | head -n 1)
+      printf 'BASELINE_BAD_ROW reason=%s evidence=none\n' "${reason:-malformed_row}"
+      exit 1
+    fi
+    rcon=$(field "$work/shape.$id" console)
+    rbound=$(field "$work/shape.$id" bound_mclk)
+    repoch=$(field "$work/shape.$id" epoch)
+    rsrc=$(field "$work/shape.$id" source_rev)
+    rscript=$(field "$work/shape.$id" script_sha256)
+    rout=$(field "$work/shape.$id" outcome)
+    if [ "$rcon" != "$con" ]; then
+      printf 'BASELINE_BAD_ROW reason=console_mismatch evidence=none\n'
+      exit 1
+    fi
+    if [ "$rbound" != "$bound" ]; then
+      printf 'BASELINE_BAD_ROW reason=bound_mismatch evidence=none\n'
+      exit 1
+    fi
+    pressf="$pressdir/press.$bound.dsin"
+    if [ ! -f "$pressf" ]; then
+      harness "the press script for $id is missing"
+    fi
+    if [ "$rscript" != "$(sha_file "$pressf")" ]; then
+      printf 'BASELINE_BAD_ROW reason=script_mismatch evidence=none\n'
+      exit 1
+    fi
+    if ! git -C "$provenance_root" cat-file -e "$rsrc^{commit}" > /dev/null 2>&1; then
+      printf 'BASELINE_SOURCE_UNKNOWN source_rev=%s evidence=none\n' "$rsrc"
+      exit 1
+    fi
+    if awk -f "$here/lib/baseline-ladder.awk" "$rec" > "$work/ladder.$id" 2> "$work/ladder.$id.err"; then :; else
+      if [ -s "$work/ladder.$id.err" ]; then
+        cat "$work/ladder.$id.err" >&2
+        exit 2
+      fi
+      harness "the classifier refused the record for $id"
+    fi
+    rec_obs=$(awk -F'\t' '$1 == "OBS" { s = (s == "" ? $2 "=" $3 : s "," $2 "=" $3) } END { print s }' "$work/shape.$id")
+    # the baseline table accepts only 0/1, so a record that carries an unknown observation (responds=unknown) cannot
+    # be appended: refuse it rather than write a row the table shape would reject.
+    if [ "$mode" = record ] && ! obs_all_binary "$rec_obs"; then
+      printf 'BASELINE_RECORD_REFUSED reason=nonbinary_observation id=%s evidence=none\n' "$id"
+      exit 1
+    fi
+    mtime=$(rec_machine_time "$rec")
+    dv=$(rec_digest "$rec" video)
+    dp=$(rec_digest "$rec" pcm)
+    dg=$(rec_digest "$rec" psg)
+    ds=$(rec_digest "$rec" state)
+    # record mode appends a row the baseline table must accept. The table has no outcome column and requires an integer
+    # epoch and four 64-hex digests, so an error/refused run (epoch=none, digests=none) or a `none` digest is refused
+    # here rather than appended and then rejected by the next check.
+    if [ "$mode" = record ]; then
+      if [ "$rout" != bounded ]; then
+        printf 'BASELINE_RECORD_REFUSED reason=nonbounded_outcome id=%s outcome=%s evidence=none\n' "$id" "$rout"
+        exit 1
+      fi
+      if ! is_uint "$repoch"; then
+        printf 'BASELINE_RECORD_REFUSED reason=noninteger_epoch id=%s evidence=none\n' "$id"
+        exit 1
+      fi
+      if ! is_hex64 "$dv" || ! is_hex64 "$dp" || ! is_hex64 "$dg" || ! is_hex64 "$ds"; then
+        printf 'BASELINE_RECORD_REFUSED reason=missing_digest id=%s evidence=none\n' "$id"
+        exit 1
+      fi
+    fi
+    # the newest row for the key id + console + content_sha256 + bound_mclk + epoch
+    row=$(awk -F'\t' -v id="$id" -v con="$con" -v sha="$sha" -v bound="$bound" -v epoch="$repoch" '
+      /^#/ || $0 == "" { next }
+      $1 == id && $2 == con && $3 == sha && $4 == bound && $5 == epoch { line = $0 }
+      END { if (line != "") print line }
+    ' "$baseline") || harness "the baseline reader failed"
+    if [ -z "$row" ]; then
+      # record mode appends this row; check mode reports the gap (a required entry only)
+      if [ "$req" = 1 ] && [ "$mode" != record ]; then
+        printf 'BASELINE_ROW_MISSING id=%s console=%s bound_mclk=%s evidence=none\n' "$id" "$con" "$bound" >> "$findings"
+      fi
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$id" "$con" "$sha" "$bound" "$repoch" "$rec_obs" "$dv" "$dp" "$dg" "$ds" "$rsrc" "$rscript" "-" "none" >> "$missing_rows"
+      if [ "$mode" = record ]; then
+        printf 'BASELINE_APPEND id=%s console=%s bound_mclk=%s previous=- reason=none evidence=none\n' "$id" "$con" "$bound" >> "$record_notes"
+      fi
+      continue
+    fi
+    judged=$((judged + 1))
+    row_obs=$(printf '%s\n' "$row" | cut -f6)
+    row_dv=$(printf '%s\n' "$row" | cut -f7)
+    row_dp=$(printf '%s\n' "$row" | cut -f8)
+    row_dg=$(printf '%s\n' "$row" | cut -f9)
+    row_ds=$(printf '%s\n' "$row" | cut -f10)
+    row_prev=$(printf '%s\n' "$row" | cut -f11)
+    frow=$(awk -F'\t' -v id="$id" -v con="$con" '$1 == id && $2 == con { print $3; exit }' "$floors") || harness "the floors reader failed"
+    if [ "$mode" = record ]; then
+      # a budget overrun is a declared-budget violation, never something a re-record blesses. A bounded record with a
+      # non-integer machine_time cannot be compared, so it is a harness error, never a skipped check.
+      if [ "$rout" = bounded ]; then
+        is_uint "$mtime" || harness "the bounded record for $id has no integer machine_time"
+        if [ "$mtime" -gt "$budget" ]; then
+          printf 'BASELINE_BUDGET id=%s budget_mclk=%s machine_time=%s evidence=none\n' "$id" "$budget" "$mtime" >> "$refuse"
+          continue
+        fi
+      fi
+      changed=0
+      [ "$row_obs" = "$rec_obs" ] || changed=1
+      [ "$row_dv" = "$dv" ] || changed=1
+      [ "$row_dp" = "$dp" ] || changed=1
+      [ "$row_dg" = "$dg" ] || changed=1
+      [ "$row_ds" = "$ds" ] || changed=1
+      if [ "$changed" -eq 1 ]; then
+        # a recorded 1 cannot become 0: the fix comes first
+        for name in admitted vdc_programmed first_scene responds audio_enabled bounded_deterministic; do
+          bv=$(obs_value "$row_obs" "$name")
+          rv=$(obs_value "$rec_obs" "$name")
+          if [ "$bv" = 1 ] && [ "$rv" != 1 ]; then
+            printf 'BASELINE_RECORD_REFUSED reason=observation_drop id=%s obs=%s evidence=none\n' "$id" "$name"
+            exit 1
+          fi
+        done
+        if [ -z "$reason" ]; then
+          printf 'BASELINE_RECORD_REFUSED reason=missing_reason id=%s console=%s bound_mclk=%s evidence=none\n' "$id" "$con" "$bound"
+          exit 1
+        fi
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+          "$id" "$con" "$sha" "$bound" "$repoch" "$rec_obs" "$dv" "$dp" "$dg" "$ds" "$rsrc" "$rscript" "$row_prev" "$reason" >> "$record_rows"
+        printf 'BASELINE_RERECORD id=%s console=%s bound_mclk=%s previous=%s new=%s reason=%s evidence=none\n' "$id" "$con" "$bound" "$row_prev" "$rsrc" "$reason" >> "$record_notes"
+        continue
+      fi
+      # the row is unchanged: a floors mismatch is a real judgement the record cannot fix
+      for name in admitted vdc_programmed first_scene responds audio_enabled bounded_deterministic; do
+        rv=$(obs_value "$rec_obs" "$name")
+        fv=$(obs_value "$frow" "$name")
+        if [ "$fv" = 1 ] && [ "$rv" != 1 ]; then
+          printf 'BASELINE_OBS_DROP id=%s obs=%s source=floors evidence=none\n' "$id" "$name" >> "$refuse"
+        fi
+        if [ "$fv" = 0 ] && [ "$rv" = 1 ]; then
+          printf 'BASELINE_OBS_RISE id=%s obs=%s source=floors evidence=none\n' "$id" "$name" >> "$refuse"
+        fi
+      done
+      continue
+    fi
+    for name in admitted vdc_programmed first_scene responds audio_enabled bounded_deterministic; do
+      rv=$(obs_value "$rec_obs" "$name")
+      bv=$(obs_value "$row_obs" "$name")
+      fv=$(obs_value "$frow" "$name")
+      kwhy=$(known_reason "$work/known.ok" "$id $con $name")
+      if [ -n "$kwhy" ]; then
+        # a known failure suppresses this exact observation, but it must keep failing; a pass is KNOWN_FAILURE_FIXED
+        mismatch=0
+        if [ "$bv" = 1 ] && [ "$rv" != 1 ]; then mismatch=1; fi
+        if [ "$bv" = 0 ] && [ "$rv" = 1 ]; then mismatch=1; fi
+        if [ "$fv" = 1 ] && [ "$rv" != 1 ]; then mismatch=1; fi
+        if [ "$fv" = 0 ] && [ "$rv" = 1 ]; then mismatch=1; fi
+        if [ "$mismatch" -eq 1 ]; then
+          # printed, but never counted as a violation: the gate stays green when nothing else is red
+          printf 'KNOWN_FAILURE id=%s obs=%s reason=%s evidence=none\n' "$id" "$name" "$kwhy" >> "$suppressed"
+        else
+          printf 'KNOWN_FAILURE_FIXED id=%s obs=%s evidence=none\n' "$id" "$name" >> "$findings"
+        fi
+        continue
+      fi
+      if [ "$bv" = 1 ] && [ "$rv" != 1 ]; then
+        printf 'BASELINE_OBS_DROP id=%s obs=%s source=baseline evidence=none\n' "$id" "$name" >> "$findings"
+      fi
+      if [ "$bv" = 0 ] && [ "$rv" = 1 ]; then
+        printf 'BASELINE_OBS_RISE id=%s obs=%s source=baseline evidence=none\n' "$id" "$name" >> "$findings"
+      fi
+      if [ "$fv" = 1 ] && [ "$rv" != 1 ]; then
+        printf 'BASELINE_OBS_DROP id=%s obs=%s source=floors evidence=none\n' "$id" "$name" >> "$findings"
+      fi
+      if [ "$fv" = 0 ] && [ "$rv" = 1 ]; then
+        printf 'BASELINE_OBS_RISE id=%s obs=%s source=floors evidence=none\n' "$id" "$name" >> "$findings"
+      fi
+    done
+    # a bounded record with a non-integer machine_time cannot be compared against the budget, so it is a harness error,
+    # never a silently skipped check (the same fail-closed rule as the corpus bound and budget).
+    if [ "$rout" = bounded ]; then
+      is_uint "$mtime" || harness "the bounded record for $id has no integer machine_time"
+      if [ "$mtime" -gt "$budget" ]; then
+        printf 'BASELINE_BUDGET id=%s budget_mclk=%s machine_time=%s evidence=none\n' "$id" "$budget" "$mtime" >> "$findings"
+      fi
+    fi
+    if [ "$row_dv" != "$dv" ]; then
+      printf 'BASELINE_DIGEST_DRIFT id=%s artifact=video evidence=none\n' "$id" >> "$findings"
+    fi
+    if [ "$row_dp" != "$dp" ]; then
+      printf 'BASELINE_DIGEST_DRIFT id=%s artifact=pcm evidence=none\n' "$id" >> "$findings"
+    fi
+    if [ "$row_dg" != "$dg" ]; then
+      printf 'BASELINE_DIGEST_DRIFT id=%s artifact=psg evidence=none\n' "$id" >> "$findings"
+    fi
+    if [ "$row_ds" != "$ds" ]; then
+      printf 'BASELINE_DIGEST_DRIFT id=%s artifact=state evidence=none\n' "$id" >> "$findings"
+    fi
+  done < "$work/corpus.ok"
+
+  # ---- append-only history: every committed copy of the table must still be in the working file ----
+  # --root serves only this walk; the repo-relative --table-rel is what git log reads, so an absolute --baseline path
+  # cannot defeat it. A non-top root, a shallow repository and a git failure are harness errors.
+  top=$(git -C "$root" rev-parse --show-cdup 2> "$work/git.err") || harness "not a git repository"
+  [ -z "$top" ] || harness "the root is not the top of a repository"
+  shallow=$(git -C "$root" rev-parse --is-shallow-repository 2> "$work/git.err") || harness "git failed"
+  [ "$shallow" = false ] || harness "a shallow repository hides committed rows"
+  git -C "$root" log --full-history --format=%H -- "$table_rel" > "$work/commits" 2> "$work/git.err" || harness "git log failed"
+  : > "$work/history"
+  while IFS= read -r commit; do
+    listed=$(git -C "$root" ls-tree --name-only "$commit" -- "$table_rel" 2> "$work/git.err") || harness "git ls-tree failed"
+    [ -n "$listed" ] || continue
+    git -C "$root" show "$commit:$table_rel" > "$work/old" 2> "$work/git.err" || harness "git show failed"
+    awk -F'\t' '$0 != "" && !/^#/' "$work/old" >> "$work/history" || harness "awk failed"
+  done < "$work/commits"
+  awk -F'\t' '
+    FILENAME == ARGV[1] { now[$0] = 1; next }
+    !($0 in now) && !($0 in seen) { seen[$0] = 1; print "BASELINE_ROW_REWRITTEN id=" $1 " console=" $2 " bound_mclk=" $4 " evidence=none" }
+  ' "$baseline" "$work/history" > "$work/history-findings" || harness "awk failed"
+
+  if [ "$mode" = record ]; then
+    # a history defect, a duplicate key, a malformed row or a judgement the record cannot fix refuses the whole record
+    if [ -s "$work/history-findings" ] || [ -s "$refuse" ]; then
+      cat "$work/history-findings" "$refuse"
+      exit 1
+    fi
+    # end an unterminated last line first, or the first new row would be glued to a committed one. A re-record lands
+    # in record_rows (not missing_rows), so the guard must consider both streams.
+    if { [ -s "$missing_rows" ] || [ -s "$record_rows" ]; } && [ -s "$baseline" ] && [ -n "$(tail -c 1 "$baseline")" ]; then echo >> "$baseline"; fi
+    cat "$missing_rows" >> "$baseline"
+    cat "$record_rows" >> "$baseline"
+    cat "$record_notes"
+    added=$(( $(awk 'END { print NR }' "$missing_rows") + $(awk 'END { print NR }' "$record_rows") ))
+    table_rows=$(awk -F'\t' '$0 != "" && $0 !~ /^#/ { n++ } END { print n + 0 }' "$baseline") || harness "the baseline reader failed"
+    printf 'BASELINE_RECORDED added=%s rows=%s judged=%s evidence=none\n' "$added" "$table_rows" "$judged"
+    exit 0
+  fi
+
+  cat "$suppressed"
+  if [ -s "$findings" ] || [ -s "$work/history-findings" ]; then
+    cat "$findings" "$work/history-findings"
+    exit 1
+  fi
+
+  printf 'BASELINE_OK entries=%s rows=%s judged=%s evidence=none\n' "$corpus_count" "$table_rows" "$judged"
+  exit 0
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# the Phase 59 manifest mode: the owner-library denominator against the records and the content root
+# ---------------------------------------------------------------------------------------------------------------------
+manifest_mode() {
+  [ -n "$manifest_file" ] && [ -n "$records" ] && [ "$root_given" -eq 1 ] || usage
+  [ -f "$manifest_file" ] || harness "the manifest is missing"
+  [ -d "$records" ] || harness "the records directory is missing"
+  [ -d "$root" ] || harness "the root is missing"
+  # resolve the root physically so the walk follows a symlinked operand instead of returning only the
+  # link itself (WR-01)
+  root=$(cd "$root" && pwd -P) || harness "the root is missing"
+
+  work=$(mktemp -d) || harness "no scratch directory"
+  trap 'rm -rf "$work"' EXIT
+  tab=$(printf '\t')
+
+  # the header is exact; every data row is five tab-separated columns of the closed grammar
+  [ "$(sed -n '1p' "$manifest_file")" = 'LIBRARY_MANIFEST format=1 evidence=none' ] || {
+    printf 'OWN_MANIFEST_BAD_ROW line=1 evidence=none\n'
+    exit 2
+  }
+  awk -F'\t' '
+    NR == 1 { next }
+    {
+      if (NF != 5 || $1 !~ /^[ts][0-9][0-9]*$/ || $2 !~ /^(content|skip)$/ || $3 == "") { print "BAD\t" NR; next }
+      if ($1 in seen) { print "BAD\t" NR; next }
+      if ($2 == "content") {
+        if ($4 != "tg16" && $4 != "pce") { print "BAD\t" NR; next }
+      } else if ($4 != "-") { print "BAD\t" NR; next }
+      if ($5 !~ /^(no_pce_member|unsupported_extension|unsupported_type|hidden|symlink|-)$/) { print "BAD\t" NR; next }
+      seen[$1] = 1
+    }
+  ' "$manifest_file" > "$work/bad"
+  if [ -s "$work/bad" ]; then
+    line=$(awk -F'\t' '{ print $2; exit }' "$work/bad")
+    printf 'OWN_MANIFEST_BAD_ROW line=%s evidence=none\n' "$line"
+    exit 2
+  fi
+
+  awk -F'\t' 'NR > 1 && $2 == "content" { print $1 "\t" $3 }' "$manifest_file" > "$work/content"
+  awk -F'\t' 'NR > 1 && $2 == "skip" { print $1 "\t" $3 "\t" $5 }' "$manifest_file" > "$work/skip"
+  content_n=$(awk 'END { print NR }' "$work/content")
+  skip_n=$(awk 'END { print NR }' "$work/skip")
+
+  # every content row has its record, and its content path still exists under the root; an archive
+  # member row re-lists the archive and requires the member (WR-07)
+  while IFS="$tab" read -r id path; do
+    [ -f "$records/$id.rec" ] || { printf 'OWN_MANIFEST_UNRECORDED id=%s evidence=none\n' "$id"; exit 1; }
+    case $path in
+      *::*)
+        arc=${path%%::*}
+        mem=${path#*::}
+        [ -f "$root/$arc" ] || { printf 'OWN_MANIFEST_MISSING id=%s evidence=none\n' "$id"; exit 1; }
+        if ! perl "$here/lib/unzip-member.pl" --list "$root/$arc" > "$work/member.list" 2>/dev/null; then
+          printf 'OWN_MANIFEST_MISSING id=%s evidence=none\n' "$id"
+          exit 1
+        fi
+        awk -F'\t' -v m="$mem" '$1 == m { f = 1 } END { exit !f }' "$work/member.list" \
+          || { printf 'OWN_MANIFEST_MISSING id=%s evidence=none\n' "$id"; exit 1; }
+        ;;
+      *)
+        [ -f "$root/$path" ] || { printf 'OWN_MANIFEST_MISSING id=%s evidence=none\n' "$id"; exit 1; }
+        ;;
+    esac
+  done < "$work/content"
+
+  # every record names a content row; the verdict is a count, never a stray basename (WR-08)
+  stray=0
+  for rec in "$records"/*.rec; do
+    [ -e "$rec" ] || continue
+    id=$(basename "$rec" .rec)
+    if ! awk -F'\t' -v id="$id" '$1 == id { found = 1 } END { exit !found }' "$work/content"; then
+      stray=$((stray + 1))
+    fi
+  done
+  if [ "$stray" -gt 0 ]; then
+    printf 'OWN_RECORD_UNMANIFESTED count=%s evidence=none\n' "$stray"
+    exit 1
+  fi
+
+  # every entry under the root is a content path (before ::) or a skip path; the NUL-delimited walk
+  # keeps a space or newline in a name from merging rows. The walk includes a hidden file and a
+  # symlink ('! -type d'), so a builder that drops one cannot hide it (WR-11). find is materialised
+  # first, so an unreadable subdirectory is a harness error, never a clean pass (CR-04; T-59-05).
+  {
+    awk -F'\t' '{ p = $2; sub(/::.*$/, "", p); print p }' "$work/content"
+    awk -F'\t' '{ print $2 }' "$work/skip"
+  } | LC_ALL=C sort -u > "$work/allowed"
+  if find "$root" ! -type d -print0 > "$work/found" 2> "$work/find.err"; then
+    :
+  else
+    harness "the root walk failed"
+  fi
+  if perl -0 -e '
+      my ($allowed_file, $root) = @ARGV;
+      my %allowed;
+      open my $af, "<", $allowed_file or exit 2;
+      {
+        local $/ = "\n";
+        while (my $l = <$af>) { chomp $l; $allowed{$l} = 1 }
+      }
+      my $bad = 0;
+      while (defined(my $p = <STDIN>)) {
+        $p =~ s/\0$//;
+        my $rel = $p;
+        $rel =~ s/^\Q$root\E\/?//;
+        $bad++ if !$allowed{$rel};
+      }
+      if ($bad) { print "OWN_UNCLASSIFIED_SKIP count=$bad evidence=none\n"; exit 1 }
+      exit 0;
+    ' "$work/allowed" "$root" < "$work/found" > "$work/unlisted"; then
+    :
+  else
+    rc=$?
+    if [ "$rc" -eq 1 ]; then cat "$work/unlisted"; exit 1; fi
+    harness "the root walk failed"
+  fi
+
+  # a skip row's reason is cross-checked against the path: '-' is unclassified; a hidden or symlink
+  # reason must match the entry; a .pce skip must not claim a non-content reason; a .zip skip must
+  # have no .pce member; an unsupported_type skip must be a non-regular entry (WR-08, WR-02). The
+  # extension comparisons are case-insensitive, matching the builder's /i (WR-03).
+  while IFS="$tab" read -r id path reason; do
+    if [ "$reason" = "-" ]; then
+      printf 'OWN_SKIP_UNCLASSIFIED id=%s evidence=none\n' "$id"
+      exit 1
+    fi
+    case $reason in
+      symlink)
+        [ -L "$root/$path" ] || { printf 'OWN_SKIP_MISCLASSIFIED id=%s evidence=none\n' "$id"; exit 1; }
+        ;;
+      hidden)
+        case ${path##*/} in .*) : ;; *) printf 'OWN_SKIP_MISCLASSIFIED id=%s evidence=none\n' "$id"; exit 1 ;; esac
+        ;;
+      no_pce_member)
+        case $path in *.[zZ][iI][pP]) : ;; *) printf 'OWN_SKIP_MISCLASSIFIED id=%s evidence=none\n' "$id"; exit 1 ;; esac
+        [ -f "$root/$path" ] || { printf 'OWN_MANIFEST_MISSING id=%s evidence=none\n' "$id"; exit 1; }
+        if ! perl "$here/lib/unzip-member.pl" --list "$root/$path" > "$work/skip.list" 2>/dev/null; then
+          printf 'OWN_MANIFEST_MISSING id=%s evidence=none\n' "$id"
+          exit 1
+        fi
+        if awk -F'\t' '$3 == "regular" && tolower($1) ~ /\.pce$/ { f = 1 } END { exit !f }' "$work/skip.list"; then
+          printf 'OWN_SKIP_MISCLASSIFIED id=%s evidence=none\n' "$id"
+          exit 1
+        fi
+        ;;
+      unsupported_extension)
+        case $path in *.[pP][cC][eE]|*.[zZ][iI][pP]) printf 'OWN_SKIP_MISCLASSIFIED id=%s evidence=none\n' "$id"; exit 1 ;; esac
+        [ -f "$root/$path" ] || { printf 'OWN_MANIFEST_MISSING id=%s evidence=none\n' "$id"; exit 1; }
+        ;;
+      unsupported_type)
+        # a non-regular entry (FIFO, socket, device) is a classified skip, never a content row and never a
+        # missing file; a regular file or a symlink claiming this reason is misclassified (WR-02)
+        [ -e "$root/$path" ] || { printf 'OWN_MANIFEST_MISSING id=%s evidence=none\n' "$id"; exit 1; }
+        if [ -f "$root/$path" ] || [ -L "$root/$path" ]; then
+          printf 'OWN_SKIP_MISCLASSIFIED id=%s evidence=none\n' "$id"
+          exit 1
+        fi
+        ;;
+      *)
+        printf 'OWN_SKIP_MISCLASSIFIED id=%s evidence=none\n' "$id"
+        exit 1
+        ;;
+    esac
+  done < "$work/skip"
+
+  printf 'OWN_MANIFEST_OK content=%s skipped=%s records=%s evidence=none\n' "$content_n" "$skip_n" "$content_n"
+  exit 0
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+
+record=""
+floor=""
+corpus=""
+required=""
+floors=""
+baseline=""
+known=""
+records=""
+used=""
+pressdir=""
+provenance_root=""
+manifest_file=""
+table_rel=tests/baseline/baseline.tsv
+reason=""
+root_given=0
+mode=legacy
+case ${1-} in
+  check | record | manifest)
+    mode=$1
+    shift
+    ;;
+esac
+while [ $# -gt 0 ]; do
+  [ $# -ge 2 ] || usage
+  case $1 in
+    --record) record=$2 ;;
+    --floor) floor=$2 ;;
+    --root) root=$2; root_given=1 ;;
+    --corpus) corpus=$2 ;;
+    --required) required=$2 ;;
+    --floors) floors=$2 ;;
+    --baseline) baseline=$2 ;;
+    --known) known=$2 ;;
+    --records) records=$2 ;;
+    --used) used=$2 ;;
+    --press-dir) pressdir=$2 ;;
+    --provenance-root) provenance_root=$2 ;;
+    --manifest) manifest_file=$2 ;;
+    --table-rel) table_rel=$2 ;;
+    --reason) reason=$2 ;;
+    *) usage ;;
+  esac
+  shift 2
+done
+[ -d "$root" ] || harness "the root is not a directory"
+# the provenance check reads the script's own checkout by default, never --root: the history controls point --root at a
+# scratch repository that does not contain the records' source_rev
+[ -n "$provenance_root" ] || provenance_root=$(cd "$here/.." && pwd)
+[ -d "$provenance_root" ] || harness "the provenance root is not a directory"
+# the reason column's grammar: a lowercase token, never a sentence
+if [ -n "$reason" ] && ! printf '%s' "$reason" | grep -Eq '^[a-z][a-z0-9_]*$'; then
+  harness "the reason is not a token"
+fi
+
+if [ "$mode" = legacy ]; then
+  [ -n "$record" ] || usage
+  single_record_mode
+fi
+if [ "$mode" = manifest ]; then
+  manifest_mode
+fi
+table_mode

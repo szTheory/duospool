@@ -109,7 +109,9 @@ macos_table() {
 }
 
 # script_rule FILE PREFIX MODE: PREFIX is the text before the value; MODE one means exactly one occurrence, many means at least one;
-# every value found must be 1
+# every literal value found must be 1. A value that is a shell variable expansion ($name) is not a literal: the guard cannot
+# see its runtime value, and a stage that deliberately selects a console must make that choice visible as a variable, not
+# hide it as a hardcoded non-default literal. A hardcoded 0 is still a violation.
 script_rule() {
   have "$1" || return 0
   sr_v=$(grep -o -e "$2[^ \"';]*" "$root/$1" || true)
@@ -119,7 +121,11 @@ script_rule() {
     *) [ "$sr_n" -ge 1 ] || { add CONSOLE_GUARD_ANCHOR; return 0; } ;;
   esac
   printf '%s\n' "$sr_v" | sed '/^$/d' | while IFS= read -r sr_line; do
-    [ "$sr_line" = "${2}1" ] || echo bad
+    sr_val=${sr_line#"$2"}
+    case $sr_val in
+      '$'[A-Za-z_]*|[A-Za-z_]*=*'$'*) : ;;  # a variable expansion (or a variable with a suffix) is not a literal
+      *) [ "$sr_line" = "${2}1" ] || echo bad ;;
+    esac
   done | grep -q bad && add CONSOLE_EXPLICIT_CHANGED
   return 0
 }

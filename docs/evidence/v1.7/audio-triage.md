@@ -111,3 +111,7 @@ No core or profile change is made. `DS_BEHAVIOUR_EPOCH` remains `6u`, no file un
 ## Evidence tier
 
 The evidence is E0 repeatability and E4 differential-triage only. It is not a hardware measurement, and no support status, accuracy or compatibility claim is made. Every observation is `evidence: none`.
+
+## Superseded in part (2026-12-18)
+
+Phase 52 added an adapter DC-removal high-pass, so the sentence above in "Core versus host" that describes the adapter stream as having "no DC removal" now describes v1.7 and is retained as the historical observation it is. From v1.20 the adapter applies an integer first-order high-pass at about 10 Hz after the unipolar-to-s16 map and delivers a bipolar s16 batch. The cutoff, the coefficient, the state layout and the measured residual are recorded in `docs/evidence/v1.20/dc-removal.md` as E0 modelling choices, not hardware measurements. The v1.7 finding itself is unchanged: no core defect was found, and the Deck symptom remains an owner-only frontend observation.

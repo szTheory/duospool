@@ -25,6 +25,9 @@ accept_384k_banksig
 accept_512k_banksig
 accept_768k_banksig
 accept_1m_banksig
+accept_bank_probe
+accept_bank_probe_128k
+accept_bank_probe_768k
 accept_unmapped_banks
 ref_size_8192
 ref_size_512k
@@ -355,6 +358,9 @@ psg_poweron
 psg_restore_divisor
 psg_vol_table
 psg_pure_function
+psg_level_sweep
+psg_level_sweep_one
+psg_level_sweep_faults
 psg_tone
 audio_tone_sel0
 audio_tone_sel0_d3
