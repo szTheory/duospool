@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Toy control (D-85; SEAM-03, T-73-06): a bound restore that is not bound, made from the live src/core/snapshot.c by scripts/control-mutate. The anchor is the one line of walk that sets the bound flag; the replacement keeps the parameter in the text (so the unused-parameter warning of the build stays quiet) and leaves the
+# flag 0, so ds_restore_bound accepts a checkpoint that changes the seed, the stimulus or a model selection. The case in EXPECT must come out guest_failure on the toy, or no case can see that the checkpoint restore protects what only boot sets. One mutant covers the group of comparisons. The real core passes it (a REQUIRED case).
+tag=rule-checkpoint-unbound
+file=src/core/snapshot.c
+anchor=v.bound = bound;
+replace=v.bound = bound & 0u;

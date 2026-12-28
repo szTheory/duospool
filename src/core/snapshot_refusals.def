@@ -6,7 +6,7 @@
  * Numbers are stable and never reused; a new refusal takes the next free number, and the name table has DS_SNAPREF_SLOTS slots (a number at or above it fails to compile). A refusal writes nothing: ds_restore leaves the instance byte-identical and ds_snapshot leaves the caller's buffer alone.
  * ds_restore runs its checks in this order: the arguments, the overlap of the buffer with the instance, the length (truncated, then trailing), the prefix, the version, then the regions in stream order, each one tag, its length and its fields (profile and content first, as the stream carries them).
  * ds_checkpoint_restore runs: argument, overlap, truncated (below the 56 bytes of head and seal), prefix (the magic), format, the total-length field against the length (truncated, trailing), host_size (the stored host count against the maximum and against the length), damaged, epoch, host_size (the stored count
- * against the caller's), version (the stream is not ds_snapshot_size() bytes), then the checks of ds_restore on the stream. Only the magic, the format, the total length and the bound of the host count are judged before the seal; every other byte is judged after it.
+ * against the caller's), version (the stream is not ds_snapshot_size() bytes), then the checks of ds_restore on the stream, plus boot_state, each after the domain checks of its region and all in pass 1. Only the magic, the format, the total length and the bound of the host count are judged before the seal; every other byte is judged after it.
  *
  * name           number  returned when
  * argument       1       the instance or the buffer is NULL (ds_snapshot accepts a NULL written pointer: it is optional); checkpoint: a NULL pointer (host pointers only with a count above 0) or a host count above the maximum
@@ -27,6 +27,7 @@
  * epoch          16      checkpoint restore: the behaviour epoch of the checkpoint is not DS_BEHAVIOUR_EPOCH
  * format         17      checkpoint restore: the checkpoint format is not 1
  * host_size      18      checkpoint restore: the stored host byte count is above the maximum or above what the length leaves, or is not the caller's
+ * boot_state     19      ds_restore_bound (the checkpoint restore): a value that only boot sets (the IRQ stimulus slots, tma_zero, irq_i_sample, vd_irq_phase, rcr_origin, the power-on policy, its seed flag and seed) is in its domain and differs from the instance's. ds_restore never returns it
  */
 DS_SNAPREF(argument, 1)
 DS_SNAPREF(overlap, 2)
@@ -46,3 +47,4 @@ DS_SNAPREF(damaged, 15)
 DS_SNAPREF(epoch, 16)
 DS_SNAPREF(format, 17)
 DS_SNAPREF(host_size, 18)
+DS_SNAPREF(boot_state, 19)

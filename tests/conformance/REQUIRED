@@ -240,6 +240,7 @@ snapshot_refusal_coverage
 checkpoint_refusal_envelope
 checkpoint_refusal_seal
 checkpoint_refusal_buffers
+checkpoint_refusal_boot
 snapshot_restore_boundaries
 snapshot_restore_block
 snapshot_restore_set

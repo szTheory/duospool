@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
- * checkpoint.c - ds_checkpoint_size, ds_checkpoint_capture and ds_checkpoint_restore (SEAM-01, SEAM-02; T-73-01 to T-73-03, T-73-07). The layout of format 1 is in ds_checkpoint.h, the order of the checks in snapshot_refusals.def.
- * Every check runs before the first write: a refused capture writes nothing into out, and a refused restore writes nothing into the instance, host_out or result (ds_restore is itself
- * validate-then-commit, so its refusal is still a refusal of the whole call). The stream inside the envelope is the one of ds_snapshot: there is no second serializer.
+ * checkpoint.c - ds_checkpoint_size, ds_checkpoint_capture and ds_checkpoint_restore (SEAM-01, SEAM-02; T-73-01 to T-73-03, T-73-06, T-73-07). The layout of format 1 is in ds_checkpoint.h, the order of the checks in snapshot_refusals.def.
+ * Every check runs before the first write: a refused capture writes nothing into out, and a refused restore writes nothing into the instance, host_out or result (ds_restore_bound is itself
+ * validate-then-commit, so its refusal is still a refusal of the whole call; it also refuses a stream that would change what only boot sets). The stream inside the envelope is the one of ds_snapshot: there is no second serializer.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -136,7 +136,7 @@ uint32_t ds_checkpoint_restore(struct ds_instance *inst, const uint8_t *data, si
     if (length - DS_CHECKPOINT_OVERHEAD - (size_t)stored != ds_snapshot_size()) {
         return (uint32_t)DS_SNAPREF_version;
     }
-    code = ds_restore(inst, data + DS_CHECKPOINT_HEAD + host_bytes, ds_snapshot_size());
+    code = ds_restore_bound(inst, data + DS_CHECKPOINT_HEAD + host_bytes, ds_snapshot_size());
     if (code != (uint32_t)DS_SNAPREF_NONE) {
         return code;
     }

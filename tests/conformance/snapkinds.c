@@ -2577,6 +2577,31 @@ static void ckr_inner_time(uint8_t *b)
 {
     ed_time_2_63(b + CKR_STREAM);
 }
+/* values that only boot sets, each changed to another value of its domain, so that ds_restore accepts the stream and only a bound restore can refuse it. The seed is at byte 4 of POWR, the bus and controller selections at byte 2 of BUS0 and IRQC, the two video selections at bytes 31 and 32 of BEAM */
+static void ckr_boot_seed(uint8_t *b)
+{
+    b[CKR_STREAM + sk_payload_off(RG_POWR) + 4u] ^= 0x01u;
+}
+static void ckr_boot_stim(uint8_t *b)
+{
+    ed_stim_valid(b + CKR_STREAM);
+}
+static void ckr_boot_tma(uint8_t *b)
+{
+    b[CKR_STREAM + sk_payload_off(RG_BUS0) + 2u] ^= 0x01u;
+}
+static void ckr_boot_sample(uint8_t *b)
+{
+    b[CKR_STREAM + sk_payload_off(RG_IRQC) + 2u] ^= 0x01u;
+}
+static void ckr_boot_vd_phase(uint8_t *b)
+{
+    b[CKR_STREAM + sk_payload_off(RG_BEAM) + 31u] ^= 0x01u;
+}
+static void ckr_boot_rcr_origin(uint8_t *b)
+{
+    b[CKR_STREAM + sk_payload_off(RG_BEAM) + 32u] ^= 0x01u;
+}
 
 /* how a row calls: CKR_EDIT restores the edited checkpoint as a host would; CKR_AFTER_BOOT restores one captured before any run; the rows from CKR_CAP_SHORT on are calls of the capture */
 enum {
@@ -2639,6 +2664,12 @@ static const struct {
     {"inner-version", CKR_EDIT, ckr_inner_version, 1},
     {"inner-speed", CKR_EDIT, ckr_inner_speed, 1},
     {"inner-time", CKR_EDIT, ckr_inner_time, 1},
+    {"boot-seed", CKR_EDIT, ckr_boot_seed, 1},
+    {"boot-stim", CKR_EDIT, ckr_boot_stim, 1},
+    {"boot-tma", CKR_EDIT, ckr_boot_tma, 1},
+    {"boot-irq-sample", CKR_EDIT, ckr_boot_sample, 1},
+    {"boot-vd-phase", CKR_EDIT, ckr_boot_vd_phase, 1},
+    {"boot-rcr-origin", CKR_EDIT, ckr_boot_rcr_origin, 1},
     {"capture-short", CKR_CAP_SHORT, ed_none, 0},
     {"capture-out-in-instance", CKR_CAP_OUT_IN_INSTANCE, ed_none, 0},
     {"capture-host-in-instance", CKR_CAP_HOST_IN_INSTANCE, ed_none, 0},
@@ -2665,7 +2696,7 @@ static void ckr_boot_only(struct ds_instance *t, const struct ds_instance *s)
 /*
  * checkpoint_refuse (SEAM-02, SEAM-03; T-73-06 to T-73-08): the source runs to the stop of the case and is captured with 16 pattern host bytes; a third machine is captured with no run at all. The layout of the capture is judged against the hand-kept one above. The target boots with the SAME request. For each row a copy of the good checkpoint is
  * edited (and resealed where the row says so), the target is poisoned except for the members that only boot sets, and ds_checkpoint_restore (or ds_checkpoint_capture for the capture-* rows) must return exactly the declared refusal with the target, host_out, the result and the checkpoint untouched (the capture rows: the output and the source),
- * or accept (the target re-serialises to the stream of the checkpoint, the host bytes come back and the result is the source's). The codes observed go to the deferred kind snapshot_refusal_coverage. Evidence tier E0.
+ * or accept (the target re-serialises to the stream of the checkpoint, the host bytes come back and the result is the source's). The stream of a boot_state row must also be accepted by ds_restore. The codes observed go to the deferred kind snapshot_refusal_coverage. Evidence tier E0.
  */
 void kind_checkpoint_refuse(const struct kase *k, struct ctx *c, char *got, size_t gotcap)
 {
@@ -2884,6 +2915,10 @@ void kind_checkpoint_refuse(const struct kase *k, struct ctx *c, char *got, size
         refused++;
         check(c, memcmp(base, capture ? (const void *)s : (const void *)t, ds_instance_size()) == 0, "a refusal changed a machine: it is not byte-identical afterwards");
         check(c, ckr_poisoned(host_out, sizeof host_out) && ckr_poisoned(&result, sizeof result) && ckr_poisoned(out, total) && memcmp(edit, edit_was, total + 1u) == 0, "a refusal wrote host_out, the result, the output or the checkpoint");
+        if (want == (uint32_t)DS_SNAPREF_boot_state) { /* the bound check must be the only reason: the unbound restore takes the same stream */
+            snap_poison(t, 0x5Au);
+            check(c, ds_restore(t, edit + CKR_STREAM, size) == (uint32_t)DS_SNAPREF_NONE, "the stream of a boot_state row is refused by ds_restore too");
+        }
     }
     check(c, rows >= 1u, "the refuse case has no row");
     snprintf(got, gotcap, "rows=%u refused=%u accepted=%u", rows, refused, accepted);

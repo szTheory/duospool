@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# State that only boot may set (SEAM-03; T-73-06): a checkpoint resealed with another power-up seed, IRQ stimulus, tma_zero, irq_i_sample, vd_irq_phase or rcr_origin is refused as boot_state and the target is byte-identical. Each edit stays inside its field domain, and ds_restore accepts the same stream, so
+# the bound check is the only reason. The unchanged checkpoint is accepted. The toy tests/controls/checkpoint-unbound must fail this case. Evidence tier E0; the checkpoint is untrusted input.
+id = "checkpoint_refusal_boot"
+kind = "checkpoint_refuse"
+fixture = "authored:ds-proto"
+request = "bind.powerup_policy=seeded-prng-v2;seed=3"
+expect = "unchanged=accept|boot-seed=boot_state|boot-stim=boot_state|boot-tma=boot_state|boot-irq-sample=boot_state|boot-vd-phase=boot_state|boot-rcr-origin=boot_state"
+meaning = "A resealed checkpoint that sets state only boot may set is refused as boot_state and the target is unchanged; the unchanged one is accepted"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 100000

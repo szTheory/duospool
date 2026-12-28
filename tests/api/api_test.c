@@ -1492,7 +1492,7 @@ static int t_refusal_names_round_trip(char *why, size_t cap)
         }
         REQUIRE(duospool_refusal_name(DUOSPOOL_STATUS_MAKE(domain[d], 32u)) == NULL && duospool_refusal_name(DUOSPOOL_STATUS_MAKE(domain[d], 0xffffu)) == NULL, "a code above the core's table has a name");
     }
-    REQUIRE(named[0] == 22u && named[1] == 7u && named[2] == 6u && named[3] == 18u, "the number of refusal names of a domain changed: the manifest of this test needs a review");
+    REQUIRE(named[0] == 22u && named[1] == 7u && named[2] == 6u && named[3] == 19u, "the number of refusal names of a domain changed: the manifest of this test needs a review");
     REQUIRE(duospool_refusal_name(DUOSPOOL_STATUS_MAKE(DUOSPOOL_DOMAIN_MODEL, 1u)) == NULL && duospool_refusal_name(DUOSPOOL_STATUS_MAKE(DUOSPOOL_DOMAIN_STIM, 1u)) == NULL &&
                 duospool_refusal_name(DUOSPOOL_STATUS_MAKE(0u, 1u)) == NULL &&
                 duospool_refusal_name(DUOSPOOL_STATUS_MAKE(7u, 1u)) == NULL && duospool_refusal_name(0xffffffffu) == NULL,

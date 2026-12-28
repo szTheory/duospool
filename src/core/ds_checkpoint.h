@@ -38,7 +38,7 @@ size_t ds_checkpoint_size(uint32_t host_bytes);
 uint32_t ds_checkpoint_capture(const struct ds_instance *inst, const uint8_t *host, uint32_t host_bytes, uint8_t *out, size_t capacity);
 
 /*
- * restore a checkpoint of length bytes onto a booted instance of the same profile and content. host_bytes must be the count the checkpoint stores; host_out may be NULL only when it is 0.
+ * restore a checkpoint of length bytes onto a booted instance of the same profile, content and boot-only values (ds_restore_bound). host_bytes must be the count the checkpoint stores; host_out may be NULL only when it is 0.
  * DS_SNAPREF_NONE, or the first refusal with the instance, host_out and result untouched
  */
 uint32_t ds_checkpoint_restore(struct ds_instance *inst, const uint8_t *data, size_t length, uint8_t *host_out, uint32_t host_bytes, struct ds_checkpoint_result *result);

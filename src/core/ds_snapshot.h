@@ -36,4 +36,10 @@ uint32_t ds_snapshot(const struct ds_instance *inst, uint8_t *buf, size_t cap, s
 /* restore a snapshot of len bytes onto a booted instance of the same profile and content: DS_SNAPREF_NONE, or the first refusal with the instance byte-identical */
 uint32_t ds_restore(struct ds_instance *inst, const uint8_t *buf, size_t len);
 
+/*
+ * ds_restore that also requires the values only boot sets to be the instance's own: the IRQ stimulus slots, tma_zero, irq_i_sample, vd_irq_phase, rcr_origin, the power-on policy, its seed flag and seed. A stream that differs there is refused as boot_state with the instance byte-identical.
+ * For streams from a file (the checkpoint restore): an instance booted with another seed or stimulus is not a target.
+ */
+uint32_t ds_restore_bound(struct ds_instance *inst, const uint8_t *buf, size_t len);
+
 #endif

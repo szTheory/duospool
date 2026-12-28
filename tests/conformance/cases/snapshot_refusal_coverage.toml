@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
 # Deferred coverage row of the snapshot refusals (plan 03-30; D-86 pattern, F4): evaluated after every other case of the run, it requires that every code of src/core/snapshot_refusals.def was returned by at least one refuse row of snapshot_refusal_rows, snapshot_refusal_fields,
-# snapshot_refusal_schedule or snapshot_refusal_api, or by one of the checkpoint_refuse rows of checkpoint_refusal_envelope, checkpoint_refusal_seal and checkpoint_refusal_buffers (the checkpoint-only codes), and that every name prints as snapshot.NAME. A refusal code added to the .def without a row that observes it
+# snapshot_refusal_schedule or snapshot_refusal_api, or by one of the checkpoint_refuse rows of checkpoint_refusal_envelope, checkpoint_refusal_seal, checkpoint_refusal_buffers and checkpoint_refusal_boot (the checkpoint-only codes), and that every name prints as snapshot.NAME. A refusal code added to the .def without a row that observes it
 # turns this case red. Evidence tier E0.
 id = "snapshot_refusal_coverage"
 kind = "snapshot_refusal_coverage"
