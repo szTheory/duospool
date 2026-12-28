@@ -2614,6 +2614,8 @@ enum {
     CKR_DATA_IN_INSTANCE,
     CKR_HOST_IN_INSTANCE,
     CKR_RESULT_IN_DATA,
+    CKR_RESULT_IN_INSTANCE,
+    CKR_RESULT_IN_HOST,
     CKR_SHORT,
     CKR_LENGTH_SHORT,
     CKR_LENGTH_LONG,
@@ -2643,6 +2645,8 @@ static const struct {
     {"data-in-instance", CKR_DATA_IN_INSTANCE, ed_none, 0},
     {"host-out-in-instance", CKR_HOST_IN_INSTANCE, ed_none, 0},
     {"result-in-data", CKR_RESULT_IN_DATA, ed_none, 0},
+    {"result-in-instance", CKR_RESULT_IN_INSTANCE, ed_none, 0},
+    {"result-in-host-out", CKR_RESULT_IN_HOST, ed_none, 0},
     {"short-55", CKR_SHORT, ed_none, 0},
     {"short-32", CKR_SHORT, ed_none, 0},
     {"short-24", CKR_SHORT, ed_none, 0},
@@ -2721,7 +2725,7 @@ void kind_checkpoint_refuse(const struct kase *k, struct ctx *c, char *got, size
     char *item;
     uint64_t until = 0u;
     uint8_t pattern[CKR_HOST];
-    uint8_t host_out[32];
+    _Alignas(8) uint8_t host_out[32]; /* aligned: the row result-in-host-out puts the result inside it */
     uint8_t sum[DS_SHA256_BYTES];
     uint8_t *good = NULL;
     uint8_t *early = NULL;
@@ -2858,6 +2862,12 @@ void kind_checkpoint_refuse(const struct kase *k, struct ctx *c, char *got, size
             break;
         case CKR_RESULT_IN_DATA:
             result_at = (struct ds_checkpoint_result *)(void *)(edit + 32u);
+            break;
+        case CKR_RESULT_IN_INSTANCE:
+            result_at = (struct ds_checkpoint_result *)(void *)((uint8_t *)t + 64u);
+            break;
+        case CKR_RESULT_IN_HOST:
+            result_at = (struct ds_checkpoint_result *)(void *)(host_out + 8u);
             break;
         case CKR_SHORT: /* the row short-N: the first N bytes of the good checkpoint in a block of exactly N bytes, so that a sanitizer build sees any over-read; the total-length field says N as far as it fits, so that no later length check can answer in place of the short-input guard */
             length = (size_t)strtoul(ckr_rows[r].name + sizeof "short-" - 1u, NULL, 10);

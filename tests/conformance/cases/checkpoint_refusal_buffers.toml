@@ -7,7 +7,7 @@ id = "checkpoint_refusal_buffers"
 kind = "checkpoint_refuse"
 fixture = "authored:ds-proto"
 request = "bind.powerup_policy=seeded-prng-v2;seed=3"
-expect = "unchanged=accept|null-data=argument|null-result=argument|host-over-max=argument|host-out-null=argument|data-in-instance=overlap|host-out-in-instance=overlap|result-in-data=overlap|capture-short=capacity|capture-out-in-instance=overlap|capture-host-in-instance=overlap|capture-null-out=argument|capture-host-null=argument"
+expect = "unchanged=accept|null-data=argument|null-result=argument|host-over-max=argument|host-out-null=argument|data-in-instance=overlap|host-out-in-instance=overlap|result-in-data=overlap|result-in-instance=overlap|result-in-host-out=overlap|capture-short=capacity|capture-out-in-instance=overlap|capture-host-in-instance=overlap|capture-null-out=argument|capture-host-null=argument"
 meaning = "A checkpoint restore or capture with a NULL, short or overlapping buffer is refused and writes nothing"
 required = true
 control = false
