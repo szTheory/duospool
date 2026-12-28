@@ -45,7 +45,7 @@ add_library(ds_core STATIC ${DS_CORE_SOURCES})
 target_include_directories(ds_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
 
 # The public archive (D-239, D-248, D-249): the core sources compiled a second time (about 0.7 s) plus the wrapper of src/api, with hidden visibility and position independent code,
-# so the nine duospool_ functions of the public header are the only default-visibility symbols. ds_text is not in it. The ds_ symbols stay link-visible in a static archive, which
+# so the twelve duospool_ functions of the public header are the only default-visibility symbols. ds_text is not in it. The ds_ symbols stay link-visible in a static archive, which
 # cannot hide them portably: the header is the contract and scripts/public-api-check reads the archive. The toy-control targets below never touch it.
 file(GLOB DS_API_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/api/*.c)
 add_library(duospool STATIC ${DS_CORE_SOURCES} ${DS_API_SOURCES})
