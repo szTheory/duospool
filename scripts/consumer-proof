@@ -24,10 +24,11 @@
 #                io-queue          the moved consumer crosses the 1,024 pending-event ceiling and exercises typed refusals
 #                io-video-small    the moved consumer verifies whole-record loss, intact canaries and unchanged suffix bytes
 #                io-video-invalid  the moved consumer proves null and overlapping buffers are refused without mutation
+#                checkpoint         the moved consumer saves one machine, restores it into another that had run elsewhere and continues both identically
 #                relocation         the prefix is moved to another name, the consumer is rebuilt and run again, and the prefix is moved back (also when a step fails)
 #                cli                consumer/run-cli.sh over the installed bin/duospool-run passes, and its machine state equals the consumer's
 #                leak               the leak scan of scripts/pkg-install over the archive, the pc file, the runner and both consumer binaries finds no build path
-#              then  CONSUMER_PROOF_RESULT ok steps=14 with the E0 label. scripts/check requires each counted proof marker; the headless stage extension prints HEADLESS_XOPT elsewhere.
+#              then  CONSUMER_PROOF_RESULT ok steps=15 with the E0 label. scripts/check requires each counted proof marker; the headless stage extension prints HEADLESS_XOPT elsewhere.
 #   negatives  the controls, each on a scratch copy of the prefix, printing  CONSUMER_NEG NAME ok exit=N reason=TEXT  (the exit code observed and the reason the consumer printed, empty when none) when the control behaves, and
 #              CONTROL BROKEN NAME  when it does not. Controls: header-removed, wrong-exact-version, abi-mismatch (exit 3, reason=abi_mismatch), ds_proto_badsum, ds_proto_nodone, ds_proto_predone, ds_proto_wrongid,
 #              cli-suppressed-artifact, leak-planted, leak-no-prefix-map, allowlist-extra-file, reloc-baked-prefix, deps-outside-prefix. The tenth item of D-261, a header edit without a re-pin, is the control
@@ -1081,6 +1082,15 @@ if [ "$mode" = run ]; then
   cat "$tmp/run.out"
   step_ok io-video-invalid
 
+  # checkpoint: save one machine, restore it into a second one that ran elsewhere under other input, and continue both.
+  run_bin "$bin2" --rom "$proj/roms/$io_rom" --fixture consumer_io --id "$io_id" --checks "$io_checks" --until "$io_until" --io-proof checkpoint
+  if [ "$run_rc" -ne 0 ] || ! grep -qx 'io-proof mode=checkpoint outcome=pass evidence=E0-repeatability-only' "$tmp/run.out"; then
+    cat "$tmp/run.out" "$tmp/run.err"
+    step_fail checkpoint "the moved consumer did not continue a restored machine identically"
+  fi # rule-checkpoint
+  cat "$tmp/run.out"
+  step_ok checkpoint
+
   mv "$moved" "$prefix" || harness "cannot move the prefix back"
   reloc_moved=""
   step_ok relocation
@@ -1095,7 +1105,7 @@ if [ "$mode" = run ]; then
   # leak: the same scan as the install, over the archive, the pc file, the runner and both consumer binaries
   if ! sh "$here/pkg-install" check-leak "$prefix" --src "$src_path" --file "$bin1" --file "$bin2" > "$tmp/leak.out" 2>&1; then cat "$tmp/leak.out"; step_fail leak "a build path is present in an installed file or in a consumer binary"; fi # rule-leak
   step_ok leak
-  echo "CONSUMER_PROOF_RESULT ok steps=14 $label (E0 repeatability of the packaging and the consumer; no accuracy, hardware or game-support claim)"
+  echo "CONSUMER_PROOF_RESULT ok steps=15 $label (E0 repeatability of the packaging and the consumer; no accuracy, hardware or game-support claim)"
   exit 0
 fi
 

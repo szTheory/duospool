@@ -18,10 +18,11 @@
  *
  * PLATFORM: a 64-bit host with 8-byte pointers and a 64-bit size_t is assumed. The library build asserts the size and the offsets of every struct below.
  *
- * STATUS WORDS: every function that can refuse returns a uint32_t. 0 is DUOSPOOL_OK. Anything else is (domain << 16) | code. The domains LOAD, RUN and
- * INPUT are named by duospool_refusal_name; MODEL, STIM and SNAPSHOT are reserved numbers that no function here returns. Compare names, not numbers.
- * A refused call writes nothing into the machine, the sinks, the result or the event arrays. The one documented exception is the result of
- * duospool_boot, which carries the status and the field index of the refusal and a NULL machine.
+ * STATUS WORDS: every function that can refuse returns a uint32_t. 0 is DUOSPOOL_OK. Anything else is (domain << 16) | code. The domains LOAD, RUN, INPUT
+ * and SNAPSHOT are named by duospool_refusal_name; MODEL and STIM are reserved numbers that no function here returns. Compare names, not numbers.
+ * A refused call writes nothing into the machine, the sinks, the result or the event arrays. A refused capture or restore of a checkpoint writes nothing into
+ * machine, out, host_out or result. The one documented exception is the result of duospool_boot, which carries the status and the field index of the refusal
+ * and a NULL machine.
  *
  * STRINGS: every const char pointer is a NUL-terminated string that the host keeps valid for the call. The library copies none of them.
  */
@@ -35,7 +36,7 @@
 extern "C" {
 #endif
 
-#define DUOSPOOL_ABI_VERSION 3u
+#define DUOSPOOL_ABI_VERSION 4u
 
 #if defined(__GNUC__) || defined(__clang__)
 #define DUOSPOOL_API extern __attribute__((visibility("default")))
@@ -50,7 +51,7 @@ extern "C" {
 #define DUOSPOOL_DOMAIN_INPUT 3u    /* duospool_input_push */
 #define DUOSPOOL_DOMAIN_MODEL 4u    /* reserved, never returned */
 #define DUOSPOOL_DOMAIN_STIM 5u     /* reserved, never returned */
-#define DUOSPOOL_DOMAIN_SNAPSHOT 6u /* reserved, never returned */
+#define DUOSPOOL_DOMAIN_SNAPSHOT 6u /* duospool_snapshot and duospool_restore */
 #define DUOSPOOL_STATUS_DOMAIN(status) (((uint32_t)(status)) >> 16)
 #define DUOSPOOL_STATUS_CODE(status) (((uint32_t)(status)) & 0xffffu)
 #define DUOSPOOL_STATUS_MAKE(domain, code) ((((uint32_t)(domain)) << 16) | (((uint32_t)(code)) & 0xffffu))
@@ -66,6 +67,7 @@ extern "C" {
 #define DUOSPOOL_RAM_BYTES 8192u /* the work RAM that duospool_peek_ram reads */
 #define DUOSPOOL_DIGEST_BYTES 32u
 #define DUOSPOOL_RUN_UNTIL 1u /* the only reason a successful run reports: the machine time reached the bound */
+#define DUOSPOOL_SNAPSHOT_HOST_MAX 8192u /* the most bytes of its own that a host may store in a checkpoint */
 
 /*
  * Sinks. A sink is host memory that one run fills with whole records. Three kinds exist.
@@ -167,7 +169,14 @@ typedef struct duospool_run_result {
     uint64_t steps;
 } duospool_run_result;
 
-/* ---- functions: exactly nine (api/duospool.api lists them) ---- */
+/* what a committed restore reports: the machine time of the checkpoint, the pad mask held on port 1 and the number of input events still queued */
+typedef struct duospool_restore_result {
+    uint64_t machine_time;
+    uint32_t held_mask;
+    uint32_t pending_inputs;
+} duospool_restore_result;
+
+/* ---- functions: exactly twelve (api/duospool.api lists them) ---- */
 
 /* the version of this header, equal to DUOSPOOL_ABI_VERSION when header and library match */
 DUOSPOOL_API uint32_t duospool_abi_version(void);
@@ -184,8 +193,28 @@ DUOSPOOL_API uint32_t duospool_run(duospool_machine *machine, const duospool_run
 DUOSPOOL_API uint32_t duospool_peek_ram(const duospool_machine *machine, uint32_t offset, uint8_t *out, uint32_t length);
 /* the SHA-256 of the canonical machine state into out, E0 repeatability evidence only */
 DUOSPOOL_API uint32_t duospool_digest(const duospool_machine *machine, uint8_t out[32]);
-/* the stable text of a status such as "load.too_short", or NULL for 0, an unknown code or a reserved domain */
+/* the stable text of a status such as "load.too_short" or "snapshot.truncated", or NULL for 0, an unknown code or a reserved domain */
 DUOSPOOL_API const char *duospool_refusal_name(uint32_t status);
+
+/*
+ * Checkpoints. A checkpoint holds the whole state of one machine and up to DUOSPOOL_SNAPSHOT_HOST_MAX bytes of the host's own, which the library does not read.
+ * host and host_out may be NULL only when host_bytes is 0. No buffer of a call may overlap the machine block or another buffer of that call.
+ * A refused capture or restore writes nothing into machine, out, host_out or result.
+ * Host bytes arrive only together with a committed restore: a host that must inspect them before it gives up its running machine restores into a second booted
+ * machine and then swaps. Restore needs the stored host byte count.
+ * Restore is bound: the target must have been booted with the same profile, content and boot-only settings as the source, the power-up seed included.
+ * Queued input events and held pad levels are part of the state: they are restored and reported in result. A file from an untrusted source can therefore
+ * schedule pad input, so such a host restores into a spare machine and checks pending_inputs before it uses that machine.
+ * A checkpoint is bound to its format, the behaviour epoch, the serializer version, the profile (the console included) and the content, but not to the build
+ * or the target that wrote it: a host that needs that stores its own identity in the host bytes and checks it. The SHA-256 at the end of a checkpoint detects
+ * damage only; it is not authentication.
+ */
+/* the exact size of a checkpoint with host_bytes host bytes, known before any capture, or 0 when host_bytes is above DUOSPOOL_SNAPSHOT_HOST_MAX */
+DUOSPOOL_API size_t duospool_snapshot_size(uint32_t host_bytes);
+/* capture the machine and host_bytes bytes of host into out, which holds capacity bytes; on success exactly duospool_snapshot_size(host_bytes) bytes are written. The machine does not change */
+DUOSPOOL_API uint32_t duospool_snapshot(const duospool_machine *machine, const uint8_t *host, uint32_t host_bytes, uint8_t *out, size_t capacity);
+/* put the checkpoint of length bytes back into a booted machine, copy its host bytes into host_out and report in result (required) */
+DUOSPOOL_API uint32_t duospool_restore(duospool_machine *machine, const uint8_t *data, size_t length, uint8_t *host_out, uint32_t host_bytes, duospool_restore_result *result);
 
 #ifdef __cplusplus
 }

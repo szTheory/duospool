@@ -3,8 +3,8 @@
 # api/duospool.api - the reviewed list of the public functions and the one pin of include/duospool/duospool.h (D-241, D-246). Provisional, 0.x.
 # The pin line is  abi N sha256 H : H is the sha256 of the header file and N must equal the macro DUOSPOOL_ABI_VERSION. A header edit needs a new pin and a bump of N in
 # the same commit (sh scripts/public-api-check --print-pin prints the line and rewrites nothing). A new pin without a bump is a human review item that no tool checks.
-# Nine functions at most in Phase 6. The function lines are sorted.
-abi 3 sha256 1226389e5bd712f00abc4155729c6520fc407505d6bd33cef078879434fbe28b
+# Twelve functions at most (nine up to abi 3, plus the three checkpoint functions of abi 4). The function lines are sorted.
+abi 4 sha256 7c918d569bd1519b24c645fed4b5c57741c5a712722a6fe2ad80c33d4eb80e22
 function duospool_abi_version
 function duospool_boot
 function duospool_digest
@@ -13,4 +13,7 @@ function duospool_machine_align
 function duospool_machine_size
 function duospool_peek_ram
 function duospool_refusal_name
+function duospool_restore
 function duospool_run
+function duospool_snapshot
+function duospool_snapshot_size

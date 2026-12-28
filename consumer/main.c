@@ -16,7 +16,9 @@
  *   --pcm       attaches the PSG and PCM sinks and prints a second line  pcm structure=ok|bad grid_mclk=N : the first PCM frame index is 0 and the frame count is within
  *               one of the machine time divided by the grid
  *   --video     attaches a bounded video sink and independently checks DSVR record framing and per-run counters; mutually exclusive with --pcm
- *   --io-proof  runs a fresh input or raw-video proof (correct, none, wrong, video, queue, video-small, video-invalid, video-bad-literal)
+ *   --io-proof  runs a fresh input, raw-video or checkpoint proof (correct, none, wrong, video, queue, video-small, video-invalid, video-bad-literal,
+ *               checkpoint, checkpoint-skip-restore). checkpoint saves one machine, restores it into a second one that had run elsewhere and continues both;
+ *               checkpoint-skip-restore leaves the restore out and must end guest_failure with reason=checkpoint_diverged
  * stdout: outcome=NAME fixture=NAME id=N checks=N pass=N fail=N stop=until|none [reason=TEXT] evidence=E0-repeatability-only
  * exit  : the outcome ordinal: 0 pass | 1 guest_failure | 2 timeout | 3 harness_failure (a refused call, a bad request, an unreadable image, an ABI mismatch with reason=abi_mismatch)
  *         A bad PCM structure is a guest failure; a bad video structure is a harness failure. No path is ever printed.
@@ -39,7 +41,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define ABI_PIN 3u /* the ABI number this source was written against: compared with the library and with the header macro before anything else (D-259) */
+#define ABI_PIN 4u /* the ABI number this source was written against: compared with the library and with the header macro before anything else (D-259) */
 
 #define ROM_CAP 1048576u /* the largest image the profile accepts; a host-side bound for the read, the library refuses more as well */
 #define ROM_READ_CAP (ROM_CAP + 513u) /* a copier-prefixed image is refused by the library, never stripped; the read is bounded so that it can name the refusal */
@@ -61,6 +63,12 @@
 #define IO_VIDEO_CAPACITY (2u * 1024u * 1024u)
 #define IO_EVENT_BATCH 1024u
 #define IO_CANARY_BYTES 8u
+#define CK_HOST_BYTES 16u
+#define CK_PCM_CAPACITY 8192u
+#define CK_TARGET_MCLK UINT64_C(150000)
+#define CK_SOURCE_PAST_MCLK UINT64_C(2000)
+#define CK_RELEASE_OFFSET_MCLK UINT64_C(200000)
+#define CK_AUDIO_WINDOW_MCLK UINT64_C(400000)
 #define FIXTURE_MAX 40u
 #define LABEL "evidence=E0-repeatability-only"
 
@@ -285,7 +293,8 @@ static int name_ok(const char *s)
 static int io_proof_name_ok(const char *s)
 {
     return s != NULL && (strcmp(s, "correct") == 0 || strcmp(s, "none") == 0 || strcmp(s, "wrong") == 0 || strcmp(s, "video") == 0 || strcmp(s, "queue") == 0 ||
-                         strcmp(s, "video-small") == 0 || strcmp(s, "video-invalid") == 0 || strcmp(s, "video-bad-literal") == 0);
+                         strcmp(s, "video-small") == 0 || strcmp(s, "video-invalid") == 0 || strcmp(s, "video-bad-literal") == 0 || strcmp(s, "checkpoint") == 0 ||
+                         strcmp(s, "checkpoint-skip-restore") == 0);
 }
 
 static int parse_options(int argc, char **argv, struct options *o)
@@ -346,6 +355,7 @@ struct host {
     uint8_t *rom;
     size_t rom_len;
     void *machine_memory;
+    void *spare_memory; /* a second machine of the checkpoint proof */
     uint8_t *psg;
     uint8_t *pcm;
     uint8_t *video;
@@ -355,6 +365,7 @@ static void host_free(struct host *h)
 {
     free(h->rom);
     free(h->machine_memory);
+    free(h->spare_memory);
     free(h->psg);
     free(h->pcm);
     free(h->video);
@@ -992,6 +1003,233 @@ static int io_video_invalid_proof(const char *mode, duospool_machine *machine, v
     return OUT_PASS;
 }
 
+/* ---- the checkpoint proof: one machine saved, restored into another and continued ---- */
+
+/* the sinks of one machine: two windows, each with two sinks of two kinds */
+struct ck_side {
+    duospool_sink first[2];  /* PSG and PCM */
+    duospool_sink second[2]; /* video and PCM */
+    duospool_run_result first_run;
+    duospool_run_result second_run;
+    uint8_t digest[DUOSPOOL_DIGEST_BYTES];
+};
+
+static void ck_sink(duospool_sink *sink, uint32_t kind, uint8_t *data, uint32_t capacity)
+{
+    memset(sink, 0, sizeof *sink);
+    sink->struct_size = (uint32_t)sizeof *sink;
+    sink->kind = kind;
+    sink->capacity = capacity;
+    sink->data = data;
+}
+
+static const char *ck_run(duospool_machine *machine, uint64_t until, duospool_sink sinks[2], duospool_run_result *result)
+{
+    duospool_run_request request;
+    uint32_t status;
+
+    memset(&request, 0, sizeof request);
+    request.struct_size = (uint32_t)sizeof request;
+    request.until_mclk = until;
+    request.sink_count = 2u;
+    request.sinks = sinks;
+    memset(result, 0, sizeof *result);
+    status = duospool_run(machine, &request, result);
+    if (status != DUOSPOOL_OK) {
+        return status_text(status);
+    }
+    return result->reason == DUOSPOOL_RUN_UNTIL && result->machine_time >= until ? NULL : "run_result";
+}
+
+/* both windows of one machine from the capture time, then its digest */
+static const char *ck_continue(duospool_machine *machine, uint64_t capture_time, struct ck_side *side)
+{
+    const char *why = ck_run(machine, capture_time + CK_AUDIO_WINDOW_MCLK, side->first, &side->first_run);
+
+    if (why == NULL) {
+        why = ck_run(machine, capture_time + CK_AUDIO_WINDOW_MCLK + IO_VIDEO_WINDOW_MCLK, side->second, &side->second_run);
+    }
+    return why != NULL ? why : io_digest(machine, side->digest);
+}
+
+/* the uninterrupted source must have produced something in every sink, or an equal comparison would say nothing */
+static int ck_sink_filled(const duospool_sink *sink)
+{
+    return sink->count != 0u && sink->bytes != 0u && sink->lost == 0u;
+}
+
+static int ck_any_nonzero(const duospool_sink *sink)
+{
+    const uint8_t *bytes = (const uint8_t *)sink->data;
+    size_t i;
+
+    for (i = 0u; i < (size_t)sink->bytes; i++) {
+        if (bytes[i] != 0u) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int ck_same_sink(const duospool_sink *a, const duospool_sink *b)
+{
+    return a->count == b->count && a->lost == b->lost && a->seq == b->seq && a->bytes == b->bytes && a->first == b->first &&
+           (a->bytes == 0u || memcmp(a->data, b->data, (size_t)a->bytes) == 0);
+}
+
+static int io_checkpoint_proof(const char *mode, duospool_machine *source, struct host *h, size_t memory_size, const duospool_boot_request *request)
+{
+    const int skip = strcmp(mode, "checkpoint-skip-restore") == 0;
+    const size_t psg_bytes = (size_t)PSG_CAPACITY * DUOSPOOL_PSG_RECORD_BYTES;
+    const size_t pcm_bytes = (size_t)CK_PCM_CAPACITY * DUOSPOOL_PCM_FRAME_BYTES;
+    const size_t side_bytes = psg_bytes + 2u * pcm_bytes + IO_VIDEO_CAPACITY;
+    struct ck_side sides[2]; /* 0 the uninterrupted source, 1 the target */
+    duospool_boot_result target_boot;
+    duospool_machine *target;
+    duospool_run_result run;
+    duospool_run_result target_run;
+    duospool_input_event events[2];
+    duospool_restore_result restored;
+    uint8_t host_in[CK_HOST_BYTES];
+    uint8_t host_back[CK_HOST_BYTES];
+    uint8_t source_digest[DUOSPOOL_DIGEST_BYTES];
+    uint8_t target_digest[DUOSPOOL_DIGEST_BYTES];
+    uint8_t *checkpoint = NULL;
+    uint64_t capture_time;
+    size_t checkpoint_bytes;
+    uint32_t status;
+    uint32_t i;
+    const char *why;
+    int same = 1;
+    int code = OUT_HARNESS_FAILURE;
+
+    h->spare_memory = aligned_alloc(duospool_machine_align(), memory_size);
+    h->video = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, 2u * side_bytes);
+    if (h->spare_memory == NULL || h->video == NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, "out_of_memory");
+    }
+    memset(h->video, 0, 2u * side_bytes);
+    memset(sides, 0, sizeof sides);
+    for (i = 0u; i < 2u; i++) {
+        uint8_t *base = h->video + (size_t)i * side_bytes;
+
+        ck_sink(&sides[i].first[0], DUOSPOOL_SINK_PSG, base, PSG_CAPACITY);
+        ck_sink(&sides[i].first[1], DUOSPOOL_SINK_PCM, base + psg_bytes, CK_PCM_CAPACITY);
+        ck_sink(&sides[i].second[0], DUOSPOOL_SINK_VIDEO, base + psg_bytes + pcm_bytes, IO_VIDEO_CAPACITY);
+        ck_sink(&sides[i].second[1], DUOSPOOL_SINK_PCM, base + psg_bytes + pcm_bytes + IO_VIDEO_CAPACITY, CK_PCM_CAPACITY);
+    }
+
+    /* the target: the same boot request, then another time under other input */
+    memset(&target_boot, 0, sizeof target_boot);
+    status = duospool_boot(h->spare_memory, memory_size, request, &target_boot);
+    if (status != DUOSPOOL_OK || target_boot.machine == NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, status != DUOSPOOL_OK ? status_text(status) : "no_machine");
+    }
+    target = target_boot.machine;
+    events[0].at = UINT64_C(1);
+    events[0].port = 1u;
+    events[0].mask = 2u;
+    status = duospool_input_push(target, events, 1u);
+    if (status != DUOSPOOL_OK) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, status_text(status));
+    }
+    why = io_run_until(target, CK_TARGET_MCLK, NULL, &target_run);
+    if (why != NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why);
+    }
+
+    /* the source: button I held and its release still queued at the capture */
+    why = io_run_until(source, UINT64_C(1), NULL, &run);
+    if (why != NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why);
+    }
+    events[0].at = run.machine_time;
+    events[0].port = 1u;
+    events[0].mask = 1u;
+    events[1].at = run.machine_time + CK_RELEASE_OFFSET_MCLK;
+    events[1].port = 1u;
+    events[1].mask = 0u;
+    status = duospool_input_push(source, events, 2u);
+    if (status != DUOSPOOL_OK) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, status_text(status));
+    }
+    why = io_run_until(source, run.machine_time + CK_SOURCE_PAST_MCLK, NULL, &run);
+    if (why != NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, why);
+    }
+    capture_time = run.machine_time;
+    for (i = 0u; i < CK_HOST_BYTES; i++) {
+        host_in[i] = (uint8_t)(0xC0u + i);
+    }
+    checkpoint_bytes = duospool_snapshot_size(CK_HOST_BYTES);
+    if (checkpoint_bytes == 0u || (checkpoint = (uint8_t *)malloc(checkpoint_bytes)) == NULL) {
+        return io_failure(mode, OUT_HARNESS_FAILURE, "checkpoint_size");
+    }
+    status = duospool_snapshot(source, host_in, CK_HOST_BYTES, checkpoint, checkpoint_bytes);
+    if (status != DUOSPOOL_OK) {
+        code = io_failure(mode, OUT_HARNESS_FAILURE, status_text(status));
+        goto done;
+    }
+
+    if (!skip) {
+        memset(&restored, 0, sizeof restored);
+        memset(host_back, 0, sizeof host_back);
+        status = duospool_restore(target, checkpoint, checkpoint_bytes, host_back, CK_HOST_BYTES, &restored);
+        if (status != DUOSPOOL_OK) {
+            code = io_failure(mode, OUT_HARNESS_FAILURE, status_text(status));
+            goto done;
+        }
+        why = io_digest(source, source_digest);
+        if (why == NULL) {
+            why = io_digest(target, target_digest);
+        }
+        if (why != NULL) {
+            code = io_failure(mode, OUT_HARNESS_FAILURE, why);
+            goto done;
+        }
+        if (restored.machine_time != capture_time || restored.held_mask != 1u || restored.pending_inputs != 1u || memcmp(host_in, host_back, sizeof host_in) != 0 ||
+            memcmp(source_digest, target_digest, sizeof source_digest) != 0) {
+            code = io_failure(mode, OUT_GUEST_FAILURE, "checkpoint_diverged");
+            goto done;
+        }
+    }
+
+    why = ck_continue(source, capture_time, &sides[0]);
+    if (why == NULL) {
+        why = ck_continue(target, capture_time, &sides[1]);
+    }
+    if (why != NULL) {
+        code = io_failure(mode, OUT_HARNESS_FAILURE, why);
+        goto done;
+    }
+    for (i = 0u; i < 2u; i++) {
+        if (!ck_sink_filled(&sides[0].first[i]) || !ck_sink_filled(&sides[0].second[i])) {
+            code = io_failure(mode, OUT_HARNESS_FAILURE, "checkpoint_vacuous");
+            goto done;
+        }
+        same = same && ck_same_sink(&sides[0].first[i], &sides[1].first[i]) && ck_same_sink(&sides[0].second[i], &sides[1].second[i]);
+    }
+    if (!ck_any_nonzero(&sides[0].second[1])) {
+        code = io_failure(mode, OUT_HARNESS_FAILURE, "checkpoint_silent");
+        goto done;
+    }
+    same = same && sides[0].first_run.machine_time == sides[1].first_run.machine_time && sides[0].second_run.machine_time == sides[1].second_run.machine_time &&
+           memcmp(sides[0].digest, sides[1].digest, sizeof sides[0].digest) == 0;
+    printf("io-checkpoint capture_mclk=%llu checkpoint_bytes=%llu end_mclk=%llu psg_records=%u pcm_frames=%u pcm_first=%llu video_records=%u video_bytes=%llu pcm2_frames=%u pcm2_first=%llu equal=%d " LABEL "\n",
+           (unsigned long long)capture_time, (unsigned long long)checkpoint_bytes, (unsigned long long)sides[0].second_run.machine_time, sides[0].first[0].count, sides[0].first[1].count,
+           (unsigned long long)sides[0].first[1].first, sides[0].second[0].count, (unsigned long long)sides[0].second[0].bytes, sides[0].second[1].count,
+           (unsigned long long)sides[0].second[1].first, same);
+    if (!same) {
+        code = io_failure(mode, OUT_GUEST_FAILURE, "checkpoint_diverged");
+        goto done;
+    }
+    printf("io-proof mode=%s outcome=pass " LABEL "\n", mode);
+    code = OUT_PASS;
+done:
+    free(checkpoint);
+    return code;
+}
+
 static int io_proof(const struct options *o, struct host *h)
 {
     duospool_boot_request boot_request;
@@ -1060,6 +1298,10 @@ static int io_proof(const struct options *o, struct host *h)
     status = duospool_boot(h->machine_memory, rounded, &boot_request, &boot_result);
     if (status != DUOSPOOL_OK || boot_result.machine == NULL) {
         return io_failure(o->io_proof, OUT_HARNESS_FAILURE, status != DUOSPOOL_OK ? status_text(status) : "no_machine");
+    }
+    /* before any run: the fixture writes the PSG only during its setup, so the capture must come before that */
+    if (strcmp(o->io_proof, "checkpoint") == 0 || strcmp(o->io_proof, "checkpoint-skip-restore") == 0) {
+        return io_checkpoint_proof(o->io_proof, boot_result.machine, h, rounded, &boot_request);
     }
 
     if (duospool_peek_ram(boot_result.machine, BLOCK_OFFSET, block, BLOCK_SIZE) != DUOSPOOL_OK) {

@@ -2,8 +2,8 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * api_test.c - ds_api_test, the in-tree tests of the provisional public header include/duospool/duospool.h and of the wrapper behind it (D-241 to D-245).
- * It is a host program: it links the duospool archive and nothing else, includes the public header, and includes the private ds_core.h and ds_serial.h for the
- * comparison cases only (the core's own refusal names, the sink limits, the instance layout and the core digest). It is NOT the independent consumer: it shares the build and the
+ * It is a host program: it links the duospool archive and nothing else, includes the public header, and includes the private ds_core.h, ds_serial.h and ds_snapshot.h
+ * for the comparison cases only (the core's own refusal names, the sink limits, the instance layout, the snapshot size and the core digest). It is NOT the independent consumer: it shares the build and the
  * private headers with the library, so a green run here is E0 repeatability of the wrapper, nothing more.
  * usage: ds_api_test ROM_DIR     (ROM_DIR holds the assembled fixtures ds-proto.pce and psg-tone.pce, build/gate/fixtures after the fixture build)
  * stdout: one line  APITEST NAME PASS|FAIL  per case (a FAIL carries a reason), then  APITEST_TOTAL N . exit 0 when every case passed, 1 otherwise, 2 for a harness error.
@@ -19,6 +19,7 @@
 #include "ds_core.h"
 #include "ds_obs.h"
 #include "ds_serial.h"
+#include "ds_snapshot.h"
 
 #define POISON 0xA5u
 #define PSG_CAP 16384u
@@ -274,7 +275,7 @@ static int load_file(const char *dir, const char *name, unsigned char **buf, siz
 static int t_abi_version_matches_macro(char *why, size_t cap)
 {
     REQUIRE(duospool_abi_version() == DUOSPOOL_ABI_VERSION, "duospool_abi_version differs from the header macro");
-    REQUIRE(DUOSPOOL_ABI_VERSION == 3u, "the pinned manifest says abi 3");
+    REQUIRE(DUOSPOOL_ABI_VERSION == 4u, "the pinned manifest says abi 4");
     return 1;
 }
 
@@ -1245,15 +1246,15 @@ done:
 
 static int t_refusal_names_round_trip(char *why, size_t cap)
 {
-    static const uint32_t domain[3] = {DUOSPOOL_DOMAIN_LOAD, DUOSPOOL_DOMAIN_RUN, DUOSPOOL_DOMAIN_INPUT};
+    static const uint32_t domain[4] = {DUOSPOOL_DOMAIN_LOAD, DUOSPOOL_DOMAIN_RUN, DUOSPOOL_DOMAIN_INPUT, DUOSPOOL_DOMAIN_SNAPSHOT};
     uint32_t d;
     uint32_t code;
-    unsigned named[3] = {0u, 0u, 0u};
+    unsigned named[4] = {0u, 0u, 0u, 0u};
 
-    for (d = 0u; d < 3u; d++) {
+    for (d = 0u; d < 4u; d++) {
         REQUIRE(duospool_refusal_name(DUOSPOOL_STATUS_MAKE(domain[d], 0u)) == NULL, "a status with code 0 has a name");
         for (code = 1u; code <= 31u; code++) {
-            const char *want = d == 0u ? ds_refusal_name(code) : (d == 1u ? ds_run_refusal_name(code) : ds_input_refusal_name(code));
+            const char *want = d == 0u ? ds_refusal_name(code) : (d == 1u ? ds_run_refusal_name(code) : (d == 2u ? ds_input_refusal_name(code) : ds_snapshot_refusal_name(code)));
             const char *got = duospool_refusal_name(DUOSPOOL_STATUS_MAKE(domain[d], code));
 
             if ((want == NULL) != (got == NULL) || (want != NULL && strcmp(want, got) != 0)) {
@@ -1264,9 +1265,9 @@ static int t_refusal_names_round_trip(char *why, size_t cap)
         }
         REQUIRE(duospool_refusal_name(DUOSPOOL_STATUS_MAKE(domain[d], 32u)) == NULL && duospool_refusal_name(DUOSPOOL_STATUS_MAKE(domain[d], 0xffffu)) == NULL, "a code above the core's table has a name");
     }
-    REQUIRE(named[0] == 22u && named[1] == 7u && named[2] == 6u, "the number of refusal names of a domain changed: the manifest of this test needs a review");
+    REQUIRE(named[0] == 22u && named[1] == 7u && named[2] == 6u && named[3] == 14u, "the number of refusal names of a domain changed: the manifest of this test needs a review");
     REQUIRE(duospool_refusal_name(DUOSPOOL_STATUS_MAKE(DUOSPOOL_DOMAIN_MODEL, 1u)) == NULL && duospool_refusal_name(DUOSPOOL_STATUS_MAKE(DUOSPOOL_DOMAIN_STIM, 1u)) == NULL &&
-                duospool_refusal_name(DUOSPOOL_STATUS_MAKE(DUOSPOOL_DOMAIN_SNAPSHOT, 1u)) == NULL && duospool_refusal_name(DUOSPOOL_STATUS_MAKE(0u, 1u)) == NULL &&
+                duospool_refusal_name(DUOSPOOL_STATUS_MAKE(0u, 1u)) == NULL &&
                 duospool_refusal_name(DUOSPOOL_STATUS_MAKE(7u, 1u)) == NULL && duospool_refusal_name(0xffffffffu) == NULL,
             "a reserved or unknown domain has a name");
     return 1;
