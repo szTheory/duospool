@@ -396,6 +396,7 @@ void kind_snapshot_hash(const struct kase *k, struct ctx *c, char *got, size_t g
 void kind_snapshot_restore(const struct kase *k, struct ctx *c, char *got, size_t gotcap);
 void kind_snapshot_refuse(const struct kase *k, struct ctx *c, char *got, size_t gotcap);
 void kind_snapshot_refusal_coverage(const struct kase *k, struct ctx *c, char *got, size_t gotcap);
+void kind_checkpoint_refuse(const struct kase *k, struct ctx *c, char *got, size_t gotcap); /* the refusals of the sealed checkpoint over the snapshot (SEAM-02, SEAM-03); its codes count in the coverage kind */
 void kind_snapshot_hostile(const struct kase *k, struct ctx *c, char *got, size_t gotcap); /* plan 03-31: the bounded in-process hostile corpus of snapshot bytes (D-122, D-133) */
 /* the two helpers of the restore evidence that chunkkinds.c shares (plan 03-31): every restorable member of a booted instance set to one byte (identity members and the ROM are left), and the name of the first member of the tiling list, ROM excluded, whose bytes differ between two instances (NULL when equal) */
 struct ds_instance;

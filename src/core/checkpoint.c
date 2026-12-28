@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
- * checkpoint.c - ds_checkpoint_size, ds_checkpoint_capture and ds_checkpoint_restore (SEAM-01, SEAM-02; T-73-01 to T-73-03). The layout of format 1 is in ds_checkpoint.h.
+ * checkpoint.c - ds_checkpoint_size, ds_checkpoint_capture and ds_checkpoint_restore (SEAM-01, SEAM-02; T-73-01 to T-73-03, T-73-07). The layout of format 1 is in ds_checkpoint.h, the order of the checks in snapshot_refusals.def.
  * Every check runs before the first write: a refused capture writes nothing into out, and a refused restore writes nothing into the instance, host_out or result (ds_restore is itself
  * validate-then-commit, so its refusal is still a refusal of the whole call). The stream inside the envelope is the one of ds_snapshot: there is no second serializer.
  */
@@ -88,7 +88,9 @@ uint32_t ds_checkpoint_capture(const struct ds_instance *inst, const uint8_t *ho
 
 uint32_t ds_checkpoint_restore(struct ds_instance *inst, const uint8_t *data, size_t length, uint8_t *host_out, uint32_t host_bytes, struct ds_checkpoint_result *result)
 {
+    uint8_t sum[DS_SHA256_BYTES];
     size_t total;
+    uint32_t stored;
     uint32_t code;
 
     if (inst == NULL || data == NULL || result == NULL || host_bytes > DS_CHECKPOINT_HOST_MAX || (host_out == NULL && host_bytes != 0u)) {
@@ -105,6 +107,9 @@ uint32_t ds_checkpoint_restore(struct ds_instance *inst, const uint8_t *data, si
     if (__builtin_memcmp(data, ds_checkpoint_magic, sizeof ds_checkpoint_magic) != 0) {
         return (uint32_t)DS_SNAPREF_prefix;
     }
+    if (get32(data + 8) != DS_CHECKPOINT_FORMAT) {
+        return (uint32_t)DS_SNAPREF_format;
+    }
     total = (size_t)get32(data + 20);
     if (total > length) {
         return (uint32_t)DS_SNAPREF_truncated;
@@ -112,8 +117,23 @@ uint32_t ds_checkpoint_restore(struct ds_instance *inst, const uint8_t *data, si
     if (total < length) {
         return (uint32_t)DS_SNAPREF_trailing;
     }
-    /* a comparison of the whole length, so no offset below is used unless the host block, the stream and the seal are exactly inside the buffer */
-    if (get32(data + 16) != host_bytes || length != ds_checkpoint_size(host_bytes)) {
+    /* length is at least the overhead, so the subtraction cannot wrap; the stored count is bounded by what the length leaves before it takes part in any offset or difference */
+    stored = get32(data + 16);
+    if (stored > DS_CHECKPOINT_HOST_MAX || (size_t)stored > length - DS_CHECKPOINT_OVERHEAD) {
+        return (uint32_t)DS_SNAPREF_host_size;
+    }
+    /* the seal before every field that the checks above did not need: a damaged byte is reported as damage and not as whatever it looks like */
+    ds_sha256(data, length - DS_SHA256_BYTES, sum);
+    if (__builtin_memcmp(sum, data + length - DS_SHA256_BYTES, DS_SHA256_BYTES) != 0) {
+        return (uint32_t)DS_SNAPREF_damaged;
+    }
+    if (get32(data + 12) != DS_BEHAVIOUR_EPOCH) {
+        return (uint32_t)DS_SNAPREF_epoch;
+    }
+    if (stored != host_bytes) {
+        return (uint32_t)DS_SNAPREF_host_size;
+    }
+    if (length - DS_CHECKPOINT_OVERHEAD - (size_t)stored != ds_snapshot_size()) {
         return (uint32_t)DS_SNAPREF_version;
     }
     code = ds_restore(inst, data + DS_CHECKPOINT_HEAD + host_bytes, ds_snapshot_size());

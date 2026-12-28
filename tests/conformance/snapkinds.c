@@ -11,6 +11,7 @@
  *   snapshot_hash      expect = equals-digest[;host-file]: the snapshot of a mid-run stop has the fixed size, the hand-kept frames, the digest as its SHA-256, excludes the ROM, and (host-file) is written beside the evidence text with its digest, for the host tool of conformance-run.
  *   snapshot_restore   expect = stops=CLASS,...[;window=N][;finish][;perturb] or boundaries[;window=N] (see snapshot_restore below), fixture authored:NAME, request, until_mclk, and the case's input and irq_stim keys.
  *   snapshot_refuse    expect = ROW=CODE|ROW=CODE|... : each hostile edit of a snapshot (or API misuse) is refused with exactly CODE (a name of snapshot_refusals.def, without the prefix) and the target instance is byte-identical afterwards, or accept (the edit is a legal state and re-serialises identically).
+ *   checkpoint_refuse  expect = ROW=CODE|... as for snapshot_refuse, over the sealed checkpoint of ds_checkpoint.h (see checkpoint_refuse below); the envelope layout is hand-kept here too.
  *   snapshot_refusal_coverage (deferred): every member of snapshot_refusals.def was observed by a refuse row.
  * Test code only, never installed.
  */
@@ -19,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ds_checkpoint.h"
 #include "ds_core.h"
 #include "ds_obs.h"
 #include "ds_serial.h"
@@ -2472,6 +2474,430 @@ done:
     free(base);
     release_boot(&bs);
     release_boot(&bt);
+}
+
+/* ---- checkpoint_refuse ---- */
+
+/* the envelope of format 1, hand-kept here and not taken from checkpoint.c: 24 head bytes (the magic, the format, the behaviour epoch, the host byte count, the total length), the host block, the stream of ds_snapshot and 32 bytes of SHA-256 over everything before them */
+#define CKR_HEAD 24u
+#define CKR_SEAL 32u
+#define CKR_HOST 16u                       /* the host bytes of every good checkpoint of the rows */
+#define CKR_STREAM (CKR_HEAD + CKR_HOST)   /* where the stream of a good checkpoint starts */
+#define CKR_POISON 0xCDu
+
+static size_t ckr_total(void)
+{
+    return (size_t)CKR_STREAM + sk_stream_size() + CKR_SEAL;
+}
+
+static uint32_t ckr_get32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static int ckr_poisoned(const void *p, size_t n)
+{
+    const unsigned char *bytes = (const unsigned char *)p;
+    size_t i;
+
+    for (i = 0u; i < n; i++) {
+        if (bytes[i] != CKR_POISON) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* the edits of a whole checkpoint (a good one of ckr_total() bytes) */
+static void ckr_magic(uint8_t *b)
+{
+    b[0] ^= 0x01u;
+}
+static void ckr_format2(uint8_t *b)
+{
+    sk_put32(b + 8, 2u);
+}
+static void ckr_total_over(uint8_t *b)
+{
+    sk_put32(b + 20, (uint32_t)ckr_total() + 1u);
+}
+static void ckr_total_under(uint8_t *b)
+{
+    sk_put32(b + 20, (uint32_t)ckr_total() - 1u);
+}
+static void ckr_stored_max(uint8_t *b)
+{
+    sk_put32(b + 16, 8193u); /* one above the maximum, and still inside this length: only the maximum can refuse it as host_size */
+}
+static void ckr_total_64(uint8_t *b)
+{
+    sk_put32(b + 20, 64u); /* a 64-byte envelope that stores 16 host bytes and has room for 8 */
+}
+static void ckr_stored_17(uint8_t *b)
+{
+    sk_put32(b + 16, CKR_HOST + 1u); /* the stream is then one byte short of a snapshot */
+}
+static void ckr_flip_host(uint8_t *b)
+{
+    b[CKR_HEAD] ^= 0x01u;
+}
+static void ckr_flip_stream(uint8_t *b)
+{
+    b[CKR_STREAM + sk_payload_off(RG_RAM8)] ^= 0x01u; /* work RAM: every value is legal, so only the seal can see it */
+}
+static void ckr_flip_seal(uint8_t *b)
+{
+    b[ckr_total() - 1u] ^= 0x01u;
+}
+static void ckr_epoch_bit(uint8_t *b)
+{
+    b[12] ^= 0x01u;
+}
+static void ckr_epoch_other(uint8_t *b)
+{
+    sk_put32(b + 12, DS_BEHAVIOUR_EPOCH + 1u);
+}
+static void ckr_inner_profile(uint8_t *b)
+{
+    ed_profile(b + CKR_STREAM);
+}
+static void ckr_inner_content(uint8_t *b)
+{
+    ed_content(b + CKR_STREAM);
+}
+static void ckr_inner_version(uint8_t *b)
+{
+    ed_version(b + CKR_STREAM);
+}
+static void ckr_inner_speed(uint8_t *b)
+{
+    ed_speed2(b + CKR_STREAM);
+}
+static void ckr_inner_time(uint8_t *b)
+{
+    ed_time_2_63(b + CKR_STREAM);
+}
+
+/* how a row calls: CKR_EDIT restores the edited checkpoint as a host would; CKR_AFTER_BOOT restores one captured before any run; the rows from CKR_CAP_SHORT on are calls of the capture */
+enum {
+    CKR_EDIT,
+    CKR_AFTER_BOOT,
+    CKR_NULL_DATA,
+    CKR_NULL_RESULT,
+    CKR_HOST_MAX,
+    CKR_HOST_NULL,
+    CKR_DATA_IN_INSTANCE,
+    CKR_HOST_IN_INSTANCE,
+    CKR_RESULT_IN_DATA,
+    CKR_LENGTH_55,
+    CKR_LENGTH_SHORT,
+    CKR_LENGTH_LONG,
+    CKR_LENGTH_64,
+    CKR_COUNT_15,
+    CKR_COUNT_17,
+    CKR_CAP_SHORT,
+    CKR_CAP_OUT_IN_INSTANCE,
+    CKR_CAP_HOST_IN_INSTANCE,
+    CKR_CAP_NULL_OUT,
+    CKR_CAP_HOST_NULL
+};
+
+/* a row: its name in a case, the way it calls, the edit of the checkpoint, and whether the SHA-256 is recomputed after the edit (so that the seal is not what refuses it) */
+static const struct {
+    const char *name;
+    int mode;
+    void (*edit)(uint8_t *b);
+    int reseal;
+} ckr_rows[] = {
+    {"unchanged", CKR_EDIT, ed_none, 0},
+    {"after-boot", CKR_AFTER_BOOT, ed_none, 0},
+    {"null-data", CKR_NULL_DATA, ed_none, 0},
+    {"null-result", CKR_NULL_RESULT, ed_none, 0},
+    {"host-over-max", CKR_HOST_MAX, ed_none, 0},
+    {"host-out-null", CKR_HOST_NULL, ed_none, 0},
+    {"data-in-instance", CKR_DATA_IN_INSTANCE, ed_none, 0},
+    {"host-out-in-instance", CKR_HOST_IN_INSTANCE, ed_none, 0},
+    {"result-in-data", CKR_RESULT_IN_DATA, ed_none, 0},
+    {"short-55", CKR_LENGTH_55, ed_none, 0},
+    {"bad-magic", CKR_EDIT, ckr_magic, 0},
+    {"format-2", CKR_EDIT, ckr_format2, 1},
+    {"total-over", CKR_EDIT, ckr_total_over, 0},
+    {"length-short", CKR_LENGTH_SHORT, ed_none, 0},
+    {"total-under", CKR_EDIT, ckr_total_under, 0},
+    {"length-long", CKR_LENGTH_LONG, ed_none, 0},
+    {"stored-over-max", CKR_EDIT, ckr_stored_max, 0},
+    {"stored-over-length", CKR_LENGTH_64, ckr_total_64, 0},
+    {"flip-host", CKR_EDIT, ckr_flip_host, 0},
+    {"flip-stream", CKR_EDIT, ckr_flip_stream, 0},
+    {"flip-seal", CKR_EDIT, ckr_flip_seal, 0},
+    {"epoch-unsealed", CKR_EDIT, ckr_epoch_bit, 0},
+    {"epoch-other", CKR_EDIT, ckr_epoch_other, 1},
+    {"caller-count-15", CKR_COUNT_15, ed_none, 0},
+    {"stream-length", CKR_COUNT_17, ckr_stored_17, 1},
+    {"inner-profile", CKR_EDIT, ckr_inner_profile, 1},
+    {"inner-content", CKR_EDIT, ckr_inner_content, 1},
+    {"inner-version", CKR_EDIT, ckr_inner_version, 1},
+    {"inner-speed", CKR_EDIT, ckr_inner_speed, 1},
+    {"inner-time", CKR_EDIT, ckr_inner_time, 1},
+    {"capture-short", CKR_CAP_SHORT, ed_none, 0},
+    {"capture-out-in-instance", CKR_CAP_OUT_IN_INSTANCE, ed_none, 0},
+    {"capture-host-in-instance", CKR_CAP_HOST_IN_INSTANCE, ed_none, 0},
+    {"capture-null-out", CKR_CAP_NULL_OUT, ed_none, 0},
+    {"capture-host-null", CKR_CAP_HOST_NULL, ed_none, 0},
+};
+#define CKR_ROWS_N (sizeof ckr_rows / sizeof ckr_rows[0])
+
+/* the members that only boot sets (the list a bound restore compares): copied from the source over the poison, so that the target is a twin in them and a row is refused for its own reason */
+static void ckr_boot_only(struct ds_instance *t, const struct ds_instance *s)
+{
+    memcpy(t->irq_stim_at, s->irq_stim_at, sizeof t->irq_stim_at);
+    memcpy(t->irq_stim_line, s->irq_stim_line, sizeof t->irq_stim_line);
+    memcpy(t->irq_stim_level, s->irq_stim_level, sizeof t->irq_stim_level);
+    t->tma_zero = s->tma_zero;
+    t->irq_i_sample = s->irq_i_sample;
+    t->vd_irq_phase = s->vd_irq_phase;
+    t->rcr_origin = s->rcr_origin;
+    t->powerup_policy = s->powerup_policy;
+    t->has_seed = s->has_seed;
+    t->powerup_seed = s->powerup_seed;
+}
+
+/*
+ * checkpoint_refuse (SEAM-02, SEAM-03; T-73-06 to T-73-08): the source runs to the stop of the case and is captured with 16 pattern host bytes; a third machine is captured with no run at all. The layout of the capture is judged against the hand-kept one above. The target boots with the SAME request. For each row a copy of the good checkpoint is
+ * edited (and resealed where the row says so), the target is poisoned except for the members that only boot sets, and ds_checkpoint_restore (or ds_checkpoint_capture for the capture-* rows) must return exactly the declared refusal with the target, host_out, the result and the checkpoint untouched (the capture rows: the output and the source),
+ * or accept (the target re-serialises to the stream of the checkpoint, the host bytes come back and the result is the source's). The codes observed go to the deferred kind snapshot_refusal_coverage. Evidence tier E0.
+ */
+void kind_checkpoint_refuse(const struct kase *k, struct ctx *c, char *got, size_t gotcap)
+{
+    struct booted bs;
+    struct booted bt;
+    struct booted bz;
+    struct ds_instance *s;
+    struct ds_instance *t = NULL;
+    struct ds_instance *z = NULL;
+    struct ds_run_request rq;
+    struct ds_run_result res;
+    struct ds_checkpoint_result result;
+    char rom[48];
+    char list[PK_LIST_MAX];
+    char *rest = list;
+    char *item;
+    uint64_t until = 0u;
+    uint8_t pattern[CKR_HOST];
+    uint8_t host_out[32];
+    uint8_t sum[DS_SHA256_BYTES];
+    uint8_t *good = NULL;
+    uint8_t *early = NULL;
+    uint8_t *edit = NULL;
+    uint8_t *edit_was = NULL;
+    uint8_t *out = NULL;
+    uint8_t *stream = NULL;
+    unsigned char *base = NULL;
+    size_t size;
+    size_t total;
+    unsigned rows = 0u;
+    unsigned accepted = 0u;
+    unsigned refused = 0u;
+    uint32_t rc;
+    uint32_t i;
+
+    memset(&bs, 0, sizeof bs);
+    memset(&bt, 0, sizeof bt);
+    memset(&bz, 0, sizeof bz);
+    if (authored_name(k->val[K_FIXTURE], rom, sizeof rom) != 0 || !k->has[K_UNTIL_MCLK] || parse_u64(k->val[K_UNTIL_MCLK], &until) != 0 || until == 0u || pk_copy_text(k->val[K_EXPECT], list, sizeof list) != 0) {
+        harness_error(c, "a checkpoint_refuse case needs fixture = authored:NAME, until_mclk and expect = ROW=CODE|ROW=CODE|... (CODE a name of snapshot_refusals.def without the prefix, or accept)");
+        return;
+    }
+    s = sk_boot(c, k, rom, k->val[K_REQUEST], 1, &bs);
+    if (s == NULL) {
+        return;
+    }
+    t = sk_boot(c, k, rom, k->val[K_REQUEST], 0, &bt);
+    if (t == NULL) {
+        release_boot(&bs);
+        return;
+    }
+    z = sk_boot(c, k, rom, k->val[K_REQUEST], 1, &bz);
+    if (z == NULL) {
+        release_boot(&bs);
+        release_boot(&bt);
+        return;
+    }
+    memset(&rq, 0, sizeof rq);
+    memset(&res, 0, sizeof res);
+    rq.struct_size = (uint32_t)sizeof rq;
+    rq.until_mclk = until;
+    rc = ds_run(s, &rq, &res);
+    note_run(c, s->machine_time, rc);
+    check(c, rc == (uint32_t)DS_RUN_REASON_UNTIL && res.steps > 4u, "the run to the checkpoint stop took four steps or fewer");
+    size = ds_snapshot_size();
+    total = ckr_total();
+    good = (uint8_t *)malloc(total);
+    early = (uint8_t *)malloc(total);
+    edit = (uint8_t *)malloc(total + 1u);
+    edit_was = (uint8_t *)malloc(total + 1u);
+    out = (uint8_t *)malloc(total);
+    stream = (uint8_t *)malloc(size);
+    base = (unsigned char *)malloc(ds_instance_size());
+    if (good == NULL || early == NULL || edit == NULL || edit_was == NULL || out == NULL || stream == NULL || base == NULL) {
+        harness_error(c, "out of memory for the refusal rows");
+        goto done;
+    }
+    for (i = 0u; i < CKR_HOST; i++) {
+        pattern[i] = (uint8_t)(0x30u + i);
+    }
+    check(c, sk_stream_size() == size && ds_checkpoint_size(CKR_HOST) == total, "the hand-kept envelope does not add up to ds_checkpoint_size()");
+    if (ds_checkpoint_capture(s, pattern, CKR_HOST, good, total) != (uint32_t)DS_SNAPREF_NONE || ds_checkpoint_capture(z, pattern, CKR_HOST, early, total) != (uint32_t)DS_SNAPREF_NONE) {
+        check(c, 0, "a capture of the source, or of a machine right after boot, was refused");
+        goto done;
+    }
+    check(c, memcmp(good, "DSCKPT\0\0", 8u) == 0 && ckr_get32(good + 8) == 1u && ckr_get32(good + 12) == DS_BEHAVIOUR_EPOCH && ckr_get32(good + 16) == CKR_HOST && ckr_get32(good + 20) == (uint32_t)total && memcmp(good + CKR_HEAD, pattern, CKR_HOST) == 0,
+          "the head or the host block of a capture is not the layout of format 1");
+    check(c, ds_snapshot(s, stream, size, NULL) == (uint32_t)DS_SNAPREF_NONE && memcmp(good + CKR_STREAM, stream, size) == 0, "the stream inside a capture is not the snapshot of the source");
+    ds_sha256(good, total - CKR_SEAL, sum);
+    check(c, memcmp(sum, good + total - CKR_SEAL, CKR_SEAL) == 0, "the end of a capture is not the SHA-256 of the bytes before it");
+    while ((item = pk_next_item(&rest, '|')) != NULL) {
+        char *eq = strchr(item, '=');
+        const struct ds_instance *src;
+        struct ds_checkpoint_result *result_at = &result;
+        const uint8_t *data = edit;
+        uint8_t *host_at = host_out;
+        size_t length = total;
+        uint32_t host_bytes = CKR_HOST;
+        uint32_t want = 0u;
+        uint32_t got_code;
+        int want_accept;
+        int capture;
+        size_t r;
+
+        if (eq == NULL) {
+            harness_error(c, "a row of a checkpoint_refuse expect is ROW=CODE");
+            goto done;
+        }
+        *eq = '\0';
+        for (r = 0u; r < CKR_ROWS_N && strcmp(ckr_rows[r].name, item) != 0; r++) {
+        }
+        want_accept = strcmp(eq + 1, "accept") == 0;
+        want = want_accept ? 0u : sk_code_of(eq + 1);
+        capture = r != CKR_ROWS_N && ckr_rows[r].mode >= CKR_CAP_SHORT;
+        if (r == CKR_ROWS_N || (!want_accept && want == 0u) || (want_accept && capture)) {
+            harness_error(c, "a row of a checkpoint_refuse expect names no known row or no refusal code");
+            goto done;
+        }
+        rows++;
+        src = ckr_rows[r].mode == CKR_AFTER_BOOT ? z : s;
+        memcpy(edit, ckr_rows[r].mode == CKR_AFTER_BOOT ? early : good, total);
+        edit[total] = 0x5Eu;
+        ckr_rows[r].edit(edit);
+        if (ckr_rows[r].reseal) {
+            ds_sha256(edit, total - CKR_SEAL, edit + total - CKR_SEAL);
+        }
+        memcpy(edit_was, edit, total + 1u);
+        snap_poison(t, 0xA5u);
+        ckr_boot_only(t, src);
+        memcpy(base, capture ? (const void *)s : (const void *)t, ds_instance_size());
+        memset(host_out, CKR_POISON, sizeof host_out);
+        memset(&result, CKR_POISON, sizeof result);
+        memset(out, CKR_POISON, total);
+        switch (ckr_rows[r].mode) {
+        case CKR_NULL_DATA:
+            data = NULL;
+            break;
+        case CKR_NULL_RESULT:
+            result_at = NULL;
+            break;
+        case CKR_HOST_MAX:
+            host_bytes = 8193u;
+            break;
+        case CKR_HOST_NULL:
+            host_at = NULL;
+            break;
+        case CKR_DATA_IN_INSTANCE:
+            data = (const uint8_t *)t + 16u;
+            break;
+        case CKR_HOST_IN_INSTANCE:
+            host_at = (uint8_t *)t + 100u;
+            break;
+        case CKR_RESULT_IN_DATA:
+            result_at = (struct ds_checkpoint_result *)(void *)(edit + 32u);
+            break;
+        case CKR_LENGTH_55:
+            length = 55u;
+            break;
+        case CKR_LENGTH_SHORT:
+            length = total - 1u;
+            break;
+        case CKR_LENGTH_LONG:
+            length = total + 1u;
+            break;
+        case CKR_LENGTH_64:
+            length = 64u;
+            break;
+        case CKR_COUNT_15:
+            host_bytes = CKR_HOST - 1u;
+            break;
+        case CKR_COUNT_17:
+            host_bytes = CKR_HOST + 1u;
+            break;
+        default:
+            break;
+        }
+        switch (ckr_rows[r].mode) {
+        case CKR_CAP_SHORT:
+            got_code = ds_checkpoint_capture(s, pattern, CKR_HOST, out, total - 1u);
+            break;
+        case CKR_CAP_OUT_IN_INSTANCE:
+            got_code = ds_checkpoint_capture(s, pattern, CKR_HOST, (uint8_t *)s + 100u, total);
+            break;
+        case CKR_CAP_HOST_IN_INSTANCE:
+            got_code = ds_checkpoint_capture(s, (const uint8_t *)s + 100u, CKR_HOST, out, total);
+            break;
+        case CKR_CAP_NULL_OUT:
+            got_code = ds_checkpoint_capture(s, pattern, CKR_HOST, NULL, total);
+            break;
+        case CKR_CAP_HOST_NULL:
+            got_code = ds_checkpoint_capture(s, NULL, CKR_HOST, out, total);
+            break;
+        default:
+            got_code = ds_checkpoint_restore(t, data, length, host_at, host_bytes, result_at);
+            break;
+        }
+        if (got_code != 0u && got_code < (uint32_t)DS_SNAPREF_SLOTS) {
+            sk_observed[got_code] = 1u;
+        }
+        if (want_accept) {
+            check(c, got_code == (uint32_t)DS_SNAPREF_NONE, "a row declared accept was refused");
+            if (got_code != (uint32_t)DS_SNAPREF_NONE) {
+                emit_err("checkpoint_refuse: row %s: refused as %s\n", item, ds_snapshot_refusal_name(got_code));
+                continue;
+            }
+            accepted++;
+            check(c, ds_snapshot(t, stream, size, NULL) == (uint32_t)DS_SNAPREF_NONE && memcmp(stream, edit + CKR_STREAM, size) == 0, "an accepted checkpoint does not re-serialise to its stream");
+            check(c, memcmp(host_out, pattern, CKR_HOST) == 0 && ckr_poisoned(host_out + CKR_HOST, sizeof host_out - CKR_HOST), "an accepted checkpoint did not give back exactly its host bytes");
+            check(c, result.machine_time == src->machine_time && result.held_mask == (uint32_t)src->input_held[0] && result.pending_inputs == src->input_count, "the result of an accepted checkpoint is not the source's");
+            continue;
+        }
+        check(c, got_code == want, "a row was refused with another code than the one it declares, or was accepted");
+        if (got_code != want) {
+            emit_err("checkpoint_refuse: row %s: got %s, wanted snapshot.%s\n", item, ds_snapshot_refusal_name(got_code) != NULL ? ds_snapshot_refusal_name(got_code) : "?", eq + 1);
+        }
+        refused++;
+        check(c, memcmp(base, capture ? (const void *)s : (const void *)t, ds_instance_size()) == 0, "a refusal changed a machine: it is not byte-identical afterwards");
+        check(c, ckr_poisoned(host_out, sizeof host_out) && ckr_poisoned(&result, sizeof result) && ckr_poisoned(out, total) && memcmp(edit, edit_was, total + 1u) == 0, "a refusal wrote host_out, the result, the output or the checkpoint");
+    }
+    check(c, rows >= 1u, "the refuse case has no row");
+    snprintf(got, gotcap, "rows=%u refused=%u accepted=%u", rows, refused, accepted);
+done:
+    free(good);
+    free(early);
+    free(edit);
+    free(edit_was);
+    free(out);
+    free(stream);
+    free(base);
+    release_boot(&bs);
+    release_boot(&bt);
+    release_boot(&bz);
 }
 
 /*
