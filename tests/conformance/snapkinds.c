@@ -2614,7 +2614,7 @@ enum {
     CKR_DATA_IN_INSTANCE,
     CKR_HOST_IN_INSTANCE,
     CKR_RESULT_IN_DATA,
-    CKR_LENGTH_55,
+    CKR_SHORT,
     CKR_LENGTH_SHORT,
     CKR_LENGTH_LONG,
     CKR_LENGTH_64,
@@ -2643,7 +2643,13 @@ static const struct {
     {"data-in-instance", CKR_DATA_IN_INSTANCE, ed_none, 0},
     {"host-out-in-instance", CKR_HOST_IN_INSTANCE, ed_none, 0},
     {"result-in-data", CKR_RESULT_IN_DATA, ed_none, 0},
-    {"short-55", CKR_LENGTH_55, ed_none, 0},
+    {"short-55", CKR_SHORT, ed_none, 0},
+    {"short-32", CKR_SHORT, ed_none, 0},
+    {"short-24", CKR_SHORT, ed_none, 0},
+    {"short-23", CKR_SHORT, ed_none, 0},
+    {"short-8", CKR_SHORT, ed_none, 0},
+    {"short-7", CKR_SHORT, ed_none, 0},
+    {"short-0", CKR_SHORT, ed_none, 0},
     {"bad-magic", CKR_EDIT, ckr_magic, 0},
     {"format-2", CKR_EDIT, ckr_format2, 1},
     {"total-over", CKR_EDIT, ckr_total_over, 0},
@@ -2723,6 +2729,7 @@ void kind_checkpoint_refuse(const struct kase *k, struct ctx *c, char *got, size
     uint8_t *edit_was = NULL;
     uint8_t *out = NULL;
     uint8_t *stream = NULL;
+    uint8_t *cut = NULL;
     unsigned char *base = NULL;
     size_t size;
     size_t total;
@@ -2852,8 +2859,18 @@ void kind_checkpoint_refuse(const struct kase *k, struct ctx *c, char *got, size
         case CKR_RESULT_IN_DATA:
             result_at = (struct ds_checkpoint_result *)(void *)(edit + 32u);
             break;
-        case CKR_LENGTH_55:
-            length = 55u;
+        case CKR_SHORT: /* the row short-N: the first N bytes of the good checkpoint in a block of exactly N bytes, so that a sanitizer build sees any over-read; the total-length field says N as far as it fits, so that no later length check can answer in place of the short-input guard */
+            length = (size_t)strtoul(ckr_rows[r].name + sizeof "short-" - 1u, NULL, 10);
+            cut = (uint8_t *)malloc(length != 0u ? length : 1u);
+            if (cut == NULL) {
+                harness_error(c, "out of memory for a short row");
+                goto done;
+            }
+            memcpy(cut, edit, length);
+            for (i = 20u; i < CKR_HEAD && i < length; i++) {
+                cut[i] = (uint8_t)((uint32_t)length >> (8u * (i - 20u)));
+            }
+            data = cut;
             break;
         case CKR_LENGTH_SHORT:
             length = total - 1u;
@@ -2893,6 +2910,8 @@ void kind_checkpoint_refuse(const struct kase *k, struct ctx *c, char *got, size
             got_code = ds_checkpoint_restore(t, data, length, host_at, host_bytes, result_at);
             break;
         }
+        free(cut);
+        cut = NULL;
         if (got_code != 0u && got_code < (uint32_t)DS_SNAPREF_SLOTS) {
             sk_observed[got_code] = 1u;
         }
@@ -2929,6 +2948,7 @@ done:
     free(edit_was);
     free(out);
     free(stream);
+    free(cut);
     free(base);
     release_boot(&bs);
     release_boot(&bt);
