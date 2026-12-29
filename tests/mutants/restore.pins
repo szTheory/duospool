@@ -9,6 +9,7 @@ floor	src/core/checkpoint.c	23
 floor	src/core/snapshot.c	153
 floor	src/core/beam.c	6
 floor	src/api/duospool.c	8
+floor	hosts/libfuturo/libfuturo_adapter.c	32
 equivalent	src/core/snapshot.c	dec_powr	1	policy != inst->powerup_policy	a policy other than the one the profile of the instance binds is refused above as profile, and boot stored that one in powerup_policy
 equivalent	src/core/snapshot.c	dec_powr	1	has_seed != inst->has_seed	the policy equals the instance's by here, and the policy fixes the seed flag (checked above)
 equivalent	src/core/snapshot.c	dec_beam	1	(uint32_t)stage > 2u	ds_vdc_pending_time names no event for a stage above 2 and that is refused with the same code; the two checks cover each other
@@ -19,3 +20,12 @@ equivalent	src/core/snapshot.c	walk	1	(uint8_t)decoders[i].tag[k] != (uint8_t)ta
 equivalent	src/core/beam.c	ds_vdc_pending_time	1	line_idx > (UINT64_MAX - (uint64_t)DS_CONST_raster_phase_mclk - (uint64_t)DS_CONST_line_mclk - (uint64_t)DS_CONST_line_sample_offset_mclk) / (uint64_t)DS_CONST_line_mclk	the decoder refuses a line index above machine_time / line_mclk + 2 before it asks, and machine time is below 2^63
 equivalent	src/core/beam.c	ds_vdc_pending_time	1	line_idx == UINT64_C(0)	with line index 0 the origin of the line before wraps to just under 2^64, so every legal offset gives a time far outside the pending window of the decoder
 equivalent	src/core/beam.c	ds_vdc_pending_time	1	(stage != (uint32_t)STAGE_VD && stage != (uint32_t)STAGE_RCR)	stage 0 returned above and the decoder refuses a stage above 2 before it asks; the two checks cover each other
+equivalent	hosts/libfuturo/libfuturo_adapter.c	ds_lf_record_valid	1	remaining < (uint64_t)DS_LF_VIDEO_HEADER	every record size the other checks accept is at least the header, so a shorter carried record fails the size rules (record_bytes > remaining, and the carry length in ds_lf_state_valid)
+equivalent	hosts/libfuturo/libfuturo_adapter.c	ds_lf_record_valid	1	active_w > 682u	a wider line makes a record longer than 2792 bytes, which no carry length up to the maximum holds; the size rules and the carry maximum cover each other
+equivalent	hosts/libfuturo/libfuturo_adapter.c	ds_lf_record_valid	1	(uint64_t)record_bytes > remaining	ds_lf_state_valid requires the record size to equal the carry length, which is what remains there
+equivalent	hosts/libfuturo/libfuturo_adapter.c	ds_lf_state_valid	1	!ds_lf_mask_ok(held_mask)	the held level comes from the core restore, which refuses both opposite pairs, and is one byte
+equivalent	hosts/libfuturo/libfuturo_adapter.c	ds_lf_state_valid	1	machine_time < DS_LF_FRAME_MCLK + UINT64_C(1)	below one frame the frame index is 0 (the units rule then refuses every counter) or, at time 0, above the session bound
+equivalent	hosts/libfuturo/libfuturo_adapter.c	ds_lf_state_valid	1	machine_time >= (UINT64_C(1) << 62u)	a machine time that large gives a frame index far above the session bound, so the units rules refuse every counter
+equivalent	hosts/libfuturo/libfuturo_adapter.c	ds_lf_state_valid	1	carry_len > DS_LF_CARRY_MAX	no record the record check accepts is longer than 2792 bytes, and the carry length must equal the record size
+equivalent	hosts/libfuturo/libfuturo_adapter.c	lf_restore_snapshot	1	extent_bytes != size	the length check above leaves only shorter extents, and the core refuses every length but the exact one for this host block with the same status
+equivalent	hosts/libfuturo/libfuturo_adapter.c	lf_restore_snapshot	1	duospool_restore(st->spare, source, extent_bytes, st->host_block, DS_LF_STATE_BYTES, &result) != DUOSPOOL_OK	a refused core restore writes neither the result nor the host block, so the machine time stays 0 and ds_lf_state_valid refuses with the same status

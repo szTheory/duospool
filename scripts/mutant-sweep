@@ -56,6 +56,9 @@ sweep_table() {
   # the decoder of the beam relies on this helper to refuse members that name no event
   printf '%s\t%s\t%s\t%s\t%s\n' src/core/beam.c ds_vdc_pending_time ds_runner runner '^(snapshot|checkpoint)_refusal_'
   printf '%s\t%s\t%s\t%s\t%s\n' src/api/duospool.c duospool_restore ds_api_test api -
+  # the restore of the LibFuturo adapter and the rules it applies to the host block; its capture is not swept
+  printf '%s\t%s\t%s\t%s\t%s\n' hosts/libfuturo/libfuturo_adapter.c 'ds_lf_record_valid ds_lf_mask_ok ds_lf_state_valid lf_restore_snapshot' \
+    libfuturo_fitcheck adapter -
 }
 
 cleanup() {
@@ -317,6 +320,7 @@ job() {
           --marker-seed 1 --records "$j_d/rec" --golden-dir tests/conformance/golden
         ;;
       api) set -- "$root/build/gate/fixtures" ;;
+      adapter) set -- --rom "$root/build/gate/fixtures/consumer-io.pce" --check-state-refusals ;;
       *) harness "no run command for the family $j_family" ;;
     esac
     if perl -e 'alarm shift; exec @ARGV' "$run_seconds" "$j_d/bin" "$@" > "$j_d/out" 2> "$j_d/run.err"; then j_run=0; else j_run=$?; fi

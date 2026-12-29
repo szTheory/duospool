@@ -985,6 +985,16 @@ static int lf_check_resampler(void)
  * the cumulative-unit counter is at block offset 172, and the last 32 bytes are the SHA-256 of every byte before them. */
 #define LF_STATE_HOST_AT 24u
 #define LF_STATE_UNITS_AT 172u
+#define LF_STATE_PENDING_AT 180u
+#define LF_STATE_CARRY_LEN_AT 184u
+#define LF_STATE_CARRY_AT 188u
+#define LF_STATE_PHASE_AT 3232u
+/* the fields of the carried video line, from its first byte */
+#define LF_CARRY_FRAME_AT 8u
+#define LF_CARRY_LINE_AT 12u
+#define LF_CARRY_WIDTH_AT 24u
+#define LF_CARRY_VERSION_AT 35u
+#define LF_CARRY_RESERVED_AT 56u
 #define LF_STATE_SEAL_BYTES 32u
 
 /* the timeline by advance index: Button I at 12-23 and 46-53, Button II at 32-35. A state is captured at each point, after that
@@ -1170,15 +1180,21 @@ static void lf_state_patch(uint8_t *state, size_t size, size_t block_at, const u
     ds_sha256(state, size - LF_STATE_SEAL_BYTES, state + size - LF_STATE_SEAL_BYTES);
 }
 
-static void lf_state_set_units(uint8_t *state, size_t size, uint64_t units)
+/* the same for an integer of length bytes, at most 8, written little-endian */
+static void lf_state_put(uint8_t *state, size_t size, size_t block_at, uint64_t value, size_t length)
 {
     uint8_t bytes[8];
-    unsigned i;
+    size_t i;
 
-    for (i = 0u; i < 8u; i++) {
-        bytes[i] = (uint8_t)(units >> (8u * i));
+    for (i = 0u; i < sizeof bytes; i++) {
+        bytes[i] = (uint8_t)(value >> (8u * i));
     }
-    lf_state_patch(state, size, LF_STATE_UNITS_AT, bytes, sizeof bytes);
+    lf_state_patch(state, size, block_at, bytes, length);
+}
+
+static void lf_state_set_units(uint8_t *state, size_t size, uint64_t units)
+{
+    lf_state_put(state, size, LF_STATE_UNITS_AT, units, 8u);
 }
 
 /* 1 when the instance captures the bytes of want with the saved counter replaced by units */
@@ -1480,12 +1496,55 @@ done:
 #define LF_STATE_HOST_BYTES 3240u
 #define LF_SESSION_UNITS UINT64_C(1000000)
 
-/* the refused restores, in the order they are tried and printed */
+/* the refused restores, in the order they are tried and printed; from LF_ROW_PENDING on, each changes one field of the host block */
 enum { LF_ROW_LONG, LF_ROW_TRUNCATED, LF_ROW_DAMAGED, LF_ROW_BUILD, LF_ROW_TARGET, LF_ROW_CONSOLE, LF_ROW_QUEUED, LF_ROW_MID_FRAME,
-       LF_ROW_COUNTER, LF_ROWS };
+       LF_ROW_COUNTER, LF_ROW_PENDING, LF_ROW_PENDING_SIDES, LF_ROW_PENDING_HIGH, LF_ROW_UNITS_SHORT, LF_ROW_CARRY_VERSION,
+       LF_ROW_CARRY_SIZE, LF_ROW_CARRY_RESERVED, LF_ROW_CARRY_LENGTH, LF_ROW_CARRY_FRAME, LF_ROW_CARRY_LINE, LF_ROW_CARRY_PADDING,
+       LF_ROW_PHASE, LF_ROWS };
 
-static const char *const lf_row_names[LF_ROWS] = {"long",          "truncated",    "damaged",   "other_build", "other_target",
-                                                  "other_console", "queued_input", "mid_frame", "counter_over"};
+static const char *const lf_row_names[LF_ROWS] = {
+    "long",          "truncated",          "damaged",          "other_build", "other_target",  "other_console",
+    "queued_input",  "mid_frame",          "counter_over",     "pending_mask", "pending_left_right", "pending_high_bit",
+    "units_short",   "carry_version",      "carry_size",       "carry_reserved", "carry_length", "carry_frame",
+    "carry_line",    "carry_padding",      "phase_over"};
+
+/* The rows that change one field of the host block of base, a capture with a carried line. Every other field stays legal and the
+ * seal is recomputed, so one rule of the adapter alone refuses each. rows holds one buffer of size + 1 bytes per row. */
+static void lf_state_host_rows(uint8_t *rows, size_t size, const uint8_t *base)
+{
+    const uint8_t *carry = base + LF_STATE_HOST_AT + LF_STATE_CARRY_AT;
+    const uint32_t length = lf_u32(base + LF_STATE_HOST_AT + LF_STATE_CARRY_LEN_AT);
+    const uint32_t frame = lf_u32(carry + LF_CARRY_FRAME_AT); /* the frame index of the session base was taken from */
+    const uint32_t width = lf_u16(carry + LF_CARRY_WIDTH_AT);
+    const struct {
+        unsigned row;
+        size_t at;
+        uint64_t value;
+        size_t bytes;
+    } patch[] = {
+        {LF_ROW_PENDING, LF_STATE_PENDING_AT, 0x50u, 4u},       /* up with down */
+        {LF_ROW_PENDING_SIDES, LF_STATE_PENDING_AT, 0xA0u, 4u}, /* left with right */
+        {LF_ROW_PENDING_HIGH, LF_STATE_PENDING_AT, 0x100u, 4u}, /* a button the pad does not have */
+        {LF_ROW_UNITS_SHORT, LF_STATE_UNITS_AT, (uint64_t)frame - 2u, 8u},
+        {LF_ROW_CARRY_VERSION, LF_STATE_CARRY_AT + LF_CARRY_VERSION_AT, 2u, 1u},
+        /* wider, not narrower: a blank carried line is 0 wide, and a width that wrapped would be refused by the width bound instead */
+        {LF_ROW_CARRY_SIZE, LF_STATE_CARRY_AT + LF_CARRY_WIDTH_AT, (uint64_t)width + 2u, 2u},
+        {LF_ROW_CARRY_RESERVED, LF_STATE_CARRY_AT + LF_CARRY_RESERVED_AT, 1u, 8u},
+        {LF_ROW_CARRY_LENGTH, LF_STATE_CARRY_LEN_AT, (uint64_t)length + 8u, 4u}, /* a shorter one fails the record's own size */
+        {LF_ROW_CARRY_FRAME, LF_STATE_CARRY_AT + LF_CARRY_FRAME_AT, (uint64_t)frame + 1u, 4u},
+        {LF_ROW_CARRY_LINE, LF_STATE_CARRY_AT + LF_CARRY_LINE_AT, 1u, 2u},
+        {LF_ROW_CARRY_PADDING, LF_STATE_CARRY_AT + (size_t)length, 1u, 1u},
+        {LF_ROW_PHASE, LF_STATE_PHASE_AT, (uint64_t)DS_LF_RS_DEN, 8u},
+    };
+    size_t i;
+
+    for (i = 0u; i < sizeof patch / sizeof patch[0]; i++) {
+        uint8_t *row = rows + (size_t)patch[i].row * (size + 1u);
+
+        memcpy(row, base, size);
+        lf_state_put(row, size, patch[i].at, patch[i].value, patch[i].bytes);
+    }
+}
 
 static int lf_state_fail(const char *reason)
 {
@@ -1666,6 +1725,7 @@ static int lf_check_state_refusals(const uint8_t *rom, size_t rom_size)
     uint8_t *video = (uint8_t *)malloc(LF_EXTENT);
     int16_t *audio = (int16_t *)malloc((size_t)LF_AUDIO_CAP * sizeof *audio);
     uint8_t *good = NULL;
+    uint8_t *base = NULL;
     uint8_t *before = NULL;
     uint8_t *rows = NULL;
     uint8_t *canary = NULL;
@@ -1710,12 +1770,23 @@ static int lf_check_state_refusals(const uint8_t *rom, size_t rom_size)
         code = lf_state_fail("good_state");
         goto done;
     }
-    /* the good state lies in the past of both sessions from here on */
-    for (i = 0u; i < 3u; i++) {
+    /* the good state lies in the past of both sessions from here on; the base of the host block rows is taken two frames in, where a
+     * line is carried and the frame index is high enough for a counter to fall short of it */
+    for (i = 0u; i < 4u; i++) {
+        if (i == 2u) {
+            base = lf_ct_capture(live, size);
+        }
         if (lf_state_step(live, control, size, video, audio, &want) != 0u) {
             code = lf_state_fail("advance");
             goto done;
         }
+    }
+    if (base == NULL || lf_u32(base + LF_STATE_HOST_AT + LF_STATE_CARRY_LEN_AT) == 0u ||
+        lf_u32(base + LF_STATE_HOST_AT + LF_STATE_CARRY_LEN_AT) > LF_CARRY_MAX - 8u ||
+        lf_u32(base + LF_STATE_HOST_AT + LF_STATE_CARRY_AT + LF_CARRY_FRAME_AT) < 3u ||
+        lf_u16(base + LF_STATE_HOST_AT + LF_STATE_CARRY_AT + LF_CARRY_WIDTH_AT) > 682u - 2u) {
+        code = lf_state_fail("base_state");
+        goto done;
     }
     before = lf_ct_capture(live, size);
     if (before == NULL || memcmp(before, good, size) == 0) {
@@ -1731,7 +1802,10 @@ static int lf_check_state_refusals(const uint8_t *rom, size_t rom_size)
         lf_capture_snapshot(NULL, canary, size) != LF_INVALID_ARGUMENT ||
         lf_capture_snapshot(live, NULL, size) != LF_INVALID_ARGUMENT ||
         lf_restore_snapshot(NULL, good, size) != LF_INVALID_ARGUMENT ||
-        lf_restore_snapshot(live, NULL, size) != LF_INVALID_ARGUMENT) {
+        lf_restore_snapshot(live, NULL, size) != LF_INVALID_ARGUMENT ||
+        /* the session and the pointer are judged before the length, which is one byte too long here */
+        lf_restore_snapshot(unloaded, rows, size + 1u) != LF_INVALID_ARGUMENT ||
+        lf_restore_snapshot(live, NULL, size + 1u) != LF_INVALID_ARGUMENT) {
         code = lf_state_fail("unloaded");
         goto done;
     }
@@ -1744,10 +1818,11 @@ static int lf_check_state_refusals(const uint8_t *rom, size_t rom_size)
         goto done;
     }
 
-    /* one buffer per refused restore, each the good state with one thing wrong */
-    for (i = 0u; i < LF_ROWS; i++) {
+    /* one buffer per refused restore, each a state with one thing wrong: the host block rows from base, the others from the good one */
+    for (i = 0u; i < LF_ROW_PENDING; i++) {
         memcpy(rows + (size_t)i * (size + 1u), good, size);
     }
+    lf_state_host_rows(rows, size, base);
     rows[(size_t)LF_ROW_DAMAGED * (size + 1u) + size / 2u] ^= 0x01u;
     lf_state_flip(rows + (size_t)LF_ROW_BUILD * (size + 1u), size, LF_STATE_BUILD_AT);
     lf_state_flip(rows + (size_t)LF_ROW_TARGET * (size + 1u), size, LF_STATE_TARGET_AT);
@@ -1878,6 +1953,7 @@ done:
     free(rows);
     free(canary);
     free(before);
+    free(base);
     free(good);
     free(audio);
     free(video);
