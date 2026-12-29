@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A fault-injected build of the libfuturo negatives stage (phase 75), not a wrong rule: the run of frame index 3 is reported as failed
+# although the machine ran it. The fit check's --check-capture-refusal failed-run must then see the capture refused.
+tag=rule-libfuturo-capture-failed-run
+file=hosts/libfuturo/libfuturo_adapter.c
+anchor=status != DUOSPOOL_OK || run_result.reason != DUOSPOOL_RUN_UNTIL
+replace=status != DUOSPOOL_OK || run_result.reason != DUOSPOOL_RUN_UNTIL || st->frame_index == UINT64_C(3)

@@ -13,7 +13,7 @@
  *
  * usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] [--continuation] [--continuation-quick]
  *        [--continuation-write DIR | --continuation-read DIR | --continuation-refuse DIR] [--check-state-refusals]
- *        [--dump-pcm FILE] | --check-sizes ROM_A ROM_B | --check-resampler
+ *        [--check-capture-refusal failed-run|stale-carry] [--dump-pcm FILE] | --check-sizes ROM_A ROM_B | --check-resampler
  *   --check-contract  runs the boundary-refusal checks (profile struct_size, the lf_advance preflight including a wrapping
  *                     stride) instead of the 60-frame run
  *   --continuation    saves a session of each configuration at four points, restores every state into a fresh instance and into
@@ -28,9 +28,12 @@
  *   --continuation-refuse DIR
  *                     requires this build to refuse every one of those files, as a build with another identifier must
  *   --check-state-refusals
- *                     checks that a short, long, damaged, foreign or out-of-range state is refused without disturbing the
- *                     session, that after a reload only a state of the new load restores, and that a restore never lowers
- *                     the session counter, instead of the 60-frame run
+ *                     checks that a short, long, damaged, foreign or out-of-range state, or one with a wrong host block, is
+ *                     refused and leaves the session in step with one that never saw it, that after a reload only a state of the
+ *                     new load restores, and that a restore never lowers the session counter, instead of the 60-frame run
+ *   --check-capture-refusal failed-run|stale-carry
+ *                     for a build with that fault injected into the adapter: requires the capture after the spoiled frame to be
+ *                     refused and to write nothing. A build without the fault accepts the capture and fails.
  *   --dump-pcm FILE   advances 60 frames with no input and writes the adapter's raw s16 stereo to FILE, instead of the 60-frame run
  *   --check-sizes     runs two independent create/load/advance/destroy sequences per image and compares their frame and audio digests
  *   --check-resampler checks the adapter's rate converter alone on synthetic input (counts, a constant, tones and a control)
@@ -1026,9 +1029,10 @@ static const unsigned lf_ct_points[LF_CT_POINTS] = {0u, 12u, 20u, 40u};
 #define LF_CT_FINAL 0x100u
 #define LF_CT_SOURCE 0x200u
 #define LF_CT_FIXTURE 0x400u
+#define LF_CT_CARRY 0x800u
 
-static const char *const lf_ct_reasons[] = {"status", "flags",     "input", "counter", "samples", "video",
-                                            "audio",  "recapture", "final", "source",  "fixture"};
+static const char *const lf_ct_reasons[] = {"status",    "flags", "input",  "counter", "samples", "video", "audio",
+                                            "recapture", "final", "source", "fixture", "carry"};
 
 struct lf_ct_frame {
     lf_status status;
@@ -1171,6 +1175,12 @@ static uint8_t *lf_ct_capture(lf_instance *inst, size_t size)
         return NULL;
     }
     return state;
+}
+
+/* 1 when the state holds a video line carried over to the next frame */
+static int lf_ct_carries(const uint8_t *state)
+{
+    return lf_u32(state + LF_STATE_HOST_AT + LF_STATE_CARRY_LEN_AT) != 0u;
 }
 
 /* overwrite one field of the host block and recompute the seal, so only that field differs from a state the adapter wrote */
@@ -1404,6 +1414,10 @@ static uint32_t lf_ct_configuration(const uint8_t *rom, size_t rom_size, const c
     }
     for (i = 0u; i < LF_CT_FRAMES; i++) {
         reasons |= lf_ct_differences(&run->source[i], &run->control[i], run->control[i].cumulative_units) != 0u ? LF_CT_SOURCE : 0u;
+    }
+    /* every capture of this timeline carries a line. Without one a state restores and re-captures equal, and nothing below sees it */
+    for (p = 0u; p < LF_CT_POINTS; p++) {
+        reasons |= lf_ct_carries(run->at_point[p]) && lf_ct_carries(run->at_end[p]) ? 0u : LF_CT_CARRY;
     }
 
     for (p = 0u; p < LF_CT_POINTS; p++) {
@@ -1754,6 +1768,11 @@ static int lf_check_state_refusals(const uint8_t *rom, size_t rom_size)
         goto done;
     }
     code = 1;
+    /* the adapter accepts a state less than one line past a frame boundary, which holds only while every step of the core is shorter */
+    if (ds_max_step_mclk() >= LF_LINE_MCLK) {
+        code = lf_state_fail("step_bound");
+        goto done;
+    }
     live = lf_ct_open(rom, rom_size, "duospool-hucard-default");
     control = lf_ct_open(rom, rom_size, "duospool-hucard-default");
     scratch = lf_ct_open(rom, rom_size, "duospool-hucard-default");
@@ -1955,6 +1974,82 @@ done:
     free(before);
     free(base);
     free(good);
+    free(audio);
+    free(video);
+    return code;
+}
+
+/* ---- the capture refusals: a session that no state describes ---- */
+
+/* the frame index that the fault builds of the negatives stage spoil: the third advance after a load */
+#define LF_CR_FRAME 3u
+
+static int lf_capture_fail(const char *reason)
+{
+    printf("LF_CAPTURE_REFUSAL FAIL reason=%s\n", reason);
+    return 1;
+}
+
+/* A capture after a failed run, or after a frame whose video was not taken in, must be refused. The product adapter has no seam
+ * for such a fault, so fault names a build made from a mutated adapter. The unmutated build accepts this capture and fails here,
+ * which shows that the refusal of the mutated one comes from the fault. */
+static int lf_check_capture_refusal(const uint8_t *rom, size_t rom_size, const char *fault)
+{
+    lf_instance *inst = lf_ct_open(rom, rom_size, "duospool-hucard-default");
+    uint8_t *video = (uint8_t *)malloc(LF_EXTENT);
+    int16_t *audio = (int16_t *)malloc((size_t)LF_AUDIO_CAP * sizeof *audio);
+    uint8_t *state = NULL;
+    struct lf_ct_frame frame;
+    lf_status status;
+    size_t size = 0u;
+    size_t i;
+    int code = 2;
+
+    if (video == NULL || audio == NULL) {
+        fprintf(stderr, "libfuturo_fitcheck: out of memory\n");
+        goto done;
+    }
+    if (inst == NULL || lf_get_snapshot_size(inst, &size) != LF_OK ||
+        size < LF_STATE_HOST_AT + LF_STATE_HOST_BYTES + LF_STATE_SEAL_BYTES) {
+        code = lf_capture_fail("setup");
+        goto done;
+    }
+    state = (uint8_t *)malloc(size);
+    if (state == NULL) {
+        fprintf(stderr, "libfuturo_fitcheck: out of memory\n");
+        goto done;
+    }
+    for (i = 1u; i < LF_CR_FRAME; i++) {
+        lf_ct_advance(inst, video, audio, &frame);
+        if (frame.status != LF_OK || frame.video_valid == 0u) {
+            code = lf_capture_fail("advance");
+            goto done;
+        }
+    }
+    /* before the spoiled frame the session captures, and carries a line that can go stale */
+    if (lf_capture_snapshot(inst, state, size) != LF_OK || !lf_ct_carries(state)) {
+        code = lf_capture_fail("before_fault");
+        goto done;
+    }
+    lf_ct_advance(inst, video, audio, &frame); /* the spoiled frame, whatever it reports */
+    memset(state, 0xA5, size);
+    status = lf_capture_snapshot(inst, state, size);
+    if (status == LF_OK) {
+        code = lf_capture_fail("capture_accepted");
+        goto done;
+    }
+    for (i = 0u; i < size && state[i] == 0xA5u; i++) {
+    }
+    if (status != LF_INVALID_ARGUMENT || i != size) {
+        code = lf_capture_fail("refusal_status_or_bytes");
+        goto done;
+    }
+    printf("LF_CAPTURE_REFUSAL ok fault=%s\n", fault);
+    code = 0;
+
+done:
+    lf_destroy(&inst);
+    free(state);
     free(audio);
     free(video);
     return code;
@@ -2226,7 +2321,8 @@ done:
 
 static const char lf_usage[] = "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] [--continuation] "
                                "[--continuation-quick] [--continuation-write DIR | --continuation-read DIR | --continuation-refuse DIR] "
-                               "[--check-state-refusals] [--dump-pcm FILE] | --check-sizes ROM_A ROM_B | --check-resampler\n";
+                               "[--check-state-refusals] [--check-capture-refusal failed-run|stale-carry] [--dump-pcm FILE] "
+                               "| --check-sizes ROM_A ROM_B | --check-resampler\n";
 
 int main(int argc, char **argv)
 {
@@ -2245,6 +2341,7 @@ int main(int argc, char **argv)
     int (*continuation_files)(const uint8_t *, size_t, const char *) = NULL;
     const char *states_dir = NULL;
     int check_state_refusals = 0;
+    const char *capture_fault = NULL;
     int check_sizes = 0;
     uint8_t *rom = NULL;
     size_t rom_size = 0u;
@@ -2330,6 +2427,10 @@ int main(int argc, char **argv)
             j++;
         } else if (strcmp(arg, "--check-state-refusals") == 0) {
             check_state_refusals = 1;
+        } else if (strcmp(arg, "--check-capture-refusal") == 0 && next != NULL &&
+                   (strcmp(next, "failed-run") == 0 || strcmp(next, "stale-carry") == 0)) {
+            capture_fault = next;
+            j++;
         } else if (strcmp(arg, "--check-sizes") == 0 && j + 2 < argc) {
             size_a = argv[j + 1];
             size_b = argv[j + 2];
@@ -2385,6 +2486,11 @@ int main(int argc, char **argv)
     }
     if (check_state_refusals) {
         code = lf_check_state_refusals(rom, rom_size);
+        free(rom);
+        return code;
+    }
+    if (capture_fault != NULL) {
+        code = lf_check_capture_refusal(rom, rom_size, capture_fault);
         free(rom);
         return code;
     }

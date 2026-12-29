@@ -9499,9 +9499,9 @@ libfuturo_red_control() {
   echo red
 }
 
-# libfuturo_line_control NAME STATUS LINE MODE...: one mutant of the adapter (tests/gate/libfuturo/NAME.rule) whose fit check, run on the
-# consumer-io fixture in MODE, must exit STATUS and print the line LINE exactly. Like libfuturo_red_control it prints the one word red
-# only then, and runs as a background job.
+# libfuturo_line_control NAME STATUS LINE MODE...: one changed adapter (tests/gate/libfuturo/NAME.rule, a mutant or a fault injection) whose
+# fit check, run on the consumer-io fixture in MODE, must exit STATUS and print the line LINE exactly. Like libfuturo_red_control it prints
+# the one word red only then, and runs as a background job.
 libfuturo_line_control() {
   lf_lc=$1
   lf_lc_status=$2
@@ -9532,6 +9532,22 @@ libfuturo_line_control() {
 # reject a path leak, and judge the log with scripts/libfuturo-check. A missing artifact, an altered vendored body or an unrunnable
 # checker is a harness error (2); a harness or marker violation is a failure (1).
 stage_libfuturo() {
+  # the fit check asserts that no step of the core reaches one line, against its own copy of the adapter's line: the two constants
+  # must each be found once and be equal (phase 75), checked before anything is built
+  lf_line=$(sed -n 's/^#define LF_LINE_MCLK UINT64_C(\([0-9]*\))$/\1/p' hosts/libfuturo/fitcheck.c)
+  lf_adapter_line=$(sed -n 's/^#define DS_LF_LINE_MCLK UINT64_C(\([0-9]*\))$/\1/p' hosts/libfuturo/libfuturo_adapter.c)
+  for lf_value in "$lf_line" "$lf_adapter_line"; do
+    case $lf_value in
+      '' | *[!0-9]*)
+        echo "LIBFUTURO_LINE_BOUND FAIL reason=not_one_value fitcheck=$lf_line adapter=$lf_adapter_line"
+        return 1
+        ;;
+    esac
+  done
+  if [ "$lf_line" != "$lf_adapter_line" ]; then
+    echo "LIBFUTURO_LINE_BOUND FAIL reason=differ fitcheck=$lf_line adapter=$lf_adapter_line"
+    return 1
+  fi
   fixture_build_run || return $?
   stage_build || return $?
   if [ ! -x build/gate/hosts/libfuturo/libfuturo_fitcheck ]; then
@@ -9712,8 +9728,10 @@ stage_libfuturo() {
 # one per carried field and two for the restore and the counter rule, each of
 # which must turn the quick continuation run red with its own reason, and three
 # mutations of the continuation and state logs. Phase 75 adds a restore into the
-# live machine, which must turn the state refusal run red. A control that passes is
-# broken, never a pass; a missing artifact or checker is a harness error (2).
+# live machine, which must turn the state refusal run red, a capture that writes no
+# carry, and two fault-injected builds whose capture must be refused, each beside the
+# unmutated build that accepts the same capture. A control that passes is broken,
+# never a pass; a missing artifact or checker is a harness error (2).
 stage_libfuturo_negatives() {
   fixture_build_run || return $?
   stage_build || return $?
@@ -9892,7 +9910,18 @@ stage_libfuturo_negatives() {
   fi
   lf_any='([a-z]+,)*'
   lf_more='(,[a-z]+)*'
-  lf_mutants='restore-skip drop-pending drop-mask drop-carry drop-history drop-phase drop-counter counter-saved restore-in-place'
+  # the two capture faults first without their fault: the unmutated build accepts the capture, so a refusal comes from the fault
+  for lf_name in failed-run stale-carry; do
+    if env -i PATH="$PATH" HOME="$lf_neg/home" TMPDIR="$lf_neg/tmp" build/gate/hosts/libfuturo/libfuturo_fitcheck \
+        --rom build/gate/fixtures/consumer-io.pce --check-capture-refusal "$lf_name" > "$lf_neg/$lf_name.unfaulted" 2>&1; then lf_uf=0; else lf_uf=$?; fi
+    if [ "$lf_uf" -ne 1 ] || ! grep -qx 'LF_CAPTURE_REFUSAL FAIL reason=capture_accepted' "$lf_neg/$lf_name.unfaulted"; then
+      cat "$lf_neg/$lf_name.unfaulted"
+      lf_bad=1
+      echo "CONTROL BROKEN libfuturo-capture-$lf_name-unfaulted"
+    fi
+  done
+  lf_mutants='restore-skip drop-pending drop-mask drop-carry drop-history drop-phase drop-counter counter-saved restore-in-place
+    capture-drop-carry capture-failed-run capture-stale-carry'
   # the mutants share nothing but the read-only tree, so each compiles and runs as its own job
   for lf_name in $lf_mutants; do
     case $lf_name in
@@ -9905,6 +9934,12 @@ stage_libfuturo_negatives() {
       restore-in-place) # a build of its own: the state refusal run, and the frame after the first refusal that reaches the machine
         libfuturo_line_control "$lf_name" 1 'LF_STATE FAIL reason=live_changed row=other_build differs=restore,video,audio,bytes' \
           --check-state-refusals > "$lf_neg/$lf_name.verdict" 2>&1 &
+        continue
+        ;;
+      capture-drop-carry) lf_want=carry ;; # the states restore and re-capture equal: only the carry assertion may see it
+      capture-failed-run | capture-stale-carry)
+        libfuturo_line_control "$lf_name" 0 "LF_CAPTURE_REFUSAL ok fault=${lf_name#capture-}" \
+          --check-capture-refusal "${lf_name#capture-}" > "$lf_neg/$lf_name.verdict" 2>&1 &
         continue
         ;;
       *) lf_want="${lf_any}counter$lf_more" ;;
@@ -9957,7 +9992,7 @@ stage_libfuturo_negatives() {
     fi
   done
   [ "$lf_bad" -eq 0 ] || return 1
-  echo "LIBFUTURO_NEG_RESULT ok controls=26 evidence=E0-repeatability-only"
+  echo "LIBFUTURO_NEG_RESULT ok controls=29 evidence=E0-repeatability-only"
   return 0
 }
 
