@@ -18,6 +18,8 @@
 #        libfuturo-check --sizes --sample
 #        libfuturo-check --continuation FILE
 #        libfuturo-check --continuation --sample
+#        libfuturo-check --state FILE
+#        libfuturo-check --state --sample
 # exit  : 0 every required marker is present and unique | 1 a marker is missing,
 #         duplicated or wrong | 2 a usage or file error
 set -eu
@@ -65,7 +67,7 @@ sample() {
 }
 
 usage() {
-  echo "usage: libfuturo-check [--sizes | --continuation] FILE | libfuturo-check [--sizes | --continuation] --sample" >&2
+  echo "usage: libfuturo-check [--sizes | --continuation | --state] FILE | libfuturo-check [--sizes | --continuation | --state] --sample" >&2
   exit 2
 }
 
@@ -85,6 +87,14 @@ continuation_sample() {
   echo "$continuation_result"
 }
 
+# the state log: one refusal line and one session counter line
+state_refusal='LF_STATE_REFUSAL ok unloaded=invalid_argument short_capture=buffer_too_small long=limit_exceeded truncated=invalid_argument damaged=invalid_argument other_build=invalid_argument other_target=invalid_argument other_console=invalid_argument queued_input=invalid_argument counter_over=invalid_argument live_unchanged=1 evidence=E0-repeatability-only'
+state_counter='LF_STATE_COUNTER ok saved=999999 cumulative=1000000 next=limit_exceeded after_older_restore=limit_exceeded evidence=E0-repeatability-only'
+state_sample() {
+  echo "$state_refusal"
+  echo "$state_counter"
+}
+
 fail() {
   echo "LIBFUTURO_RESULTS FAIL reason=$1"
   exit 1
@@ -99,14 +109,39 @@ file_error() {
 
 sizes=0
 continuation=0
+state=0
 if [ $# -ge 1 ] && [ "$1" = "--sizes" ]; then
   sizes=1
   shift
 elif [ $# -ge 1 ] && [ "$1" = "--continuation" ]; then
   continuation=1
   shift
+elif [ $# -ge 1 ] && [ "$1" = "--state" ]; then
+  state=1
+  shift
 fi
 [ $# -eq 1 ] || usage
+if [ "$state" -eq 1 ]; then
+  case $1 in
+    --sample)
+      state_sample
+      exit 0
+      ;;
+    -*) usage ;;
+  esac
+  tfile=$1
+  [ -f "$tfile" ] || file_error missing_file
+  [ -s "$tfile" ] || file_error empty_file
+  if grep -q ' FAIL' "$tfile"; then fail state_fail_line; fi
+  refusal_count=$(grep -c '^LF_STATE_REFUSAL ' "$tfile" || true)
+  [ "$refusal_count" -eq 1 ] || fail "state_refusal_count_$refusal_count"
+  counter_count=$(grep -c '^LF_STATE_COUNTER ' "$tfile" || true)
+  [ "$counter_count" -eq 1 ] || fail "state_counter_count_$counter_count"
+  [ "$(grep -Fxc "$state_refusal" "$tfile" || true)" -eq 1 ] || fail state_refusal
+  [ "$(grep -Fxc "$state_counter" "$tfile" || true)" -eq 1 ] || fail state_counter
+  echo "LIBFUTURO_RESULTS ok"
+  exit 0
+fi
 if [ "$continuation" -eq 1 ]; then
   case $1 in
     --sample)

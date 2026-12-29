@@ -11,12 +11,15 @@
  * refusals are observed, never declared. Every result is E0 repeatability/integration evidence only, never an accuracy,
  * compatibility or adoption claim.
  *
- * usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] [--continuation] [--dump-pcm FILE]
- *        | --check-sizes ROM_A ROM_B | --check-resampler
+ * usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] [--continuation] [--check-state-refusals]
+ *        [--dump-pcm FILE] | --check-sizes ROM_A ROM_B | --check-resampler
  *   --check-contract  runs the boundary-refusal checks (profile struct_size, the lf_advance preflight including a wrapping
  *                     stride) instead of the 60-frame run
  *   --continuation    saves a session between lf_set_input and lf_advance, restores it in a fresh instance and compares that
  *                     instance frame by frame with a session that was never saved, instead of the 60-frame run
+ *   --check-state-refusals
+ *                     checks that a short, long, damaged, foreign or out-of-range state is refused without disturbing the
+ *                     session, and that a restore never lowers the session counter, instead of the 60-frame run
  *   --dump-pcm FILE   advances 60 frames with no input and writes the adapter's raw s16 stereo to FILE, instead of the 60-frame run
  *   --check-sizes     runs two independent create/load/advance/destroy sequences per image and compares their frame and audio digests
  *   --check-resampler checks the adapter's rate converter alone on synthetic input (counts, a constant, tones and a control)
@@ -1230,8 +1233,245 @@ done:
     return code;
 }
 
+/* ---- the refusals and the session counter (phase 74): lf_* calls, and the direct path for the one state no adapter writes ---- */
+
+/* the fit check's own copies of the other offsets of the host block, and of its size */
+#define LF_STATE_TARGET_AT 12u
+#define LF_STATE_BUILD_AT 44u
+#define LF_STATE_HOST_BYTES 3240u
+#define LF_SESSION_UNITS UINT64_C(1000000)
+
+/* the refused restores, in the order they are tried and printed */
+enum { LF_ROW_LONG, LF_ROW_TRUNCATED, LF_ROW_DAMAGED, LF_ROW_BUILD, LF_ROW_TARGET, LF_ROW_CONSOLE, LF_ROW_QUEUED, LF_ROW_COUNTER, LF_ROWS };
+
+static const char *const lf_row_names[LF_ROWS] = {"long",         "truncated",     "damaged",      "other_build",
+                                                  "other_target", "other_console", "queued_input", "counter_over"};
+
+static int lf_state_fail(const char *reason)
+{
+    printf("LF_STATE FAIL reason=%s\n", reason);
+    return 1;
+}
+
+/* 1 when the instance captures exactly these bytes */
+static int lf_captures_bytes(lf_instance *inst, const uint8_t *want, size_t size)
+{
+    uint8_t *got = lf_ct_capture(inst, size);
+    int same = got != NULL && memcmp(got, want, size) == 0;
+
+    free(got);
+    return same;
+}
+
+/* flip the lowest bit of one byte of the host block and reseal */
+static void lf_state_flip(uint8_t *state, size_t size, size_t block_at)
+{
+    uint8_t value = (uint8_t)(state[LF_STATE_HOST_AT + block_at] ^ 0x01u);
+
+    lf_state_patch(state, size, block_at, &value, 1u);
+}
+
+/* A state with one input event queued, which no capture of the adapter holds: a direct machine at the same machine time as a fresh
+ * load, with the host bytes of a good state. The same bytes without the event must restore in scratch, so the event is the only
+ * difference the refusal can come from. */
+static int lf_queued_state(const uint8_t *rom, size_t rom_size, const uint8_t *good, size_t size, lf_instance *scratch, uint8_t *out)
+{
+    struct lf_direct *d = (struct lf_direct *)calloc(1u, sizeof *d);
+    duospool_input_event event;
+    int ok = 0;
+
+    if (d == NULL) {
+        return 0;
+    }
+    d->video_sink = (uint8_t *)aligned_alloc(DUOSPOOL_SINK_ALIGN, (size_t)LF_VIDEO_CAP);
+    if (d->video_sink != NULL && lf_direct_boot(d, rom, rom_size) && lf_direct_skip_boot_frame(d) &&
+        duospool_snapshot(d->machine, good + LF_STATE_HOST_AT, LF_STATE_HOST_BYTES, out, size) == DUOSPOOL_OK &&
+        lf_restore_snapshot(scratch, out, size) == LF_OK) {
+        memset(&event, 0, sizeof event);
+        event.at = d->machine_time + UINT64_C(1000000);
+        event.port = 1u;
+        event.mask = 0x01u;
+        ok = duospool_input_push(d->machine, &event, 1u) == DUOSPOOL_OK &&
+             duospool_snapshot(d->machine, good + LF_STATE_HOST_AT, LF_STATE_HOST_BYTES, out, size) == DUOSPOOL_OK;
+    }
+    lf_direct_release(d);
+    free(d);
+    return ok;
+}
+
+/* The good state is shown to restore before anything is refused, and the live session then moves three frames past it, so a refusal
+ * that applied even a part of a refused file would change what the live session captures next. */
+static int lf_check_state_refusals(const uint8_t *rom, size_t rom_size)
+{
+    lf_instance *live = NULL;
+    lf_instance *control = NULL;
+    lf_instance *scratch = NULL;
+    lf_instance *console = NULL;
+    lf_instance *unloaded = NULL;
+    uint8_t *video = (uint8_t *)malloc(LF_EXTENT);
+    int16_t *audio = (int16_t *)malloc((size_t)LF_AUDIO_CAP * sizeof *audio);
+    uint8_t *good = NULL;
+    uint8_t *before = NULL;
+    uint8_t *rows = NULL;
+    uint8_t *canary = NULL;
+    struct lf_ct_frame got;
+    struct lf_ct_frame want;
+    lf_status observed[LF_ROWS];
+    lf_status unloaded_status;
+    lf_status short_status;
+    lf_status next_status;
+    lf_status older_status;
+    size_t size = 0u;
+    size_t other = 0u;
+    size_t extent;
+    uint64_t reached;
+    uint8_t *row;
+    unsigned i;
+    int code = 2;
+
+    if (video == NULL || audio == NULL) {
+        fprintf(stderr, "libfuturo_fitcheck: out of memory\n");
+        goto done;
+    }
+    code = 1;
+    live = lf_ct_open(rom, rom_size, "duospool-hucard-default");
+    control = lf_ct_open(rom, rom_size, "duospool-hucard-default");
+    scratch = lf_ct_open(rom, rom_size, "duospool-hucard-default");
+    console = lf_ct_open(rom, rom_size, "duospool-hucard-pc-engine");
+    if (live == NULL || control == NULL || scratch == NULL || console == NULL || lf_create(LF_PROFILE_ID, NULL, &unloaded) != LF_OK ||
+        lf_get_snapshot_size(live, &size) != LF_OK || size < LF_STATE_HOST_AT + LF_STATE_HOST_BYTES + LF_STATE_SEAL_BYTES) {
+        code = lf_state_fail("setup");
+        goto done;
+    }
+    good = lf_ct_capture(live, size);
+    canary = (uint8_t *)malloc(size);
+    rows = (uint8_t *)calloc(LF_ROWS, size + 1u);
+    if (good == NULL || canary == NULL || rows == NULL || lf_restore_snapshot(live, good, size) != LF_OK) {
+        code = lf_state_fail("good_state");
+        goto done;
+    }
+    for (i = 0u; i < 3u; i++) {
+        lf_ct_advance(live, video, audio, &got);
+        lf_ct_advance(control, video, audio, &want);
+        if (want.status != LF_OK || lf_ct_differences(&got, &want, want.cumulative_units) != 0u) {
+            code = lf_state_fail("advance");
+            goto done;
+        }
+    }
+    before = lf_ct_capture(live, size);
+    if (before == NULL || memcmp(before, good, size) == 0) {
+        code = lf_state_fail("before_equals_good");
+        goto done;
+    }
+
+    /* unloaded and NULL calls, then a capture one byte short of room */
+    unloaded_status = lf_get_snapshot_size(unloaded, &other);
+    if (unloaded_status != LF_INVALID_ARGUMENT || lf_capture_snapshot(unloaded, canary, size) != LF_INVALID_ARGUMENT ||
+        lf_restore_snapshot(unloaded, good, size) != LF_INVALID_ARGUMENT ||
+        lf_get_snapshot_size(NULL, &other) != LF_INVALID_ARGUMENT || lf_get_snapshot_size(live, NULL) != LF_INVALID_ARGUMENT ||
+        lf_capture_snapshot(NULL, canary, size) != LF_INVALID_ARGUMENT ||
+        lf_capture_snapshot(live, NULL, size) != LF_INVALID_ARGUMENT ||
+        lf_restore_snapshot(NULL, good, size) != LF_INVALID_ARGUMENT ||
+        lf_restore_snapshot(live, NULL, size) != LF_INVALID_ARGUMENT) {
+        code = lf_state_fail("unloaded");
+        goto done;
+    }
+    memset(canary, 0xA5, size);
+    short_status = lf_capture_snapshot(live, canary, size - 1u);
+    for (i = 0u; i < size && canary[i] == 0xA5u; i++) {
+    }
+    if (short_status != LF_BUFFER_TOO_SMALL || i != size) {
+        code = lf_state_fail("short_capture");
+        goto done;
+    }
+
+    /* one buffer per refused restore, each the good state with one thing wrong */
+    for (i = 0u; i < LF_ROWS; i++) {
+        memcpy(rows + (size_t)i * (size + 1u), good, size);
+    }
+    rows[(size_t)LF_ROW_DAMAGED * (size + 1u) + size / 2u] ^= 0x01u;
+    lf_state_flip(rows + (size_t)LF_ROW_BUILD * (size + 1u), size, LF_STATE_BUILD_AT);
+    lf_state_flip(rows + (size_t)LF_ROW_TARGET * (size + 1u), size, LF_STATE_TARGET_AT);
+    lf_state_set_units(rows + (size_t)LF_ROW_COUNTER * (size + 1u), size, LF_SESSION_UNITS + 1u);
+    /* the other console's state restores where it was taken, so only the console can refuse it here */
+    row = rows + (size_t)LF_ROW_CONSOLE * (size + 1u);
+    if (lf_capture_snapshot(console, row, size) != LF_OK || lf_restore_snapshot(console, row, size) != LF_OK) {
+        code = lf_state_fail("console_state");
+        goto done;
+    }
+    if (!lf_queued_state(rom, rom_size, good, size, scratch, rows + (size_t)LF_ROW_QUEUED * (size + 1u))) {
+        code = lf_state_fail("queued_state");
+        goto done;
+    }
+    for (i = 0u; i < LF_ROWS; i++) {
+        extent = i == LF_ROW_LONG ? size + 1u : (i == LF_ROW_TRUNCATED ? size - 1u : size);
+        observed[i] = lf_restore_snapshot(live, rows + (size_t)i * (size + 1u), extent);
+        if (observed[i] != (i == LF_ROW_LONG ? LF_LIMIT_EXCEEDED : LF_INVALID_ARGUMENT) || !lf_captures_bytes(live, before, size)) {
+            code = lf_state_fail(lf_row_names[i]);
+            goto done;
+        }
+    }
+    lf_ct_advance(live, video, audio, &got);
+    lf_ct_advance(control, video, audio, &want);
+    if (want.status != LF_OK || lf_ct_differences(&got, &want, want.cumulative_units) != 0u) {
+        code = lf_state_fail("next_frame");
+        goto done;
+    }
+
+    /* the session counter: one advance is left after a state that says 999,999, and an older state does not give it back */
+    row = rows;
+    memcpy(row, good, size);
+    lf_state_set_units(row, size, LF_SESSION_UNITS - 1u);
+    if (lf_restore_snapshot(scratch, row, size) != LF_OK) {
+        code = lf_state_fail("counter_restore");
+        goto done;
+    }
+    lf_ct_advance(scratch, video, audio, &got);
+    reached = got.cumulative_units;
+    if (got.status != LF_OK || reached != LF_SESSION_UNITS) {
+        code = lf_state_fail("counter_reached");
+        goto done;
+    }
+    lf_ct_advance(scratch, video, audio, &got);
+    next_status = got.status;
+    if (next_status != LF_LIMIT_EXCEEDED || lf_restore_snapshot(scratch, good, size) != LF_OK) {
+        code = lf_state_fail("counter_limit");
+        goto done;
+    }
+    lf_ct_advance(scratch, video, audio, &got);
+    older_status = got.status;
+    if (older_status != LF_LIMIT_EXCEEDED) {
+        code = lf_state_fail("counter_after_older_restore");
+        goto done;
+    }
+
+    printf("LF_STATE_REFUSAL ok unloaded=%s short_capture=%s", lf_status_name(unloaded_status), lf_status_name(short_status));
+    for (i = 0u; i < LF_ROWS; i++) {
+        printf(" %s=%s", lf_row_names[i], lf_status_name(observed[i]));
+    }
+    printf(" live_unchanged=1 evidence=E0-repeatability-only\n");
+    printf("LF_STATE_COUNTER ok saved=%llu cumulative=%llu next=%s after_older_restore=%s evidence=E0-repeatability-only\n",
+           (unsigned long long)(LF_SESSION_UNITS - 1u), (unsigned long long)reached, lf_status_name(next_status),
+           lf_status_name(older_status));
+    code = 0;
+
+done:
+    lf_destroy(&live);
+    lf_destroy(&control);
+    lf_destroy(&scratch);
+    lf_destroy(&console);
+    lf_destroy(&unloaded);
+    free(rows);
+    free(canary);
+    free(before);
+    free(good);
+    free(audio);
+    free(video);
+    return code;
+}
+
 static const char lf_usage[] = "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] [--continuation] "
-                               "[--dump-pcm FILE] | --check-sizes ROM_A ROM_B | --check-resampler\n";
+                               "[--check-state-refusals] [--dump-pcm FILE] | --check-sizes ROM_A ROM_B | --check-resampler\n";
 
 int main(int argc, char **argv)
 {
@@ -1247,6 +1487,7 @@ int main(int argc, char **argv)
     unsigned frames = LF_SCHEDULE_FRAMES;
     int check_contract = 0;
     int check_continuation = 0;
+    int check_state_refusals = 0;
     int check_sizes = 0;
     uint8_t *rom = NULL;
     size_t rom_size = 0u;
@@ -1316,6 +1557,8 @@ int main(int argc, char **argv)
             check_contract = 1;
         } else if (strcmp(arg, "--continuation") == 0) {
             check_continuation = 1;
+        } else if (strcmp(arg, "--check-state-refusals") == 0) {
+            check_state_refusals = 1;
         } else if (strcmp(arg, "--check-sizes") == 0 && j + 2 < argc) {
             size_a = argv[j + 1];
             size_b = argv[j + 2];
@@ -1361,6 +1604,11 @@ int main(int argc, char **argv)
     }
     if (check_continuation) {
         code = lf_check_continuation(rom, rom_size);
+        free(rom);
+        return code;
+    }
+    if (check_state_refusals) {
+        code = lf_check_state_refusals(rom, rom_size);
         free(rom);
         return code;
     }
