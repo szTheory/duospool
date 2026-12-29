@@ -21,7 +21,9 @@ I/O, never blocks, and spawns no thread.
   per advance (at most 1606 values). The native stream stays inside the adapter:
   one PCM sample per 192 master clocks, about 111862 Hz.
 - Input: one logical 8-bit mask sampled at each `lf_advance` start.
-- Not provided: media import and snapshots report `LF_UNSUPPORTED`.
+- Save states: both console configurations report snapshot support (see
+  [Save states](#save-states)).
+- Not provided: media copy and media import report `LF_UNSUPPORTED`.
 
 ## Audio conversion
 
@@ -90,13 +92,43 @@ stated here rather than hidden by narrowing the evidence.
 ### HuCard-only content limit
 
 One content span up to 1 MiB (1048576 bytes), profile `pce-hucard-2btn` revision
-1. No disc, CD-ROM², SuperGrafx, firmware, or persistent media. Media import and
-snapshots report `LF_UNSUPPORTED`.
+1. No disc, CD-ROM², SuperGrafx, firmware, or persistent media. Media copy and
+media import report `LF_UNSUPPORTED`.
 
-### no saves
+## Save states
 
-Save states and save media are not provided, so a player loses its progress when
-it quits.
+The adapter provides the three snapshot operations. A state is taken between
+`lf_advance` calls, also right after `lf_load` and after `lf_set_input`.
+
+| Operation | Result |
+|-----------|--------|
+| `lf_get_snapshot_size` | `LF_OK` with one constant size. `LF_INVALID_ARGUMENT` for a NULL pointer or before a load. |
+| `lf_capture_snapshot` | `LF_OK` writes exactly that size. `LF_BUFFER_TOO_SMALL` for less capacity, with nothing written. `LF_INVALID_ARGUMENT` for a NULL pointer, before a load, after a failed run, or when the pending video record does not belong to the next frame. |
+| `lf_restore_snapshot` | `LF_OK` continues the saved session. `LF_LIMIT_EXCEEDED` for more bytes than the size. `LF_INVALID_ARGUMENT` for anything else: fewer bytes, damage, other content, another console configuration, another build or target, or a field out of range. A refused restore changes nothing. |
+
+**What a state carries.** The whole machine, as a core checkpoint, and the
+adapter's own continuation: input set but not yet applied, the pending video
+record, the audio filter history and output phase, and the session counter.
+
+**Which states are accepted.** A state is bound to the content, the console
+configuration, the exact build identifier and the compile target. There is no
+migration: a state from any other build or target is refused. Native builds
+without `-DLF_BUILD_ID` all share one identifier and accept each other's states,
+so the exact-build statement holds for stamped builds only.
+
+**Session counter.** A restore keeps the larger of the live and the saved
+`cumulative_units`, so the 1,000,000-frame session stop stays in force and the
+count accumulates toward it across saving and resuming. `lf_load` starts a new
+session at 0.
+
+**Host duties.** A restore brings back the pad levels held at capture, so the
+host sends its current pad with `lf_set_input` afterwards. The SHA-256 at the
+end of a state detects damage only; it is not authentication.
+
+**Not covered.** Save media is not provided, so a player that quits without
+taking a state loses its progress. The evidence is E0, from the native gate
+build. Save states of the wasm64 browser provider are not yet proved, and its
+`provider.json` still says `"saveStates": false`.
 
 ## Console default
 
@@ -114,6 +146,10 @@ surface, the PCM scratch, and the two sink buffers. The machine block and the
 sink buffers are aligned inside an over-allocated caller block so the core's
 alignment requirement is met while the caller keeps control of the memory.
 With no allocator supplied, the adapter uses the C library allocator.
+
+A loaded instance holds two machine blocks of about 1.1 MiB each: the live
+machine and the spare a restore lands in. A reload holds four for the length of
+the call. Capture and restore allocate nothing.
 
 ## No stable ABI (local/unpushed pin)
 
@@ -155,9 +191,11 @@ build/gate/hosts/libfuturo/libfuturo_fitcheck \
   --rom build/gate/fixtures/consumer-io.pce --frames 60
 ```
 
-`--check-resampler` needs no ROM. `--dump-pcm FILE` writes the adapter's raw
-audio for 60 frames with no input. Exit 0 is a pass, 1 a failed check, 2 a usage
-or missing-artifact error.
+`--check-resampler` needs no ROM. `--continuation` saves a session between
+`lf_set_input` and `lf_advance`, restores it in a fresh instance and compares
+it with a session that was never saved. `--dump-pcm FILE` writes the adapter's
+raw audio for 60 frames with no input. Exit 0 is a pass, 1 a failed check, 2 a
+usage or missing-artifact error.
 
 ## Evidence limit
 

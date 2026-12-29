@@ -2,11 +2,11 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
  * libfuturo_adapter.c - the LibFuturo host adapter of DuoSpool (phase 15; LF-01, LF-03). It implements the pinned LibFuturo basic
- * profile (lf_get_profile, lf_get_capability, lf_create, lf_destroy, lf_load, lf_set_input, lf_advance, and the five media and
- * snapshot operations that report LF_UNSUPPORTED) over the public C API only (include/duospool/duospool.h). It includes no private
- * src/core header, does no file or network I/O, never blocks, and keeps every byte of mutable state in the lf_instance that
- * lf_create allocates, so there is no writable global. All evidence is E0 repeatability/integration, never an accuracy,
- * compatibility or adoption claim.
+ * profile (lf_get_profile, lf_get_capability, lf_create, lf_destroy, lf_load, lf_set_input, lf_advance, the three snapshot
+ * operations, and the two media operations that report LF_UNSUPPORTED) over the public C API only (include/duospool/duospool.h).
+ * It includes no private src/core header, does no file or network I/O, never blocks, and keeps every byte of mutable state in the
+ * lf_instance that lf_create allocates, so there is no writable global. All evidence is E0 repeatability/integration, never an
+ * accuracy, compatibility or adoption claim.
  *
  * The frame contract mirrors hosts/libretro/libretro.c: one lf_advance(work_units = 1) advances to the next complete frame boundary
  * with a carry-over of the next frame's line-0 record; the core binds the pce-hucard-2btn r1 profile with lines_per_frame 263
@@ -49,6 +49,22 @@
 #define LF_BUILD_ID "duospool-libfuturo-unstamped"
 #endif
 
+/* LF_BUILD_ID does not name the target, so a saved state also carries this tag (architecture, system, data model) and is refused
+ * where it differs. A new target needs its own line here. */
+#if defined(__EMSCRIPTEN__) && defined(__wasm64__)
+#define DS_LF_TARGET_TAG "wasm64-emscripten"
+#elif defined(__linux__) && defined(__x86_64__) && defined(__LP64__)
+#define DS_LF_TARGET_TAG "x86_64-linux-lp64"
+#elif defined(__linux__) && defined(__aarch64__) && defined(__LP64__)
+#define DS_LF_TARGET_TAG "aarch64-linux-lp64"
+#elif defined(__APPLE__) && defined(__x86_64__) && defined(__LP64__)
+#define DS_LF_TARGET_TAG "x86_64-darwin-lp64"
+#elif defined(__APPLE__) && defined(__aarch64__) && defined(__LP64__)
+#define DS_LF_TARGET_TAG "aarch64-darwin-lp64"
+#else
+#error "the LibFuturo adapter has no target tag for this target: add one line here"
+#endif
+
 /* the fixed presented surface (a profile contract) */
 #define DS_LF_WIDTH 256u
 #define DS_LF_HEIGHT 240u
@@ -79,6 +95,36 @@
 _Static_assert(DS_LF_AUDIO_MAX_SAMPLES <= DS_LF_AUDIO_SAMPLES, "the declared per-call audio max must fit the scratch buffer");
 _Static_assert((DS_LF_RS_DEN - 1 + (int64_t)DS_LF_PCM_NATIVE_MAX * DS_LF_RS_STEP) / DS_LF_RS_DEN <= DS_LF_AUDIO_MAX_SAMPLES / 2u,
                "the native frames one advance accepts cannot exceed the declared per-call audio max after resampling");
+
+/*
+ * The host block of a saved state: what the adapter keeps beside the machine, which the core checkpoint carries without reading it.
+ * Fixed size, every integer written and read one byte at a time, little-endian; no struct, size_t or derived member is stored. The
+ * layout decides which saved files are accepted, so a change needs a new format number.
+ *   magic "DSLFSNAP" | format | target tag (zero-padded) | build id (zero-padded) | cumulative units | pending mask |
+ *   carry length | carry (zeros past its length) | resampler history, channel 0 then 1, oldest first | resampler phase
+ */
+#define DS_LF_STATE_FORMAT 1u
+#define DS_LF_MAGIC_BYTES 8u
+#define DS_LF_TARGET_BYTES 32u
+#define DS_LF_BUILD_BYTES 128u
+#define DS_LF_AT_MAGIC 0u
+#define DS_LF_AT_FORMAT 8u
+#define DS_LF_AT_TARGET 12u
+#define DS_LF_AT_BUILD 44u
+#define DS_LF_AT_UNITS 172u
+#define DS_LF_AT_PENDING 180u
+#define DS_LF_AT_CARRY_LEN 184u
+#define DS_LF_AT_CARRY 188u
+#define DS_LF_AT_HISTORY 2980u
+#define DS_LF_AT_PHASE 3232u
+#define DS_LF_STATE_BYTES 3240u
+_Static_assert(sizeof(DS_LF_TARGET_TAG) <= DS_LF_TARGET_BYTES, "the target tag must fit its field with its terminator");
+_Static_assert(sizeof(LF_BUILD_ID) <= DS_LF_BUILD_BYTES, "the build id must fit its field with its terminator");
+_Static_assert(DS_LF_AT_MAGIC + DS_LF_MAGIC_BYTES == DS_LF_AT_FORMAT && DS_LF_AT_TARGET + DS_LF_TARGET_BYTES == DS_LF_AT_BUILD &&
+                   DS_LF_AT_BUILD + DS_LF_BUILD_BYTES == DS_LF_AT_UNITS && DS_LF_AT_CARRY + DS_LF_CARRY_MAX == DS_LF_AT_HISTORY &&
+                   DS_LF_AT_HISTORY + 2u * DS_LF_RS_TAPS * 2u == DS_LF_AT_PHASE && DS_LF_AT_PHASE + 8u == DS_LF_STATE_BYTES,
+               "the fields of the host block are contiguous");
+_Static_assert(DS_LF_STATE_BYTES <= DUOSPOOL_SNAPSHOT_HOST_MAX, "the host block must fit the host bytes of a core checkpoint");
 
 /* the profile and capability identifiers (static, read-only; the API is string-keyed) */
 static const char LF_PROFILE_ID[] = "duospool-pce-hucard-2btn-v1";
@@ -114,6 +160,12 @@ struct ds_lf_instance {
     uint32_t pending_mask;
     uint32_t last_mask;
     int have_pending;
+    size_t content_size;                     /* with console_pce, what booting the spare from content takes */
+    uint32_t console_pce;                    /* 1 when the loaded session is the PC Engine configuration */
+    void *spare_alloc;                       /* the caller-allocator base of the spare machine block */
+    duospool_machine *spare;                 /* booted at lf_load from the same content: a restore lands here first */
+    int run_failed;                          /* a run failed, so machine time and adapter time may disagree */
+    uint8_t host_block[DS_LF_STATE_BYTES];   /* the host bytes of one capture or restore, kept off the stack */
     lf_allocate_fn allocate;
     lf_deallocate_fn deallocate;
     void *allocator_context;
@@ -159,6 +211,24 @@ static uint32_t ds_lf_u32(const uint8_t *p)
 static uint64_t ds_lf_u64(const uint8_t *p)
 {
     return (uint64_t)ds_lf_u32(p) | ((uint64_t)ds_lf_u32(p + 4u) << 32u);
+}
+
+static void ds_lf_put_u16(uint8_t *p, uint16_t value)
+{
+    p[0] = (uint8_t)(value & 0xFFu);
+    p[1] = (uint8_t)(value >> 8u);
+}
+
+static void ds_lf_put_u32(uint8_t *p, uint32_t value)
+{
+    ds_lf_put_u16(p, (uint16_t)(value & 0xFFFFu));
+    ds_lf_put_u16(p + 2u, (uint16_t)(value >> 16u));
+}
+
+static void ds_lf_put_u64(uint8_t *p, uint64_t value)
+{
+    ds_lf_put_u32(p, (uint32_t)(value & 0xFFFFFFFFu));
+    ds_lf_put_u32(p + 4u, (uint32_t)(value >> 32u));
 }
 
 /* the 9-bit VCE colour GGGRRRBBB (green bits 8-6, red bits 5-3, blue bits 2-0), expanded by the native host's integer
@@ -352,7 +422,60 @@ static void ds_lf_release(struct ds_lf_instance *st)
     ds_lf_free(st, st->machine_alloc);
     st->machine_alloc = NULL;
     st->machine = NULL;
+    ds_lf_free(st, st->spare_alloc);
+    st->spare_alloc = NULL;
+    st->spare = NULL;
     st->loaded = 0;
+}
+
+/* boot one machine from the owned content for the chosen console. On success the caller owns *out_base; on failure nothing is
+ * left allocated. */
+static lf_status ds_lf_boot_machine(const struct ds_lf_instance *st, const uint8_t *content, size_t size, uint32_t console_pce,
+                                    void **out_base, duospool_machine **out_machine)
+{
+    duospool_boot_request boot_request;
+    duospool_boot_result boot_result;
+    duospool_binding bindings[sizeof ds_lf_bindings / sizeof ds_lf_bindings[0]];
+    void *mem;
+    void *base = NULL;
+    size_t mem_size = 0u;
+    uint32_t status;
+
+    *out_base = NULL;
+    *out_machine = NULL;
+    mem = ds_lf_alloc_machine(st, &mem_size, &base);
+    if (mem == NULL) {
+        return LF_RESOURCE_EXHAUSTED;
+    }
+    memset(&boot_request, 0, sizeof boot_request);
+    boot_request.struct_size = (uint32_t)sizeof boot_request;
+    boot_request.profile_id = "pce-hucard-2btn";
+    boot_request.profile_rev = 1u;
+    memcpy(bindings, ds_lf_bindings, sizeof bindings);
+    bindings[0].value = console_pce != 0u ? "1" : "0";
+    boot_request.binding_count = (uint32_t)(sizeof bindings / sizeof bindings[0]);
+    boot_request.bindings = bindings;
+    boot_request.mapper = "plain";
+    boot_request.byte_order = DUOSPOOL_BYTE_ORDER_PCE;
+    boot_request.header = DUOSPOOL_HEADER_NONE;
+    boot_request.content = content;
+    boot_request.length = size;
+    memset(&boot_result, 0, sizeof boot_result);
+    status = duospool_boot(mem, mem_size, &boot_request, &boot_result);
+    if (status != DUOSPOOL_OK || boot_result.machine == NULL) {
+        const char *refusal = duospool_refusal_name(status);
+
+        ds_lf_free(st, base);
+        /* size faults are limits; every other refusal is an argument or request fault (research: lf_load mapping) */
+        if (refusal != NULL && (strcmp(refusal, "load.too_large") == 0 || strcmp(refusal, "load.size_unsupported") == 0 ||
+                                strcmp(refusal, "load.size_not_bank_multiple") == 0)) {
+            return LF_LIMIT_EXCEEDED;
+        }
+        return LF_INVALID_ARGUMENT;
+    }
+    *out_base = base;
+    *out_machine = boot_result.machine;
+    return LF_OK;
 }
 
 /* an unknown profile or configuration is unsupported; NULL selects TurboGrafx-16 */
@@ -437,10 +560,10 @@ lf_status lf_get_capability(const char *profile_id, const char *configuration_id
     case LF_CAP_BOUNDED_EXECUTION:
     case LF_CAP_SOFTWARE_VIDEO:
     case LF_CAP_AUDIO:
+    case LF_CAP_SNAPSHOT:
         *supported = 1u;
         return LF_OK;
     case LF_CAP_IN_MEMORY_MEDIA_COPY:
-    case LF_CAP_SNAPSHOT:
     case LF_CAP_HARDWARE_VIDEO:
     case LF_CAP_CONCURRENT_USE:
         return LF_UNSUPPORTED;
@@ -537,6 +660,12 @@ lf_status lf_destroy(lf_instance **owned)
 
 /* ---- load and input ---- */
 
+/* the profile's input_mask is 0xFF (I, II, SELECT, RUN, UP, RIGHT, DOWN, LEFT); the core refuses contradictory pairs */
+static int ds_lf_mask_ok(uint32_t mask)
+{
+    return (mask & ~0xFFu) == 0u && (mask & 0x50u) != 0x50u && (mask & 0xA0u) != 0xA0u;
+}
+
 lf_status lf_set_input(lf_instance *instance, const lf_input *input)
 {
     struct ds_lf_instance *st;
@@ -548,11 +677,7 @@ lf_status lf_set_input(lf_instance *instance, const lf_input *input)
     if (input->struct_size != sizeof(lf_input)) {
         return LF_INVALID_ARGUMENT;
     }
-    /* the profile's input_mask is 0xFF (I, II, SELECT, RUN, UP, RIGHT, DOWN, LEFT); the core refuses contradictory pairs */
-    if ((input->buttons & ~0xFFu) != 0u) {
-        return LF_INVALID_ARGUMENT;
-    }
-    if ((input->buttons & 0x50u) == 0x50u || (input->buttons & 0xA0u) == 0xA0u) {
+    if (!ds_lf_mask_ok(input->buttons)) {
         return LF_INVALID_ARGUMENT;
     }
     st->pending_mask = input->buttons;
@@ -563,18 +688,17 @@ lf_status lf_set_input(lf_instance *instance, const lf_input *input)
 lf_status lf_load(lf_instance *instance, const lf_load_request *request, lf_load_result *out)
 {
     struct ds_lf_instance *st;
-    duospool_boot_request boot_request;
-    duospool_boot_result boot_result;
     uint8_t *new_content;
-    void *new_mem;
-    void *new_mem_base = NULL;
-    size_t new_mem_size = 0u;
+    void *live_base = NULL;
+    void *spare_base = NULL;
+    duospool_machine *live = NULL;
+    duospool_machine *spare = NULL;
     uint8_t carry[DS_LF_CARRY_MAX];
-    duospool_binding bindings[sizeof ds_lf_bindings / sizeof ds_lf_bindings[0]];
     const char *effective_configuration_id;
     size_t carry_len = 0u;
     uint64_t machine_time = 0u;
-    uint32_t status;
+    uint32_t console_pce;
+    lf_status status;
 
     if (instance == NULL || request == NULL || out == NULL) {
         return LF_INVALID_ARGUMENT;
@@ -597,55 +721,38 @@ lf_status lf_load(lf_instance *instance, const lf_load_request *request, lf_load
     effective_configuration_id = request->configuration_id == NULL || strcmp(request->configuration_id, LF_CONFIG_TG16_ID) == 0
                                      ? LF_CONFIG_TG16_ID
                                      : LF_CONFIG_PCE_ID;
+    console_pce = strcmp(effective_configuration_id, LF_CONFIG_PCE_ID) == 0 ? 1u : 0u;
     /* own a copy of the content (LC-OWN-01); the caller may release its bytes after this call */
     new_content = (uint8_t *)ds_lf_alloc(st, request->content_size_bytes);
     if (new_content == NULL) {
         return LF_RESOURCE_EXHAUSTED;
     }
     memcpy(new_content, request->content_data, request->content_size_bytes);
-    new_mem = ds_lf_alloc_machine(st, &new_mem_size, &new_mem_base);
-    if (new_mem == NULL) {
-        ds_lf_free(st, new_content);
-        return LF_RESOURCE_EXHAUSTED;
+    /* the live machine and the spare a restore lands in; both are candidates, and a failure keeps the previous session with its own
+     * spare (LC-LOAD-01). The boot frame is skipped on the live candidate only. */
+    status = ds_lf_boot_machine(st, new_content, request->content_size_bytes, console_pce, &live_base, &live);
+    if (status == LF_OK) {
+        status = ds_lf_boot_machine(st, new_content, request->content_size_bytes, console_pce, &spare_base, &spare);
     }
-    memset(&boot_request, 0, sizeof boot_request);
-    boot_request.struct_size = (uint32_t)sizeof boot_request;
-    boot_request.profile_id = "pce-hucard-2btn";
-    boot_request.profile_rev = 1u;
-    memcpy(bindings, ds_lf_bindings, sizeof bindings);
-    bindings[0].value = strcmp(effective_configuration_id, LF_CONFIG_PCE_ID) == 0 ? "1" : "0";
-    boot_request.binding_count = (uint32_t)(sizeof bindings / sizeof bindings[0]);
-    boot_request.bindings = bindings;
-    boot_request.mapper = "plain";
-    boot_request.byte_order = DUOSPOOL_BYTE_ORDER_PCE;
-    boot_request.header = DUOSPOOL_HEADER_NONE;
-    boot_request.content = new_content;
-    boot_request.length = request->content_size_bytes;
-    memset(&boot_result, 0, sizeof boot_result);
-    status = duospool_boot(new_mem, new_mem_size, &boot_request, &boot_result);
-    if (status != DUOSPOOL_OK || boot_result.machine == NULL) {
-        const char *refusal = duospool_refusal_name(status);
-
-        ds_lf_free(st, new_content);
-        ds_lf_free(st, new_mem_base);
-        /* size faults are limits; every other refusal is an argument or request fault (research: lf_load mapping) */
-        if (refusal != NULL && (strcmp(refusal, "load.too_large") == 0 || strcmp(refusal, "load.size_unsupported") == 0 ||
-                                strcmp(refusal, "load.size_not_bank_multiple") == 0)) {
-            return LF_LIMIT_EXCEEDED;
-        }
-        return LF_INVALID_ARGUMENT;
+    if (status == LF_OK && !ds_lf_skip_boot_frame(st, live, &machine_time, carry, &carry_len)) {
+        status = LF_INVALID_ARGUMENT;
     }
-    /* skip the boot frame on the candidate machine before committing, so a refused load keeps the previous session (LC-LOAD-01) */
-    if (!ds_lf_skip_boot_frame(st, boot_result.machine, &machine_time, carry, &carry_len)) {
+    if (status != LF_OK) {
+        ds_lf_free(st, spare_base);
+        ds_lf_free(st, live_base);
         ds_lf_free(st, new_content);
-        ds_lf_free(st, new_mem_base);
-        return LF_INVALID_ARGUMENT;
+        return status;
     }
     ds_lf_free(st, st->content);
     st->content = new_content;
+    st->content_size = request->content_size_bytes;
+    st->console_pce = console_pce;
     ds_lf_free(st, st->machine_alloc);
-    st->machine_alloc = new_mem_base;
-    st->machine = boot_result.machine;
+    st->machine_alloc = live_base;
+    st->machine = live;
+    ds_lf_free(st, st->spare_alloc);
+    st->spare_alloc = spare_base;
+    st->spare = spare;
     memcpy(st->carry, carry, carry_len);
     st->carry_len = carry_len;
     memset(&st->resampler, 0, sizeof st->resampler);
@@ -655,6 +762,7 @@ lf_status lf_load(lf_instance *instance, const lf_load_request *request, lf_load
     st->pending_mask = 0u;
     st->last_mask = 0u;
     st->have_pending = 0;
+    st->run_failed = 0;
     st->loaded = 1;
     out->loaded = 1u;
     out->content_size_bytes = request->content_size_bytes;
@@ -755,6 +863,7 @@ lf_status lf_advance(lf_instance *instance, const lf_run_request *request, lf_ru
     memset(&run_result, 0, sizeof run_result);
     status = duospool_run(st->machine, &run_request, &run_result);
     if (status != DUOSPOOL_OK || run_result.reason != DUOSPOOL_RUN_UNTIL) {
+        st->run_failed = 1;
         return LF_INVALID_ARGUMENT;
     }
     st->machine_time = run_result.machine_time;
@@ -843,7 +952,109 @@ lf_status lf_advance(lf_instance *instance, const lf_run_request *request, lf_ru
     return LF_OK;
 }
 
-/* ---- media and snapshot: unsupported (LF-02) ---- */
+/* ---- snapshots ---- */
+
+/* the fixed head of the host block: magic, format, target tag and build id. A saved state is accepted only where all of it is
+ * equal byte for byte, padding included, so it is written and compared in one place. head is DS_LF_AT_UNITS zeroed bytes. */
+static void ds_lf_state_head(uint8_t *head)
+{
+    memcpy(head + DS_LF_AT_MAGIC, "DSLFSNAP", DS_LF_MAGIC_BYTES);
+    ds_lf_put_u32(head + DS_LF_AT_FORMAT, DS_LF_STATE_FORMAT);
+    memcpy(head + DS_LF_AT_TARGET, DS_LF_TARGET_TAG, sizeof(DS_LF_TARGET_TAG));
+    memcpy(head + DS_LF_AT_BUILD, LF_BUILD_ID, sizeof(LF_BUILD_ID));
+}
+
+/* the whole host block of the live session; the resampler ring is written in age order, so its position is not stored */
+static void ds_lf_state_encode(const struct ds_lf_instance *st, uint8_t *block)
+{
+    uint32_t channel;
+    uint32_t i;
+
+    memset(block, 0, DS_LF_STATE_BYTES);
+    ds_lf_state_head(block);
+    ds_lf_put_u64(block + DS_LF_AT_UNITS, st->cumulative_units);
+    ds_lf_put_u32(block + DS_LF_AT_PENDING, st->pending_mask);
+    ds_lf_put_u32(block + DS_LF_AT_CARRY_LEN, (uint32_t)st->carry_len);
+    memcpy(block + DS_LF_AT_CARRY, st->carry, st->carry_len);
+    for (channel = 0u; channel < 2u; channel++) {
+        for (i = 0u; i < DS_LF_RS_TAPS; i++) {
+            int16_t value = st->resampler.history[channel][(st->resampler.pos + 1u + i) % DS_LF_RS_TAPS];
+
+            ds_lf_put_u16(block + DS_LF_AT_HISTORY + (channel * DS_LF_RS_TAPS + i) * 2u, (uint16_t)value);
+        }
+    }
+    ds_lf_put_u64(block + DS_LF_AT_PHASE, (uint64_t)st->resampler.phase);
+}
+
+/* the one set of rules for a host block beside the machine it belongs to: restore applies it to a file, capture to the live
+ * session, so nothing is written that would be refused. machine_time and held_mask come from the machine, never from the block. */
+static int ds_lf_state_valid(const uint8_t *block, uint64_t machine_time, uint32_t held_mask, uint64_t *out_frame_index)
+{
+    uint8_t head[DS_LF_AT_UNITS];
+    const uint8_t *carry = block + DS_LF_AT_CARRY;
+    uint64_t frame_index;
+    uint64_t units;
+    uint32_t carry_len;
+    uint32_t i;
+
+    memset(head, 0, sizeof head);
+    ds_lf_state_head(head);
+    if (memcmp(block, head, sizeof head) != 0) {
+        return 0;
+    }
+    if (!ds_lf_mask_ok(ds_lf_u32(block + DS_LF_AT_PENDING)) || !ds_lf_mask_ok(held_mask)) {
+        return 0;
+    }
+    if (machine_time < DS_LF_FRAME_MCLK + UINT64_C(1) || machine_time >= (UINT64_C(1) << 62u)) {
+        return 0;
+    }
+    frame_index = (machine_time - UINT64_C(1)) / DS_LF_FRAME_MCLK;
+    units = ds_lf_u64(block + DS_LF_AT_UNITS);
+    if (units < frame_index - UINT64_C(1) || units > (uint64_t)DS_LF_MAX_GUEST_UNITS) {
+        return 0;
+    }
+    /* the pending video carry is absent, or one whole line-0 record of the next frame to be presented */
+    carry_len = ds_lf_u32(block + DS_LF_AT_CARRY_LEN);
+    if (carry_len != 0u) {
+        if (carry_len > DS_LF_CARRY_MAX || !ds_lf_record_valid(carry, (uint64_t)carry_len) ||
+            (uint32_t)ds_lf_u16(carry + 16u) != carry_len || (uint64_t)ds_lf_u32(carry + 8u) != frame_index ||
+            ds_lf_u16(carry + 12u) != 0u) {
+            return 0;
+        }
+    }
+    for (i = carry_len; i < DS_LF_CARRY_MAX; i++) {
+        if (carry[i] != 0u) {
+            return 0;
+        }
+    }
+    if (ds_lf_u64(block + DS_LF_AT_PHASE) >= (uint64_t)DS_LF_RS_DEN) {
+        return 0;
+    }
+    *out_frame_index = frame_index;
+    return 1;
+}
+
+static void ds_lf_commit_carry(struct ds_lf_instance *st)
+{
+    memcpy(st->carry, st->host_block + DS_LF_AT_CARRY, DS_LF_CARRY_MAX);
+    st->carry_len = (size_t)ds_lf_u32(st->host_block + DS_LF_AT_CARRY_LEN);
+}
+
+/* the history goes in oldest first, so the newest entry is the last one, and the filtered value follows from it */
+static void ds_lf_commit_history(struct ds_lf_instance *st)
+{
+    uint32_t channel;
+    uint32_t i;
+
+    st->resampler.pos = DS_LF_RS_TAPS - 1u;
+    for (channel = 0u; channel < 2u; channel++) {
+        for (i = 0u; i < DS_LF_RS_TAPS; i++) {
+            st->resampler.history[channel][i] =
+                (int16_t)ds_lf_u16(st->host_block + DS_LF_AT_HISTORY + (channel * DS_LF_RS_TAPS + i) * 2u);
+        }
+        st->resampler.cur[channel] = ds_lf_rs_fir(st->resampler.history[channel], st->resampler.pos);
+    }
+}
 
 lf_status lf_get_snapshot_size(lf_instance *instance, size_t *required_bytes)
 {
@@ -853,34 +1064,94 @@ lf_status lf_get_snapshot_size(lf_instance *instance, size_t *required_bytes)
     if (!ds_lf_state(instance)->loaded) {
         return LF_INVALID_ARGUMENT;
     }
-    return LF_UNSUPPORTED;
+    *required_bytes = duospool_snapshot_size(DS_LF_STATE_BYTES);
+    return LF_OK;
 }
 
 lf_status lf_capture_snapshot(lf_instance *instance, uint8_t *destination, size_t capacity_bytes)
 {
-    (void)destination;
-    (void)capacity_bytes;
+    struct ds_lf_instance *st;
+    uint64_t frame_index = 0u;
+
     if (instance == NULL) {
         return LF_INVALID_ARGUMENT;
     }
-    if (!ds_lf_state(instance)->loaded) {
+    st = ds_lf_state(instance);
+    if (!st->loaded || destination == NULL) {
         return LF_INVALID_ARGUMENT;
     }
-    return LF_UNSUPPORTED;
+    if (capacity_bytes < duospool_snapshot_size(DS_LF_STATE_BYTES)) {
+        return LF_BUFFER_TOO_SMALL;
+    }
+    if (st->run_failed) {
+        return LF_INVALID_ARGUMENT;
+    }
+    /* a carry left behind by a failed video pass no longer belongs to the next frame, and is refused here */
+    ds_lf_state_encode(st, st->host_block);
+    if (!ds_lf_state_valid(st->host_block, st->machine_time, st->last_mask, &frame_index) || frame_index != st->frame_index) {
+        return LF_INVALID_ARGUMENT;
+    }
+    if (duospool_snapshot(st->machine, st->host_block, DS_LF_STATE_BYTES, destination, capacity_bytes) != DUOSPOOL_OK) {
+        return LF_INVALID_ARGUMENT;
+    }
+    return LF_OK;
 }
 
 lf_status lf_restore_snapshot(lf_instance *instance, const uint8_t *source, size_t extent_bytes)
 {
-    (void)source;
-    (void)extent_bytes;
+    struct ds_lf_instance *st;
+    duospool_restore_result result;
+    duospool_machine *machine;
+    void *machine_alloc;
+    uint64_t frame_index = 0u;
+    size_t size;
+
     if (instance == NULL) {
         return LF_INVALID_ARGUMENT;
     }
-    if (!ds_lf_state(instance)->loaded) {
+    st = ds_lf_state(instance);
+    if (!st->loaded || source == NULL) {
         return LF_INVALID_ARGUMENT;
     }
-    return LF_UNSUPPORTED;
+    size = duospool_snapshot_size(DS_LF_STATE_BYTES);
+    if (extent_bytes > size) {
+        return LF_LIMIT_EXCEEDED;
+    }
+    if (extent_bytes != size) {
+        return LF_INVALID_ARGUMENT;
+    }
+    /* rule-lf-restore: every check and the commit are below */
+    /* the file goes into the spare machine; the live machine and every other member stay as they are until all of it is accepted.
+     * A queued input event is never part of a capture, so a file that holds one is refused. */
+    memset(&result, 0, sizeof result);
+    if (duospool_restore(st->spare, source, extent_bytes, st->host_block, DS_LF_STATE_BYTES, &result) != DUOSPOOL_OK ||
+        result.pending_inputs != 0u ||
+        !ds_lf_state_valid(st->host_block, result.machine_time, result.held_mask, &frame_index)) {
+        return LF_INVALID_ARGUMENT;
+    }
+    /* commit: nothing below can fail */
+    machine = st->machine;
+    machine_alloc = st->machine_alloc;
+    st->machine = st->spare;
+    st->machine_alloc = st->spare_alloc;
+    st->spare = machine;
+    st->spare_alloc = machine_alloc;
+    st->pending_mask = ds_lf_u32(st->host_block + DS_LF_AT_PENDING);
+    ds_lf_commit_carry(st);
+    ds_lf_commit_history(st);
+    st->resampler.phase = (int64_t)ds_lf_u64(st->host_block + DS_LF_AT_PHASE);
+    /* the session counter never goes back, so the declared session bound holds across restores; frame_index follows the machine */
+    const uint64_t saved_units = ds_lf_u64(st->host_block + DS_LF_AT_UNITS);
+    st->cumulative_units = saved_units > st->cumulative_units ? saved_units : st->cumulative_units;
+    st->last_mask = result.held_mask;
+    st->have_pending = 1;
+    st->frame_index = frame_index;
+    st->machine_time = result.machine_time;
+    st->run_failed = 0;
+    return LF_OK;
 }
+
+/* ---- media: unsupported (LF-02) ---- */
 
 lf_status lf_copy_media(lf_instance *instance, uint8_t *destination, size_t capacity_bytes, lf_media_info *out)
 {
