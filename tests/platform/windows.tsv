@@ -15,6 +15,7 @@ run	target	dc_block_test
 run	target	state_golden
 skip	target	ds_headless	artifact.c relies on lstat symlink refusal and POSIX mkdir, so the headless runner is not claimed on Windows
 skip	target	ds_fuzz_replay	the fuzz corpus replay and its controls belong to the full gate, which does not run on Windows
+skip	target	ds_checkpoint_fuzz	the LibFuturo adapter that it fuzzes has no Windows target tag; the seeded run belongs to the full gate
 skip	target	ds_fuzz_${fuzz_target}	needs the clang libFuzzer runtime; built only by the fuzz preset
 skip	target	ds_fuzz_state	needs the clang libFuzzer runtime; built only by the fuzz preset
 skip	target	ds_fuzz_state_seed	seed writer of the fuzz preset

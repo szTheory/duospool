@@ -1218,6 +1218,43 @@ stage_state_fuzz() {
   echo "STATE_FUZZ_STAGE ok $sf_counts sanitized_cases=$sf_cases"
 }
 
+# checkpoint-fuzz (REFU-03; T-75-13 to T-75-15): the seeded mutation run over the provider restore under ASan and UBSan. The run without
+# resealing shows that the seal would otherwise mask every check, and the planted harness bug shows that the refusal invariant can fire.
+stage_checkpoint_fuzz() {
+  pa_sanitize_build ds_checkpoint_fuzz || return $?
+  cf_bin=build/sanitize/ds_checkpoint_fuzz
+  if [ ! -x "$cf_bin" ]; then
+    echo "HARNESS_ERROR $cf_bin is missing after the build"
+    return 2
+  fi
+  cf_t0=$(date +%s)
+  if state_alarm 60 "$cf_bin" > "$tmp/checkpoint-fuzz.out" 2>&1; then cf_r=0; else cf_r=$?; fi
+  if [ "$cf_r" -ne 0 ]; then
+    cat "$tmp/checkpoint-fuzz.out"
+    [ "$cf_r" -eq 2 ] && return 2
+    return 1
+  fi
+  cf_secs=$(( $(date +%s) - cf_t0 ))
+  if state_alarm 60 "$cf_bin" --iterations 64 --no-reseal > "$tmp/checkpoint-noreseal.out" 2>&1; then cf_r=0; else cf_r=$?; fi
+  if [ "$cf_r" -ne 1 ] || ! grep -qx 'CHECKPOINT_FUZZ_VACUOUS accepted=0' "$tmp/checkpoint-noreseal.out"; then
+    echo "CONTROL BROKEN checkpoint-fuzz-no-reseal (exit $cf_r, wanted 1 with CHECKPOINT_FUZZ_VACUOUS accepted=0)"
+    sed 's/^/  /' "$tmp/checkpoint-noreseal.out"
+    return 1
+  fi
+  if state_alarm 60 "$cf_bin" --iterations 64 --plant drift > "$tmp/checkpoint-plant.out" 2>&1; then cf_r=0; else cf_r=$?; fi
+  if [ "$cf_r" -ne 1 ] || ! grep -qx 'INVARIANT checkpoint: a refused input changed the live session' "$tmp/checkpoint-plant.out"; then
+    echo "CONTROL BROKEN checkpoint-fuzz-plant-drift (exit $cf_r, wanted 1 with the refusal invariant)"
+    sed 's/^/  /' "$tmp/checkpoint-plant.out"
+    return 1
+  fi
+  cf_counts=$(sed -n 's/^CHECKPOINT_FUZZ \(iterations=.*\)$/\1/p' "$tmp/checkpoint-fuzz.out")
+  if [ -z "$cf_counts" ]; then
+    echo "HARNESS_ERROR the checkpoint fuzz run printed no result line"
+    return 2
+  fi
+  echo "CHECKPOINT_FUZZ_STAGE ok $cf_counts seconds=$cf_secs"
+}
+
 # state-golden (SLOT-02): the reference rows of tests/state/golden.tsv. scripts/state-golden compares them with the file and with
 # every committed copy of it.
 state_golden_prepare() {
@@ -3815,6 +3852,7 @@ check conformance-trace-video-audio-and-toy-controls
 check scripts/check
 target ds_bench
 target ds_canary
+target ds_checkpoint_fuzz
 target ds_fuzz_${fuzz_target}
 target ds_fuzz_replay
 target ds_fuzz_state
@@ -13861,6 +13899,7 @@ run_stage state stage_state
 run_stage state-negatives stage_state_negatives
 run_stage state-crossbuild stage_state_crossbuild
 run_stage state-fuzz stage_state_fuzz
+run_stage checkpoint-fuzz stage_checkpoint_fuzz
 run_stage state-golden stage_state_golden
 run_stage state-golden-negatives stage_state_golden_negatives
 run_stage baseline stage_baseline

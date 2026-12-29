@@ -141,6 +141,15 @@ add_executable(ds_fuzz_replay tests/fuzz/replay_main.c tests/fuzz/target_loader.
 target_link_libraries(ds_fuzz_replay PRIVATE duospool)
 target_include_directories(ds_fuzz_replay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz ${CMAKE_CURRENT_SOURCE_DIR}/src/runner)
 
+# The fuzz target of the provider restore (REFU-03): the LibFuturo adapter is the fuzzed surface, so its source is compiled straight into the target (the fuzz preset does not build the LibFuturo library).
+# ds_checkpoint_fuzz is the seeded, fixed-iteration run of the fast gate (stage checkpoint-fuzz, under the sanitize preset). The adapter has no Windows target tag, so neither target is built there.
+add_library(ds_fuzz_checkpoint_target OBJECT tests/fuzz/target_checkpoint.c hosts/libfuturo/libfuturo_adapter.c)
+target_include_directories(ds_fuzz_checkpoint_target PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/hosts/libfuturo
+                           ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz)
+add_executable(ds_checkpoint_fuzz tests/fuzz/checkpoint_fuzz.c $<TARGET_OBJECTS:ds_fuzz_checkpoint_target>)
+target_link_libraries(ds_checkpoint_fuzz PRIVATE duospool)
+target_include_directories(ds_checkpoint_fuzz PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz)
+
 set(DS_FUZZ OFF CACHE BOOL "Also build the libFuzzer executables ds_fuzz_loader and ds_fuzz_script (the fuzz preset)")
 set(DS_LIBFUZZER_ARCHIVE "" CACHE FILEPATH "A libFuzzer archive to link by explicit path instead of -fsanitize=fuzzer (macOS best effort, unclaimed)")
 if(DS_FUZZ)
