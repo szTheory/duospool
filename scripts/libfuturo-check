@@ -79,11 +79,21 @@ sizes_sample() {
   echo "LF_SIZE_RESULT ok sizes=2 frames=8 evidence=E0-repeatability-only"
 }
 
-# the continuation log: one case line and one summary line
-continuation_case='LF_CONTINUATION_CASE ok config=duospool-hucard-default point=input-pending target=fresh frames=28'
-continuation_result='LF_CONTINUATION ok cases=1 evidence=E0-repeatability-only'
+# the continuation log: per configuration one fixture line and a case line for every capture point into every target, then one
+# summary line. continuation_lines prints every line required before the summary.
+continuation_lines() {
+  for cl_config in duospool-hucard-default duospool-hucard-pc-engine; do
+    echo "LF_CONTINUATION_FIXTURE ok config=$cl_config frames=68 changed=67 lr_differ=1 input_seen=1"
+    for cl_target in fresh used-ahead used-behind; do
+      for cl_point in after-load input-pending held later; do
+        echo "LF_CONTINUATION_CASE ok config=$cl_config point=$cl_point target=$cl_target frames=28"
+      done
+    done
+  done
+}
+continuation_result='LF_CONTINUATION ok cases=24 evidence=E0-repeatability-only'
 continuation_sample() {
-  echo "$continuation_case"
+  continuation_lines
   echo "$continuation_result"
 }
 
@@ -155,8 +165,13 @@ if [ "$continuation" -eq 1 ]; then
   [ -s "$cfile" ] || file_error empty_file
   if grep -q ' FAIL' "$cfile"; then fail continuation_fail_line; fi
   case_count=$(grep -c '^LF_CONTINUATION_CASE ' "$cfile" || true)
-  [ "$case_count" -eq 1 ] || fail "continuation_case_count_$case_count"
-  [ "$(grep -Fxc "$continuation_case" "$cfile" || true)" -eq 1 ] || fail continuation_case
+  [ "$case_count" -eq 24 ] || fail "continuation_case_count_$case_count"
+  while IFS= read -r line; do
+    count=$(grep -Fxc "$line" "$cfile" || true)
+    [ "$count" -eq 1 ] || fail "continuation_line_${line%% *}_count_$count"
+  done <<EOF
+$(continuation_lines)
+EOF
   [ "$(grep -Fxc "$continuation_result" "$cfile" || true)" -eq 1 ] || fail continuation_result
   echo "LIBFUTURO_RESULTS ok"
   exit 0
