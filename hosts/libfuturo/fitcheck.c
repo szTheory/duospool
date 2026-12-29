@@ -57,6 +57,7 @@ _Static_assert(DS_LIBFUTURO_MAX_CONTENT == DS_ROM_CAP, "the libfuturo content ca
 #define LF_STRIDE ((size_t)LF_WIDTH * 3u)
 #define LF_EXTENT (LF_STRIDE * (size_t)LF_HEIGHT)
 #define LF_FRAME_MCLK UINT64_C(358995)
+#define LF_LINE_MCLK UINT64_C(1365)
 #define LF_VIDEO_CAP (1024u * 1024u)
 #define LF_CARRY_MAX 2792u
 #define LF_VIDEO_HEADER 64u
@@ -1465,10 +1466,11 @@ done:
 #define LF_SESSION_UNITS UINT64_C(1000000)
 
 /* the refused restores, in the order they are tried and printed */
-enum { LF_ROW_LONG, LF_ROW_TRUNCATED, LF_ROW_DAMAGED, LF_ROW_BUILD, LF_ROW_TARGET, LF_ROW_CONSOLE, LF_ROW_QUEUED, LF_ROW_COUNTER, LF_ROWS };
+enum { LF_ROW_LONG, LF_ROW_TRUNCATED, LF_ROW_DAMAGED, LF_ROW_BUILD, LF_ROW_TARGET, LF_ROW_CONSOLE, LF_ROW_QUEUED, LF_ROW_MID_FRAME,
+       LF_ROW_COUNTER, LF_ROWS };
 
-static const char *const lf_row_names[LF_ROWS] = {"long",         "truncated",     "damaged",      "other_build",
-                                                  "other_target", "other_console", "queued_input", "counter_over"};
+static const char *const lf_row_names[LF_ROWS] = {"long",          "truncated",    "damaged",   "other_build", "other_target",
+                                                  "other_console", "queued_input", "mid_frame", "counter_over"};
 
 static int lf_state_fail(const char *reason)
 {
@@ -1494,12 +1496,16 @@ static void lf_state_flip(uint8_t *state, size_t size, size_t block_at)
     lf_state_patch(state, size, block_at, &value, 1u);
 }
 
-/* A state with one input event queued, which no capture of the adapter holds: a direct machine at the same machine time as a fresh
- * load, with the host bytes of a good state. The same bytes without the event must restore in scratch, so the event is the only
+/* The two states no capture of the adapter holds, each made on a direct machine that starts at the machine time of a fresh load and
+ * carries the host bytes of a good state: one with an input event queued, and one whose machine has run a line past the frame
+ * boundary, further than any capture stops. The state before that one change must restore in scratch, so the change is the only
  * difference the refusal can come from. */
-static int lf_queued_state(const uint8_t *rom, size_t rom_size, const uint8_t *good, size_t size, lf_instance *scratch, uint8_t *out)
+static int lf_unwritten_state(const uint8_t *rom, size_t rom_size, const uint8_t *good, size_t size, lf_instance *scratch,
+                              int mid_frame, uint8_t *out)
 {
     struct lf_direct *d = (struct lf_direct *)calloc(1u, sizeof *d);
+    duospool_run_request request;
+    duospool_run_result result;
     duospool_input_event event;
     int ok = 0;
 
@@ -1510,12 +1516,20 @@ static int lf_queued_state(const uint8_t *rom, size_t rom_size, const uint8_t *g
     if (d->video_sink != NULL && lf_direct_boot(d, rom, rom_size) && lf_direct_skip_boot_frame(d) &&
         duospool_snapshot(d->machine, good + LF_STATE_HOST_AT, LF_STATE_HOST_BYTES, out, size) == DUOSPOOL_OK &&
         lf_restore_snapshot(scratch, out, size) == LF_OK) {
-        memset(&event, 0, sizeof event);
-        event.at = d->machine_time + UINT64_C(1000000);
-        event.port = 1u;
-        event.mask = 0x01u;
-        ok = duospool_input_push(d->machine, &event, 1u) == DUOSPOOL_OK &&
-             duospool_snapshot(d->machine, good + LF_STATE_HOST_AT, LF_STATE_HOST_BYTES, out, size) == DUOSPOOL_OK;
+        if (mid_frame) {
+            memset(&request, 0, sizeof request);
+            request.struct_size = (uint32_t)sizeof request;
+            request.until_mclk = LF_FRAME_MCLK + UINT64_C(1) + LF_LINE_MCLK;
+            memset(&result, 0, sizeof result);
+            ok = duospool_run(d->machine, &request, &result) == DUOSPOOL_OK && result.reason == DUOSPOOL_RUN_UNTIL;
+        } else {
+            memset(&event, 0, sizeof event);
+            event.at = d->machine_time + UINT64_C(1000000);
+            event.port = 1u;
+            event.mask = 0x01u;
+            ok = duospool_input_push(d->machine, &event, 1u) == DUOSPOOL_OK;
+        }
+        ok = ok && duospool_snapshot(d->machine, good + LF_STATE_HOST_AT, LF_STATE_HOST_BYTES, out, size) == DUOSPOOL_OK;
     }
     lf_direct_release(d);
     free(d);
@@ -1622,8 +1636,12 @@ static int lf_check_state_refusals(const uint8_t *rom, size_t rom_size)
         code = lf_state_fail("console_state");
         goto done;
     }
-    if (!lf_queued_state(rom, rom_size, good, size, scratch, rows + (size_t)LF_ROW_QUEUED * (size + 1u))) {
+    if (!lf_unwritten_state(rom, rom_size, good, size, scratch, 0, rows + (size_t)LF_ROW_QUEUED * (size + 1u))) {
         code = lf_state_fail("queued_state");
+        goto done;
+    }
+    if (!lf_unwritten_state(rom, rom_size, good, size, scratch, 1, rows + (size_t)LF_ROW_MID_FRAME * (size + 1u))) {
+        code = lf_state_fail("mid_frame_state");
         goto done;
     }
     for (i = 0u; i < LF_ROWS; i++) {

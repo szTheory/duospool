@@ -105,7 +105,7 @@ The adapter provides the three snapshot operations. A state is taken between
 |-----------|--------|
 | `lf_get_snapshot_size` | `LF_OK` with one constant size. `LF_INVALID_ARGUMENT` for a NULL pointer or before a load. |
 | `lf_capture_snapshot` | `LF_OK` writes exactly that size. `LF_BUFFER_TOO_SMALL` for less capacity, with nothing written. `LF_INVALID_ARGUMENT` for a NULL pointer, before a load, after a failed run, or when the pending video record does not belong to the next frame. |
-| `lf_restore_snapshot` | `LF_OK` continues the saved session. `LF_LIMIT_EXCEEDED` for more bytes than the size. `LF_INVALID_ARGUMENT` for anything else: fewer bytes, damage, other content, another console configuration, another build or target, or a field out of range. A refused restore changes nothing. |
+| `lf_restore_snapshot` | `LF_OK` continues the saved session. `LF_LIMIT_EXCEEDED` for more bytes than the size. `LF_INVALID_ARGUMENT` for anything else: fewer bytes, damage, other content, another console configuration, another build or target, a machine that is not at a frame boundary, or a field out of range. A refused restore changes nothing. |
 
 **What a state carries.** The whole machine, as a core checkpoint, and the
 adapter's own continuation: input set but not yet applied, the pending video

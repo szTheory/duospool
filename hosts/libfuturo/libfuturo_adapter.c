@@ -70,6 +70,8 @@
 #define DS_LF_HEIGHT 240u
 /* 263 lines * 1365 master clocks per line, the 59.826 fps binding */
 #define DS_LF_FRAME_MCLK UINT64_C(358995)
+/* one line. A run ends with the instruction in flight, which takes far less than this past the run boundary */
+#define DS_LF_LINE_MCLK UINT64_C(1365)
 /* one frame of DSVR records: (frame_lines + 1) * max record (2792) is 737088; 1 MiB is the stated sink size */
 #define DS_LF_VIDEO_CAP (1024u * 1024u)
 /* the longest DSVR v1 line record, 64-byte header + 2728-byte payload; one next-frame line-0 record is carried */
@@ -1005,7 +1007,10 @@ static int ds_lf_state_valid(const uint8_t *block, uint64_t machine_time, uint32
     if (!ds_lf_mask_ok(ds_lf_u32(block + DS_LF_AT_PENDING)) || !ds_lf_mask_ok(held_mask)) {
         return 0;
     }
-    if (machine_time < DS_LF_FRAME_MCLK + UINT64_C(1) || machine_time >= (UINT64_C(1) << 62u)) {
+    /* a capture is taken between advances, so its machine stands just past a frame boundary: a state from inside a frame would
+     * make the next advance present a part of one */
+    if (machine_time < DS_LF_FRAME_MCLK + UINT64_C(1) || machine_time >= (UINT64_C(1) << 62u) ||
+        (machine_time - UINT64_C(1)) % DS_LF_FRAME_MCLK >= DS_LF_LINE_MCLK) {
         return 0;
     }
     frame_index = (machine_time - UINT64_C(1)) / DS_LF_FRAME_MCLK;
