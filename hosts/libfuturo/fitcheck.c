@@ -1406,7 +1406,8 @@ static uint32_t lf_ct_configuration(const uint8_t *rom, size_t rom_size, const c
 
     for (p = 0u; p < LF_CT_POINTS; p++) {
         target = lf_ct_open(rom, rom_size, configuration_id);
-        if (target == NULL || !lf_ct_hold(target, 0x40u, LF_CT_BEHIND, video, audio) || /* DOWN, then RUN not yet advanced */
+        /* Button I held, so a restore that keeps the target's own last mask never applies a saved press of it; then RUN, not yet advanced */
+        if (target == NULL || !lf_ct_hold(target, 0x01u, LF_CT_BEHIND, video, audio) ||
             !lf_ct_hold(target, 0x08u, 0u, video, audio)) {
             lf_destroy(&target);
             return reasons | LF_CT_STATUS;

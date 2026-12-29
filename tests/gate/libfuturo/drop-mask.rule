@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A red control of the libfuturo negatives stage (phase 74). The restore does not take the held pad level of the saved machine, so the
+# target keeps the mask it last applied itself. Where that equals the saved press that was not yet applied, the press never reaches the
+# guest. The quick continuation run must fail with reason video.
+tag=rule-libfuturo-drop-mask
+file=hosts/libfuturo/libfuturo_adapter.c
+anchor=st->last_mask = result.held_mask;
+replace=(void)st;

@@ -9821,7 +9821,7 @@ stage_libfuturo_negatives() {
     lf_bad=1
     echo "CONTROL BROKEN libfuturo-notice-pin"
   fi
-  # 12-18. the restore itself and each carried field of a saved state (phase 74). The unmutated quick run must pass first; then a
+  # 12-19. the restore itself and each carried field of a saved state (phase 74). The unmutated quick run must pass first; then a
   # control is good only when its adapter compiles, the run exits 1 and the failure line carries the required reason.
   if [ ! -f build/gate/fixtures/lf-resume.pce ]; then
     echo "HARNESS_ERROR build/gate/fixtures/lf-resume.pce is missing after the fixture build"
@@ -9836,12 +9836,13 @@ stage_libfuturo_negatives() {
   fi
   lf_any='([a-z]+,)*'
   lf_more='(,[a-z]+)*'
-  lf_mutants='restore-skip drop-pending drop-carry drop-history drop-phase drop-counter counter-saved'
+  lf_mutants='restore-skip drop-pending drop-mask drop-carry drop-history drop-phase drop-counter counter-saved'
   # the mutants share nothing but the read-only tree, so each compiles and runs as its own job
   for lf_name in $lf_mutants; do
     case $lf_name in
       restore-skip) lf_want="${lf_any}video$lf_more" ;;
       drop-pending) lf_want="${lf_any}input$lf_more" ;;
+      drop-mask) lf_want="${lf_any}video$lf_more" ;;
       drop-carry) lf_want=recapture ;; # the carried line is blank: nothing but the capture after the restore may see it
       drop-history) lf_want="${lf_any}audio$lf_more" ;;
       drop-phase) lf_want="${lf_any}(audio|samples)$lf_more" ;;
@@ -9857,7 +9858,7 @@ stage_libfuturo_negatives() {
       echo "CONTROL BROKEN libfuturo-$lf_name"
     fi
   done
-  # 19-21. the checker on the two save-state logs: the real ones when they pass, otherwise the canonical samples
+  # 20-22. the checker on the two save-state logs: the real ones when they pass, otherwise the canonical samples
   if [ -f build/gate/libfuturo-continuation.out ] &&
       sh "$here/libfuturo-check" --continuation build/gate/libfuturo-continuation.out > /dev/null 2>&1; then
     lf_cont_log=build/gate/libfuturo-continuation.out
@@ -9895,7 +9896,7 @@ stage_libfuturo_negatives() {
     fi
   done
   [ "$lf_bad" -eq 0 ] || return 1
-  echo "LIBFUTURO_NEG_RESULT ok controls=24 evidence=E0-repeatability-only"
+  echo "LIBFUTURO_NEG_RESULT ok controls=25 evidence=E0-repeatability-only"
   return 0
 }
 
