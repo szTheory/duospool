@@ -125,10 +125,19 @@ session at 0.
 host sends its current pad with `lf_set_input` afterwards. The SHA-256 at the
 end of a state detects damage only; it is not authentication.
 
+**What was observed.** The gate saves a session of the authored `lf_resume`
+fixture at four points (right after load, with input set and not yet applied,
+with a button held, and later), on both console configurations. Each state
+continued for 28 frames with the same pictures, audio and sampled buttons as a
+session that was never saved: in a fresh instance, in instances that had counted
+more or fewer frames, and in a second process reading the state files. A build
+with another build identifier refused all of those files.
+
 **Not covered.** Save media is not provided, so a player that quits without
 taking a state loses its progress. The evidence is E0, from the native gate
-build. Save states of the wasm64 browser provider are not yet proved, and its
-`provider.json` still says `"saveStates": false`.
+build on the host that runs it; nothing here is shown for a state moved between
+hosts or targets. Save states of the wasm64 browser provider are not yet proved,
+and its `provider.json` still says `"saveStates": false`.
 
 ## Console default
 
@@ -191,13 +200,21 @@ build/gate/hosts/libfuturo/libfuturo_fitcheck \
   --rom build/gate/fixtures/consumer-io.pce --frames 60
 ```
 
-`--check-resampler` needs no ROM. `--continuation` saves a session between
-`lf_set_input` and `lf_advance`, restores it in a fresh instance and compares
-it with a session that was never saved. `--check-state-refusals` tries states
-that must be refused and checks that the session is unchanged, and that a
-restore never lowers the session counter. `--dump-pcm FILE` writes the
-adapter's raw audio for 60 frames with no input. Exit 0 is a pass, 1 a failed
-check, 2 a usage or missing-artifact error.
+`--check-resampler` needs no ROM. `--check-state-refusals` tries states that
+must be refused and checks that the session is unchanged, and that a restore
+never lowers the session counter. `--dump-pcm FILE` writes the adapter's raw
+audio for 60 frames with no input. Exit 0 is a pass, 1 a failed check, 2 a
+usage or missing-artifact error.
+
+The save-state modes take `--rom build/gate/fixtures/lf-resume.pce`:
+
+| Mode | What it does |
+|------|--------------|
+| `--continuation` | Restores the states of four points of both console configurations into fresh and used instances and compares each with a session that was never saved. |
+| `--continuation-quick` | The same for the default configuration only. |
+| `--continuation-write DIR` | Saves those states as files in `DIR` and prints what followed each. |
+| `--continuation-read DIR` | Restores the files in another process and prints the same lines. |
+| `--continuation-refuse DIR` | Requires every file to be refused, which is the expected result for a build with another identifier only. |
 
 ## Evidence limit
 

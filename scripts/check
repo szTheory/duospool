@@ -9428,12 +9428,13 @@ libfuturo_notice_ok() {
 }
 
 # libfuturo_scratch_build ADAPTER OUT [FLAG...]: the fit check against one adapter source, compiled with the gate flags against the
-# built archive, for a build with another identifier or a mutated adapter. Not a stage_* function.
+# built archive, for a build with another identifier or a mutated adapter. -O2 only shortens the runs: the archive is a debug
+# build, and unoptimized hashing and filtering here would cost about a third of each run. Not a stage_* function.
 libfuturo_scratch_build() {
   lf_sb_src=$1
   lf_sb_out=$2
   shift 2
-  "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv "$@" \
+  "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv -O2 "$@" \
     -I "$root/include" -I "$root/hosts/libfuturo" -I "$root/src/core" \
     "$lf_sb_src" "$root/hosts/libfuturo/fitcheck.c" "$root/src/core/sha256.c" \
     build/gate/libduospool.a -o "$lf_sb_out"

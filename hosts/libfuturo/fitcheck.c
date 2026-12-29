@@ -11,12 +11,22 @@
  * refusals are observed, never declared. Every result is E0 repeatability/integration evidence only, never an accuracy,
  * compatibility or adoption claim.
  *
- * usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] [--continuation] [--check-state-refusals]
+ * usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] [--continuation] [--continuation-quick]
+ *        [--continuation-write DIR | --continuation-read DIR | --continuation-refuse DIR] [--check-state-refusals]
  *        [--dump-pcm FILE] | --check-sizes ROM_A ROM_B | --check-resampler
  *   --check-contract  runs the boundary-refusal checks (profile struct_size, the lf_advance preflight including a wrapping
  *                     stride) instead of the 60-frame run
- *   --continuation    saves a session between lf_set_input and lf_advance, restores it in a fresh instance and compares that
- *                     instance frame by frame with a session that was never saved, instead of the 60-frame run
+ *   --continuation    saves a session of each configuration at four points, restores every state into a fresh instance and into
+ *                     instances that have counted more or fewer frames, and compares each frame by frame with a session that was
+ *                     never saved, instead of the 60-frame run. The ROM must be the lf_resume fixture.
+ *   --continuation-quick
+ *                     the same for the default configuration only
+ *   --continuation-write DIR
+ *                     saves the states of --continuation as files in DIR and prints what the saved session did after each
+ *   --continuation-read DIR
+ *                     restores those files in this process and prints the same lines, to be compared byte for byte
+ *   --continuation-refuse DIR
+ *                     requires this build to refuse every one of those files, as a build with another identifier must
  *   --check-state-refusals
  *                     checks that a short, long, damaged, foreign or out-of-range state is refused without disturbing the
  *                     session, and that a restore never lowers the session counter, instead of the 60-frame run
@@ -975,10 +985,22 @@ static int lf_check_resampler(void)
 #define LF_STATE_UNITS_AT 172u
 #define LF_STATE_SEAL_BYTES 32u
 
-/* the timeline by advance index; the state is captured at index LF_CT_POINT, after that index's lf_set_input */
+/* the timeline by advance index: Button I at 12-23 and 46-53, Button II at 32-35. A state is captured at each point, after that
+ * index's lf_set_input, and a session restored from it runs LF_CT_AFTER advances. */
 #define LF_CT_FRAMES 68u
-#define LF_CT_POINT 12u
 #define LF_CT_AFTER 28u
+#define LF_CT_POINTS 4u
+#define LF_CT_CONFIGS 2u
+/* the advances a used target has run before it is restored: more than every point, and fewer than all but the first */
+#define LF_CT_AHEAD 75u
+#define LF_CT_BEHIND 2u
+/* the control frames searched for the Button I colour of the fixture, RGB 0,36,0: one with it held, one before any press */
+#define LF_CT_HELD_FRAME 18u
+#define LF_CT_FREE_FRAME 4u
+
+static const char *const lf_ct_configs[LF_CT_CONFIGS] = {"duospool-hucard-default", "duospool-hucard-pc-engine"};
+static const char *const lf_ct_point_names[LF_CT_POINTS] = {"after-load", "input-pending", "held", "later"};
+static const unsigned lf_ct_points[LF_CT_POINTS] = {0u, 12u, 20u, 40u};
 
 /* why a comparison failed, one bit per name, printed in this order */
 #define LF_CT_STATUS 0x001u
@@ -991,9 +1013,10 @@ static int lf_check_resampler(void)
 #define LF_CT_RECAPTURE 0x080u
 #define LF_CT_FINAL 0x100u
 #define LF_CT_SOURCE 0x200u
+#define LF_CT_FIXTURE 0x400u
 
-static const char *const lf_ct_reasons[] = {"status",  "flags", "input",     "counter", "samples",
-                                            "video",   "audio", "recapture", "final",   "source"};
+static const char *const lf_ct_reasons[] = {"status", "flags",     "input", "counter", "samples", "video",
+                                            "audio",  "recapture", "final", "source",  "fixture"};
 
 struct lf_ct_frame {
     lf_status status;
@@ -1004,6 +1027,15 @@ struct lf_ct_frame {
     size_t samples;
     uint8_t video[32];
     uint8_t audio[32];
+};
+
+/* one configuration: the control, which never captures, and the source, an equal session that captures along the way */
+struct lf_ct_run {
+    struct lf_ct_frame control[LF_CT_FRAMES];
+    struct lf_ct_frame source[LF_CT_FRAMES];
+    uint8_t *at_point[LF_CT_POINTS]; /* the source's state at each point */
+    uint8_t *at_end[LF_CT_POINTS];   /* ... and LF_CT_AFTER advances after it */
+    size_t size;
 };
 
 static uint32_t lf_ct_mask(unsigned index)
@@ -1035,19 +1067,22 @@ static lf_instance *lf_ct_open(const uint8_t *rom, size_t rom_size, const char *
     return inst;
 }
 
-/* call lf_set_input only where the timeline changes, as a host would */
-static int lf_ct_follow(lf_instance *inst, unsigned index)
+static int lf_ct_input(lf_instance *inst, uint32_t mask)
 {
     lf_input input;
-    uint32_t mask = lf_ct_mask(index);
 
-    if (mask == (index == 0u ? 0u : lf_ct_mask(index - 1u))) {
-        return 1;
-    }
     memset(&input, 0, sizeof input);
     input.struct_size = sizeof input;
     input.buttons = mask;
     return lf_set_input(inst, &input) == LF_OK;
+}
+
+/* call lf_set_input only where the timeline changes, as a host would */
+static int lf_ct_follow(lf_instance *inst, unsigned index)
+{
+    uint32_t mask = lf_ct_mask(index);
+
+    return mask == (index == 0u ? 0u : lf_ct_mask(index - 1u)) || lf_ct_input(inst, mask);
 }
 
 /* one advance into the caller's buffers, recorded */
@@ -1077,6 +1112,20 @@ static void lf_ct_advance(lf_instance *inst, uint8_t *video, int16_t *audio, str
     frame->samples = result.audio_produced_samples;
     ds_sha256(video, LF_EXTENT, frame->video);
     ds_sha256((const uint8_t *)audio, frame->samples * sizeof(int16_t), frame->audio);
+}
+
+/* set a mask and advance that many times; 1 when every call succeeded */
+static int lf_ct_hold(lf_instance *inst, uint32_t mask, unsigned advances, uint8_t *video, int16_t *audio)
+{
+    struct lf_ct_frame frame;
+    unsigned i;
+    int ok = lf_ct_input(inst, mask);
+
+    for (i = 0u; i < advances; i++) {
+        lf_ct_advance(inst, video, audio, &frame);
+        ok = ok && frame.status == LF_OK;
+    }
+    return ok;
 }
 
 static uint32_t lf_ct_differences(const struct lf_ct_frame *got, const struct lf_ct_frame *want, uint64_t want_units)
@@ -1140,94 +1189,268 @@ static int lf_ct_captures(lf_instance *inst, const uint8_t *want, size_t size, u
     return same;
 }
 
-/* The control runs every frame and never captures. The source runs the same timeline and captures twice. The fresh target restores
- * the first capture and must continue as the control did. A failed comparison never ends the run early: the reasons are collected
- * and printed together. */
-static int lf_check_continuation(const uint8_t *rom, size_t rom_size)
+/* 1 when some pixel of the surface has this colour */
+static int lf_ct_has_pixel(const uint8_t *video, uint8_t red, uint8_t green, uint8_t blue)
 {
-    lf_instance *control = NULL;
-    lf_instance *source = NULL;
-    lf_instance *target = NULL;
-    uint8_t *video = (uint8_t *)malloc(LF_EXTENT);
-    int16_t *audio = (int16_t *)malloc((size_t)LF_AUDIO_CAP * sizeof *audio);
-    struct lf_ct_frame *frames = (struct lf_ct_frame *)malloc((size_t)LF_CT_FRAMES * sizeof *frames);
-    struct lf_ct_frame got;
-    uint8_t *first = NULL;
-    uint8_t *last = NULL;
-    size_t size = 0u;
-    uint32_t reasons = 0u;
+    size_t at;
+
+    for (at = 0u; at < LF_EXTENT; at += 3u) {
+        if (video[at] == red && video[at + 1u] == green && video[at + 2u] == blue) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* 1 when the two channels of one block are not identical and neither of them is constant */
+static int lf_ct_stereo(const int16_t *audio, size_t samples)
+{
+    int differ = 0;
+    int left = 0;
+    int right = 0;
+    size_t i;
+
+    for (i = 0u; i + 1u < samples; i += 2u) {
+        differ |= audio[i] != audio[i + 1u];
+        left |= audio[i] != audio[0];
+        right |= audio[i + 1u] != audio[1];
+    }
+    return differ && left && right;
+}
+
+/* The control runs every frame of the timeline and never captures. Its frames also show that the fixture can expose a loss: every
+ * picture differs from the one before, the two audio channels differ and move in every block, and a press changes the picture. */
+static uint32_t lf_ct_control(const uint8_t *rom, size_t rom_size, const char *configuration_id, uint8_t *video, int16_t *audio,
+                              struct lf_ct_run *run)
+{
+    lf_instance *control = lf_ct_open(rom, rom_size, configuration_id);
+    unsigned changed = 0u;
+    int lr_differ = 1;
+    int held_seen = 0;
+    int free_seen = 1;
+    int input_seen;
+    int ok = control != NULL;
+    int good;
+    unsigned i;
+
+    for (i = 0u; ok && i < LF_CT_FRAMES; i++) {
+        ok = lf_ct_follow(control, i);
+        lf_ct_advance(control, video, audio, &run->control[i]);
+        ok = ok && run->control[i].status == LF_OK;
+        if (!ok) {
+            break;
+        }
+        if (i > 0u && memcmp(run->control[i].video, run->control[i - 1u].video, 32u) != 0) {
+            changed++;
+        }
+        lr_differ &= lf_ct_stereo(audio, run->control[i].samples);
+        if (i == LF_CT_HELD_FRAME) {
+            held_seen = lf_ct_has_pixel(video, 0x00u, 0x24u, 0x00u);
+        } else if (i == LF_CT_FREE_FRAME) {
+            free_seen = lf_ct_has_pixel(video, 0x00u, 0x24u, 0x00u);
+        }
+    }
+    lf_destroy(&control);
+    if (!ok) {
+        return LF_CT_STATUS;
+    }
+    input_seen = held_seen && !free_seen;
+    good = changed == LF_CT_FRAMES - 1u && lr_differ && input_seen;
+    printf("LF_CONTINUATION_FIXTURE %s config=%s frames=%u changed=%u lr_differ=%d input_seen=%d\n", good ? "ok" : "FAIL",
+           configuration_id, LF_CT_FRAMES, changed, lr_differ, input_seen);
+    return good ? 0u : LF_CT_FIXTURE;
+}
+
+/* The source runs the same timeline and captures at every point and LF_CT_AFTER advances later. 1 when every call succeeded. */
+static int lf_ct_source(const uint8_t *rom, size_t rom_size, const char *configuration_id, uint8_t *video, int16_t *audio,
+                        struct lf_ct_run *run)
+{
+    lf_instance *source = lf_ct_open(rom, rom_size, configuration_id);
+    int ok = source != NULL && lf_get_snapshot_size(source, &run->size) == LF_OK;
+    unsigned i;
+    unsigned p;
+
+    for (i = 0u; ok && i < LF_CT_FRAMES; i++) {
+        ok = lf_ct_follow(source, i);
+        for (p = 0u; p < LF_CT_POINTS; p++) {
+            if (i == lf_ct_points[p]) {
+                run->at_point[p] = lf_ct_capture(source, run->size);
+                ok = ok && run->at_point[p] != NULL;
+            }
+        }
+        lf_ct_advance(source, video, audio, &run->source[i]);
+        ok = ok && run->source[i].status == LF_OK;
+        for (p = 0u; p < LF_CT_POINTS; p++) {
+            if (i == lf_ct_points[p] + LF_CT_AFTER - 1u) {
+                run->at_end[p] = lf_ct_capture(source, run->size);
+                ok = ok && run->at_end[p] != NULL;
+            }
+        }
+    }
+    lf_destroy(&source);
+    return ok;
+}
+
+static void lf_ct_run_release(struct lf_ct_run *run)
+{
+    unsigned p;
+
+    for (p = 0u; p < LF_CT_POINTS; p++) {
+        free(run->at_point[p]);
+        free(run->at_end[p]);
+    }
+    memset(run, 0, sizeof *run);
+}
+
+static void lf_ct_print_reasons(uint32_t reasons)
+{
     const char *separator = "";
     unsigned i;
-    int code = 2;
 
-    if (video == NULL || audio == NULL || frames == NULL) {
-        fprintf(stderr, "libfuturo_fitcheck: out of memory\n");
-        goto done;
-    }
-    control = lf_ct_open(rom, rom_size, "duospool-hucard-default");
-    source = lf_ct_open(rom, rom_size, "duospool-hucard-default");
-    target = lf_ct_open(rom, rom_size, "duospool-hucard-default");
-    if (control == NULL || source == NULL || target == NULL || lf_get_snapshot_size(source, &size) != LF_OK) {
-        reasons |= LF_CT_STATUS;
-        goto report;
-    }
-    for (i = 0u; i < LF_CT_FRAMES; i++) {
-        reasons |= lf_ct_follow(control, i) ? 0u : LF_CT_STATUS;
-        lf_ct_advance(control, video, audio, &frames[i]);
-        reasons |= frames[i].status != LF_OK ? LF_CT_STATUS : 0u;
-    }
-    for (i = 0u; i < LF_CT_FRAMES; i++) {
-        reasons |= lf_ct_follow(source, i) ? 0u : LF_CT_STATUS;
-        if (i == LF_CT_POINT) {
-            first = lf_ct_capture(source, size);
-        }
-        lf_ct_advance(source, video, audio, &got);
-        reasons |= lf_ct_differences(&got, &frames[i], frames[i].cumulative_units) != 0u ? LF_CT_SOURCE : 0u;
-        if (i == LF_CT_POINT + LF_CT_AFTER - 1u) {
-            last = lf_ct_capture(source, size);
+    for (i = 0u; i < sizeof lf_ct_reasons / sizeof lf_ct_reasons[0]; i++) {
+        if ((reasons & (1u << i)) != 0u) {
+            printf("%s%s", separator, lf_ct_reasons[i]);
+            separator = ",";
         }
     }
-    if (first == NULL || last == NULL) {
-        reasons |= LF_CT_STATUS;
-        goto report;
-    }
-    /* the fresh target has counted nothing, so the restored counter is the saved one, LF_CT_POINT */
-    reasons |= lf_restore_snapshot(target, first, size) != LF_OK ? LF_CT_STATUS : 0u;
-    reasons |= lf_ct_captures(target, first, size, LF_CT_POINT) ? 0u : LF_CT_RECAPTURE;
-    for (i = LF_CT_POINT; i < LF_CT_POINT + LF_CT_AFTER; i++) {
-        /* the input of the capture point was saved as pending, so the restored session is not told it again */
-        if (i != LF_CT_POINT) {
+}
+
+/* Restore the state of one point into a target that has counted *units frames, and continue it beside the control. The counter must
+ * be the larger of the target's and the saved one (the point), and both re-captures must be the source's bytes with that counter.
+ * The capture straight after the restore is the only observation of the carried video record, which is a blank line. A failed
+ * comparison never ends the case early: the reasons are collected. */
+static uint32_t lf_ct_case(lf_instance *target, uint64_t *units, const struct lf_ct_run *run, unsigned p, uint8_t *video,
+                           int16_t *audio)
+{
+    unsigned point = lf_ct_points[p];
+    uint64_t counter = *units > (uint64_t)point ? *units : (uint64_t)point;
+    struct lf_ct_frame got;
+    uint32_t reasons = 0u;
+    unsigned i;
+
+    reasons |= lf_restore_snapshot(target, run->at_point[p], run->size) != LF_OK ? LF_CT_STATUS : 0u;
+    reasons |= lf_ct_captures(target, run->at_point[p], run->size, counter) ? 0u : LF_CT_RECAPTURE;
+    for (i = point; i < point + LF_CT_AFTER; i++) {
+        /* the input of the capture point was saved with the state, so the restored session is not told it again */
+        if (i != point) {
             reasons |= lf_ct_follow(target, i) ? 0u : LF_CT_STATUS;
         }
         lf_ct_advance(target, video, audio, &got);
-        reasons |= lf_ct_differences(&got, &frames[i], (uint64_t)i + 1u);
+        counter++;
+        reasons |= lf_ct_differences(&got, &run->control[i], counter);
     }
-    reasons |= lf_ct_captures(target, last, size, (uint64_t)LF_CT_POINT + LF_CT_AFTER) ? 0u : LF_CT_FINAL;
+    reasons |= lf_ct_captures(target, run->at_end[p], run->size, counter) ? 0u : LF_CT_FINAL;
+    *units = counter;
+    return reasons;
+}
 
-report:
+static void lf_ct_report(const char *configuration_id, unsigned p, const char *target, uint32_t reasons)
+{
     if (reasons == 0u) {
-        printf("LF_CONTINUATION_CASE ok config=duospool-hucard-default point=input-pending target=fresh frames=%u\n", LF_CT_AFTER);
-        printf("LF_CONTINUATION ok cases=1 evidence=E0-repeatability-only\n");
+        printf("LF_CONTINUATION_CASE ok config=%s point=%s target=%s frames=%u\n", configuration_id, lf_ct_point_names[p], target,
+               LF_CT_AFTER);
+    } else {
+        printf("LF_CONTINUATION_CASE FAIL config=%s point=%s target=%s reasons=", configuration_id, lf_ct_point_names[p], target);
+        lf_ct_print_reasons(reasons);
+        printf("\n");
+    }
+}
+
+/* Every point of one configuration into three targets: a fresh instance; one instance that has counted more than any point and is
+ * restored over and over; and, per point, an instance that has counted less than all but the first. */
+static uint32_t lf_ct_configuration(const uint8_t *rom, size_t rom_size, const char *configuration_id, uint8_t *video, int16_t *audio,
+                                    struct lf_ct_run *run, unsigned *cases)
+{
+    lf_instance *target = NULL;
+    uint64_t units;
+    uint32_t reasons = lf_ct_control(rom, rom_size, configuration_id, video, audio, run);
+    uint32_t found;
+    unsigned i;
+    unsigned p;
+
+    if (!lf_ct_source(rom, rom_size, configuration_id, video, audio, run)) {
+        return reasons | LF_CT_STATUS;
+    }
+    for (i = 0u; i < LF_CT_FRAMES; i++) {
+        reasons |= lf_ct_differences(&run->source[i], &run->control[i], run->control[i].cumulative_units) != 0u ? LF_CT_SOURCE : 0u;
+    }
+
+    for (p = 0u; p < LF_CT_POINTS; p++) {
+        target = lf_ct_open(rom, rom_size, configuration_id);
+        if (target == NULL) {
+            return reasons | LF_CT_STATUS;
+        }
+        units = 0u;
+        found = lf_ct_case(target, &units, run, p, video, audio);
+        lf_ct_report(configuration_id, p, "fresh", found);
+        reasons |= found;
+        (*cases)++;
+        lf_destroy(&target);
+    }
+
+    target = lf_ct_open(rom, rom_size, configuration_id);
+    if (target == NULL || !lf_ct_hold(target, 0x10u, LF_CT_AHEAD, video, audio)) { /* UP */
+        lf_destroy(&target);
+        return reasons | LF_CT_STATUS;
+    }
+    units = LF_CT_AHEAD;
+    for (p = 0u; p < LF_CT_POINTS; p++) {
+        found = lf_ct_hold(target, 0x40u, 0u, video, audio) ? 0u : LF_CT_STATUS; /* DOWN, not yet advanced */
+        found |= lf_ct_case(target, &units, run, p, video, audio);
+        lf_ct_report(configuration_id, p, "used-ahead", found);
+        reasons |= found;
+        (*cases)++;
+    }
+    lf_destroy(&target);
+
+    for (p = 0u; p < LF_CT_POINTS; p++) {
+        target = lf_ct_open(rom, rom_size, configuration_id);
+        if (target == NULL || !lf_ct_hold(target, 0x40u, LF_CT_BEHIND, video, audio) || /* DOWN, then RUN not yet advanced */
+            !lf_ct_hold(target, 0x08u, 0u, video, audio)) {
+            lf_destroy(&target);
+            return reasons | LF_CT_STATUS;
+        }
+        units = LF_CT_BEHIND;
+        found = lf_ct_case(target, &units, run, p, video, audio);
+        lf_ct_report(configuration_id, p, "used-behind", found);
+        reasons |= found;
+        (*cases)++;
+        lf_destroy(&target);
+    }
+    return reasons;
+}
+
+/* configurations is 2 for the whole matrix and 1 for the quick one, which runs the default configuration only */
+static int lf_check_continuation(const uint8_t *rom, size_t rom_size, unsigned configurations)
+{
+    uint8_t *video = (uint8_t *)malloc(LF_EXTENT);
+    int16_t *audio = (int16_t *)malloc((size_t)LF_AUDIO_CAP * sizeof *audio);
+    struct lf_ct_run *run = (struct lf_ct_run *)calloc(1u, sizeof *run);
+    uint32_t reasons = 0u;
+    unsigned cases = 0u;
+    unsigned c;
+    int code = 2;
+
+    if (video == NULL || audio == NULL || run == NULL) {
+        fprintf(stderr, "libfuturo_fitcheck: out of memory\n");
+        goto done;
+    }
+    for (c = 0u; c < configurations; c++) {
+        reasons |= lf_ct_configuration(rom, rom_size, lf_ct_configs[c], video, audio, run, &cases);
+        lf_ct_run_release(run);
+    }
+    if (reasons == 0u) {
+        printf("LF_CONTINUATION ok cases=%u evidence=E0-repeatability-only\n", cases);
         code = 0;
     } else {
         printf("LF_CONTINUATION FAIL reasons=");
-        for (i = 0u; i < sizeof lf_ct_reasons / sizeof lf_ct_reasons[0]; i++) {
-            if ((reasons & (1u << i)) != 0u) {
-                printf("%s%s", separator, lf_ct_reasons[i]);
-                separator = ",";
-            }
-        }
+        lf_ct_print_reasons(reasons);
         printf("\n");
         code = 1;
     }
 
 done:
-    lf_destroy(&control);
-    lf_destroy(&source);
-    lf_destroy(&target);
-    free(last);
-    free(first);
-    free(frames);
+    free(run);
     free(audio);
     free(video);
     return code;
@@ -1470,7 +1693,272 @@ done:
     return code;
 }
 
+/* ---- the continuation across two processes and two builds: the states are files ---- */
+
+/* DIR/state-CONFIG-POINT.bin. The directory is the caller's and is never printed. */
+static int lf_cf_path(char *out, size_t capacity, const char *dir, unsigned c, unsigned p)
+{
+    int length = snprintf(out, capacity, "%s/state-%s-%s.bin", dir, lf_ct_configs[c], lf_ct_point_names[p]);
+
+    return length > 0 && (size_t)length < capacity;
+}
+
+/* a state file in a heap buffer with room for one byte more than a state, or NULL when it cannot be read */
+static uint8_t *lf_cf_load(const char *dir, unsigned c, unsigned p, size_t size, size_t *length)
+{
+    char path[4096];
+    uint8_t *data;
+    FILE *file;
+
+    if (!lf_cf_path(path, sizeof path, dir, c, p)) {
+        return NULL;
+    }
+    file = fopen(path, "rb");
+    if (file == NULL) {
+        return NULL;
+    }
+    data = (uint8_t *)malloc(size + 1u);
+    if (data != NULL) {
+        *length = fread(data, 1u, size + 1u, file);
+        if (ferror(file) != 0) {
+            free(data);
+            data = NULL;
+        }
+    }
+    fclose(file);
+    return data;
+}
+
+static int lf_cf_save(const char *dir, unsigned c, unsigned p, const uint8_t *state, size_t size)
+{
+    char path[4096];
+    FILE *file;
+    int ok;
+
+    if (!lf_cf_path(path, sizeof path, dir, c, p)) {
+        return 0;
+    }
+    file = fopen(path, "wb");
+    if (file == NULL) {
+        return 0;
+    }
+    ok = fwrite(state, 1u, size, file) == size;
+    return fclose(file) == 0 && ok;
+}
+
+/* the writing and the reading process print these two lines alike, so their logs can be compared byte for byte */
+static void lf_cf_frame(unsigned c, unsigned p, unsigned index, const struct lf_ct_frame *frame)
+{
+    char video[65];
+    char audio[65];
+
+    hex32(frame->video, video);
+    hex32(frame->audio, audio);
+    printf("LF_CF config=%s point=%s frame=%u status=%s valid=%u%u sampled=%u units=%llu samples=%zu video=%s audio=%s\n",
+           lf_ct_configs[c], lf_ct_point_names[p], index, lf_status_name(frame->status), (unsigned)frame->video_valid,
+           (unsigned)frame->audio_valid, (unsigned)frame->sampled_buttons, (unsigned long long)frame->cumulative_units, frame->samples,
+           video, audio);
+}
+
+static void lf_cf_final(unsigned c, unsigned p, const uint8_t *state, size_t size)
+{
+    uint8_t digest[32];
+    char hex[65];
+
+    ds_sha256(state, size, digest);
+    hex32(digest, hex);
+    printf("LF_CF_FINAL config=%s point=%s state=%s\n", lf_ct_configs[c], lf_ct_point_names[p], hex);
+}
+
+static int lf_cf_fail(unsigned c, unsigned p, const char *reason)
+{
+    printf("LF_CF FAIL config=%s point=%s reason=%s\n", lf_ct_configs[c], lf_ct_point_names[p], reason);
+    return 1;
+}
+
+/* one source run per configuration: save the state of every point, then print what the source did after each of them */
+static int lf_continuation_write(const uint8_t *rom, size_t rom_size, const char *dir)
+{
+    uint8_t *video = (uint8_t *)malloc(LF_EXTENT);
+    int16_t *audio = (int16_t *)malloc((size_t)LF_AUDIO_CAP * sizeof *audio);
+    struct lf_ct_run *run = (struct lf_ct_run *)calloc(1u, sizeof *run);
+    unsigned c;
+    unsigned p;
+    unsigned i;
+    int code = 2;
+
+    if (video == NULL || audio == NULL || run == NULL) {
+        fprintf(stderr, "libfuturo_fitcheck: out of memory\n");
+        goto done;
+    }
+    for (c = 0u; c < LF_CT_CONFIGS; c++) {
+        lf_ct_run_release(run);
+        if (!lf_ct_source(rom, rom_size, lf_ct_configs[c], video, audio, run)) {
+            printf("LF_CF FAIL config=%s reason=source\n", lf_ct_configs[c]);
+            code = 1;
+            goto done;
+        }
+        for (p = 0u; p < LF_CT_POINTS; p++) {
+            if (!lf_cf_save(dir, c, p, run->at_point[p], run->size)) {
+                fprintf(stderr, "libfuturo_fitcheck: cannot write a state file\n");
+                goto done;
+            }
+            for (i = lf_ct_points[p]; i < lf_ct_points[p] + LF_CT_AFTER; i++) {
+                lf_cf_frame(c, p, i, &run->source[i]);
+            }
+            lf_cf_final(c, p, run->at_end[p], run->size);
+        }
+    }
+    code = 0;
+
+done:
+    if (run != NULL) {
+        lf_ct_run_release(run);
+    }
+    free(run);
+    free(audio);
+    free(video);
+    return code;
+}
+
+/* each file into a fresh instance of its own configuration: capture it again, then continue it */
+static int lf_continuation_read(const uint8_t *rom, size_t rom_size, const char *dir)
+{
+    uint8_t *video = (uint8_t *)malloc(LF_EXTENT);
+    int16_t *audio = (int16_t *)malloc((size_t)LF_AUDIO_CAP * sizeof *audio);
+    lf_instance *target = NULL;
+    uint8_t *state = NULL;
+    uint8_t *last = NULL;
+    struct lf_ct_frame got;
+    size_t size = 0u;
+    size_t length = 0u;
+    unsigned c;
+    unsigned p;
+    unsigned i;
+    int code = 2;
+
+    if (video == NULL || audio == NULL) {
+        fprintf(stderr, "libfuturo_fitcheck: out of memory\n");
+        goto done;
+    }
+    for (c = 0u; c < LF_CT_CONFIGS; c++) {
+        for (p = 0u; p < LF_CT_POINTS; p++) {
+            target = lf_ct_open(rom, rom_size, lf_ct_configs[c]);
+            if (target == NULL || lf_get_snapshot_size(target, &size) != LF_OK) {
+                code = lf_cf_fail(c, p, "load");
+                goto done;
+            }
+            state = lf_cf_load(dir, c, p, size, &length);
+            if (state == NULL) {
+                fprintf(stderr, "libfuturo_fitcheck: cannot read a state file\n");
+                code = 2;
+                goto done;
+            }
+            if (lf_restore_snapshot(target, state, length) != LF_OK) {
+                code = lf_cf_fail(c, p, "restore");
+                goto done;
+            }
+            if (!lf_captures_bytes(target, state, size)) {
+                code = lf_cf_fail(c, p, "recapture");
+                goto done;
+            }
+            for (i = lf_ct_points[p]; i < lf_ct_points[p] + LF_CT_AFTER; i++) {
+                if (i != lf_ct_points[p] && !lf_ct_follow(target, i)) {
+                    code = lf_cf_fail(c, p, "input");
+                    goto done;
+                }
+                lf_ct_advance(target, video, audio, &got);
+                lf_cf_frame(c, p, i, &got);
+            }
+            last = lf_ct_capture(target, size);
+            if (last == NULL) {
+                code = lf_cf_fail(c, p, "final");
+                goto done;
+            }
+            lf_cf_final(c, p, last, size);
+            free(last);
+            free(state);
+            last = NULL;
+            state = NULL;
+            lf_destroy(&target);
+        }
+    }
+    code = 0;
+
+done:
+    lf_destroy(&target);
+    free(last);
+    free(state);
+    free(audio);
+    free(video);
+    return code;
+}
+
+/* Every file must be refused by a running session of its own configuration, so a console mismatch can never be the reason, and the
+ * session must capture the same bytes afterwards. All eight are tried before the verdict; accepted counts those that restored. */
+static int lf_continuation_refuse(const uint8_t *rom, size_t rom_size, const char *dir)
+{
+    uint8_t *video = (uint8_t *)malloc(LF_EXTENT);
+    int16_t *audio = (int16_t *)malloc((size_t)LF_AUDIO_CAP * sizeof *audio);
+    lf_instance *target = NULL;
+    uint8_t *state = NULL;
+    uint8_t *before = NULL;
+    size_t size = 0u;
+    size_t length = 0u;
+    lf_status status;
+    unsigned accepted = 0u;
+    unsigned states = 0u;
+    int wrong = 0;
+    unsigned c;
+    unsigned p;
+    int code = 2;
+
+    if (video == NULL || audio == NULL) {
+        fprintf(stderr, "libfuturo_fitcheck: out of memory\n");
+        goto done;
+    }
+    for (c = 0u; c < LF_CT_CONFIGS; c++) {
+        for (p = 0u; p < LF_CT_POINTS; p++) {
+            target = lf_ct_open(rom, rom_size, lf_ct_configs[c]);
+            if (target == NULL || lf_get_snapshot_size(target, &size) != LF_OK || !lf_ct_hold(target, 0u, 3u, video, audio)) {
+                code = lf_cf_fail(c, p, "load");
+                goto done;
+            }
+            state = lf_cf_load(dir, c, p, size, &length);
+            if (state == NULL) {
+                fprintf(stderr, "libfuturo_fitcheck: cannot read a state file\n");
+                goto done;
+            }
+            before = lf_ct_capture(target, size);
+            if (before == NULL) {
+                code = lf_cf_fail(c, p, "capture");
+                goto done;
+            }
+            status = lf_restore_snapshot(target, state, length);
+            accepted += status == LF_OK ? 1u : 0u;
+            wrong |= status != LF_INVALID_ARGUMENT || !lf_captures_bytes(target, before, size);
+            states++;
+            free(before);
+            free(state);
+            before = NULL;
+            state = NULL;
+            lf_destroy(&target);
+        }
+    }
+    printf("LF_CONTINUATION_REFUSED %s states=%u accepted=%u\n", wrong ? "FAIL" : "ok", states, accepted);
+    code = wrong ? 1 : 0;
+
+done:
+    lf_destroy(&target);
+    free(before);
+    free(state);
+    free(audio);
+    free(video);
+    return code;
+}
+
 static const char lf_usage[] = "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] [--continuation] "
+                               "[--continuation-quick] [--continuation-write DIR | --continuation-read DIR | --continuation-refuse DIR] "
                                "[--check-state-refusals] [--dump-pcm FILE] | --check-sizes ROM_A ROM_B | --check-resampler\n";
 
 int main(int argc, char **argv)
@@ -1486,7 +1974,9 @@ int main(int argc, char **argv)
     size_t expected_frames = 0u;
     unsigned frames = LF_SCHEDULE_FRAMES;
     int check_contract = 0;
-    int check_continuation = 0;
+    unsigned continuation_configurations = 0u;
+    int (*continuation_files)(const uint8_t *, size_t, const char *) = NULL;
+    const char *states_dir = NULL;
     int check_state_refusals = 0;
     int check_sizes = 0;
     uint8_t *rom = NULL;
@@ -1556,7 +2046,21 @@ int main(int argc, char **argv)
         } else if (strcmp(arg, "--check-contract") == 0) {
             check_contract = 1;
         } else if (strcmp(arg, "--continuation") == 0) {
-            check_continuation = 1;
+            continuation_configurations = LF_CT_CONFIGS;
+        } else if (strcmp(arg, "--continuation-quick") == 0) {
+            continuation_configurations = 1u;
+        } else if (strcmp(arg, "--continuation-write") == 0 && next != NULL) {
+            continuation_files = lf_continuation_write;
+            states_dir = next;
+            j++;
+        } else if (strcmp(arg, "--continuation-read") == 0 && next != NULL) {
+            continuation_files = lf_continuation_read;
+            states_dir = next;
+            j++;
+        } else if (strcmp(arg, "--continuation-refuse") == 0 && next != NULL) {
+            continuation_files = lf_continuation_refuse;
+            states_dir = next;
+            j++;
         } else if (strcmp(arg, "--check-state-refusals") == 0) {
             check_state_refusals = 1;
         } else if (strcmp(arg, "--check-sizes") == 0 && j + 2 < argc) {
@@ -1602,8 +2106,13 @@ int main(int argc, char **argv)
         free(rom);
         return code;
     }
-    if (check_continuation) {
-        code = lf_check_continuation(rom, rom_size);
+    if (continuation_configurations != 0u) {
+        code = lf_check_continuation(rom, rom_size, continuation_configurations);
+        free(rom);
+        return code;
+    }
+    if (continuation_files != NULL) {
+        code = continuation_files(rom, rom_size, states_dir);
         free(rom);
         return code;
     }
