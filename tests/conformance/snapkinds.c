@@ -2622,6 +2622,8 @@ enum {
     CKR_LENGTH_64,
     CKR_COUNT_15,
     CKR_COUNT_17,
+    CKR_NULL_INSTANCE,
+    CKR_HOST_IN_DATA,
     CKR_CAP_SHORT,
     CKR_CAP_OUT_IN_INSTANCE,
     CKR_CAP_HOST_IN_INSTANCE,
@@ -2669,6 +2671,8 @@ static const struct {
     {"epoch-other", CKR_EDIT, ckr_epoch_other, 1},
     {"caller-count-15", CKR_COUNT_15, ed_none, 0},
     {"stream-length", CKR_COUNT_17, ckr_stored_17, 1},
+    {"null-instance", CKR_NULL_INSTANCE, ed_none, 0},
+    {"host-out-in-data", CKR_HOST_IN_DATA, ed_none, 0},
     {"inner-profile", CKR_EDIT, ckr_inner_profile, 1},
     {"inner-content", CKR_EDIT, ckr_inner_content, 1},
     {"inner-version", CKR_EDIT, ckr_inner_version, 1},
@@ -2804,6 +2808,7 @@ void kind_checkpoint_refuse(const struct kase *k, struct ctx *c, char *got, size
         struct ds_checkpoint_result *result_at = &result;
         const uint8_t *data = edit;
         uint8_t *host_at = host_out;
+        struct ds_instance *into = t;
         size_t length = total;
         uint32_t host_bytes = CKR_HOST;
         uint32_t want = 0u;
@@ -2897,6 +2902,13 @@ void kind_checkpoint_refuse(const struct kase *k, struct ctx *c, char *got, size
         case CKR_COUNT_17:
             host_bytes = CKR_HOST + 1u;
             break;
+        case CKR_NULL_INSTANCE: /* too short to be a checkpoint, so that only the NULL check can answer argument, and no machine is read */
+            into = NULL;
+            length = 8u;
+            break;
+        case CKR_HOST_IN_DATA: /* past the host block and inside the checkpoint: clear of the bytes a commit would copy from */
+            host_at = edit + 64u;
+            break;
         default:
             break;
         }
@@ -2917,7 +2929,7 @@ void kind_checkpoint_refuse(const struct kase *k, struct ctx *c, char *got, size
             got_code = ds_checkpoint_capture(s, NULL, CKR_HOST, out, total);
             break;
         default:
-            got_code = ds_checkpoint_restore(t, data, length, host_at, host_bytes, result_at);
+            got_code = ds_checkpoint_restore(into, data, length, host_at, host_bytes, result_at);
             break;
         }
         free(cut);

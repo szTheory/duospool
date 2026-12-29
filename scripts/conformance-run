@@ -10,6 +10,7 @@
 #                                                  scripts/platform-verdict against tests/platform/windows.tsv; STATUS platform ok n=COUNT)
 #        conformance-run sanitize
 #        conformance-run fixtures [--only NAME]
+#        conformance-run inputs DIR          (only the side files of the run mode: cases.tsv, inputs.tsv, r1.tsv, rules-fields.txt, oracle.tsv, bankclass.tsv; plan 75-01)
 #        conformance-run control DIR
 #        conformance-run control-signal DIR SIG
 #        conformance-run filter-cases CASES_TSV IDS_FILE OUT_TSV
@@ -84,7 +85,7 @@ LC_ALL=C; export LC_ALL
 here=$(cd "$(dirname "$0")" && pwd)
 
 usage() {
-  echo "usage: conformance-run run [--preset NAME] | platform --preset NAME | sanitize | fixtures [--only NAME] | control DIR | control-signal DIR SIG | filter-cases CASES_TSV IDS_FILE OUT_TSV | toy-expect EXPECT OUT_BASE [REQUIRED] | toy-verdict RESULTS RED_IDS PASS_IDS | snapshot-host-hash EVIDENCE_DIR | trace-out-check BD | video-out-check BD |\
+  echo "usage: conformance-run run [--preset NAME] | platform --preset NAME | sanitize | fixtures [--only NAME] | inputs DIR | control DIR | control-signal DIR SIG | filter-cases CASES_TSV IDS_FILE OUT_TSV | toy-expect EXPECT OUT_BASE [REQUIRED] | toy-verdict RESULTS RED_IDS PASS_IDS | snapshot-host-hash EVIDENCE_DIR | trace-out-check BD | video-out-check BD |\
  audio-out-check BD | supervise --ids FILE --out FILE [--wall N] -- CMD ARGS..." >&2
   exit 2
 }
@@ -176,6 +177,66 @@ build_preset() {
   fi
 }
 
+# side_files BD: the files the runner reads besides the case and input tables, made in BD with their row-count checks: r1.tsv, rules-fields.txt, oracle.tsv and
+# bankclass.tsv. The run mode calls it after its case id list (the selftest of that list runs without profiles/) and the inputs mode after the two tables. The
+# caller removes old files first.
+side_files() {
+  bd=$1
+  # the two inputs of the profile kinds (D-48, D-51): the frozen r1 record flattened by the same parser as the cases, and the
+  # field-name list of the profile rules cut out of scripts/lib/profile-rules.awk; the runner reads lines, never TOML or awk
+  if sh "$here/conformance-flatten" profiles/pce-hucard-2btn/r1.toml > "$bd/r1.tsv" 2> "$bd/r1.err"; then r=0; else r=$?; fi
+  if [ "$r" -ne 0 ] || [ "$(tail -n 1 "$bd/r1.tsv" | cut -c 1-3)" != "END" ]; then
+    cat "$bd/r1.err"
+    rm -f "$bd/r1.tsv"
+    echo "HARNESS_ERROR the flattened r1 record is missing or has no END row" >&2
+    [ "$r" -eq 1 ] || r=2
+    exit "$r"
+  fi
+  sed -n 's/^.*split("\([a-z0-9_ ]*\)", fl, " ").*$/\1/p' scripts/lib/profile-rules.awk | tr ' ' '\n' > "$bd/rules-fields.txt"
+  if [ "$(sed -n '$=' "$bd/rules-fields.txt")" != 13 ] || [ "$(sed -n '/^$/p' "$bd/rules-fields.txt" | wc -l | tr -d ' ')" -ne 0 ]; then
+    echo "HARNESS_ERROR the field list of scripts/lib/profile-rules.awk did not give exactly 13 names" >&2
+    exit 2
+  fi
+
+  # the independent oracle of the bank signatures (D-59): tests/conformance/mirror-oracle.awk is run for each supported size
+  # (KiB) before the runner starts and its rows go to oracle.tsv, which the runner reads with --oracle; the awk script shares no
+  # code or table with the core
+  : > "$bd/oracle.tsv"
+  for ks in 128 256 384 512 768 1024; do
+    if awk -v size="$ks" -f tests/conformance/mirror-oracle.awk >> "$bd/oracle.tsv" 2>> "$bd/oracle.err"; then :; else
+      cat "$bd/oracle.err"
+      rm -f "$bd/oracle.tsv"
+      exit 1
+    fi
+  done
+  if [ "$(sed -n '$=' "$bd/oracle.tsv")" != 768 ]; then
+    echo "HARNESS_ERROR the oracle did not give exactly 768 rows (128 banks for each of 6 sizes)" >&2
+    exit 2
+  fi
+  # the independent oracle of the bank classes (plan 03-20; D-103, ER-7, T-03-55): tests/conformance/bankclass-oracle.awk re-derives the class of banks 0 to 255 from the statement of LED-CPU-0011 and is run here, in this run, before the
+  # runner starts; its 256 rows go to bankclass.tsv, which the runner reads with --bank-oracle, so a stale file is never judged. A reworded clause (ORACLE_RULE_TEXT_DRIFT) is exit 1 and nothing is judged.
+  if awk -f tests/conformance/bankclass-oracle.awk > "$bd/bankclass.tsv" 2> "$bd/bankclass.err"; then :; else
+    cat "$bd/bankclass.err"
+    rm -f "$bd/bankclass.tsv"
+    exit 1
+  fi
+  if [ "$(sed -n '$=' "$bd/bankclass.tsv")" != 256 ]; then
+    echo "HARNESS_ERROR the bank-class oracle did not give exactly 256 rows (banks 0 to 255)" >&2
+    exit 2
+  fi
+}
+
+# inputs_mode DIR: the case and input tables and side_files into DIR, nothing else (scripts/mutant-sweep)
+inputs_mode() {
+  mkdir -p "$1" || { echo "HARNESS_ERROR cannot create $1" >&2; exit 2; }
+  im_dir=$(cd "$1" && pwd)
+  cd "$here/.."
+  rm -f "$im_dir/cases.tsv" "$im_dir/inputs.tsv" "$im_dir/r1.tsv" "$im_dir/rules-fields.txt" "$im_dir/oracle.tsv" "$im_dir/oracle.err" "$im_dir/bankclass.tsv" "$im_dir/bankclass.err"
+  flatten_cases "$im_dir"
+  flatten_inputs "$im_dir"
+  side_files "$im_dir"
+}
+
 # run_mode [--preset NAME]: the whole conformance step for one preset. Every file it produces is first removed, so that a step
 # that fails can never leave an earlier good file to be judged.
 run_mode() {
@@ -237,48 +298,7 @@ run_mode() {
     ex_args="--exclude-ids $bd/exclude-ids.txt"
   fi
 
-  # the two inputs of the profile kinds (D-48, D-51): the frozen r1 record flattened by the same parser as the cases, and the
-  # field-name list of the profile rules cut out of scripts/lib/profile-rules.awk; the runner reads lines, never TOML or awk
-  if sh "$here/conformance-flatten" profiles/pce-hucard-2btn/r1.toml > "$bd/r1.tsv" 2> "$bd/r1.err"; then r=0; else r=$?; fi
-  if [ "$r" -ne 0 ] || [ "$(tail -n 1 "$bd/r1.tsv" | cut -c 1-3)" != "END" ]; then
-    cat "$bd/r1.err"
-    rm -f "$bd/r1.tsv"
-    echo "HARNESS_ERROR the flattened r1 record is missing or has no END row" >&2
-    [ "$r" -eq 1 ] || r=2
-    exit "$r"
-  fi
-  sed -n 's/^.*split("\([a-z0-9_ ]*\)", fl, " ").*$/\1/p' scripts/lib/profile-rules.awk | tr ' ' '\n' > "$bd/rules-fields.txt"
-  if [ "$(sed -n '$=' "$bd/rules-fields.txt")" != 13 ] || [ "$(sed -n '/^$/p' "$bd/rules-fields.txt" | wc -l | tr -d ' ')" -ne 0 ]; then
-    echo "HARNESS_ERROR the field list of scripts/lib/profile-rules.awk did not give exactly 13 names" >&2
-    exit 2
-  fi
-
-  # the independent oracle of the bank signatures (D-59): tests/conformance/mirror-oracle.awk is run for each supported size
-  # (KiB) before the runner starts and its rows go to oracle.tsv, which the runner reads with --oracle; the awk script shares no
-  # code or table with the core
-  : > "$bd/oracle.tsv"
-  for ks in 128 256 384 512 768 1024; do
-    if awk -v size="$ks" -f tests/conformance/mirror-oracle.awk >> "$bd/oracle.tsv" 2>> "$bd/oracle.err"; then :; else
-      cat "$bd/oracle.err"
-      rm -f "$bd/oracle.tsv"
-      exit 1
-    fi
-  done
-  if [ "$(sed -n '$=' "$bd/oracle.tsv")" != 768 ]; then
-    echo "HARNESS_ERROR the oracle did not give exactly 768 rows (128 banks for each of 6 sizes)" >&2
-    exit 2
-  fi
-  # the independent oracle of the bank classes (plan 03-20; D-103, ER-7, T-03-55): tests/conformance/bankclass-oracle.awk re-derives the class of banks 0 to 255 from the statement of LED-CPU-0011 and is run here, in this run, before the
-  # runner starts; its 256 rows go to bankclass.tsv, which the runner reads with --bank-oracle, so a stale file is never judged. A reworded clause (ORACLE_RULE_TEXT_DRIFT) is exit 1 and nothing is judged.
-  if awk -f tests/conformance/bankclass-oracle.awk > "$bd/bankclass.tsv" 2> "$bd/bankclass.err"; then :; else
-    cat "$bd/bankclass.err"
-    rm -f "$bd/bankclass.tsv"
-    exit 1
-  fi
-  if [ "$(sed -n '$=' "$bd/bankclass.tsv")" != 256 ]; then
-    echo "HARNESS_ERROR the bank-class oracle did not give exactly 256 rows (banks 0 to 255)" >&2
-    exit 2
-  fi
+  side_files "$bd"
 
   if [ "$mode" = sanitize ]; then
     sanitize_compiler "$bd"
@@ -1058,6 +1078,7 @@ case $1 in
   sanitize) shift; run_mode --sanitize "$@" ;;
   platform) shift; [ $# -eq 2 ] && [ "$1" = --preset ] || usage; run_mode --platform "$@" ;;
   fixtures) shift; fixtures_mode "$@" ;;
+  inputs) shift; [ $# -eq 1 ] || usage; inputs_mode "$1"; exit 0 ;;
   control) shift; [ $# -eq 1 ] || usage; control_mode "$1" ;;
   control-signal) shift; [ $# -eq 2 ] || usage; control_mode "$1" "$2" ;;
   filter-cases) shift; [ $# -eq 3 ] || usage; filter_cases "$1" "$2" "$3"; exit 0 ;;

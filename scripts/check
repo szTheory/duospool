@@ -2405,6 +2405,22 @@ stage_conformance() {
   checker sh "$here/conformance-run" run
 }
 
+# mutant-sweep (REFU-03; T-75-01 to T-75-04): every disjunct of every restore-path refusal condition is removed in turn, and a test must notice unless
+# tests/mutants/restore.pins names it with a reason (scripts/mutant-sweep). The sweep judges the gate build and writes nothing into it. A silent exit 0 is a
+# dead checker, and 600 s bound the whole sweep (each mutant has its own 60 s).
+stage_mutant_sweep() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  if state_alarm 600 sh "$here/mutant-sweep" run > "$tmp/mutant-sweep.out" 2>&1; then ms_r=0; else ms_r=$?; fi
+  cat "$tmp/mutant-sweep.out"
+  if [ "$ms_r" -eq 0 ] && ! grep -q '^MUTANT_SWEEP_STAGE ok mutants=' "$tmp/mutant-sweep.out"; then
+    echo "CHECKER_DEAD mutant-sweep run"
+    return 2
+  fi
+  [ "$ms_r" -le 1 ] || { echo "HARNESS_ERROR mutant-sweep run exited $ms_r"; return 2; }
+  return "$ms_r"
+}
+
 # every tests/gate/excluded/<case>/ is a mini-root for the sanitize mode (D-78): results.txt is the sanitize run, gate-results.txt the
 # gate-mode run, EXCLUDED_IN_MODE the exclusion file, tests/conformance/ holds REQUIRED and the case inventory. A case with an EXPECT
 # file must fail on exactly that code set (an unlisted exclusion, an excluded id that does not pass in the gate run, one that is not
@@ -13780,6 +13796,7 @@ run_stage libfuturo stage_libfuturo
 run_stage libfuturo-negatives stage_libfuturo_negatives
 run_stage outcome-sync stage_outcome_sync
 run_stage conformance stage_conformance
+run_stage mutant-sweep stage_mutant_sweep
 run_stage sanitizers stage_sanitizers
 run_stage fuzz-replay stage_fuzz_replay
 run_stage bench-check stage_bench_check

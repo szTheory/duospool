@@ -241,6 +241,7 @@ checkpoint_refusal_envelope
 checkpoint_refusal_seal
 checkpoint_refusal_buffers
 checkpoint_refusal_boot
+checkpoint_refusal_pointers
 snapshot_restore_boundaries
 snapshot_restore_block
 snapshot_restore_set

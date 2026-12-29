@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# The pins of scripts/mutant-sweep (REFU-03). TAB-separated rows:
+#   floor FILE N                                   the fewest mutants FILE must list, so that a lost check or a broken enumeration cannot pass
+#   equivalent FILE FUNCTION NTH CONDITION REASON  a mutant that no input can tell from the live source; it fails the sweep once a test kills it or
+#                                                  once it matches no listed mutant. FUNCTION, NTH and CONDITION are the fields of  mutant-sweep list
+floor	src/core/checkpoint.c	23

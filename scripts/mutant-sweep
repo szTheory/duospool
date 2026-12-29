@@ -1,0 +1,413 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# mutant-sweep - remove one restore-path refusal check at a time and require a test to notice (REFU-03; T-75-01 to T-75-04). The mutants are every
+# disjunct of every refusal condition of the swept functions, listed from the source by scripts/lib/mutant-enum.pl. Each mutant is one translation unit,
+# compiled with the gate flags and linked ahead of the gate archives, then run against the cases of its row in the table below.
+# usage: mutant-sweep run [--only FILE] [--function NAME]     (NAME is an exact function name)
+#        mutant-sweep list FILE
+#        mutant-sweep judge MUTANTS VERDICTS PINS
+#   run    configures and builds the gate preset for the swept targets, then writes nothing under build/gate: every mutant is built and run in its own
+#          directory under one scratch directory, which is removed at the end (MUTANT_SWEEP_KEEP=1 keeps it). The authored fixtures must exist
+#          (sh scripts/fixture-build). First one identity mutant (the unchanged source through the same compile, link and run) per swept source must pass.
+#   judge  MUTANTS is the enumerator's list, VERDICTS has  file function nth condition verdict reason , PINS is tests/mutants/restore.pins.
+#   verdicts come from one function, classify: a compile or link failure is error, never a kill; death by the 60 s alarm is timeout; death by SEGV, BUS,
+#   ABRT, FPE, ILL or TRAP is killed and by any other signal error; a runner that completes is killed only when a RESULT is not a pass.
+# stdout: MUTANT_SURVIVOR, MUTANT_PINNED_KILLED, MUTANT_PINNED_UNMATCHED, MUTANT_FLOOR, MUTANT_NO_FLOOR, MUTANT_TIMEOUT (exit 1); MUTANT_NONE,
+#   MUTANT_NO_VERDICT, MUTANT_HARNESS_ERROR REASON (exit 2); else  MUTANT_SWEEP_STAGE ok mutants=N killed=K equivalent=P seconds=S . A run narrowed by
+#   --only or --function skips the floor and unmatched pins and prints  MUTANT_SWEEP_PARTIAL mutants=N killed=K seconds=S  instead.
+# exit  : 0 every mutant is killed or pinned | 1 a failure above | 2 harness error or usage
+set -eu
+LC_ALL=C; export LC_ALL
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/.." && pwd)
+enum="$here/lib/mutant-enum.pl"
+pins_file=tests/mutants/restore.pins
+run_seconds=60
+tab=$(printf '\t')
+work=""
+
+usage() {
+  echo "usage: mutant-sweep run [--only FILE] [--function NAME] | list FILE | judge MUTANTS VERDICTS PINS" >&2
+  exit 2
+}
+
+harness() {
+  echo "HARNESS_ERROR $*"
+  exit 2
+}
+
+# one row per swept source, TAB-separated: FILE, function patterns (blank-separated, matched against the whole name), build target, family (how its
+# output is read), case selection (a regex on the case id)
+sweep_table() {
+  printf '%s\t%s\t%s\t%s\t%s\n' src/core/checkpoint.c ds_checkpoint_restore ds_runner runner '^checkpoint_refusal_'
+}
+
+cleanup() {
+  [ -n "$work" ] && [ -d "$work" ] || return 0
+  if [ -n "${MUTANT_SWEEP_KEEP:-}" ]; then
+    echo "MUTANT_SWEEP_SCRATCH $work"
+  else
+    find "$work" -depth -delete 2> /dev/null || true
+  fi
+}
+
+new_work() {
+  work=$(mktemp -d) || harness "no scratch directory"
+  trap cleanup EXIT
+  trap 'exit 2' INT TERM
+}
+
+# enumerate FILE PATTERNS OUT: the list of one source; an uncovered refusal or a pattern without a function ends the run
+enumerate() {
+  set -f
+  # shellcheck disable=SC2086
+  if perl "$enum" "$1" $2 > "$3"; then en_r=0; else en_r=$?; fi
+  set +f
+  if [ "$en_r" -ne 0 ]; then
+    cat "$3"
+    exit 2
+  fi
+}
+
+# classify FAMILY COMPILE_STATUS LINK_STATUS RUN_STATUS OUTPUT IDS: the one place a verdict comes from, printed as  VERDICT <TAB> REASON
+classify() {
+  if [ "$2" -ne 0 ]; then printf 'error\tcompile\n'; return 0; fi
+  if [ "$3" -ne 0 ]; then printf 'error\tlink\n'; return 0; fi
+  if [ "$4" -gt 128 ]; then
+    cl_sig=$(kill -l "$(($4 - 128))" 2> /dev/null) || cl_sig=unknown
+    case ${cl_sig#SIG} in
+      ALRM) printf 'timeout\t-\n' ;;
+      SEGV | BUS | ABRT | IOT | FPE | ILL | TRAP) printf 'killed\t-\n' ;;
+      *) printf 'error\tsignal\n' ;;
+    esac
+    return 0
+  fi
+  case $1 in
+    runner)
+      # ds_runner exits 0 with failed cases, so the RESULT fields decide
+      if [ "$4" -ne 0 ]; then printf 'error\trun-status\n'; return 0; fi
+      awk -v ids="$6" 'FILENAME == ids { if ($0 !~ /^[ \t]*(#.*)?$/) { want++ }; next }
+        $1 == "RUNNER_DONE" { done = 1 }
+        $1 == "RESULT" { n++; if ($3 != "pass") { bad++ } }
+        END {
+          if (!done) { print "error\tno-done" }
+          else if (n + 0 == 0 || n + 0 != want + 0) { print "error\tresults" }
+          else if (bad) { print "killed\t-" }
+          else { print "survived\t-" }
+        }' "$6" "$5"
+      ;;
+    adapter)
+      if [ "$4" -eq 0 ] && grep -Eq '^LF_STATE_REFUSAL ok( |$)' "$5"; then printf 'survived\t-\n'
+      elif [ "$4" -eq 1 ] && grep -Eq '^LF_STATE FAIL( |$)' "$5"; then printf 'killed\t-\n'
+      else printf 'error\tadapter-output\n'; fi
+      ;;
+    *) harness "unknown family $1" ;;
+  esac
+}
+
+# judge MODE SECONDS MUTANTS VERDICTS PINS: MODE full or partial
+judge() {
+  awk -v mode="$1" -v secs="$2" -v mutfile="$3" -v verfile="$4" -v pinfile="$5" '
+    function skip(l) { return l ~ /^[ \t]*(#.*)?$/ }
+    function die(msg) { print "HARNESS_ERROR " msg; st = 2; exit 2 }
+    function label(k,   p) { split(k, p, SUBSEP); return p[1] " " p[2] " " p[3] " " p[4] }
+    function short(k,   p) { split(k, p, SUBSEP); return p[1] " " p[2] " " p[3] }
+    BEGIN {
+      while ((r = (getline line < pinfile)) > 0) {
+        if (skip(line)) { continue }
+        n = split(line, f, "\t")
+        if (f[1] == "floor" && n == 3 && f[3] ~ /^[0-9]+$/ && !(f[2] in floor)) { floor[f[2]] = f[3] + 0; floors[++nf] = f[2] }
+        else if (f[1] == "equivalent" && n == 6 && f[6] != "") {
+          k = f[2] SUBSEP f[3] SUBSEP f[4] SUBSEP f[5]
+          if (k in pin) { die("a pin is listed twice: " label(k)) }
+          pin[k] = 1; pins[++np] = k
+        } else { die("bad pin row: " line) }
+      }
+      if (r < 0) { die("no pins file " pinfile) }
+      while ((r = (getline line < mutfile)) > 0) {
+        if (skip(line)) { continue }
+        if (split(line, f, "\t") != 8) { die("bad mutant row: " line) }
+        k = f[1] SUBSEP f[2] SUBSEP f[3] SUBSEP f[8]
+        if (k in mutant) { die("a mutant is listed twice: " label(k)) }
+        mutant[k] = 1; order[++nm] = k; file_of[k] = f[1]
+        if (!(f[1] in count)) { files[++nfiles] = f[1] }
+        count[f[1]]++
+      }
+      if (r < 0) { die("no mutant list " mutfile) }
+      while ((r = (getline line < verfile)) > 0) {
+        if (skip(line)) { continue }
+        if (split(line, f, "\t") != 6) { continue }
+        k = f[1] SUBSEP f[2] SUBSEP f[3] SUBSEP f[4]
+        seen[k]++; verdict[k] = f[5]; reason[k] = f[6]
+      }
+      if (r < 0) { die("no verdict list " verfile) }
+
+      if (nm == 0) { print "MUTANT_NONE"; st = 2; exit 2 }
+      for (i = 1; i <= nm; i++) {
+        k = order[i]
+        v = verdict[k]
+        if (seen[k] != 1 || (v != "killed" && v != "survived" && v != "timeout" && v != "error")) { print "MUTANT_NO_VERDICT " short(k); st = 2 }
+        else if (v == "error") { print "MUTANT_HARNESS_ERROR " reason[k] " " short(k); st = 2 }
+      }
+      if (st == 2) { exit 2 }
+
+      for (i = 1; i <= nm; i++) {
+        k = order[i]
+        v = verdict[k]
+        if (v == "timeout") { print "MUTANT_TIMEOUT " short(k); st = 1 }
+        else if (v == "killed") { killed++; if (k in pin) { print "MUTANT_PINNED_KILLED " label(k); st = 1 } }
+        else if (k in pin) { equivalent++ }
+        else { print "MUTANT_SURVIVOR " label(k); st = 1 }
+      }
+      if (mode == "full") {
+        for (i = 1; i <= np; i++) { if (!(pins[i] in mutant)) { print "MUTANT_PINNED_UNMATCHED " label(pins[i]); st = 1 } }
+        for (i = 1; i <= nfiles; i++) { if (!(files[i] in floor) || floor[files[i]] < 1) { print "MUTANT_NO_FLOOR " files[i]; st = 1 } }
+        for (i = 1; i <= nf; i++) { if (count[floors[i]] + 0 < floor[floors[i]]) { print "MUTANT_FLOOR " floors[i] " " count[floors[i]] + 0 " " floor[floors[i]]; st = 1 } }
+      }
+      if (st) { exit st }
+      if (mode == "full") { printf "MUTANT_SWEEP_STAGE ok mutants=%d killed=%d equivalent=%d seconds=%d\n", nm, killed, equivalent, secs }
+      else { printf "MUTANT_SWEEP_PARTIAL mutants=%d killed=%d seconds=%d\n", nm, killed, secs }
+      exit 0
+    }' < /dev/null
+}
+
+# make_templates FILE TARGET DIR: DIR/cc.tpl and DIR/ld.tpl, the gate build's own compile command of FILE and link command of TARGET with @SRC@, @OBJ@
+# and @OUT@ in place of every path that would be written; no dependency file, so a mutant writes nothing into the build tree
+make_templates() {
+  if ninja -C build/gate -t commands "$2" > "$3/commands" 2>&1; then :; else
+    cat "$3/commands"
+    harness "ninja gave no commands for $2"
+  fi
+  awk -v f="/$1" 'NF > 2 && $(NF - 1) == "-c" && substr($NF, length($NF) - length(f) + 1) == f' "$3/commands" > "$3/cc.live"
+  [ "$(wc -l < "$3/cc.live" | tr -d ' ')" -eq 1 ] || harness "the build of $2 does not compile $1 exactly once"
+  tail -n 1 "$3/commands" > "$3/ld.live"
+  for mt_k in cc ld; do
+    if perl -e '
+      my ($kind, $target, $dir) = @ARGV;
+      my $c = <STDIN>;
+      chomp $c;
+      $c =~ s/ -(?:MD|MMD)(?= |\z)//g;
+      $c =~ s/ -(?:MT|MF) \S+//g;
+      if ($kind eq "cc") {
+        ($c =~ s/ -o \S+/ -o \@OBJ\@/g) == 1 or die "not one -o\n";
+        $c =~ s/ -c \S+\z/ -iquote \x27$dir\x27 -c \@SRC\@/ or die "no -c\n";
+      } else {
+        $c =~ s/\A: && //;
+        $c =~ s/ && :\z//;
+        die "more than a link command\n" if $c =~ /&&|;|\|/;
+        $c =~ s/ -Xlinker --dependency-file=\S+//g;
+        $c =~ s/ -Wl,--dependency-file[=,]\S+//g;
+        $c =~ s/ -Xlinker -dependency_info -Xlinker \S+//g;
+        $c =~ s/ -Wl,-dependency_info,\S+//g;
+        $c =~ s/ -dependency_info \S+//g;
+        my @out = $c =~ / -o (\S+)/g;
+        die "not one -o of $target\n" unless @out == 1 && $out[0] =~ m{(?:\A|/)\Q$target\E\z};
+        $c =~ s/ -o \S+/ -o \@OUT\@/;
+        $c =~ s/ (\S+\.a)(?= |\z)/ \@OBJ\@ $1/ or die "no static archive\n";
+      }
+      print "$c\n";
+    ' "$mt_k" "$2" "$root/$(dirname "$1")" < "$3/$mt_k.live" > "$3/$mt_k.tpl" 2> "$3/$mt_k.err"; then :; else
+      cat "$3/$mt_k.err"
+      harness "the $mt_k command of $1 has an unexpected shape"
+    fi
+  done
+}
+
+# prepare DIR FILE TARGET FAMILY SELECTION: everything the jobs of one swept source share (needs $work/side)
+prepare() {
+  mkdir -p "$1" || harness "no directory $1"
+  awk -F'\t' '$1 == "K" { print $2 }' "$work/side/cases.tsv" > "$1/ids.all" || harness "no case ids"
+  sort -u "$1/ids.all" | grep -E -- "$5" > "$1/ids" || harness "no case matches $5"
+  sh "$here/conformance-run" filter-cases "$work/side/cases.tsv" "$1/ids" "$1/sel.tsv" || harness "the cases of $2 could not be selected"
+  printf '%s\n' "$4" > "$1/family"
+  make_templates "$2" "$3" "$1"
+}
+
+side_files() {
+  if sh "$here/conformance-run" inputs "$work/side" > "$work/side.log" 2>&1; then :; else
+    cat "$work/side.log"
+    harness "the side files of the runner could not be made"
+  fi
+}
+
+# job N: build and run one mutant of $work/jobs/N.job (kind of source: a form of the enumerator, identity, or prepared) and write $work/m/N/verdict
+job() {
+  IFS="$tab" read -r j_at j_file j_fn j_nth j_form j_start j_end j_cond < "$work/jobs/$1.job"
+  j_d="$work/m/$1"
+  j_fd="$work/file/$j_at"
+  j_src="$j_d/$(basename "$j_file")"
+  mkdir -p "$j_d/ev" "$j_d/rec"
+  case $j_form in
+    identity) cp "$j_file" "$j_src" ;;
+    prepared) cp "$work/jobs/$1.src" "$j_src" ;;
+    *) perl "$enum" --apply "$j_file" "$j_form" "$j_start" "$j_end" "$j_src" ;;
+  esac
+  j_family=$(cat "$j_fd/family")
+  j_cc=$(sed "s|@OBJ@|'$j_d/m.o'|; s|@SRC@|'$j_src'|" "$j_fd/cc.tpl")
+  j_ld=$(sed "s|@OBJ@|'$j_d/m.o'|; s|@OUT@|'$j_d/bin'|" "$j_fd/ld.tpl")
+  j_ldst=1
+  j_run=1
+  : > "$j_d/out"
+  if (cd build/gate && sh -c "$j_cc") > "$j_d/compile.log" 2>&1; then j_ccst=0; else j_ccst=$?; fi
+  if [ "$j_ccst" -eq 0 ]; then
+    if (cd build/gate && sh -c "$j_ld") > "$j_d/link.log" 2>&1; then j_ldst=0; else j_ldst=$?; fi
+  fi
+  if [ "$j_ccst" -eq 0 ] && [ "$j_ldst" -eq 0 ]; then
+    [ "$j_family" = runner ] || harness "no run command for the family $j_family"
+    if perl -e 'alarm shift; exec @ARGV' "$run_seconds" "$j_d/bin" --cases "$j_fd/sel.tsv" --evidence-dir "$j_d/ev" --profile-tsv "$work/side/r1.tsv" \
+      --rules-fields "$work/side/rules-fields.txt" --oracle "$work/side/oracle.tsv" --bank-oracle "$work/side/bankclass.tsv" --inputs "$work/side/inputs.tsv" \
+      --opcode-tsv tests/oracle/huc6280-opcodes.tsv --marker-seed 1 --records "$j_d/rec" --golden-dir tests/conformance/golden > "$j_d/out" 2> "$j_d/run.err"; then j_run=0; else j_run=$?; fi
+  fi
+  j_v=$(classify "$j_family" "$j_ccst" "$j_ldst" "$j_run" "$j_d/out" "$j_fd/ids")
+  rm -f "$j_d/bin" "$j_d/m.o"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$j_file" "$j_fn" "$j_nth" "$j_cond" "$j_v" > "$j_d/verdict"
+}
+
+# job_logs N: what a harness error left behind
+job_logs() {
+  for jl_f in compile.log link.log run.err out worker.err; do
+    [ -s "$work/m/$1/$jl_f" ] || continue
+    echo "  --- job $1 $jl_f"
+    tail -n 8 "$work/m/$1/$jl_f" | sed 's/^/  /'
+  done
+}
+
+# run_jobs N...: the jobs in parallel, one process each; a job that dies leaves no verdict, which judge refuses
+run_jobs() {
+  rj_p=$(getconf _NPROCESSORS_ONLN 2> /dev/null) || rj_p=4
+  printf '%s\n' "$@" | xargs -P "$rj_p" -n 1 sh "$here/mutant-sweep" __job "$work" || true
+}
+
+run_sweep() {
+  only=""
+  only_fn=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --only) [ $# -ge 2 ] && [ -n "$2" ] || usage; only=$2; shift 2 ;;
+      --function) [ $# -ge 2 ] && [ -n "$2" ] || usage; only_fn=$2; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  rs_mode=full
+  [ -z "$only$only_fn" ] || rs_mode=partial
+  t0=$(date +%s)
+  new_work
+  mkdir -p "$work/file" "$work/jobs" "$work/m"
+  sweep_table > "$work/table"
+  : > "$work/mutants.tsv"
+  : > "$work/rows"
+  at=0
+  known=0
+  while IFS="$tab" read -r file pats target family sel <&3; do
+    [ -z "$only" ] || [ "$only" = "$file" ] || continue
+    known=1
+    at=$((at + 1))
+    mkdir -p "$work/file/$at"
+    enumerate "$file" "$pats" "$work/file/$at/enum.tsv"
+    if [ -n "$only_fn" ]; then
+      awk -F'\t' -v f="$only_fn" '$2 == f' "$work/file/$at/enum.tsv" > "$work/file/$at/narrow.tsv"
+      [ -s "$work/file/$at/narrow.tsv" ] || continue
+      mv "$work/file/$at/narrow.tsv" "$work/file/$at/enum.tsv"
+    fi
+    [ -s "$work/file/$at/enum.tsv" ] || { echo "MUTANT_NONE $file"; exit 2; }
+    cat "$work/file/$at/enum.tsv" >> "$work/mutants.tsv"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$at" "$file" "$target" "$family" "$sel" >> "$work/rows"
+  done 3< "$work/table"
+  [ -z "$only" ] || [ "$known" -eq 1 ] || harness "$only is not a swept source"
+  [ -s "$work/mutants.tsv" ] || { echo "MUTANT_NONE"; exit 2; }
+
+  if cmake --preset gate > "$work/build.log" 2>&1; then :; else
+    cat "$work/build.log"
+    harness "the gate preset could not be configured"
+  fi
+  for target in $(cut -f3 "$work/rows" | sort -u); do
+    if cmake --build --preset gate --target "$target" >> "$work/build.log" 2>&1; then :; else
+      cat "$work/build.log"
+      harness "the target $target did not build"
+    fi
+  done
+  side_files
+
+  n=0
+  ids=""
+  while IFS="$tab" read -r at file target family sel <&3; do
+    prepare "$work/file/$at" "$file" "$target" "$family" "$sel"
+    n=$((n + 1))
+    ids="$ids $n"
+    printf '%s\t%s\tidentity\t1\tidentity\t0\t0\t-\n' "$at" "$file" > "$work/jobs/$n.job"
+  done 3< "$work/rows"
+  # shellcheck disable=SC2086
+  run_jobs $ids
+  identities=$n
+  bad=0
+  i=1
+  while [ "$i" -le "$identities" ]; do
+    IFS="$tab" read -r at file rest < "$work/jobs/$i.job"
+    v=missing
+    why=identity
+    [ ! -f "$work/m/$i/verdict" ] || IFS="$tab" read -r x_file x_fn x_nth x_cond v why_of < "$work/m/$i/verdict"
+    if [ "$v" != survived ]; then
+      [ "$v" != error ] || why=$why_of
+      echo "MUTANT_HARNESS_ERROR $why $file identity 1"
+      job_logs "$i"
+      bad=1
+    fi
+    i=$((i + 1))
+  done
+  [ "$bad" -eq 0 ] || exit 2
+
+  ids=""
+  while IFS="$tab" read -r at file target family sel <&3; do
+    while IFS="$tab" read -r m_file m_fn m_nth m_form m_line m_start m_end m_cond <&4; do
+      n=$((n + 1))
+      ids="$ids $n"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$at" "$m_file" "$m_fn" "$m_nth" "$m_form" "$m_start" "$m_end" "$m_cond" > "$work/jobs/$n.job"
+    done 4< "$work/file/$at/enum.tsv"
+  done 3< "$work/rows"
+  # shellcheck disable=SC2086
+  run_jobs $ids
+  : > "$work/verdicts.tsv"
+  i=$((identities + 1))
+  while [ "$i" -le "$n" ]; do
+    [ ! -f "$work/m/$i/verdict" ] || cat "$work/m/$i/verdict" >> "$work/verdicts.tsv"
+    i=$((i + 1))
+  done
+  if judge "$rs_mode" "$(($(date +%s) - t0))" "$work/mutants.tsv" "$work/verdicts.tsv" "$pins_file"; then jr=0; else jr=$?; fi
+  if [ "$jr" -eq 2 ]; then
+    i=$((identities + 1))
+    while [ "$i" -le "$n" ]; do
+      if [ ! -f "$work/m/$i/verdict" ] || grep -q "${tab}error${tab}" "$work/m/$i/verdict"; then job_logs "$i"; fi
+      i=$((i + 1))
+    done
+  fi
+  exit "$jr"
+}
+
+[ $# -ge 1 ] || usage
+cd "$root"
+case $1 in
+  run) shift; run_sweep "$@" ;;
+  list)
+    [ $# -eq 2 ] || usage
+    row=$(sweep_table | awk -F'\t' -v f="$2" '$1 == f')
+    [ -n "$row" ] || harness "$2 is not a swept source"
+    pats=$(printf '%s\n' "$row" | cut -f2)
+    new_work
+    enumerate "$2" "$pats" "$work/enum.tsv"
+    [ -s "$work/enum.tsv" ] || { echo "MUTANT_NONE $2"; exit 2; }
+    cat "$work/enum.tsv"
+    ;;
+  judge)
+    [ $# -eq 4 ] || usage
+    if judge full 0 "$2" "$3" "$4"; then exit 0; else exit $?; fi
+    ;;
+  __job)
+    [ $# -eq 3 ] || usage
+    work=$2
+    mkdir -p "$work/m/$3"
+    job "$3" 2> "$work/m/$3/worker.err"
+    ;;
+  *) usage ;;
+esac
