@@ -6,4 +6,16 @@
 #   equivalent FILE FUNCTION NTH CONDITION REASON  a mutant that no input can tell from the live source; it fails the sweep once a test kills it or
 #                                                  once it matches no listed mutant. FUNCTION, NTH and CONDITION are the fields of  mutant-sweep list
 floor	src/core/checkpoint.c	23
+floor	src/core/snapshot.c	153
+floor	src/core/beam.c	6
 floor	src/api/duospool.c	8
+equivalent	src/core/snapshot.c	dec_powr	1	policy != inst->powerup_policy	a policy other than the one the profile of the instance binds is refused above as profile, and boot stored that one in powerup_policy
+equivalent	src/core/snapshot.c	dec_powr	1	has_seed != inst->has_seed	the policy equals the instance's by here, and the policy fixes the seed flag (checked above)
+equivalent	src/core/snapshot.c	dec_beam	1	(uint32_t)stage > 2u	ds_vdc_pending_time names no event for a stage above 2 and that is refused with the same code; the two checks cover each other
+equivalent	src/core/snapshot.c	dec_beam	1	pending < v->time	machine time is below 2^63 (dec_time), so a pending time before it makes the unsigned difference of the next operand at least 2^63
+equivalent	src/core/snapshot.c	dec_vdma	1	satb_done_at < v->time	machine time is below 2^63 (dec_time), so a done time before it makes the unsigned difference of the next operand at least 2^63
+equivalent	src/core/snapshot.c	walk	1	ds_region_frame(i, &tag, &want_len) == 0u	a build invariant: the region table of serial.c has a frame for every index below DS_REGION_COUNT; no input byte is read
+equivalent	src/core/snapshot.c	walk	1	(uint8_t)decoders[i].tag[k] != (uint8_t)tag[k]	a build invariant between two tables of the source (the decoders and the region table of serial.c); no input byte is read
+equivalent	src/core/beam.c	ds_vdc_pending_time	1	line_idx > (UINT64_MAX - (uint64_t)DS_CONST_raster_phase_mclk - (uint64_t)DS_CONST_line_mclk - (uint64_t)DS_CONST_line_sample_offset_mclk) / (uint64_t)DS_CONST_line_mclk	the decoder refuses a line index above machine_time / line_mclk + 2 before it asks, and machine time is below 2^63
+equivalent	src/core/beam.c	ds_vdc_pending_time	1	line_idx == UINT64_C(0)	with line index 0 the origin of the line before wraps to just under 2^64, so every legal offset gives a time far outside the pending window of the decoder
+equivalent	src/core/beam.c	ds_vdc_pending_time	1	(stage != (uint32_t)STAGE_VD && stage != (uint32_t)STAGE_RCR)	stage 0 returned above and the decoder refuses a stage above 2 before it asks; the two checks cover each other

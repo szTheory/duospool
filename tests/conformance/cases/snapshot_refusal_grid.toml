@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Video DMA and sound timer rows (REFU-01, REFU-03) that no other case depended on: a SATB done flag of 2 and a DMA state of 3 with legal times, and a running tone or noise counter with no distance left at a machine time where 0 lies on the tick grid. The accept row is the same stream with 6 clocks left. Evidence tier E0.
+id = "snapshot_refusal_grid"
+kind = "snapshot_refuse"
+fixture = "authored:ds-proto"
+request = "bind.powerup_policy=seeded-prng-v2;seed=3"
+expect = "satb-valid-2-now=field|dma-state-3-run=field|p-at-grid=accept|p-rem0-grid=field|p-nrem0-grid=field"
+meaning = "A snapshot with an illegal DMA flag or state, or a running sound counter with nothing left, is refused as field and the instance is byte-identical"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 100000

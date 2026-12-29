@@ -237,6 +237,8 @@ snapshot_refusal_fields
 snapshot_refusal_decoders
 snapshot_refusal_transfer
 snapshot_refusal_queue
+snapshot_refusal_events
+snapshot_refusal_grid
 snapshot_refusal_schedule
 snapshot_refusal_api
 snapshot_refusal_coverage

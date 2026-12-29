@@ -2185,6 +2185,83 @@ static void ed_schd_held_left_right(uint8_t *b)
 {
     b[sk_payload_off(RG_SCHD) + 16392u] = 0xA0u;
 }
+/* one line past the bound time / 1365 + 2, with the RCR event of the line before still inside the pending window (the far line-far rows are refused by that window too); line 76 is the bound itself */
+static void li_near(uint8_t *b, uint64_t line_idx)
+{
+    win_set(b, UINT64_C(74) * UINT64_C(1365) + UINT64_C(1000), line_idx, 2u);
+    b[sk_payload_off(RG_BEAM) + 30u] = 0u;
+    sk_put16(BM_AT(b, 27u), 100u);
+}
+static void ed_li_over_near(uint8_t *b) { li_near(b, UINT64_C(77)); }
+static void ed_li_limit_near(uint8_t *b) { li_near(b, UINT64_C(76)); }
+/* sprite flags of 4 on a display line, where waiting flags are legal */
+static void ed_sprite4_vdw(uint8_t *b)
+{
+    ed_spr_pend_vdw(b);
+    b[sk_payload_off(RG_BEAM) + 24u] = 4u;
+}
+static void ed_vdpend2_ahead(uint8_t *b)
+{
+    ed_ev_vd_ahead(b);
+    b[sk_payload_off(RG_BEAM) + 30u] = 2u;
+}
+/* a divider of 0 after line 0 with the next event at the machine time, so that no later rule refuses it */
+static void ed_ld_0_in_window(uint8_t *b)
+{
+    win_set(b, UINT64_C(74) * UINT64_C(1365), UINT64_C(74), 0u);
+    b[sk_payload_off(RG_BEAM) + 29u] = 0u;
+}
+/* the whole stream at machine time 0 with the stage VD: the timer origin and the DMA members follow. At time 0 a helper that names no event leaves the pending time 0, which the window takes, so only its answer can refuse */
+static void time0_vd(uint8_t *b, uint8_t vd_pending)
+{
+    win_set(b, UINT64_C(0), UINT64_C(1), 1u);
+    sk_put64(b + sk_payload_off(RG_TIMR), UINT64_C(0));
+    b[sk_payload_off(RG_VDMA) + 1u] = 0u;
+    b[sk_payload_off(RG_VDMA) + 10u] = 0u;
+    b[sk_payload_off(RG_BEAM) + 30u] = vd_pending;
+    b[sk_payload_off(RG_BEAM) + 31u] = 1u;
+    sk_put16(BM_AT(b, 25u), 100u);
+    sk_put16(BM_AT(b, 27u), 0xFFFFu);
+}
+static void ed_time0_vd_none(uint8_t *b) { time0_vd(b, 0u); }
+static void ed_time0_vd_event(uint8_t *b) { time0_vd(b, 1u); }
+/* the line whose origin plus 0xFFFF lies inside the pending window: an offset of 0xFFFF (no event) then looks like a near event to anything but the helper's own test for it. The machine time of the case is above 65535 */
+static uint64_t off_none_line(const uint8_t *b)
+{
+    return (sk_get64(b + sk_payload_off(RG_TIME)) - UINT64_C(65535) + UINT64_C(1364)) / UINT64_C(1365) + UINT64_C(1);
+}
+static void ed_vd_off_none(uint8_t *b)
+{
+    vd_set(b, off_none_line(b));
+    sk_put16(BM_AT(b, 25u), 0xFFFFu);
+}
+static void ed_rcr_off_none(uint8_t *b)
+{
+    win_set(b, sk_get64(b + sk_payload_off(RG_TIME)), off_none_line(b), 2u);
+    b[sk_payload_off(RG_BEAM) + 30u] = 0u;
+    sk_put16(BM_AT(b, 27u), 0xFFFFu);
+}
+/* a flag of 2 and a DMA state of 3 with every other DMA member legal for them */
+static void ed_satbv2_now(uint8_t *b) { sat_set(b, 2u, sk_get64(b + sk_payload_off(RG_TIME))); }
+static void ed_dst3_run(uint8_t *b) { dst_set(b, 3u, sk_get64(b + sk_payload_off(RG_TIME))); }
+/* a machine time T with (T - 1) mod 6 = 0, where a distance of 0 lies on the tick grid and only the range rule refuses it; channel 0 runs with 6 clocks left */
+static void psg_grid_base(uint8_t *b)
+{
+    win_set(b, UINT64_C(74) * UINT64_C(1365) + UINT64_C(1), UINT64_C(75), 0u);
+    psg_base(b);
+    P0(b)[16] = 0x80u;
+    sk_put32(PT(b), 6u);
+}
+static void ed_psg_rem0_grid(uint8_t *b)
+{
+    psg_grid_base(b);
+    sk_put32(PT(b), 0u);
+}
+static void ed_psg_nrem0_grid(uint8_t *b)
+{
+    psg_grid_base(b);
+    sk_put32(PT(b) + 24u, 0u);
+}
 
 static const struct {
     const char *name;
@@ -2404,6 +2481,20 @@ static const struct {
     {"schd-port-max", M_EDIT, ed_schd_port_max},
     {"schd-left-right", M_EDIT, ed_schd_left_right},
     {"schd-held-left-right", M_EDIT, ed_schd_held_left_right},
+    {"line-over-near", M_EDIT, ed_li_over_near},
+    {"line-limit-near", M_EDIT, ed_li_limit_near},
+    {"sprite-4-vdw", M_EDIT, ed_sprite4_vdw},
+    {"vd-pending-2-ahead", M_EDIT, ed_vdpend2_ahead},
+    {"lat-div-0-in-window", M_EDIT, ed_ld_0_in_window},
+    {"time0-vd-none", M_EDIT, ed_time0_vd_none},
+    {"time0-vd-event", M_EDIT, ed_time0_vd_event},
+    {"vd-off-none", M_EDIT, ed_vd_off_none},
+    {"rcr-off-none", M_EDIT, ed_rcr_off_none},
+    {"satb-valid-2-now", M_EDIT, ed_satbv2_now},
+    {"dma-state-3-run", M_EDIT, ed_dst3_run},
+    {"p-at-grid", M_EDIT, psg_grid_base},
+    {"p-rem0-grid", M_EDIT, ed_psg_rem0_grid},
+    {"p-nrem0-grid", M_EDIT, ed_psg_nrem0_grid},
 };
 #define SK_ROWS_N (sizeof sk_rows / sizeof sk_rows[0])
 

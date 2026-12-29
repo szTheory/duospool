@@ -53,6 +53,8 @@ harness() {
 sweep_table() {
   printf '%s\t%s\t%s\t%s\t%s\n' src/core/checkpoint.c ds_checkpoint_restore ds_runner runner '^checkpoint_refusal_'
   printf '%s\t%s\t%s\t%s\t%s\n' src/core/snapshot.c 'dec_.* walk restore' ds_runner runner '^(snapshot|checkpoint)_refusal_'
+  # the decoder of the beam relies on this helper to refuse members that name no event
+  printf '%s\t%s\t%s\t%s\t%s\n' src/core/beam.c ds_vdc_pending_time ds_runner runner '^(snapshot|checkpoint)_refusal_'
   printf '%s\t%s\t%s\t%s\t%s\n' src/api/duospool.c duospool_restore ds_api_test api -
 }
 
@@ -360,7 +362,6 @@ run_sweep() {
   known=0
   while IFS="$tab" read -r file pats target family sel <&3; do
     [ -z "$only" ] || [ "$only" = "$file" ] || continue
-    [ -n "$only" ] || [ "$file" != src/core/snapshot.c ] || continue # joins the default run with its pins (plan 75-02 task 3)
     known=1
     at=$((at + 1))
     mkdir -p "$work/file/$at"
