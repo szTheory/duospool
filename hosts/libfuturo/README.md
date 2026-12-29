@@ -21,7 +21,9 @@ I/O, never blocks, and spawns no thread.
   per advance (at most 1606 values). The native stream stays inside the adapter:
   one PCM sample per 192 master clocks, about 111862 Hz.
 - Input: one logical 8-bit mask sampled at each `lf_advance` start.
-- Not provided: media import and snapshots report `LF_UNSUPPORTED`.
+- Save states: both console configurations report snapshot support (see
+  [Save states](#save-states)).
+- Not provided: media copy and media import report `LF_UNSUPPORTED`.
 
 ## Audio conversion
 
@@ -62,11 +64,12 @@ sh hosts/libfuturo/web/build-provider.sh VERSION LIBFUTURO_CHECKOUT NEW_OUTPUT [
 
 `VERSION` has the form `vX.Y` or `vX.Y-suffix`. The script builds a committed
 revision (default `HEAD`), never the working tree. It reads LibFuturo at
-`e144643bdbc929c7bed134024d23a084b11b128b`, which the checkout must hold, checks
-the header and bridge hashes, and builds against that current header with the
-unpatched bridge. The output is `pce-module.mjs`, `facade.mjs`, `candidate.mjs`,
-`candidate.wasm`, `provider.json` and `PROVIDER-SHA256SUMS`. The module needs
-WebAssembly memory64.
+`c4bf4345b3b0099f2d3da23cff1f46b856c0ac28`, which the checkout must hold, checks
+the header and bridge hashes, compares the header with the vendored one (a
+difference stops the build), and builds with the unpatched bridge. The output is
+`pce-module.mjs`, `facade.mjs`, `candidate.mjs`, `candidate.wasm`,
+`provider.json` and `PROVIDER-SHA256SUMS`. The module needs WebAssembly
+memory64.
 
 The headless proof drives the built files through LibFuturo's `fp run` at
 48000 Hz in both console configurations, and compares the module's audio with a
@@ -90,13 +93,52 @@ stated here rather than hidden by narrowing the evidence.
 ### HuCard-only content limit
 
 One content span up to 1 MiB (1048576 bytes), profile `pce-hucard-2btn` revision
-1. No disc, CD-ROM², SuperGrafx, firmware, or persistent media. Media import and
-snapshots report `LF_UNSUPPORTED`.
+1. No disc, CD-ROM², SuperGrafx, firmware, or persistent media. Media copy and
+media import report `LF_UNSUPPORTED`.
 
-### no saves
+## Save states
 
-Save states and save media are not provided, so a player loses its progress when
-it quits.
+The adapter provides the three snapshot operations. A state is taken between
+`lf_advance` calls, also right after `lf_load` and after `lf_set_input`.
+
+| Operation | Result |
+|-----------|--------|
+| `lf_get_snapshot_size` | `LF_OK` with one constant size. `LF_INVALID_ARGUMENT` for a NULL pointer or before a load. |
+| `lf_capture_snapshot` | `LF_OK` writes exactly that size. `LF_BUFFER_TOO_SMALL` for less capacity, with nothing written. `LF_INVALID_ARGUMENT` for a NULL pointer, before a load, after a failed run, or when the pending video record does not belong to the next frame. |
+| `lf_restore_snapshot` | `LF_OK` continues the saved session. `LF_LIMIT_EXCEEDED` for more bytes than the size. `LF_INVALID_ARGUMENT` for anything else: fewer bytes, damage, other content, another console configuration, another build or target, a machine that is not at a frame boundary, or a field out of range. A refused restore changes nothing. |
+
+**What a state carries.** The whole machine, as a core checkpoint, and the
+adapter's own continuation: input set but not yet applied, the pending video
+record, the audio filter history and output phase, and the session counter.
+
+**Which states are accepted.** A state is bound to the content, the console
+configuration, the exact build identifier and the compile target. There is no
+migration: a state from any other build or target is refused. Native builds
+without `-DLF_BUILD_ID` all share one identifier and accept each other's states,
+so the exact-build statement holds for stamped builds only.
+
+**Session counter.** A restore keeps the larger of the live and the saved
+`cumulative_units`, so the 1,000,000-frame session stop stays in force and the
+count accumulates toward it across saving and resuming. `lf_load` starts a new
+session at 0.
+
+**Host duties.** A restore brings back the pad levels held at capture, so the
+host sends its current pad with `lf_set_input` afterwards. The SHA-256 at the
+end of a state detects damage only; it is not authentication.
+
+**What was observed.** The gate saves a session of the authored `lf_resume`
+fixture at four points (right after load, with input set and not yet applied,
+with a button held, and later), on both console configurations. Each state
+continued for 28 frames with the same pictures, audio and sampled buttons as a
+session that was never saved: in a fresh instance, in instances that had counted
+more or fewer frames, and in a second process reading the state files. A build
+with another build identifier refused all of those files.
+
+**Not covered.** Save media is not provided, so a player that quits without
+taking a state loses its progress. The evidence is E0, from the native gate
+build on the host that runs it; nothing here is shown for a state moved between
+hosts or targets. Save states of the wasm64 browser provider are not yet proved,
+and its `provider.json` still says `"saveStates": false`.
 
 ## Console default
 
@@ -115,24 +157,28 @@ sink buffers are aligned inside an over-allocated caller block so the core's
 alignment requirement is met while the caller keeps control of the memory.
 With no allocator supplied, the adapter uses the C library allocator.
 
-## No stable ABI (local/unpushed pin)
+A loaded instance holds two machine blocks of about 1.1 MiB each: the live
+machine and the spare a restore lands in. A reload holds four for the length of
+the call. Capture and restore allocate nothing.
 
-The vendored header `hosts/libfuturo/libfuturo.h` is the local/unpushed pin
-`f13f3a8`. The pinned LibFuturo source API has no stable ABI. The pin is not
-durable and must be re-verified before reliance; the adapter must be rebuilt
-against the matching header after any pin change.
+## No stable ABI (public pin)
+
+The vendored header `hosts/libfuturo/libfuturo.h` is taken from the public
+LibFuturo revision `c4bf4345b3b0099f2d3da23cff1f46b856c0ac28`. The pinned
+LibFuturo source API has no stable ABI. It must be re-verified before reliance,
+and the adapter must be rebuilt against the matching header after any pin
+change.
 
 - Header `include/libfuturo/libfuturo.h` SHA-256:
-  `f02dfea378c724a1ba752ec262604d2c937cb6140f155889e5314dcc18d4bc9c`
+  `a022b5e3b1ae6a17548f900f408688a32c1279e7825a484180e5b6e5e127c76c`
 - `docs/contract.md` SHA-256:
-  `dab2463445469956236e85a460ae9a9bc1a5b0ceda14e1653f06bb47deb320bc`
+  `f5af2e4326dda51540c3f678cf6fe15d1e9e158f51bddb56317dad13c56f8bf3`
 
 This adapter is a fit-check, not adoption.
 
-The gate keeps building against that vendored header. The provider build instead
-replaces it, in its scratch directory only, with the header of its own LibFuturo
-pin (`e144643b`), which adds the pixel-aspect profile fields. The adapter leaves
-them zero, which that header defines as undeclared.
+The gate, the provider build and `proof.sh` compile this one header and fail on
+a difference. The adapter leaves the pixel-aspect profile fields zero, which the
+header defines as undeclared.
 
 ## Build and gate
 
@@ -155,9 +201,22 @@ build/gate/hosts/libfuturo/libfuturo_fitcheck \
   --rom build/gate/fixtures/consumer-io.pce --frames 60
 ```
 
-`--check-resampler` needs no ROM. `--dump-pcm FILE` writes the adapter's raw
-audio for 60 frames with no input. Exit 0 is a pass, 1 a failed check, 2 a usage
-or missing-artifact error.
+`--check-resampler` needs no ROM. `--check-state-refusals` tries states that
+must be refused and checks that the session is unchanged, that after a reload
+only a state of the new load restores, and that a restore never lowers the
+session counter. `--dump-pcm FILE` writes the adapter's raw audio for 60 frames
+with no input. Exit 0 is a pass, 1 a failed check, 2 a usage or
+missing-artifact error.
+
+The save-state modes take `--rom build/gate/fixtures/lf-resume.pce`:
+
+| Mode | What it does |
+|------|--------------|
+| `--continuation` | Restores the states of four points of both console configurations into fresh and used instances and compares each with a session that was never saved. |
+| `--continuation-quick` | The same for the default configuration only. |
+| `--continuation-write DIR` | Saves those states as files in `DIR` and prints what followed each. |
+| `--continuation-read DIR` | Restores the files in another process and prints the same lines. |
+| `--continuation-refuse DIR` | Requires every file to be refused, which is the expected result for a build with another identifier only. |
 
 ## Evidence limit
 

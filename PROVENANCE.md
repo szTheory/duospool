@@ -31,15 +31,15 @@ sync-policy: frozen
 licence-decision: MIT is on the project licence allowlist
 
 id: PROV-0002
-source-url: local clone of libfuturo (no remotes, unpushed; read 2026-12-09)
-upstream-ref: f13f3a8
+source-url: https://github.com/szTheory/libfuturo
+upstream-ref: c4bf4345b3b0099f2d3da23cff1f46b856c0ac28
 upstream-path: include/libfuturo/libfuturo.h
 license-spdx: Apache-2.0
-license-url: https://www.apache.org/licenses/LICENSE-2.0 (the upstream repository also ships LICENSE-APACHE)
+license-url: https://www.apache.org/licenses/LICENSE-2.0 (the upstream repository ships that licence text as LICENSE)
 upstream-notice: the upstream header carries no copyright line of its own; the upstream repository LICENSE is Apache-2.0
 local-paths: hosts/libfuturo/libfuturo.h
-modifications: three-line notice prepended (provenance marker, Apache-2.0 SPDX line, pin pointer line); remainder byte-identical to upstream, upstream SHA-256 f02dfea378c724a1ba752ec262604d2c937cb6140f155889e5314dcc18d4bc9c (16264 bytes), measured local SHA-256 941f2120826b544f7ca85a92386dfa6af545379679d5ebb588da3b8c19958561 (16505 bytes)
-copied-on: 2026-12-09
+modifications: three-line notice prepended (provenance marker, Apache-2.0 SPDX line, pin pointer line); remainder byte-identical to upstream, upstream SHA-256 a022b5e3b1ae6a17548f900f408688a32c1279e7825a484180e5b6e5e127c76c (17075 bytes), measured local SHA-256 44c0017b16b5127e044223911f5d2c110a675f9a65533450cb0d8c84c974ea80 (17309 bytes)
+copied-on: 2026-12-29
 copied-by: The DuoSpool Authors
 maintenance-owner: owner
 why-copy-not-dependency: the LibFuturo source API is one Apache-2.0 header file, so a hash-verified copy keeps the fast gate free of a network fetch and adds no package dependency

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A red control of the libfuturo negatives stage (phase 74). lf_restore_snapshot returns LF_OK before it reads the file, so the target
+# carries on with its own session. The quick continuation run must fail with reason video.
+tag=rule-libfuturo-restore-skip
+file=hosts/libfuturo/libfuturo_adapter.c
+anchor=/* rule-lf-restore: every check and the commit are below */
+replace=return LF_OK;

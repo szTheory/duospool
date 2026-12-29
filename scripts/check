@@ -2472,16 +2472,17 @@ libretro_sanitize_smoke() {
 # libfuturo_sanitize_smoke (phase 15; IN-03): the sanitize preset builds the libfuturo adapter and its fit-check (DUOSPOOL_BUILD_LIBFUTURO
 # and DUOSPOOL_LIBFUTURO_TEST are on there). The fit-check's contract mode loads the owned fixture and exercises the content copy, the
 # DSVR parser, the sink handling and the span preflight (including a wrapping stride) under ASan and UBSan; a sanitizer finding fails
-# the stage. The full 60-frame contract stays in stage_libfuturo. Not a stage_* function: it runs inside stage_sanitizers and must
-# not appear in the stage inventory.
+# the stage. Then the quick continuation run and the refused states, so capture and restore run under both sanitizers (phase 74).
+# The full 60-frame contract and the whole continuation matrix stay in stage_libfuturo. Not a stage_* function: it runs inside
+# stage_sanitizers and must not appear in the stage inventory.
 libfuturo_sanitize_smoke() {
   pa_sanitize_build libfuturo_fitcheck || return $?
   if [ ! -x build/sanitize/hosts/libfuturo/libfuturo_fitcheck ]; then
     echo "HARNESS_ERROR build/sanitize/hosts/libfuturo/libfuturo_fitcheck is missing after the build"
     return 2
   fi
-  if [ ! -f build/gate/fixtures/consumer-io.pce ]; then
-    echo "HARNESS_ERROR build/gate/fixtures/consumer-io.pce is missing after the fixture build"
+  if [ ! -f build/gate/fixtures/consumer-io.pce ] || [ ! -f build/gate/fixtures/lf-resume.pce ]; then
+    echo "HARNESS_ERROR build/gate/fixtures/consumer-io.pce or lf-resume.pce is missing after the fixture build"
     return 2
   fi
   lf_san_home="$tmp/libfuturo-san-home"
@@ -2501,7 +2502,22 @@ libfuturo_sanitize_smoke() {
     echo "HARNESS_ERROR the sanitize libfuturo contract run printed no LF_CONTRACT ok line"
     return 2
   fi
-  echo "LIBFUTURO_SAN ok contract=1 evidence=E0-repeatability-only"
+  if env -i PATH="$PATH" HOME="$lf_san_home" TMPDIR="$lf_san_tmp" build/sanitize/hosts/libfuturo/libfuturo_fitcheck \
+      --rom build/gate/fixtures/lf-resume.pce --continuation-quick > "$tmp/libfuturo-san-continuation.out" 2>&1; then lf_san_r=0; else lf_san_r=$?; fi
+  cat "$tmp/libfuturo-san-continuation.out"
+  if [ "$lf_san_r" -ne 0 ] || ! grep -q '^LF_CONTINUATION ok cases=12 ' "$tmp/libfuturo-san-continuation.out"; then
+    echo "HARNESS_ERROR the sanitize libfuturo continuation run failed (exit $lf_san_r)"
+    return 2
+  fi
+  if env -i PATH="$PATH" HOME="$lf_san_home" TMPDIR="$lf_san_tmp" build/sanitize/hosts/libfuturo/libfuturo_fitcheck \
+      --rom build/gate/fixtures/consumer-io.pce --check-state-refusals > "$tmp/libfuturo-san-state.out" 2>&1; then lf_san_r=0; else lf_san_r=$?; fi
+  cat "$tmp/libfuturo-san-state.out"
+  if [ "$lf_san_r" -ne 0 ] || ! grep -q '^LF_STATE_REFUSAL ok ' "$tmp/libfuturo-san-state.out" ||
+      ! grep -q '^LF_STATE_COUNTER ok ' "$tmp/libfuturo-san-state.out"; then
+    echo "HARNESS_ERROR the sanitize libfuturo state refusal run failed (exit $lf_san_r)"
+    return 2
+  fi
+  echo "LIBFUTURO_SAN ok contract=1 capture_restore=1 evidence=E0-repeatability-only"
   return 0
 }
 
@@ -9242,7 +9258,7 @@ readme_claim_re='(^|[^a-z0-9_])(accurate|cycle-accurate|interrupt-accurate|pad-a
 
 # libfuturo_readme_ok FILE (plan 15-03; LF-04; T-15-11): the adapter README must
 # state the fixed contract, the frame-boundary input limit, the HuCard-only
-# content limit, the no-stable-ABI local/unpushed pin, and the E0 evidence
+# content limit, the public pin with no stable ABI, and the E0 evidence
 # limit, and it must hold no withheld claim word. The claim expression is the
 # same one scripts/docs-check applies to the README files. A missing statement
 # or a claim word is a harness error (2), never a silent pass.
@@ -9257,8 +9273,7 @@ libfuturo_readme_ok() {
       'consumer_io' \
       'frame-boundary' \
       'HuCard' \
-      'f13f3a8' \
-      'local/unpushed' \
+      'c4bf4345' \
       'not adoption' \
       'no stable ABI' \
       'duospool-pce-hucard-2btn-v1' \
@@ -9269,8 +9284,8 @@ libfuturo_readme_ok() {
       '358995' \
       '192 master clocks' \
       '1 MiB' \
-      'f02dfea378c724a1ba752ec262604d2c937cb6140f155889e5314dcc18d4bc9c' \
-      'dab2463445469956236e85a460ae9a9bc1a5b0ceda14e1653f06bb47deb320bc' \
+      'a022b5e3b1ae6a17548f900f408688a32c1279e7825a484180e5b6e5e127c76c' \
+      'f5af2e4326dda51540c3f678cf6fe15d1e9e158f51bddb56317dad13c56f8bf3' \
       'LF_UNSUPPORTED' \
       'libfuturo_fitcheck' \
       '48000' \
@@ -9409,7 +9424,7 @@ libretro_notice_ok() {
 
 # libfuturo_notice_ok FILE (phase 16 plan 03; RIGHTS-03; T-16-06, T-16-07): the
 # vendored libfuturo.h keeps its PROV-0002 marker, the Apache-2.0 SPDX line, the
-# local/unpushed pin pointer line, and the upstream body hash after the three
+# public pin pointer line, and the upstream body hash after the three
 # prepended notice lines. A missing file or any drift is a harness error (2),
 # never a pass.
 libfuturo_notice_ok() {
@@ -9417,14 +9432,51 @@ libfuturo_notice_ok() {
   [ -f "$lf_n" ] || { echo "HARNESS_ERROR $lf_n is missing"; return 2; }
   [ "$(sed -n '1p' "$lf_n")" = "/* Provenance: PROV-0002 */" ] || { echo "HARNESS_ERROR $lf_n does not start with the PROV-0002 marker"; return 2; }
   [ "$(sed -n '2p' "$lf_n")" = "/* SPDX-License-Identifier: Apache-2.0 */" ] || { echo "HARNESS_ERROR $lf_n does not carry the Apache-2.0 SPDX line"; return 2; }
-  grep -Fqx '/* libfuturo.h - pinned LibFuturo source API, local/unpushed pin f13f3a8 (include/libfuturo/libfuturo.h); Apache-2.0 licence and hashes: see PROVENANCE.md (PROV-0002). */' "$lf_n" || { echo "HARNESS_ERROR $lf_n does not carry the PROV-0002 pin pointer"; return 2; }
+  grep -Fqx '/* libfuturo.h - pinned LibFuturo source API, public pin c4bf4345 (include/libfuturo/libfuturo.h); Apache-2.0 licence and hashes: see PROVENANCE.md (PROV-0002). */' "$lf_n" || { echo "HARNESS_ERROR $lf_n does not carry the PROV-0002 pin pointer"; return 2; }
   if command -v sha256sum > /dev/null 2>&1; then
     lf_b=$(tail -n +4 "$lf_n" | sha256sum | awk '{ print $1 }')
   else
     lf_b=$(tail -n +4 "$lf_n" | shasum -a 256 | awk '{ print $1 }')
   fi
-  [ "$lf_b" = "f02dfea378c724a1ba752ec262604d2c937cb6140f155889e5314dcc18d4bc9c" ] || { echo "HARNESS_ERROR the vendored libfuturo.h body hash does not match PROV-0002"; return 2; }
+  [ "$lf_b" = "a022b5e3b1ae6a17548f900f408688a32c1279e7825a484180e5b6e5e127c76c" ] || { echo "HARNESS_ERROR the vendored libfuturo.h body hash does not match PROV-0002"; return 2; }
   return 0
+}
+
+# libfuturo_scratch_build ADAPTER OUT [FLAG...]: the fit check against one adapter source, compiled with the gate flags against the
+# built archive, for a build with another identifier or a mutated adapter. -O2 only shortens the runs: the archive is a debug
+# build, and unoptimized hashing and filtering here would cost about a third of each run. Not a stage_* function.
+libfuturo_scratch_build() {
+  lf_sb_src=$1
+  lf_sb_out=$2
+  shift 2
+  "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Wconversion -Wshadow -Werror -fwrapv -O2 "$@" \
+    -I "$root/include" -I "$root/hosts/libfuturo" -I "$root/src/core" \
+    "$lf_sb_src" "$root/hosts/libfuturo/fitcheck.c" "$root/src/core/sha256.c" \
+    build/gate/libduospool.a -o "$lf_sb_out"
+}
+
+# libfuturo_red_control NAME REASONS: one mutant of the restore (tests/gate/libfuturo/NAME.rule), in the scratch of
+# stage_libfuturo_negatives. It prints the one word red only when the mutated adapter compiled, the quick continuation run exited 1
+# and its failure line carried REASONS; anything else is printed for the reader and is not that word. Run as a background job.
+libfuturo_red_control() {
+  if ! sh "$here/control-mutate" "tests/gate/libfuturo/$1.rule" "$lf_neg/$1.c" > "$lf_neg/$1.mutate" 2>&1; then
+    cat "$lf_neg/$1.mutate"
+    echo "mutation failed"
+    return 1
+  fi
+  if ! libfuturo_scratch_build "$lf_neg/$1.c" "$lf_neg/$1" > "$lf_neg/$1.build" 2>&1; then
+    cat "$lf_neg/$1.build"
+    echo "compile failed"
+    return 1
+  fi
+  if env -i PATH="$PATH" HOME="$lf_neg/home" TMPDIR="$lf_neg/tmp" "$lf_neg/$1" \
+      --rom build/gate/fixtures/lf-resume.pce --continuation-quick > "$lf_neg/$1.out" 2>&1; then lf_cr=0; else lf_cr=$?; fi
+  if [ "$lf_cr" -ne 1 ] || ! grep -Eqx "LF_CONTINUATION FAIL reasons=$2" "$lf_neg/$1.out"; then
+    cat "$lf_neg/$1.out"
+    echo "exit $lf_cr, wanted 1 with reasons $2"
+    return 1
+  fi
+  echo red
 }
 
 # libfuturo (plan 15-02; LF-02, LF-03; T-15-06, T-15-07, T-15-08, T-15-SC): build the static adapter and its fit-check, re-verify
@@ -9438,8 +9490,8 @@ stage_libfuturo() {
     echo "HARNESS_ERROR build/gate/hosts/libfuturo/libfuturo_fitcheck is missing after the build"
     return 2
   fi
-  if [ ! -f build/gate/fixtures/consumer-io.pce ]; then
-    echo "HARNESS_ERROR build/gate/fixtures/consumer-io.pce is missing after the fixture build"
+  if [ ! -f build/gate/fixtures/consumer-io.pce ] || [ ! -f build/gate/fixtures/lf-resume.pce ]; then
+    echo "HARNESS_ERROR build/gate/fixtures/consumer-io.pce or lf-resume.pce is missing after the fixture build"
     return 2
   fi
   libfuturo_notice_ok hosts/libfuturo/libfuturo.h || return 2
@@ -9465,9 +9517,91 @@ stage_libfuturo() {
     echo "HARNESS_ERROR scripts/libfuturo-check could not run"
     return 2
   fi
+  # the continuation proof (phase 74): four capture points of both configurations, restored into a fresh instance and two used ones,
+  # each compared frame by frame with a session that was never saved
+  if env -i PATH="$PATH" HOME="$lf_home" TMPDIR="$lf_tmp" build/gate/hosts/libfuturo/libfuturo_fitcheck \
+      --rom build/gate/fixtures/lf-resume.pce --continuation > build/gate/libfuturo-continuation.out 2>&1; then lf_t=0; else lf_t=$?; fi
+  cat build/gate/libfuturo-continuation.out
+  if [ "$lf_t" -ne 0 ]; then
+    [ "$lf_t" -eq 2 ] && return 2
+    return 1
+  fi
+  if sh "$here/libfuturo-check" --continuation build/gate/libfuturo-continuation.out > "$tmp/libfuturo-continuation-check.out" 2>&1; then lf_tc=0; else lf_tc=$?; fi
+  if [ "$lf_tc" -ne 0 ]; then
+    cat "$tmp/libfuturo-continuation-check.out"
+    if [ "$lf_tc" -eq 1 ]; then
+      return 1
+    fi
+    echo "HARNESS_ERROR scripts/libfuturo-check --continuation could not run"
+    return 2
+  fi
+  # the refusals and the session counter (phase 74): the state files stay in the fit check's memory
+  if env -i PATH="$PATH" HOME="$lf_home" TMPDIR="$lf_tmp" build/gate/hosts/libfuturo/libfuturo_fitcheck \
+      --rom build/gate/fixtures/consumer-io.pce --check-state-refusals > build/gate/libfuturo-state.out 2>&1; then lf_u=0; else lf_u=$?; fi
+  cat build/gate/libfuturo-state.out
+  if [ "$lf_u" -ne 0 ]; then
+    [ "$lf_u" -eq 2 ] && return 2
+    return 1
+  fi
+  if sh "$here/libfuturo-check" --state build/gate/libfuturo-state.out > "$tmp/libfuturo-state-check.out" 2>&1; then lf_uc=0; else lf_uc=$?; fi
+  if [ "$lf_uc" -ne 0 ]; then
+    cat "$tmp/libfuturo-state-check.out"
+    if [ "$lf_uc" -eq 1 ]; then
+      return 1
+    fi
+    echo "HARNESS_ERROR scripts/libfuturo-check --state could not run"
+    return 2
+  fi
+  # two processes and two builds (phase 74): one process saves a state at every point of both configurations and prints what followed,
+  # a second process continues each file and must print the same lines; the state files stay under $tmp
+  lf_states="$tmp/libfuturo-states"
+  mkdir -p "$lf_states" || {
+    echo "HARNESS_ERROR cannot create the libfuturo state scratch"
+    return 2
+  }
+  for lf_mode in write read; do
+    if env -i PATH="$PATH" HOME="$lf_home" TMPDIR="$lf_tmp" build/gate/hosts/libfuturo/libfuturo_fitcheck \
+        --rom build/gate/fixtures/lf-resume.pce "--continuation-$lf_mode" "$lf_states" > "build/gate/libfuturo-$lf_mode.out" 2>&1; then lf_v=0; else lf_v=$?; fi
+    if [ "$lf_v" -ne 0 ]; then
+      cat "build/gate/libfuturo-$lf_mode.out"
+      [ "$lf_v" -eq 2 ] && return 2
+      return 1
+    fi
+  done
+  lf_frames=$(grep -c '^LF_CF ' build/gate/libfuturo-read.out || true)
+  lf_finals=$(grep -c '^LF_CF_FINAL ' build/gate/libfuturo-read.out || true)
+  if ! cmp -s build/gate/libfuturo-write.out build/gate/libfuturo-read.out || [ "$lf_frames" -ne 224 ] || [ "$lf_finals" -ne 8 ]; then
+    diff build/gate/libfuturo-write.out build/gate/libfuturo-read.out | head -20
+    echo "LIBFUTURO_STATES FAIL frames=$lf_frames finals=$lf_finals: the two processes must print the same 224 frames and 8 final states"
+    return 1
+  fi
+  # a build with another identifier refuses all eight files; the ordinary build accepts all eight, so the identifier is the reason
+  if ! libfuturo_scratch_build "$root/hosts/libfuturo/libfuturo_adapter.c" "$tmp/libfuturo-other" \
+      '-DLF_BUILD_ID="duospool-libfuturo-other"' > "$tmp/libfuturo-other-build.out" 2>&1; then
+    cat "$tmp/libfuturo-other-build.out"
+    echo "HARNESS_ERROR the fit check with another build identifier did not compile"
+    return 2
+  fi
+  if env -i PATH="$PATH" HOME="$lf_home" TMPDIR="$lf_tmp" "$tmp/libfuturo-other" \
+      --rom build/gate/fixtures/lf-resume.pce --continuation-refuse "$lf_states" > build/gate/libfuturo-refused.out 2>&1; then lf_w=0; else lf_w=$?; fi
+  if [ "$lf_w" -ne 0 ] || ! grep -qx 'LF_CONTINUATION_REFUSED ok states=8 accepted=0' build/gate/libfuturo-refused.out; then
+    cat build/gate/libfuturo-refused.out
+    [ "$lf_w" -eq 2 ] && return 2
+    return 1
+  fi
+  if env -i PATH="$PATH" HOME="$lf_home" TMPDIR="$lf_tmp" build/gate/hosts/libfuturo/libfuturo_fitcheck \
+      --rom build/gate/fixtures/lf-resume.pce --continuation-refuse "$lf_states" > build/gate/libfuturo-accepted.out 2>&1; then lf_x=0; else lf_x=$?; fi
+  if [ "$lf_x" -ne 1 ] || ! grep -qx 'LF_CONTINUATION_REFUSED FAIL states=8 accepted=8' build/gate/libfuturo-accepted.out; then
+    cat build/gate/libfuturo-accepted.out
+    [ "$lf_x" -eq 2 ] && return 2
+    return 1
+  fi
+  echo "LIBFUTURO_STATES ok states=8 frames=224 second_process=identical other_build_accepted=0 same_build_accepted=8 evidence=E0-repeatability-only"
   lf_leak=0
-  if grep -Fq -e "$root" -e "$tmp" -e "$lf_home" -e "$lf_tmp" build/gate/libfuturo.out; then lf_leak=1; fi
-  if [ -n "$pkg_dir" ] && grep -Fq -e "$pkg_dir" build/gate/libfuturo.out; then lf_leak=1; fi
+  set -- build/gate/libfuturo.out build/gate/libfuturo-continuation.out build/gate/libfuturo-state.out build/gate/libfuturo-write.out \
+    build/gate/libfuturo-read.out build/gate/libfuturo-refused.out build/gate/libfuturo-accepted.out
+  if grep -Fq -e "$root" -e "$tmp" -e "$lf_home" -e "$lf_tmp" "$@"; then lf_leak=1; fi
+  if [ -n "$pkg_dir" ] && grep -Fq -e "$pkg_dir" "$@"; then lf_leak=1; fi
   if [ "$lf_leak" -ne 0 ]; then
     echo "HARNESS_ERROR libfuturo output contains a repository or scratch path"
     return 2
@@ -9526,8 +9660,11 @@ stage_libfuturo() {
 # nonzero with a typed reason; one source mutation (the fixed width constant)
 # rebuilds a scratch adapter, runs the fit-check, and must fail on geometry; the
 # README control appends a withheld claim word to a scratch copy and requires
-# libfuturo_readme_ok to reject it. A control that passes is broken, never a
-# pass; a missing artifact or checker is a harness error (2).
+# libfuturo_readme_ok to reject it. Phase 74 adds seven mutants of the restore,
+# one per carried field and two for the restore and the counter rule, each of
+# which must turn the quick continuation run red with its own reason, and three
+# mutations of the continuation and state logs. A control that passes is broken,
+# never a pass; a missing artifact or checker is a harness error (2).
 stage_libfuturo_negatives() {
   fixture_build_run || return $?
   stage_build || return $?
@@ -9679,13 +9816,87 @@ stage_libfuturo_negatives() {
     lf_bad=1
     echo "CONTROL BROKEN libfuturo-notice-spdx"
   fi
-  awk 'NR==3 { sub(/f13f3a8/, "f13f3a9") } { print }' hosts/libfuturo/libfuturo.h > "$lf_neg/notice-pin.h"
+  awk 'NR==3 { sub(/c4bf4345/, "c4bf4346") } { print }' hosts/libfuturo/libfuturo.h > "$lf_neg/notice-pin.h"
   if libfuturo_notice_ok "$lf_neg/notice-pin.h" > "$lf_neg/notice-pin.out" 2>&1; then
     lf_bad=1
     echo "CONTROL BROKEN libfuturo-notice-pin"
   fi
+  # 12-19. the restore itself and each carried field of a saved state (phase 74). The unmutated quick run must pass first; then a
+  # control is good only when its adapter compiles, the run exits 1 and the failure line carries the required reason.
+  if [ ! -f build/gate/fixtures/lf-resume.pce ]; then
+    echo "HARNESS_ERROR build/gate/fixtures/lf-resume.pce is missing after the fixture build"
+    return 2
+  fi
+  if env -i PATH="$PATH" HOME="$lf_neg/home" TMPDIR="$lf_neg/tmp" build/gate/hosts/libfuturo/libfuturo_fitcheck \
+      --rom build/gate/fixtures/lf-resume.pce --continuation-quick > "$lf_neg/quick.out" 2>&1; then lf_qr=0; else lf_qr=$?; fi
+  if [ "$lf_qr" -ne 0 ] || ! grep -qx 'LF_CONTINUATION ok cases=12 evidence=E0-repeatability-only' "$lf_neg/quick.out"; then
+    cat "$lf_neg/quick.out"
+    echo "HARNESS_ERROR the unmutated quick continuation run does not pass"
+    return 2
+  fi
+  lf_any='([a-z]+,)*'
+  lf_more='(,[a-z]+)*'
+  lf_mutants='restore-skip drop-pending drop-mask drop-carry drop-history drop-phase drop-counter counter-saved'
+  # the mutants share nothing but the read-only tree, so each compiles and runs as its own job
+  for lf_name in $lf_mutants; do
+    case $lf_name in
+      restore-skip) lf_want="${lf_any}video$lf_more" ;;
+      drop-pending) lf_want="${lf_any}input$lf_more" ;;
+      drop-mask) lf_want="${lf_any}video$lf_more" ;;
+      drop-carry) lf_want=recapture ;; # the carried line is blank: nothing but the capture after the restore may see it
+      drop-history) lf_want="${lf_any}audio$lf_more" ;;
+      drop-phase) lf_want="${lf_any}(audio|samples)$lf_more" ;;
+      *) lf_want="${lf_any}counter$lf_more" ;;
+    esac
+    libfuturo_red_control "$lf_name" "$lf_want" > "$lf_neg/$lf_name.verdict" 2>&1 &
+  done
+  wait
+  for lf_name in $lf_mutants; do
+    if [ "$(cat "$lf_neg/$lf_name.verdict")" != red ]; then
+      cat "$lf_neg/$lf_name.verdict"
+      lf_bad=1
+      echo "CONTROL BROKEN libfuturo-$lf_name"
+    fi
+  done
+  # 20-22. the checker on the two save-state logs: the real ones when they pass, otherwise the canonical samples
+  if [ -f build/gate/libfuturo-continuation.out ] &&
+      sh "$here/libfuturo-check" --continuation build/gate/libfuturo-continuation.out > /dev/null 2>&1; then
+    lf_cont_log=build/gate/libfuturo-continuation.out
+  else
+    lf_cont_log=$lf_neg/continuation-sample.out
+    sh "$here/libfuturo-check" --continuation --sample > "$lf_cont_log"
+  fi
+  if [ -f build/gate/libfuturo-state.out ] && sh "$here/libfuturo-check" --state build/gate/libfuturo-state.out > /dev/null 2>&1; then
+    lf_state_log=build/gate/libfuturo-state.out
+  else
+    lf_state_log=$lf_neg/state-sample.out
+    sh "$here/libfuturo-check" --state --sample > "$lf_state_log"
+  fi
+  if ! sh "$here/libfuturo-check" --continuation "$lf_cont_log" > "$lf_neg/cont-valid.out" 2>&1 ||
+      ! sh "$here/libfuturo-check" --state "$lf_state_log" > "$lf_neg/state-valid.out" 2>&1; then
+    cat "$lf_neg/cont-valid.out" "$lf_neg/state-valid.out" 2>/dev/null || true
+    echo "HARNESS_ERROR a libfuturo save-state log does not pass its own checker"
+    return 2
+  fi
+  awk '!done && /^LF_CONTINUATION_CASE / { done = 1; next } { print }' "$lf_cont_log" > "$lf_neg/case-removed.out"
+  { cat "$lf_cont_log"; grep -m1 '^LF_CONTINUATION_CASE ' "$lf_cont_log"; } > "$lf_neg/case-duplicated.out"
+  grep -v '^LF_STATE_COUNTER ' "$lf_state_log" > "$lf_neg/counter-removed.out"
+  for lf_ctl in case-removed:--continuation:continuation_case_count_23 case-duplicated:--continuation:continuation_case_count_25 \
+      counter-removed:--state:state_counter_count_0; do
+    lf_name=${lf_ctl%%:*}
+    lf_rest=${lf_ctl#*:}
+    if sh "$here/libfuturo-check" "${lf_rest%%:*}" "$lf_neg/$lf_name.out" > "$lf_neg/$lf_name.check" 2>&1; then
+      lf_bad=1
+      echo "CONTROL BROKEN libfuturo-$lf_name"
+    fi
+    if ! grep -qx "LIBFUTURO_RESULTS FAIL reason=${lf_rest#*:}" "$lf_neg/$lf_name.check"; then
+      cat "$lf_neg/$lf_name.check"
+      lf_bad=1
+      echo "CONTROL BROKEN libfuturo-$lf_name-reason"
+    fi
+  done
   [ "$lf_bad" -eq 0 ] || return 1
-  echo "LIBFUTURO_NEG_RESULT ok controls=14 evidence=E0-repeatability-only"
+  echo "LIBFUTURO_NEG_RESULT ok controls=25 evidence=E0-repeatability-only"
   return 0
 }
 

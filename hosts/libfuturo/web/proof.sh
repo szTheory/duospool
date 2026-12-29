@@ -114,23 +114,24 @@ node --input-type=module -e '
   if (got !== buildId) { console.error("lfweb_build_id is " + got); process.exit(1); }
 ' "$provider/pce-module.mjs" "$build_id" || fail "lfweb_build_id differs from provider.json"
 
-# Parity: build the fit check natively from the revision the provider was built from, against the header it was built against
-# (copied over the vendored one in scratch only). Its own 60-frame contract must pass, and the module's mono audio must equal the
-# native stereo averaged the way bridge.c does it (truncated toward zero).
+# Parity: build the fit check natively from the revision the provider was built from, against its vendored header, which must equal
+# the header the provider was built against. Its own 60-frame contract must pass, and the module's mono audio must equal the native
+# stereo averaged the way bridge.c does it (truncated toward zero).
 mkdir "$work/sdk"
 git -C "$root" archive --output="$work/native.tar" "$rev" src/core src/api include/duospool hosts/libfuturo
 git -C "$lf_checkout" archive --output="$work/sdk.tar" "$lf_rev" include/libfuturo
 tar -xf "$work/native.tar" -C "$work/duo"
 tar -xf "$work/sdk.tar" -C "$work/sdk"
 [ "$(sha_of "$work/sdk/include/libfuturo/libfuturo.h")" = "$(field sdkSha256)" ] || fail "the LibFuturo header differs from provider.json"
-cp "$work/sdk/include/libfuturo/libfuturo.h" "$work/duo/hosts/libfuturo/libfuturo.h"
+tail -n +4 "$work/duo/hosts/libfuturo/libfuturo.h" > "$work/vendored.h"
+cmp -s "$work/vendored.h" "$work/sdk/include/libfuturo/libfuturo.h" || fail "the vendored libfuturo.h differs from the pinned header"
 cc -std=c11 -O2 -fwrapv -I"$work/duo/include" -I"$work/duo/src/core" -I"$work/duo/hosts/libfuturo" \
   "$work"/duo/src/core/*.c "$work"/duo/src/api/*.c "$work/duo/hosts/libfuturo/libfuturo_adapter.c" \
-  "$work/duo/hosts/libfuturo/fitcheck.c" -o "$work/fitcheck" || fail "the native build against the current header"
+  "$work/duo/hosts/libfuturo/fitcheck.c" -o "$work/fitcheck" || fail "the native build against the pinned header"
 "$work/fitcheck" --rom "$work/consumer-io.pce" --frames 60 > "$work/native.out" 2>&1 || true
 grep -q '^LF_RESULT ok ' "$work/native.out" || {
   cat "$work/native.out" >&2
-  fail "the native 60-frame contract against the current header"
+  fail "the native 60-frame contract against the pinned header"
 }
 "$work/fitcheck" --rom "$work/consumer-io.pce" --dump-pcm "$work/native.pcm" > "$work/dump.out" || fail "the native PCM dump"
 fp_run parity duospool-hucard-default 48000 --frames 60 --wav "$work/parity.wav"

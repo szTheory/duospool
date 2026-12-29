@@ -1,6 +1,6 @@
 /* Provenance: PROV-0002 */
 /* SPDX-License-Identifier: Apache-2.0 */
-/* libfuturo.h - pinned LibFuturo source API, local/unpushed pin f13f3a8 (include/libfuturo/libfuturo.h); Apache-2.0 licence and hashes: see PROVENANCE.md (PROV-0002). */
+/* libfuturo.h - pinned LibFuturo source API, public pin c4bf4345 (include/libfuturo/libfuturo.h); Apache-2.0 licence and hashes: see PROVENANCE.md (PROV-0002). */
 #ifndef LIBFUTURO_LIBFUTURO_H
 #define LIBFUTURO_LIBFUTURO_H
 
@@ -81,18 +81,27 @@ typedef struct lf_create_options {
 /* Console-switch input supported by the API 7 `muhtari-ntsc-v1` profile. */
 #define LF_MUHTARI_NTSC_V1_INPUT_CONSOLE_RESET UINT32_C(0x00010000)
 #define LF_MUHTARI_NTSC_V1_INPUT_CONSOLE_SELECT UINT32_C(0x00020000)
+/* Console-switch input supported only by the API 8 play configurations. */
+#define LF_MUHTARI_PLAY_INPUT_CONSOLE_PAUSE UINT32_C(0x00040000)
+#define LF_MUHTARI_PLAY_INPUT_CONSOLE_LEFT_DIFFICULTY_A UINT32_C(0x00080000)
+#define LF_MUHTARI_PLAY_INPUT_CONSOLE_RIGHT_DIFFICULTY_A UINT32_C(0x00100000)
 
 typedef struct lf_input {
   size_t struct_size;
-  /* synthetic-v1 uses bits 0-1. gabbaboy-dmg-v1 and nesturbator-ntsc-v1 use
+  /* synthetic-v1 uses bits 0-1. gb-dmg-v1 and nesturbator-ntsc-v1 use
      bits 0-7 for port 0 (A, B, Select, Start, Up, Down, Left, Right).
      nesturbator-ntsc-v1 also uses bits 8-15 for port 1 in the same order;
-     gabbaboy-dmg-v1 is single-player. API 7 muhtari-ntsc-v1 uses bits 0-1
+     gb-dmg-v1 is single-player. API 7 muhtari-ntsc-v1 uses bits 0-1
      for port 0 Button 1/right and Button 2/left, bits 4-7 for its directions,
      bits 8-9 for port 1 Button 1/right and Button 2/left, bits 12-15 for its
      directions, bit 16 for the global console Reset switch, and bit 17 for
      the global console Select switch. API 8's separate muhtari-ntsc-v2
-     profile does not use Button 2 or bits 16-17. */
+     profile uses the same bits only in its muhtari-ntsc-proline
+     configuration; its muhtari-ntsc-play and muhtari-pal-play
+     configurations (and their -savekey forms) use port-0 bits 0, 1 and 4-7
+     and bits 16 Reset, 17 Select, 18 Pause, 19 left difficulty A and 20
+     right difficulty A. Its other configurations do not use Button 2 or
+     bits 16-20. */
   uint32_t buttons;
 } lf_input;
 
@@ -204,6 +213,10 @@ typedef struct lf_profile {
      or both are zero when cadence is undeclared or inapplicable. */
   uint32_t frame_rate_numerator;
   uint32_t frame_rate_denominator;
+  /* Width to height of one video pixel as the console displays it. Both are
+     positive integers, or both are zero when undeclared. */
+  uint32_t pixel_aspect_numerator;
+  uint32_t pixel_aspect_denominator;
 } lf_profile;
 
 /* Profile values and bounds are profile-owned: LC-LIMIT-01. */

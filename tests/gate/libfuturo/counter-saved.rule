@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A red control of the libfuturo negatives stage (phase 74). The restore takes the saved session counter even where the live one is
+# larger, which would let a session pass its declared bound. The quick continuation run must fail with reason counter.
+tag=rule-libfuturo-counter-saved
+file=hosts/libfuturo/libfuturo_adapter.c
+anchor=st->cumulative_units = saved_units > st->cumulative_units ? saved_units : st->cumulative_units;
+replace=st->cumulative_units = saved_units;

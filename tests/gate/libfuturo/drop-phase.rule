@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A red control of the libfuturo negatives stage (phase 74). The restore does not bring back the output phase of the rate converter, so
+# the target keeps its own. The quick continuation run must fail with reason audio or samples.
+tag=rule-libfuturo-drop-phase
+file=hosts/libfuturo/libfuturo_adapter.c
+anchor=st->resampler.phase = (int64_t)ds_lf_u64(st->host_block + DS_LF_AT_PHASE);
+replace=(void)st;

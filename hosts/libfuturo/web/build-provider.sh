@@ -40,9 +40,9 @@ lf_checkout=$2
 out=$3
 rev_arg=${4:-HEAD}
 
-lf_pin=e144643bdbc929c7bed134024d23a084b11b128b
-sdk_sha256=f16f09dc75988e66e4c18f115dd97ee5127005e928872b10460a60f0d5442786
-bridge_sha256=b01041546e206d57e08471cd6e98ead87938f50fbf845856ba64ad553aa080ca
+lf_pin=c4bf4345b3b0099f2d3da23cff1f46b856c0ac28
+sdk_sha256=a022b5e3b1ae6a17548f900f408688a32c1279e7825a484180e5b6e5e127c76c
+bridge_sha256=9060b44555e27e4688abf64d9223d1d8b566bf2681bbf81287fa16b320e8ddff
 image=emscripten/emsdk:7.0.0@sha256:6bd7aef93408b10bf7b36642cb7c91119b302f720b9ec2d20439f73cf07fe894
 image_id=sha256:ab97958b06e20b256a0e79258313175002359cd9249f41ffbc62ac73fcde1037
 profile=duospool-pce-hucard-2btn-v1
@@ -84,8 +84,9 @@ header="$scratch/player/include/libfuturo/libfuturo.h"
 [ "$(sha_of "$header")" = "$sdk_sha256" ] || fail "the LibFuturo header hash does not match the pin"
 [ "$(sha_of "$scratch/player/examples/browser-player/bridge.c")" = "$bridge_sha256" ] ||
   fail "the LibFuturo bridge hash does not match the pin"
-# the adapter is built against the current header; the vendored one in the repository is not touched
-cp "$header" "$scratch/core/hosts/libfuturo/libfuturo.h"
+# the adapter is built against the header vendored in the built revision, which must equal the pinned header after its three notice lines
+tail -n +4 "$scratch/core/hosts/libfuturo/libfuturo.h" > "$scratch/vendored.h"
+cmp -s "$scratch/vendored.h" "$header" || fail "the vendored libfuturo.h differs from the pinned header"
 
 docker run --rm -i --platform linux/amd64 --network none \
   -e BUILD_ID="$build_id" -e VERSION="$version" -e PROFILE="$profile" -e CONFIGURATION="$config_tg16" \

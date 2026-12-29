@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A red control of the libfuturo negatives stage (phase 74). The restore does not bring back the input that was set and not yet applied,
+# so the target keeps its own. The quick continuation run must fail with reason input.
+tag=rule-libfuturo-drop-pending
+file=hosts/libfuturo/libfuturo_adapter.c
+anchor=st->pending_mask = ds_lf_u32(st->host_block + DS_LF_AT_PENDING);
+replace=(void)st;
