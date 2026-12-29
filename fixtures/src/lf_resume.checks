@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# lf_resume.s is a determinism and continuation fixture, not a hardware test. Its one DSV1 check is that the frame loop saw the VD
+# status bit (CR bit 3 set, status bit 5, MAN H7-4) before it sealed the block. The picture, the two PSG periods and the pad
+# reaction are read by the LibFuturo fit check against an uninterrupted session of the same build, never against a hardware value.
+id=38
+checks=1
+1	vd-observed	MAN:H7-4	The frame loop observed the VD status bit ($20) with CR bit 3 set.

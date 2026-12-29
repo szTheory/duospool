@@ -9438,8 +9438,8 @@ stage_libfuturo() {
     echo "HARNESS_ERROR build/gate/hosts/libfuturo/libfuturo_fitcheck is missing after the build"
     return 2
   fi
-  if [ ! -f build/gate/fixtures/consumer-io.pce ]; then
-    echo "HARNESS_ERROR build/gate/fixtures/consumer-io.pce is missing after the fixture build"
+  if [ ! -f build/gate/fixtures/consumer-io.pce ] || [ ! -f build/gate/fixtures/lf-resume.pce ]; then
+    echo "HARNESS_ERROR build/gate/fixtures/consumer-io.pce or lf-resume.pce is missing after the fixture build"
     return 2
   fi
   libfuturo_notice_ok hosts/libfuturo/libfuturo.h || return 2
@@ -9467,7 +9467,7 @@ stage_libfuturo() {
   fi
   # the continuation proof (phase 74): save with input pending, restore in a fresh instance, compare it with a session never saved
   if env -i PATH="$PATH" HOME="$lf_home" TMPDIR="$lf_tmp" build/gate/hosts/libfuturo/libfuturo_fitcheck \
-      --rom build/gate/fixtures/consumer-io.pce --continuation > build/gate/libfuturo-continuation.out 2>&1; then lf_t=0; else lf_t=$?; fi
+      --rom build/gate/fixtures/lf-resume.pce --continuation > build/gate/libfuturo-continuation.out 2>&1; then lf_t=0; else lf_t=$?; fi
   cat build/gate/libfuturo-continuation.out
   if [ "$lf_t" -ne 0 ]; then
     [ "$lf_t" -eq 2 ] && return 2
