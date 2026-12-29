@@ -1311,17 +1311,23 @@ static void lf_ct_run_release(struct lf_ct_run *run)
     memset(run, 0, sizeof *run);
 }
 
-static void lf_ct_print_reasons(uint32_t reasons)
+/* the names of the bits that are set, in bit order, with a comma between them */
+static void lf_print_bits(uint32_t bits, const char *const *names, unsigned count)
 {
     const char *separator = "";
     unsigned i;
 
-    for (i = 0u; i < sizeof lf_ct_reasons / sizeof lf_ct_reasons[0]; i++) {
-        if ((reasons & (1u << i)) != 0u) {
-            printf("%s%s", separator, lf_ct_reasons[i]);
+    for (i = 0u; i < count; i++) {
+        if ((bits & (1u << i)) != 0u) {
+            printf("%s%s", separator, names[i]);
             separator = ",";
         }
     }
+}
+
+static void lf_ct_print_reasons(uint32_t reasons)
+{
+    lf_print_bits(reasons, lf_ct_reasons, (unsigned)(sizeof lf_ct_reasons / sizeof lf_ct_reasons[0]));
 }
 
 /* Restore the state of one point into a target that has counted *units frames, and continue it beside the control. The counter must
@@ -1611,8 +1617,45 @@ done:
     return failed;
 }
 
-/* The good state is shown to restore before anything is refused, and the live session then moves three frames past it, so a refusal
- * that applied even a part of a refused file would change what the live session captures next. */
+/* what a refused restore can leave different in the live session, one bit per name, printed in this order */
+#define LF_LS_RESTORE 0x01u /* the capture straight after the attempt */
+#define LF_LS_VIDEO 0x02u
+#define LF_LS_AUDIO 0x04u
+#define LF_LS_COUNTERS 0x08u
+#define LF_LS_BYTES 0x10u /* the capture after the frame, which holds the machine time */
+
+static const char *const lf_ls_names[] = {"restore", "video", "audio", "counters", "bytes"};
+
+/* One frame of both sessions, then a capture of each. Returns what differs; a control that cannot advance or capture is a
+ * difference too. *want is the control's frame. */
+static uint32_t lf_state_step(lf_instance *live, lf_instance *control, size_t size, uint8_t *video, int16_t *audio,
+                              struct lf_ct_frame *want)
+{
+    struct lf_ct_frame got;
+    uint8_t *captured;
+    uint32_t differs = 0u;
+
+    lf_ct_advance(live, video, audio, &got);
+    lf_ct_advance(control, video, audio, want);
+    differs |= got.video_valid != want->video_valid || memcmp(got.video, want->video, sizeof got.video) != 0 ? LF_LS_VIDEO : 0u;
+    differs |= got.audio_valid != want->audio_valid || got.samples != want->samples ||
+                       memcmp(got.audio, want->audio, sizeof got.audio) != 0
+                   ? LF_LS_AUDIO
+                   : 0u;
+    differs |= want->status != LF_OK || got.status != want->status || got.sampled_buttons != want->sampled_buttons ||
+                       got.cumulative_units != want->cumulative_units
+                   ? LF_LS_COUNTERS
+                   : 0u;
+    captured = lf_ct_capture(control, size);
+    differs |= captured == NULL || !lf_captures_bytes(live, captured, size) ? LF_LS_BYTES : 0u;
+    free(captured);
+    return differs;
+}
+
+/* The refusals run on a live session and a control that never sees any attempt, and no restore is accepted by either before the
+ * last refusal, so only the comparison of the two can notice a write into the live machine: a pad level is queued on both before
+ * every attempt, and after it both advance one frame. The good state restores into another instance first, and into the live one
+ * only after the refusals. */
 static int lf_check_state_refusals(const uint8_t *rom, size_t rom_size)
 {
     lf_instance *live = NULL;
@@ -1633,12 +1676,15 @@ static int lf_check_state_refusals(const uint8_t *rom, size_t rom_size)
     lf_status short_status;
     lf_status next_status;
     lf_status older_status;
+    lf_status good_status;
     lf_status reload[LF_RELOADS];
     const char *reload_failed;
     size_t size = 0u;
     size_t other = 0u;
     size_t extent;
     uint64_t reached;
+    uint64_t units = 0u;
+    uint32_t differs;
     uint8_t *row;
     unsigned i;
     int code = 2;
@@ -1660,14 +1706,13 @@ static int lf_check_state_refusals(const uint8_t *rom, size_t rom_size)
     good = lf_ct_capture(live, size);
     canary = (uint8_t *)malloc(size);
     rows = (uint8_t *)calloc(LF_ROWS, size + 1u);
-    if (good == NULL || canary == NULL || rows == NULL || lf_restore_snapshot(live, good, size) != LF_OK) {
+    if (good == NULL || canary == NULL || rows == NULL || lf_restore_snapshot(scratch, good, size) != LF_OK) {
         code = lf_state_fail("good_state");
         goto done;
     }
+    /* the good state lies in the past of both sessions from here on */
     for (i = 0u; i < 3u; i++) {
-        lf_ct_advance(live, video, audio, &got);
-        lf_ct_advance(control, video, audio, &want);
-        if (want.status != LF_OK || lf_ct_differences(&got, &want, want.cumulative_units) != 0u) {
+        if (lf_state_step(live, control, size, video, audio, &want) != 0u) {
             code = lf_state_fail("advance");
             goto done;
         }
@@ -1723,17 +1768,59 @@ static int lf_check_state_refusals(const uint8_t *rom, size_t rom_size)
     }
     for (i = 0u; i < LF_ROWS; i++) {
         extent = i == LF_ROW_LONG ? size + 1u : (i == LF_ROW_TRUNCATED ? size - 1u : size);
+        /* one button of the pad, another one from row to row, so a refusal that drops the queued level shows */
+        if (!lf_ct_input(live, 1u << (i % 8u)) || !lf_ct_input(control, 1u << (i % 8u))) {
+            code = lf_state_fail("row_input");
+            goto done;
+        }
+        free(before);
+        before = lf_ct_capture(control, size);
+        if (before == NULL) {
+            code = lf_state_fail("row_capture");
+            goto done;
+        }
         observed[i] = lf_restore_snapshot(live, rows + (size_t)i * (size + 1u), extent);
-        if (observed[i] != (i == LF_ROW_LONG ? LF_LIMIT_EXCEEDED : LF_INVALID_ARGUMENT) || !lf_captures_bytes(live, before, size)) {
+        if (observed[i] != (i == LF_ROW_LONG ? LF_LIMIT_EXCEEDED : LF_INVALID_ARGUMENT)) {
             code = lf_state_fail(lf_row_names[i]);
             goto done;
         }
+        /* a capture that changed straight away is noted and the frame still runs, so that the report shows what follows from it */
+        differs = lf_captures_bytes(live, before, size) ? 0u : LF_LS_RESTORE;
+        differs |= lf_state_step(live, control, size, video, audio, &want);
+        if (differs != 0u) {
+            printf("LF_STATE FAIL reason=live_changed row=%s differs=", lf_row_names[i]);
+            lf_print_bits(differs, lf_ls_names, (unsigned)(sizeof lf_ls_names / sizeof lf_ls_names[0]));
+            printf("\n");
+            code = 1;
+            goto done;
+        }
+        units = want.cumulative_units;
     }
-    lf_ct_advance(live, video, audio, &got);
-    lf_ct_advance(control, video, audio, &want);
-    if (want.status != LF_OK || lf_ct_differences(&got, &want, want.cumulative_units) != 0u) {
-        code = lf_state_fail("next_frame");
+
+    /* a refusal that reaches the spare machine leaves nothing in it that the next restore keeps */
+    if (lf_restore_snapshot(live, rows + (size_t)LF_ROW_MID_FRAME * (size + 1u), size) != LF_INVALID_ARGUMENT) {
+        code = lf_state_fail("restore_after_mid_frame");
         goto done;
+    }
+    good_status = lf_restore_snapshot(live, good, size);
+    if (good_status != LF_OK || !lf_ct_captures(live, good, size, units)) {
+        code = lf_state_fail("restore_after_mid_frame");
+        goto done;
+    }
+    /* the accepted restore continues as the session the state was taken from, which a new one is */
+    lf_destroy(&control);
+    control = lf_ct_open(rom, rom_size, "duospool-hucard-default");
+    if (control == NULL) {
+        code = lf_state_fail("setup");
+        goto done;
+    }
+    for (i = 0u; i < 3u; i++) {
+        lf_ct_advance(live, video, audio, &got);
+        lf_ct_advance(control, video, audio, &want);
+        if (want.status != LF_OK || lf_ct_differences(&got, &want, units + i + 1u) != 0u) {
+            code = lf_state_fail("continuation");
+            goto done;
+        }
     }
 
     /* the session counter: one advance is left after a state that says 999,999, and an older state does not give it back */
@@ -1773,6 +1860,7 @@ static int lf_check_state_refusals(const uint8_t *rom, size_t rom_size)
     for (i = 0u; i < LF_ROWS; i++) {
         printf(" %s=%s", lf_row_names[i], lf_status_name(observed[i]));
     }
+    printf(" restore_after_mid_frame=%s", lf_status_name(good_status));
     printf(" previous_load=%s reloaded=%s refused_load=%s after_refused_load=%s", lf_status_name(reload[LF_RELOAD_PREVIOUS]),
            lf_status_name(reload[LF_RELOAD_CURRENT]), lf_status_name(reload[LF_RELOAD_REFUSED]), lf_status_name(reload[LF_RELOAD_KEPT]));
     printf(" live_unchanged=1 evidence=E0-repeatability-only\n");

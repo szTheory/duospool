@@ -9499,6 +9499,34 @@ libfuturo_red_control() {
   echo red
 }
 
+# libfuturo_line_control NAME STATUS LINE MODE...: one mutant of the adapter (tests/gate/libfuturo/NAME.rule) whose fit check, run on the
+# consumer-io fixture in MODE, must exit STATUS and print the line LINE exactly. Like libfuturo_red_control it prints the one word red
+# only then, and runs as a background job.
+libfuturo_line_control() {
+  lf_lc=$1
+  lf_lc_status=$2
+  lf_lc_line=$3
+  shift 3
+  if ! sh "$here/control-mutate" "tests/gate/libfuturo/$lf_lc.rule" "$lf_neg/$lf_lc.c" > "$lf_neg/$lf_lc.mutate" 2>&1; then
+    cat "$lf_neg/$lf_lc.mutate"
+    echo "mutation failed"
+    return 1
+  fi
+  if ! libfuturo_scratch_build "$lf_neg/$lf_lc.c" "$lf_neg/$lf_lc" > "$lf_neg/$lf_lc.build" 2>&1; then
+    cat "$lf_neg/$lf_lc.build"
+    echo "compile failed"
+    return 1
+  fi
+  if env -i PATH="$PATH" HOME="$lf_neg/home" TMPDIR="$lf_neg/tmp" "$lf_neg/$lf_lc" \
+      --rom build/gate/fixtures/consumer-io.pce "$@" > "$lf_neg/$lf_lc.out" 2>&1; then lf_lc_r=0; else lf_lc_r=$?; fi
+  if [ "$lf_lc_r" -ne "$lf_lc_status" ] || ! grep -Fqx "$lf_lc_line" "$lf_neg/$lf_lc.out"; then
+    cat "$lf_neg/$lf_lc.out"
+    echo "exit $lf_lc_r, wanted $lf_lc_status with the line $lf_lc_line"
+    return 1
+  fi
+  echo red
+}
+
 # libfuturo (plan 15-02; LF-02, LF-03; T-15-06, T-15-07, T-15-08, T-15-SC): build the static adapter and its fit-check, re-verify
 # the vendored PROV-0002 body hash and marker, run the owned fixture for 60 frames under env -i with a scratch HOME and TMPDIR,
 # reject a path leak, and judge the log with scripts/libfuturo-check. A missing artifact, an altered vendored body or an unrunnable
@@ -9683,8 +9711,9 @@ stage_libfuturo() {
 # libfuturo_readme_ok to reject it. Phase 74 adds seven mutants of the restore,
 # one per carried field and two for the restore and the counter rule, each of
 # which must turn the quick continuation run red with its own reason, and three
-# mutations of the continuation and state logs. A control that passes is broken,
-# never a pass; a missing artifact or checker is a harness error (2).
+# mutations of the continuation and state logs. Phase 75 adds a restore into the
+# live machine, which must turn the state refusal run red. A control that passes is
+# broken, never a pass; a missing artifact or checker is a harness error (2).
 stage_libfuturo_negatives() {
   fixture_build_run || return $?
   stage_build || return $?
@@ -9854,9 +9883,16 @@ stage_libfuturo_negatives() {
     echo "HARNESS_ERROR the unmutated quick continuation run does not pass"
     return 2
   fi
+  if env -i PATH="$PATH" HOME="$lf_neg/home" TMPDIR="$lf_neg/tmp" build/gate/hosts/libfuturo/libfuturo_fitcheck \
+      --rom build/gate/fixtures/consumer-io.pce --check-state-refusals > "$lf_neg/refusals.out" 2>&1; then lf_sf=0; else lf_sf=$?; fi
+  if [ "$lf_sf" -ne 0 ] || ! grep -q '^LF_STATE_REFUSAL ok ' "$lf_neg/refusals.out"; then
+    cat "$lf_neg/refusals.out"
+    echo "HARNESS_ERROR the unmutated state refusal run does not pass"
+    return 2
+  fi
   lf_any='([a-z]+,)*'
   lf_more='(,[a-z]+)*'
-  lf_mutants='restore-skip drop-pending drop-mask drop-carry drop-history drop-phase drop-counter counter-saved'
+  lf_mutants='restore-skip drop-pending drop-mask drop-carry drop-history drop-phase drop-counter counter-saved restore-in-place'
   # the mutants share nothing but the read-only tree, so each compiles and runs as its own job
   for lf_name in $lf_mutants; do
     case $lf_name in
@@ -9866,6 +9902,11 @@ stage_libfuturo_negatives() {
       drop-carry) lf_want=recapture ;; # the carried line is blank: nothing but the capture after the restore may see it
       drop-history) lf_want="${lf_any}audio$lf_more" ;;
       drop-phase) lf_want="${lf_any}(audio|samples)$lf_more" ;;
+      restore-in-place) # a build of its own: the state refusal run, and the frame after the first refusal that reaches the machine
+        libfuturo_line_control "$lf_name" 1 'LF_STATE FAIL reason=live_changed row=other_build differs=restore,video,audio,bytes' \
+          --check-state-refusals > "$lf_neg/$lf_name.verdict" 2>&1 &
+        continue
+        ;;
       *) lf_want="${lf_any}counter$lf_more" ;;
     esac
     libfuturo_red_control "$lf_name" "$lf_want" > "$lf_neg/$lf_name.verdict" 2>&1 &
@@ -9916,7 +9957,7 @@ stage_libfuturo_negatives() {
     fi
   done
   [ "$lf_bad" -eq 0 ] || return 1
-  echo "LIBFUTURO_NEG_RESULT ok controls=25 evidence=E0-repeatability-only"
+  echo "LIBFUTURO_NEG_RESULT ok controls=26 evidence=E0-repeatability-only"
   return 0
 }
 
