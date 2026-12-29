@@ -15,8 +15,8 @@ layer: it does no file I/O, never blocks, and spawns no thread.
   Console, with TurboGrafx-16 (the default) and PC Engine. The choice
   applies after a restart, and images must be in PC Engine byte order, because
   bit-reversed dumps are not detected or converted.
-- `hosts/libfuturo/` is a fit-check adapter for the local/unpushed LibFuturo pin
-  `f13f3a8`, presenting one fixed frame per `lf_advance`. It is not adoption and
+- `hosts/libfuturo/` is a fit-check adapter for the public LibFuturo pin
+  `c4bf4345`, presenting one fixed frame per `lf_advance`. It is not adoption and
   it has no stable ABI. Its contract, limits and evidence limit are in
   [the LibFuturo adapter README](../hosts/libfuturo/README.md).
 

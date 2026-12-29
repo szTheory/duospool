@@ -9258,7 +9258,7 @@ readme_claim_re='(^|[^a-z0-9_])(accurate|cycle-accurate|interrupt-accurate|pad-a
 
 # libfuturo_readme_ok FILE (plan 15-03; LF-04; T-15-11): the adapter README must
 # state the fixed contract, the frame-boundary input limit, the HuCard-only
-# content limit, the no-stable-ABI local/unpushed pin, and the E0 evidence
+# content limit, the public pin with no stable ABI, and the E0 evidence
 # limit, and it must hold no withheld claim word. The claim expression is the
 # same one scripts/docs-check applies to the README files. A missing statement
 # or a claim word is a harness error (2), never a silent pass.
@@ -9273,8 +9273,7 @@ libfuturo_readme_ok() {
       'consumer_io' \
       'frame-boundary' \
       'HuCard' \
-      'f13f3a8' \
-      'local/unpushed' \
+      'c4bf4345' \
       'not adoption' \
       'no stable ABI' \
       'duospool-pce-hucard-2btn-v1' \
@@ -9285,8 +9284,8 @@ libfuturo_readme_ok() {
       '358995' \
       '192 master clocks' \
       '1 MiB' \
-      'f02dfea378c724a1ba752ec262604d2c937cb6140f155889e5314dcc18d4bc9c' \
-      'dab2463445469956236e85a460ae9a9bc1a5b0ceda14e1653f06bb47deb320bc' \
+      'a022b5e3b1ae6a17548f900f408688a32c1279e7825a484180e5b6e5e127c76c' \
+      'f5af2e4326dda51540c3f678cf6fe15d1e9e158f51bddb56317dad13c56f8bf3' \
       'LF_UNSUPPORTED' \
       'libfuturo_fitcheck' \
       '48000' \
@@ -9425,7 +9424,7 @@ libretro_notice_ok() {
 
 # libfuturo_notice_ok FILE (phase 16 plan 03; RIGHTS-03; T-16-06, T-16-07): the
 # vendored libfuturo.h keeps its PROV-0002 marker, the Apache-2.0 SPDX line, the
-# local/unpushed pin pointer line, and the upstream body hash after the three
+# public pin pointer line, and the upstream body hash after the three
 # prepended notice lines. A missing file or any drift is a harness error (2),
 # never a pass.
 libfuturo_notice_ok() {
@@ -9433,13 +9432,13 @@ libfuturo_notice_ok() {
   [ -f "$lf_n" ] || { echo "HARNESS_ERROR $lf_n is missing"; return 2; }
   [ "$(sed -n '1p' "$lf_n")" = "/* Provenance: PROV-0002 */" ] || { echo "HARNESS_ERROR $lf_n does not start with the PROV-0002 marker"; return 2; }
   [ "$(sed -n '2p' "$lf_n")" = "/* SPDX-License-Identifier: Apache-2.0 */" ] || { echo "HARNESS_ERROR $lf_n does not carry the Apache-2.0 SPDX line"; return 2; }
-  grep -Fqx '/* libfuturo.h - pinned LibFuturo source API, local/unpushed pin f13f3a8 (include/libfuturo/libfuturo.h); Apache-2.0 licence and hashes: see PROVENANCE.md (PROV-0002). */' "$lf_n" || { echo "HARNESS_ERROR $lf_n does not carry the PROV-0002 pin pointer"; return 2; }
+  grep -Fqx '/* libfuturo.h - pinned LibFuturo source API, public pin c4bf4345 (include/libfuturo/libfuturo.h); Apache-2.0 licence and hashes: see PROVENANCE.md (PROV-0002). */' "$lf_n" || { echo "HARNESS_ERROR $lf_n does not carry the PROV-0002 pin pointer"; return 2; }
   if command -v sha256sum > /dev/null 2>&1; then
     lf_b=$(tail -n +4 "$lf_n" | sha256sum | awk '{ print $1 }')
   else
     lf_b=$(tail -n +4 "$lf_n" | shasum -a 256 | awk '{ print $1 }')
   fi
-  [ "$lf_b" = "f02dfea378c724a1ba752ec262604d2c937cb6140f155889e5314dcc18d4bc9c" ] || { echo "HARNESS_ERROR the vendored libfuturo.h body hash does not match PROV-0002"; return 2; }
+  [ "$lf_b" = "a022b5e3b1ae6a17548f900f408688a32c1279e7825a484180e5b6e5e127c76c" ] || { echo "HARNESS_ERROR the vendored libfuturo.h body hash does not match PROV-0002"; return 2; }
   return 0
 }
 
@@ -9817,7 +9816,7 @@ stage_libfuturo_negatives() {
     lf_bad=1
     echo "CONTROL BROKEN libfuturo-notice-spdx"
   fi
-  awk 'NR==3 { sub(/f13f3a8/, "f13f3a9") } { print }' hosts/libfuturo/libfuturo.h > "$lf_neg/notice-pin.h"
+  awk 'NR==3 { sub(/c4bf4345/, "c4bf4346") } { print }' hosts/libfuturo/libfuturo.h > "$lf_neg/notice-pin.h"
   if libfuturo_notice_ok "$lf_neg/notice-pin.h" > "$lf_neg/notice-pin.out" 2>&1; then
     lf_bad=1
     echo "CONTROL BROKEN libfuturo-notice-pin"

@@ -160,24 +160,24 @@ A loaded instance holds two machine blocks of about 1.1 MiB each: the live
 machine and the spare a restore lands in. A reload holds four for the length of
 the call. Capture and restore allocate nothing.
 
-## No stable ABI (local/unpushed pin)
+## No stable ABI (public pin)
 
-The vendored header `hosts/libfuturo/libfuturo.h` is the local/unpushed pin
-`f13f3a8`. The pinned LibFuturo source API has no stable ABI. The pin is not
-durable and must be re-verified before reliance; the adapter must be rebuilt
-against the matching header after any pin change.
+The vendored header `hosts/libfuturo/libfuturo.h` is taken from the public
+LibFuturo revision `c4bf4345b3b0099f2d3da23cff1f46b856c0ac28`. The pinned
+LibFuturo source API has no stable ABI. It must be re-verified before reliance,
+and the adapter must be rebuilt against the matching header after any pin
+change.
 
 - Header `include/libfuturo/libfuturo.h` SHA-256:
-  `f02dfea378c724a1ba752ec262604d2c937cb6140f155889e5314dcc18d4bc9c`
+  `a022b5e3b1ae6a17548f900f408688a32c1279e7825a484180e5b6e5e127c76c`
 - `docs/contract.md` SHA-256:
-  `dab2463445469956236e85a460ae9a9bc1a5b0ceda14e1653f06bb47deb320bc`
+  `f5af2e4326dda51540c3f678cf6fe15d1e9e158f51bddb56317dad13c56f8bf3`
 
 This adapter is a fit-check, not adoption.
 
-The gate keeps building against that vendored header. The provider build instead
-replaces it, in its scratch directory only, with the header of its own LibFuturo
-pin (`e144643b`), which adds the pixel-aspect profile fields. The adapter leaves
-them zero, which that header defines as undeclared.
+The gate, the provider build and `proof.sh` compile this one header and fail on
+a difference. The adapter leaves the pixel-aspect profile fields zero, which the
+header defines as undeclared.
 
 ## Build and gate
 
