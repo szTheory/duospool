@@ -29,7 +29,8 @@
  *                     requires this build to refuse every one of those files, as a build with another identifier must
  *   --check-state-refusals
  *                     checks that a short, long, damaged, foreign or out-of-range state is refused without disturbing the
- *                     session, and that a restore never lowers the session counter, instead of the 60-frame run
+ *                     session, that after a reload only a state of the new load restores, and that a restore never lowers
+ *                     the session counter, instead of the 60-frame run
  *   --dump-pcm FILE   advances 60 frames with no input and writes the adapter's raw s16 stereo to FILE, instead of the 60-frame run
  *   --check-sizes     runs two independent create/load/advance/destroy sequences per image and compares their frame and audio digests
  *   --check-resampler checks the adapter's rate converter alone on synthetic input (counts, a constant, tones and a control)
@@ -1047,22 +1048,29 @@ static uint32_t lf_ct_mask(unsigned index)
     return index >= 32u && index < 36u ? 0x02u : 0u;
 }
 
-static lf_instance *lf_ct_open(const uint8_t *rom, size_t rom_size, const char *configuration_id)
+/* load into an instance that exists, as a host that replaces its session does */
+static lf_status lf_ct_load(lf_instance *inst, const uint8_t *rom, size_t rom_size, const char *configuration_id)
 {
-    lf_instance *inst = NULL;
     lf_load_request request;
     lf_load_result result;
 
-    if (lf_create(LF_PROFILE_ID, NULL, &inst) != LF_OK) {
-        return NULL;
-    }
     memset(&request, 0, sizeof request);
     request.struct_size = sizeof request;
     request.content_data = rom;
     request.content_size_bytes = rom_size;
     request.configuration_id = configuration_id;
     memset(&result, 0, sizeof result);
-    if (lf_load(inst, &request, &result) != LF_OK) {
+    return lf_load(inst, &request, &result);
+}
+
+static lf_instance *lf_ct_open(const uint8_t *rom, size_t rom_size, const char *configuration_id)
+{
+    lf_instance *inst = NULL;
+
+    if (lf_create(LF_PROFILE_ID, NULL, &inst) != LF_OK) {
+        return NULL;
+    }
+    if (lf_ct_load(inst, rom, rom_size, configuration_id) != LF_OK) {
         lf_destroy(&inst);
     }
     return inst;
@@ -1458,7 +1466,7 @@ done:
     return code;
 }
 
-/* ---- the refusals and the session counter (phase 74): lf_* calls, and the direct path for the one state no adapter writes ---- */
+/* ---- the refusals, the reload and the session counter (phase 74): lf_* calls, and the direct path for the states no adapter writes ---- */
 
 /* the fit check's own copies of the other offsets of the host block, and of its size */
 #define LF_STATE_TARGET_AT 12u
@@ -1537,6 +1545,72 @@ static int lf_unwritten_state(const uint8_t *rom, size_t rom_size, const uint8_t
     return ok;
 }
 
+/* the four statuses a reload is judged by, in the order they are observed and printed */
+enum { LF_RELOAD_PREVIOUS, LF_RELOAD_CURRENT, LF_RELOAD_REFUSED, LF_RELOAD_KEPT, LF_RELOADS };
+
+/* A second lf_load replaces the spare a restore lands in as well as the live machine, and a refused one replaces neither. One
+ * instance loads the content and then the same content with its last byte changed: the state of the first load is refused, and the
+ * state of the second restores, also after a load that is refused. Each restore comes after further frames, so it has something to
+ * bring back. Returns NULL, or the name of the step that failed. */
+static const char *lf_check_reload(const uint8_t *rom, size_t rom_size, uint8_t *video, int16_t *audio, lf_status *observed)
+{
+    static const char config[] = "duospool-hucard-default";
+    lf_instance *inst = lf_ct_open(rom, rom_size, config);
+    uint8_t *other = (uint8_t *)malloc(rom_size);
+    uint8_t *first = NULL;
+    uint8_t *second = NULL;
+    uint8_t *before = NULL;
+    const char *failed = "reload_setup";
+    size_t size = 0u;
+
+    if (inst == NULL || other == NULL || lf_get_snapshot_size(inst, &size) != LF_OK) {
+        goto done;
+    }
+    memcpy(other, rom, rom_size);
+    other[rom_size - 1u] ^= 0x01u;
+    first = lf_ct_capture(inst, size);
+    if (first == NULL || lf_ct_load(inst, other, rom_size, config) != LF_OK) {
+        goto done;
+    }
+    second = lf_ct_capture(inst, size);
+    if (second == NULL || memcmp(first, second, size) == 0 || !lf_ct_hold(inst, 0u, 3u, video, audio)) {
+        goto done;
+    }
+    before = lf_ct_capture(inst, size);
+    if (before == NULL) {
+        goto done;
+    }
+    failed = "reload_previous";
+    observed[LF_RELOAD_PREVIOUS] = lf_restore_snapshot(inst, first, size);
+    if (observed[LF_RELOAD_PREVIOUS] != LF_INVALID_ARGUMENT || !lf_captures_bytes(inst, before, size)) {
+        goto done;
+    }
+    failed = "reload_current";
+    observed[LF_RELOAD_CURRENT] = lf_restore_snapshot(inst, second, size);
+    if (observed[LF_RELOAD_CURRENT] != LF_OK || !lf_ct_captures(inst, second, size, 3u)) {
+        goto done;
+    }
+    failed = "refused_load"; /* one byte short of a whole number of banks */
+    observed[LF_RELOAD_REFUSED] = lf_ct_load(inst, rom, rom_size - 1u, config);
+    if (observed[LF_RELOAD_REFUSED] != LF_LIMIT_EXCEEDED || !lf_ct_hold(inst, 0u, 1u, video, audio)) {
+        goto done;
+    }
+    failed = "refused_load_current";
+    observed[LF_RELOAD_KEPT] = lf_restore_snapshot(inst, second, size);
+    if (observed[LF_RELOAD_KEPT] != LF_OK || !lf_ct_captures(inst, second, size, 4u)) {
+        goto done;
+    }
+    failed = NULL;
+
+done:
+    lf_destroy(&inst);
+    free(before);
+    free(second);
+    free(first);
+    free(other);
+    return failed;
+}
+
 /* The good state is shown to restore before anything is refused, and the live session then moves three frames past it, so a refusal
  * that applied even a part of a refused file would change what the live session captures next. */
 static int lf_check_state_refusals(const uint8_t *rom, size_t rom_size)
@@ -1559,6 +1633,8 @@ static int lf_check_state_refusals(const uint8_t *rom, size_t rom_size)
     lf_status short_status;
     lf_status next_status;
     lf_status older_status;
+    lf_status reload[LF_RELOADS];
+    const char *reload_failed;
     size_t size = 0u;
     size_t other = 0u;
     size_t extent;
@@ -1687,10 +1763,18 @@ static int lf_check_state_refusals(const uint8_t *rom, size_t rom_size)
         goto done;
     }
 
+    reload_failed = lf_check_reload(rom, rom_size, video, audio, reload);
+    if (reload_failed != NULL) {
+        code = lf_state_fail(reload_failed);
+        goto done;
+    }
+
     printf("LF_STATE_REFUSAL ok unloaded=%s short_capture=%s", lf_status_name(unloaded_status), lf_status_name(short_status));
     for (i = 0u; i < LF_ROWS; i++) {
         printf(" %s=%s", lf_row_names[i], lf_status_name(observed[i]));
     }
+    printf(" previous_load=%s reloaded=%s refused_load=%s after_refused_load=%s", lf_status_name(reload[LF_RELOAD_PREVIOUS]),
+           lf_status_name(reload[LF_RELOAD_CURRENT]), lf_status_name(reload[LF_RELOAD_REFUSED]), lf_status_name(reload[LF_RELOAD_KEPT]));
     printf(" live_unchanged=1 evidence=E0-repeatability-only\n");
     printf("LF_STATE_COUNTER ok saved=%llu cumulative=%llu next=%s after_older_restore=%s evidence=E0-repeatability-only\n",
            (unsigned long long)(LF_SESSION_UNITS - 1u), (unsigned long long)reached, lf_status_name(next_status),

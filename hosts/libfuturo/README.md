@@ -202,10 +202,11 @@ build/gate/hosts/libfuturo/libfuturo_fitcheck \
 ```
 
 `--check-resampler` needs no ROM. `--check-state-refusals` tries states that
-must be refused and checks that the session is unchanged, and that a restore
-never lowers the session counter. `--dump-pcm FILE` writes the adapter's raw
-audio for 60 frames with no input. Exit 0 is a pass, 1 a failed check, 2 a
-usage or missing-artifact error.
+must be refused and checks that the session is unchanged, that after a reload
+only a state of the new load restores, and that a restore never lowers the
+session counter. `--dump-pcm FILE` writes the adapter's raw audio for 60 frames
+with no input. Exit 0 is a pass, 1 a failed check, 2 a usage or
+missing-artifact error.
 
 The save-state modes take `--rom build/gate/fixtures/lf-resume.pce`:
 

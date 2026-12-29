@@ -98,7 +98,7 @@ continuation_sample() {
 }
 
 # the state log: one refusal line and one session counter line
-state_refusal='LF_STATE_REFUSAL ok unloaded=invalid_argument short_capture=buffer_too_small long=limit_exceeded truncated=invalid_argument damaged=invalid_argument other_build=invalid_argument other_target=invalid_argument other_console=invalid_argument queued_input=invalid_argument mid_frame=invalid_argument counter_over=invalid_argument live_unchanged=1 evidence=E0-repeatability-only'
+state_refusal='LF_STATE_REFUSAL ok unloaded=invalid_argument short_capture=buffer_too_small long=limit_exceeded truncated=invalid_argument damaged=invalid_argument other_build=invalid_argument other_target=invalid_argument other_console=invalid_argument queued_input=invalid_argument mid_frame=invalid_argument counter_over=invalid_argument previous_load=invalid_argument reloaded=ok refused_load=limit_exceeded after_refused_load=ok live_unchanged=1 evidence=E0-repeatability-only'
 state_counter='LF_STATE_COUNTER ok saved=999999 cumulative=1000000 next=limit_exceeded after_older_restore=limit_exceeded evidence=E0-repeatability-only'
 state_sample() {
   echo "$state_refusal"
