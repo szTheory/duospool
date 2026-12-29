@@ -64,11 +64,12 @@ sh hosts/libfuturo/web/build-provider.sh VERSION LIBFUTURO_CHECKOUT NEW_OUTPUT [
 
 `VERSION` has the form `vX.Y` or `vX.Y-suffix`. The script builds a committed
 revision (default `HEAD`), never the working tree. It reads LibFuturo at
-`e144643bdbc929c7bed134024d23a084b11b128b`, which the checkout must hold, checks
-the header and bridge hashes, and builds against that current header with the
-unpatched bridge. The output is `pce-module.mjs`, `facade.mjs`, `candidate.mjs`,
-`candidate.wasm`, `provider.json` and `PROVIDER-SHA256SUMS`. The module needs
-WebAssembly memory64.
+`c4bf4345b3b0099f2d3da23cff1f46b856c0ac28`, which the checkout must hold, checks
+the header and bridge hashes, compares the header with the vendored one (a
+difference stops the build), and builds with the unpatched bridge. The output is
+`pce-module.mjs`, `facade.mjs`, `candidate.mjs`, `candidate.wasm`,
+`provider.json` and `PROVIDER-SHA256SUMS`. The module needs WebAssembly
+memory64.
 
 The headless proof drives the built files through LibFuturo's `fp run` at
 48000 Hz in both console configurations, and compares the module's audio with a
