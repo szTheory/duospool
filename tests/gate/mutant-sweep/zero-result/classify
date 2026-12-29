@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# Classification control: a run with no RESULT line is never a verdict.
+family=runner
+compile=0
+link=0
+run=0

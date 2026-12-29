@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# Judge control: a pin that matches no listed mutant fails.
+src/demo.c	f	1	and0	10	100	110	a == 0
+src/demo.c	f	1	and0	11	120	130	b > 1u
+src/demo.c	f	2	and0	14	150	160	a == 0

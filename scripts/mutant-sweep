@@ -8,10 +8,14 @@
 # usage: mutant-sweep run [--only FILE] [--function NAME]     (NAME is an exact function name)
 #        mutant-sweep list FILE
 #        mutant-sweep judge MUTANTS VERDICTS PINS
+#        mutant-sweep --case DIR [--expect TEXT]     (one control of the sweep's own guards, the checker convention of scripts/check run_controls)
 #   run    configures and builds the gate preset for the swept targets, then writes nothing under build/gate: every mutant is built and run in its own
 #          directory under one scratch directory, which is removed at the end (MUTANT_SWEEP_KEEP=1 keeps it). The authored fixtures must exist
 #          (sh scripts/fixture-build). First one identity mutant (the unchanged source through the same compile, link and run) per swept source must pass.
 #   judge  MUTANTS is the enumerator's list, VERDICTS has  file function nth condition verdict reason , PINS is tests/mutants/restore.pins.
+#   --case DIR holds one of: mutants.tsv verdicts.tsv pins (judge); classify (family=, compile=, link=, run=) output ids (classify, then judge);
+#          source.c functions expected.tsv (enumerator); mutant.rule (a source in control-mutate format, really compiled; needs a built gate).
+#          Without --expect exit 0 only when DIR passes; with it exit 0 only when DIR is rejected and every failure line starts with TEXT.
 #   verdicts come from one function, classify: a compile or link failure is error, never a kill; death by the 60 s alarm is timeout; death by SEGV, BUS,
 #   ABRT, FPE, ILL or TRAP is killed and by any other signal error; a runner that completes is killed only when a RESULT is not a pass.
 # stdout: MUTANT_SURVIVOR, MUTANT_PINNED_KILLED, MUTANT_PINNED_UNMATCHED, MUTANT_FLOOR, MUTANT_NO_FLOOR, MUTANT_TIMEOUT (exit 1); MUTANT_NONE,
@@ -29,7 +33,7 @@ tab=$(printf '\t')
 work=""
 
 usage() {
-  echo "usage: mutant-sweep run [--only FILE] [--function NAME] | list FILE | judge MUTANTS VERDICTS PINS" >&2
+  echo "usage: mutant-sweep run [--only FILE] [--function NAME] | list FILE | judge MUTANTS VERDICTS PINS | --case DIR [--expect TEXT]" >&2
   exit 2
 }
 
@@ -385,7 +389,106 @@ run_sweep() {
   exit "$jr"
 }
 
+# ---- controls of the sweep's own guards (tests/gate/mutant-sweep/) ----
+
+# case_classify DIR: the canned statuses and output of DIR go through classify, and the verdict through judge with no pins
+case_classify() {
+  ck_family=$(sed -n 's/^family=//p' "$1/classify")
+  ck_cc=$(sed -n 's/^compile=//p' "$1/classify")
+  ck_ld=$(sed -n 's/^link=//p' "$1/classify")
+  ck_run=$(sed -n 's/^run=//p' "$1/classify")
+  [ -n "$ck_family" ] && [ -n "$ck_cc" ] && [ -n "$ck_ld" ] && [ -n "$ck_run" ] || harness "$1/classify needs family, compile, link and run"
+  [ -f "$1/output" ] && [ -f "$1/ids" ] || harness "$1 needs output and ids"
+  ck_v=$(classify "$ck_family" "$ck_cc" "$ck_ld" "$ck_run" "$1/output" "$1/ids")
+  printf 'case\tcase\t1\tand0\t1\t0\t1\tcanned\n' > "$work/mutants.tsv"
+  printf 'case\tcase\t1\tcanned\t%s\n' "$ck_v" > "$work/verdicts.tsv"
+  : > "$work/pins"
+  judge partial 0 "$work/mutants.tsv" "$work/verdicts.tsv" "$work/pins"
+}
+
+# case_enumerate DIR: the enumerator on DIR/source.c with the patterns of DIR/functions; a case that passes gives exactly DIR/expected.tsv (its # lines aside)
+case_enumerate() {
+  [ -f "$1/functions" ] || harness "$1 needs functions"
+  ce_pats=$(grep -v '^#' "$1/functions") || harness "$1/functions names no function"
+  set -f
+  # shellcheck disable=SC2086
+  if (cd "$1" && perl "$enum" source.c $ce_pats) > "$work/enum.tsv"; then ce_r=0; else ce_r=$?; fi
+  set +f
+  if [ "$ce_r" -ne 0 ]; then cat "$work/enum.tsv"; return "$ce_r"; fi
+  [ -s "$work/enum.tsv" ] || { echo "MUTANT_NONE"; return 2; }
+  [ -f "$1/expected.tsv" ] || harness "an enumerator case that lists mutants needs expected.tsv"
+  grep -v '^#' "$1/expected.tsv" > "$work/expected.tsv" || true
+  if cmp -s "$work/expected.tsv" "$work/enum.tsv"; then return 0; fi
+  echo "MUTANT_ENUM_MISMATCH $1"
+  diff "$work/expected.tsv" "$work/enum.tsv" || true
+  return 1
+}
+
+# case_compile DIR: the source that DIR/mutant.rule makes (control-mutate format) goes through the sweep's own compile, link, run and classify (needs a built gate)
+case_compile() {
+  cp_file=$(sed -n 's/^file=//p' "$1/mutant.rule")
+  cp_tag=$(sed -n 's/^tag=//p' "$1/mutant.rule")
+  cp_row=$(sweep_table | awk -F'\t' -v f="$cp_file" '$1 == f')
+  [ -n "$cp_row" ] || harness "$cp_file is not a swept source"
+  mkdir -p "$work/file/1" "$work/jobs" "$work/m/1"
+  if sh "$here/control-mutate" "$1/mutant.rule" "$work/jobs/1.src" > "$work/mutate.log" 2>&1; then :; else
+    cat "$work/mutate.log"
+    harness "the rule of $1 did not apply"
+  fi
+  side_files
+  IFS="$tab" read -r file pats target family sel <<EOF
+$cp_row
+EOF
+  prepare "$work/file/1" "$file" "$target" "$family" "$sel"
+  printf '1\t%s\trule\t1\tprepared\t0\t0\t%s\n' "$file" "$cp_tag" > "$work/jobs/1.job"
+  job 1 2> "$work/m/1/worker.err"
+  printf '%s\trule\t1\tprepared\t1\t0\t1\t%s\n' "$file" "$cp_tag" > "$work/mutants.tsv"
+  : > "$work/pins"
+  if judge partial 0 "$work/mutants.tsv" "$work/m/1/verdict" "$work/pins"; then return 0; else cp_r=$?; fi
+  job_logs 1
+  return "$cp_r"
+}
+
+# run_case DIR TEXT: with an empty TEXT the case must pass; with a TEXT it must be rejected, and every failure line it prints must start with TEXT
+run_case() {
+  cs_dir=$(cd "$1" 2> /dev/null && pwd) || harness "no case directory $1"
+  cs_n=0
+  cs_run=""
+  [ ! -f "$cs_dir/mutants.tsv" ] || { cs_n=$((cs_n + 1)); cs_run=judge; }
+  [ ! -f "$cs_dir/classify" ] || { cs_n=$((cs_n + 1)); cs_run=case_classify; }
+  [ ! -f "$cs_dir/source.c" ] || { cs_n=$((cs_n + 1)); cs_run=case_enumerate; }
+  [ ! -f "$cs_dir/mutant.rule" ] || { cs_n=$((cs_n + 1)); cs_run=case_compile; }
+  [ "$cs_n" -eq 1 ] || harness "$1 is not one of the four case shapes"
+  new_work
+  # a subshell, so that a harness error inside the case is output to be matched and not the end of this script
+  if (
+    if [ "$cs_run" = judge ]; then judge full 0 "$cs_dir/mutants.tsv" "$cs_dir/verdicts.tsv" "$cs_dir/pins"; else "$cs_run" "$cs_dir"; fi
+  ) > "$work/case.out" 2>&1; then cs_st=0; else cs_st=$?; fi
+  if [ -z "$2" ]; then
+    if [ "$cs_st" -eq 0 ]; then
+      echo "STATUS mutant-sweep case ok"
+      exit 0
+    fi
+    cat "$work/case.out"
+    exit 1
+  fi
+  if [ "$cs_st" -ne 0 ] && awk -v want="$2" '/^(MUTANT_|UNCOVERED_|ENUM_|HARNESS_)/ { if ($0 == want || index($0, want " ") == 1) { hit = 1 } else { other = 1 } } END { exit !(hit && !other) }' "$work/case.out"; then
+    echo "EXPECT_OK"
+    exit 0
+  fi
+  cat "$work/case.out"
+  echo "MUTANT_CASE_NOT_REJECTED wanted $2 (status $cs_st)"
+  exit 1
+}
+
 [ $# -ge 1 ] || usage
+if [ "$1" = --case ]; then
+  # DIR may be given relative to the caller, so it is resolved before the change to the repository root
+  [ $# -eq 2 ] || { [ $# -eq 4 ] && [ "$3" = --expect ] && [ -n "$4" ]; } || usage
+  case_at=$(cd "$2" 2> /dev/null && pwd) || harness "no case directory $2"
+  cd "$root"
+  run_case "$case_at" "${4-}"
+fi
 cd "$root"
 case $1 in
   run) shift; run_sweep "$@" ;;

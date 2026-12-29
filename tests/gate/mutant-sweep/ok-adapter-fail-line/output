@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# canned output of the run
+LF_STATE FAIL reason=live_changed row=truncated differs=bytes

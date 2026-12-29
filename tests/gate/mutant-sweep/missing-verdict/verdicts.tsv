@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# the verdict of the second mutant is missing
+src/demo.c	f	1	a == 0	killed	-
+src/demo.c	f	2	a == 0	killed	-

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# Classification control: death by the alarm is a timeout, not a kill.
+family=runner
+compile=0
+link=0
+run=142
