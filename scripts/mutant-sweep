@@ -50,6 +50,7 @@ harness() {
 # output is read), case selection (a regex on the case id)
 sweep_table() {
   printf '%s\t%s\t%s\t%s\t%s\n' src/core/checkpoint.c ds_checkpoint_restore ds_runner runner '^checkpoint_refusal_'
+  printf '%s\t%s\t%s\t%s\t%s\n' src/core/snapshot.c 'dec_.* walk restore' ds_runner runner '^(snapshot|checkpoint)_refusal_'
 }
 
 cleanup() {
@@ -341,6 +342,7 @@ run_sweep() {
   known=0
   while IFS="$tab" read -r file pats target family sel <&3; do
     [ -z "$only" ] || [ "$only" = "$file" ] || continue
+    [ -n "$only" ] || [ "$file" != src/core/snapshot.c ] || continue # joins the default run with its pins (plan 75-02 task 3)
     known=1
     at=$((at + 1))
     mkdir -p "$work/file/$at"

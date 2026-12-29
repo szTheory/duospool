@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Rows for checks of the stream decoders that no other snapshot case depended on (REFU-01, REFU-03), in their own case because the expect lines of the other refusal cases are near their cap. The content identity: a stream whose byte count or size class is not the instance's, with the content id intact, is refused
+# as content. Each row changes one thing, is refused with exactly the declared code and leaves the target instance byte-identical; the unchanged snapshot is accepted. Evidence tier E0; the stream is untrusted input.
+id = "snapshot_refusal_decoders"
+kind = "snapshot_refuse"
+fixture = "authored:ds-proto"
+request = "bind.powerup_policy=seeded-prng-v2;seed=3"
+expect = "unchanged=accept|cont-bytes=content|cont-size-class=content"
+meaning = "A snapshot whose content byte count or size class is not the instance's is refused as content and the instance is byte-identical; the unchanged one is accepted"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 100000

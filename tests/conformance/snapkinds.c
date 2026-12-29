@@ -1418,6 +1418,15 @@ static void ed_prefix(uint8_t *b)
 {
     b[0] ^= 0x01u;
 }
+/* the two members of CONT after the content id: the byte count at 32 and the size class at 36, each changed alone with the id intact */
+static void ed_cont_bytes(uint8_t *b)
+{
+    b[sk_payload_off(RG_CONT) + 32u] ^= 0x01u;
+}
+static void ed_cont_class(uint8_t *b)
+{
+    b[sk_payload_off(RG_CONT) + 36u] ^= 0x01u;
+}
 static void ed_version(uint8_t *b)
 {
     sk_put32(b + SK_PREFIX_BYTES, SK_VERSION - 1u);
@@ -2096,6 +2105,8 @@ static const struct {
     {"unchanged", M_EDIT, ed_none},
     {"wrong-profile", M_EDIT, ed_profile},
     {"wrong-content", M_EDIT, ed_content},
+    {"cont-bytes", M_EDIT, ed_cont_bytes},
+    {"cont-size-class", M_EDIT, ed_cont_class},
     {"bad-prefix", M_EDIT, ed_prefix},
     {"bad-version", M_EDIT, ed_version},
     {"swapped-tags", M_EDIT, ed_tags},
