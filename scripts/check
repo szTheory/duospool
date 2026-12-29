@@ -9465,9 +9465,26 @@ stage_libfuturo() {
     echo "HARNESS_ERROR scripts/libfuturo-check could not run"
     return 2
   fi
+  # the continuation proof (phase 74): save with input pending, restore in a fresh instance, compare it with a session never saved
+  if env -i PATH="$PATH" HOME="$lf_home" TMPDIR="$lf_tmp" build/gate/hosts/libfuturo/libfuturo_fitcheck \
+      --rom build/gate/fixtures/consumer-io.pce --continuation > build/gate/libfuturo-continuation.out 2>&1; then lf_t=0; else lf_t=$?; fi
+  cat build/gate/libfuturo-continuation.out
+  if [ "$lf_t" -ne 0 ]; then
+    [ "$lf_t" -eq 2 ] && return 2
+    return 1
+  fi
+  if sh "$here/libfuturo-check" --continuation build/gate/libfuturo-continuation.out > "$tmp/libfuturo-continuation-check.out" 2>&1; then lf_tc=0; else lf_tc=$?; fi
+  if [ "$lf_tc" -ne 0 ]; then
+    cat "$tmp/libfuturo-continuation-check.out"
+    if [ "$lf_tc" -eq 1 ]; then
+      return 1
+    fi
+    echo "HARNESS_ERROR scripts/libfuturo-check --continuation could not run"
+    return 2
+  fi
   lf_leak=0
-  if grep -Fq -e "$root" -e "$tmp" -e "$lf_home" -e "$lf_tmp" build/gate/libfuturo.out; then lf_leak=1; fi
-  if [ -n "$pkg_dir" ] && grep -Fq -e "$pkg_dir" build/gate/libfuturo.out; then lf_leak=1; fi
+  if grep -Fq -e "$root" -e "$tmp" -e "$lf_home" -e "$lf_tmp" build/gate/libfuturo.out build/gate/libfuturo-continuation.out; then lf_leak=1; fi
+  if [ -n "$pkg_dir" ] && grep -Fq -e "$pkg_dir" build/gate/libfuturo.out build/gate/libfuturo-continuation.out; then lf_leak=1; fi
   if [ "$lf_leak" -ne 0 ]; then
     echo "HARNESS_ERROR libfuturo output contains a repository or scratch path"
     return 2

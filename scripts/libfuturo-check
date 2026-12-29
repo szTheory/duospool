@@ -16,6 +16,8 @@
 #        libfuturo-check --sample
 #        libfuturo-check --sizes FILE
 #        libfuturo-check --sizes --sample
+#        libfuturo-check --continuation FILE
+#        libfuturo-check --continuation --sample
 # exit  : 0 every required marker is present and unique | 1 a marker is missing,
 #         duplicated or wrong | 2 a usage or file error
 set -eu
@@ -24,9 +26,9 @@ LC_ALL=C; export LC_ALL
 profile_regex='^LF_PROFILE ok profile=duospool-pce-hucard-2btn-v1 core=duospool build=duospool-libfuturo-unstamped api=1 behavior=1 config=duospool-hucard-default geometry=256x240 format=rgb24 bytes-per-pixel=3 audio=s16-native-interleaved rate=48000/1 channels=2 fps=59826/1000 input-mask=255 input-sampling=advance-start work/call=1 guest/session=1000000 quantum=1 overshoot=0 min-stride=768 max-audio-samples=1606 media-extent=0 max-content=1048576$'
 run_regex='^LF_RUN ok requested=1 actual=1 cumulative=1 overshoot=0 sampled=0 stop=budget-reached time-unit=frame core-ticks-valid=0 video=rgb24 256x240 stride=768 extent=184320 audio=s16-native-interleaved rate=48000/1 channels=2 samples=[1-9][0-9]*$'
 
-required_lines='LF_CAPABILITY ok logical_input=1 bounded_execution=1 software_video=1 audio=1 media=0 snapshot=0 hardware_video=0 concurrent=0
+required_lines='LF_CAPABILITY ok logical_input=1 bounded_execution=1 software_video=1 audio=1 media=0 snapshot=1 hardware_video=0 concurrent=0
 LF_LOAD ok loaded=1 bytes=262144 config=duospool-hucard-default
-LF_REFUSAL ok copy_media=unsupported import_media=unsupported snapshot_size=unsupported capture=unsupported restore=unsupported
+LF_REFUSAL ok copy_media=unsupported import_media=unsupported
 LF_UNLOADED ok snapshot_size=invalid_argument capture=invalid_argument restore=invalid_argument
 LF_INPUT ok neutral_color=0166 held_color=0038 released_color=01C0
 LF_INPUT_RGB ok neutral=92b6db held=ff0000 released=00ff00
@@ -43,10 +45,10 @@ sample() {
   d0=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   d1=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
   echo "LF_PROFILE ok profile=duospool-pce-hucard-2btn-v1 core=duospool build=duospool-libfuturo-unstamped api=1 behavior=1 config=duospool-hucard-default geometry=256x240 format=rgb24 bytes-per-pixel=3 audio=s16-native-interleaved rate=48000/1 channels=2 fps=59826/1000 input-mask=255 input-sampling=advance-start work/call=1 guest/session=1000000 quantum=1 overshoot=0 min-stride=768 max-audio-samples=1606 media-extent=0 max-content=1048576"
-  echo "LF_CAPABILITY ok logical_input=1 bounded_execution=1 software_video=1 audio=1 media=0 snapshot=0 hardware_video=0 concurrent=0"
+  echo "LF_CAPABILITY ok logical_input=1 bounded_execution=1 software_video=1 audio=1 media=0 snapshot=1 hardware_video=0 concurrent=0"
   echo "LF_LOAD ok loaded=1 bytes=262144 config=duospool-hucard-default"
   echo "LF_RUN ok requested=1 actual=1 cumulative=1 overshoot=0 sampled=0 stop=budget-reached time-unit=frame core-ticks-valid=0 video=rgb24 256x240 stride=768 extent=184320 audio=s16-native-interleaved rate=48000/1 channels=2 samples=1604"
-  echo "LF_REFUSAL ok copy_media=unsupported import_media=unsupported snapshot_size=unsupported capture=unsupported restore=unsupported"
+  echo "LF_REFUSAL ok copy_media=unsupported import_media=unsupported"
   echo "LF_UNLOADED ok snapshot_size=invalid_argument capture=invalid_argument restore=invalid_argument"
   i=0
   while [ "$i" -lt 60 ]; do
@@ -63,7 +65,7 @@ sample() {
 }
 
 usage() {
-  echo "usage: libfuturo-check FILE | libfuturo-check --sample | libfuturo-check --sizes FILE | libfuturo-check --sizes --sample" >&2
+  echo "usage: libfuturo-check [--sizes | --continuation] FILE | libfuturo-check [--sizes | --continuation] --sample" >&2
   exit 2
 }
 
@@ -73,6 +75,14 @@ sizes_sample() {
   echo "LF_SIZE ok size=131072 frames=8 loads=2 frame_digest=$d audio_digest=$d"
   echo "LF_SIZE ok size=524288 frames=8 loads=2 frame_digest=$d audio_digest=$d"
   echo "LF_SIZE_RESULT ok sizes=2 frames=8 evidence=E0-repeatability-only"
+}
+
+# the continuation log: one case line and one summary line
+continuation_case='LF_CONTINUATION_CASE ok config=duospool-hucard-default point=input-pending target=fresh frames=28'
+continuation_result='LF_CONTINUATION ok cases=1 evidence=E0-repeatability-only'
+continuation_sample() {
+  echo "$continuation_case"
+  echo "$continuation_result"
 }
 
 fail() {
@@ -88,11 +98,34 @@ file_error() {
 }
 
 sizes=0
+continuation=0
 if [ $# -ge 1 ] && [ "$1" = "--sizes" ]; then
   sizes=1
   shift
+elif [ $# -ge 1 ] && [ "$1" = "--continuation" ]; then
+  continuation=1
+  shift
 fi
 [ $# -eq 1 ] || usage
+if [ "$continuation" -eq 1 ]; then
+  case $1 in
+    --sample)
+      continuation_sample
+      exit 0
+      ;;
+    -*) usage ;;
+  esac
+  cfile=$1
+  [ -f "$cfile" ] || file_error missing_file
+  [ -s "$cfile" ] || file_error empty_file
+  if grep -q ' FAIL' "$cfile"; then fail continuation_fail_line; fi
+  case_count=$(grep -c '^LF_CONTINUATION_CASE ' "$cfile" || true)
+  [ "$case_count" -eq 1 ] || fail "continuation_case_count_$case_count"
+  [ "$(grep -Fxc "$continuation_case" "$cfile" || true)" -eq 1 ] || fail continuation_case
+  [ "$(grep -Fxc "$continuation_result" "$cfile" || true)" -eq 1 ] || fail continuation_result
+  echo "LIBFUTURO_RESULTS ok"
+  exit 0
+fi
 if [ "$sizes" -eq 1 ]; then
   case $1 in
     --sample)

@@ -7,13 +7,16 @@
  * released), converts each path's raw DSVR video to RGB24 and raw PCM to 48000 Hz interleaved S16 with its OWN copy of the documented
  * rules (the adapter converts per frame with a running phase; the direct path converts the whole native stream afterwards from
  * absolute output indices), and prints one typed marker per check. The two paths share no conversion helper on purpose, so a bug in the adapter cannot hide
- * behind a shared implementation. The media and snapshot capabilities and operations are exercised so their refusals are observed,
- * never declared. Every result is E0 repeatability/integration evidence only, never an accuracy, compatibility or adoption claim.
+ * behind a shared implementation. The media capability and operations and the unloaded snapshot calls are exercised so their
+ * refusals are observed, never declared. Every result is E0 repeatability/integration evidence only, never an accuracy,
+ * compatibility or adoption claim.
  *
- * usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] [--dump-pcm FILE] | --check-sizes ROM_A ROM_B
- *        | --check-resampler
+ * usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] [--continuation] [--dump-pcm FILE]
+ *        | --check-sizes ROM_A ROM_B | --check-resampler
  *   --check-contract  runs the boundary-refusal checks (profile struct_size, the lf_advance preflight including a wrapping
  *                     stride) instead of the 60-frame run
+ *   --continuation    saves a session between lf_set_input and lf_advance, restores it in a fresh instance and compares that
+ *                     instance frame by frame with a session that was never saved, instead of the 60-frame run
  *   --dump-pcm FILE   advances 60 frames with no input and writes the adapter's raw s16 stereo to FILE, instead of the 60-frame run
  *   --check-sizes     runs two independent create/load/advance/destroy sequences per image and compares their frame and audio digests
  *   --check-resampler checks the adapter's rate converter alone on synthetic input (counts, a constant, tones and a control)
@@ -529,6 +532,14 @@ static int lf_capability_pair(lf_capability capability, lf_status want_status, u
     return status == want_status && supported == want_supported;
 }
 
+/* the snapshot capability of one named configuration */
+static int lf_snapshot_supported(const char *configuration_id)
+{
+    uint32_t supported = 0u;
+
+    return lf_get_capability(LF_PROFILE_ID, configuration_id, LF_CAP_SNAPSHOT, &supported) == LF_OK && supported == 1u;
+}
+
 /* ---- marker name maps ---- */
 
 static const char *lf_input_sampling_name(lf_input_sampling s)
@@ -953,8 +964,274 @@ static int lf_check_resampler(void)
     return 0;
 }
 
-static const char lf_usage[] = "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] [--dump-pcm FILE] "
-                               "| --check-sizes ROM_A ROM_B | --check-resampler\n";
+/* ---- the continuation proof (phase 74): lf_* calls only ---- */
+
+/* The fit check's own copy of where a saved state keeps what it patches: the host block starts at file offset 24 (decision 0015),
+ * the cumulative-unit counter is at block offset 172, and the last 32 bytes are the SHA-256 of every byte before them. */
+#define LF_STATE_HOST_AT 24u
+#define LF_STATE_UNITS_AT 172u
+#define LF_STATE_SEAL_BYTES 32u
+
+/* the timeline by advance index; the state is captured at index LF_CT_POINT, after that index's lf_set_input */
+#define LF_CT_FRAMES 68u
+#define LF_CT_POINT 12u
+#define LF_CT_AFTER 28u
+
+/* why a comparison failed, one bit per name, printed in this order */
+#define LF_CT_STATUS 0x001u
+#define LF_CT_FLAGS 0x002u
+#define LF_CT_INPUT 0x004u
+#define LF_CT_COUNTER 0x008u
+#define LF_CT_SAMPLES 0x010u
+#define LF_CT_VIDEO 0x020u
+#define LF_CT_AUDIO 0x040u
+#define LF_CT_RECAPTURE 0x080u
+#define LF_CT_FINAL 0x100u
+#define LF_CT_SOURCE 0x200u
+
+static const char *const lf_ct_reasons[] = {"status",  "flags", "input",     "counter", "samples",
+                                            "video",   "audio", "recapture", "final",   "source"};
+
+struct lf_ct_frame {
+    lf_status status;
+    uint32_t video_valid;
+    uint32_t audio_valid;
+    uint32_t sampled_buttons;
+    uint64_t cumulative_units;
+    size_t samples;
+    uint8_t video[32];
+    uint8_t audio[32];
+};
+
+static uint32_t lf_ct_mask(unsigned index)
+{
+    if ((index >= 12u && index < 24u) || (index >= 46u && index < 54u)) {
+        return 0x01u;
+    }
+    return index >= 32u && index < 36u ? 0x02u : 0u;
+}
+
+static lf_instance *lf_ct_open(const uint8_t *rom, size_t rom_size, const char *configuration_id)
+{
+    lf_instance *inst = NULL;
+    lf_load_request request;
+    lf_load_result result;
+
+    if (lf_create(LF_PROFILE_ID, NULL, &inst) != LF_OK) {
+        return NULL;
+    }
+    memset(&request, 0, sizeof request);
+    request.struct_size = sizeof request;
+    request.content_data = rom;
+    request.content_size_bytes = rom_size;
+    request.configuration_id = configuration_id;
+    memset(&result, 0, sizeof result);
+    if (lf_load(inst, &request, &result) != LF_OK) {
+        lf_destroy(&inst);
+    }
+    return inst;
+}
+
+/* call lf_set_input only where the timeline changes, as a host would */
+static int lf_ct_follow(lf_instance *inst, unsigned index)
+{
+    lf_input input;
+    uint32_t mask = lf_ct_mask(index);
+
+    if (mask == (index == 0u ? 0u : lf_ct_mask(index - 1u))) {
+        return 1;
+    }
+    memset(&input, 0, sizeof input);
+    input.struct_size = sizeof input;
+    input.buttons = mask;
+    return lf_set_input(inst, &input) == LF_OK;
+}
+
+/* one advance into the caller's buffers, recorded */
+static void lf_ct_advance(lf_instance *inst, uint8_t *video, int16_t *audio, struct lf_ct_frame *frame)
+{
+    lf_run_request request;
+    lf_run_result result;
+
+    memset(frame, 0, sizeof *frame);
+    memset(&request, 0, sizeof request);
+    request.struct_size = sizeof request;
+    request.work_units = 1u;
+    request.video_data = video;
+    request.video_capacity_bytes = LF_EXTENT;
+    request.video_stride_bytes = LF_STRIDE;
+    request.audio_data = audio;
+    request.audio_capacity_samples = LF_AUDIO_CAP;
+    memset(&result, 0, sizeof result);
+    frame->status = lf_advance(inst, &request, &result);
+    if (frame->status != LF_OK) {
+        return;
+    }
+    frame->video_valid = result.video_valid;
+    frame->audio_valid = result.audio_valid;
+    frame->sampled_buttons = result.sampled_buttons;
+    frame->cumulative_units = result.cumulative_units;
+    frame->samples = result.audio_produced_samples;
+    ds_sha256(video, LF_EXTENT, frame->video);
+    ds_sha256((const uint8_t *)audio, frame->samples * sizeof(int16_t), frame->audio);
+}
+
+static uint32_t lf_ct_differences(const struct lf_ct_frame *got, const struct lf_ct_frame *want, uint64_t want_units)
+{
+    uint32_t reasons = 0u;
+
+    reasons |= got->status != want->status ? LF_CT_STATUS : 0u;
+    reasons |= got->video_valid != want->video_valid || got->audio_valid != want->audio_valid ? LF_CT_FLAGS : 0u;
+    reasons |= got->sampled_buttons != want->sampled_buttons ? LF_CT_INPUT : 0u;
+    reasons |= got->cumulative_units != want_units ? LF_CT_COUNTER : 0u;
+    reasons |= got->samples != want->samples ? LF_CT_SAMPLES : 0u;
+    reasons |= memcmp(got->video, want->video, sizeof got->video) != 0 ? LF_CT_VIDEO : 0u;
+    reasons |= memcmp(got->audio, want->audio, sizeof got->audio) != 0 ? LF_CT_AUDIO : 0u;
+    return reasons;
+}
+
+/* a state of the reported size in a heap buffer, or NULL when the capture is not LF_OK */
+static uint8_t *lf_ct_capture(lf_instance *inst, size_t size)
+{
+    uint8_t *state = (uint8_t *)malloc(size);
+
+    if (state != NULL && lf_capture_snapshot(inst, state, size) != LF_OK) {
+        free(state);
+        return NULL;
+    }
+    return state;
+}
+
+/* overwrite one field of the host block and recompute the seal, so only that field differs from a state the adapter wrote */
+static void lf_state_patch(uint8_t *state, size_t size, size_t block_at, const uint8_t *value, size_t length)
+{
+    memcpy(state + LF_STATE_HOST_AT + block_at, value, length);
+    ds_sha256(state, size - LF_STATE_SEAL_BYTES, state + size - LF_STATE_SEAL_BYTES);
+}
+
+static void lf_state_set_units(uint8_t *state, size_t size, uint64_t units)
+{
+    uint8_t bytes[8];
+    unsigned i;
+
+    for (i = 0u; i < 8u; i++) {
+        bytes[i] = (uint8_t)(units >> (8u * i));
+    }
+    lf_state_patch(state, size, LF_STATE_UNITS_AT, bytes, sizeof bytes);
+}
+
+/* 1 when the instance captures the bytes of want with the saved counter replaced by units */
+static int lf_ct_captures(lf_instance *inst, const uint8_t *want, size_t size, uint64_t units)
+{
+    uint8_t *got = lf_ct_capture(inst, size);
+    uint8_t *expected = (uint8_t *)malloc(size);
+    int same = 0;
+
+    if (got != NULL && expected != NULL) {
+        memcpy(expected, want, size);
+        lf_state_set_units(expected, size, units);
+        same = memcmp(got, expected, size) == 0;
+    }
+    free(expected);
+    free(got);
+    return same;
+}
+
+/* The control runs every frame and never captures. The source runs the same timeline and captures twice. The fresh target restores
+ * the first capture and must continue as the control did. A failed comparison never ends the run early: the reasons are collected
+ * and printed together. */
+static int lf_check_continuation(const uint8_t *rom, size_t rom_size)
+{
+    lf_instance *control = NULL;
+    lf_instance *source = NULL;
+    lf_instance *target = NULL;
+    uint8_t *video = (uint8_t *)malloc(LF_EXTENT);
+    int16_t *audio = (int16_t *)malloc((size_t)LF_AUDIO_CAP * sizeof *audio);
+    struct lf_ct_frame *frames = (struct lf_ct_frame *)malloc((size_t)LF_CT_FRAMES * sizeof *frames);
+    struct lf_ct_frame got;
+    uint8_t *first = NULL;
+    uint8_t *last = NULL;
+    size_t size = 0u;
+    uint32_t reasons = 0u;
+    const char *separator = "";
+    unsigned i;
+    int code = 2;
+
+    if (video == NULL || audio == NULL || frames == NULL) {
+        fprintf(stderr, "libfuturo_fitcheck: out of memory\n");
+        goto done;
+    }
+    control = lf_ct_open(rom, rom_size, "duospool-hucard-default");
+    source = lf_ct_open(rom, rom_size, "duospool-hucard-default");
+    target = lf_ct_open(rom, rom_size, "duospool-hucard-default");
+    if (control == NULL || source == NULL || target == NULL || lf_get_snapshot_size(source, &size) != LF_OK) {
+        reasons |= LF_CT_STATUS;
+        goto report;
+    }
+    for (i = 0u; i < LF_CT_FRAMES; i++) {
+        reasons |= lf_ct_follow(control, i) ? 0u : LF_CT_STATUS;
+        lf_ct_advance(control, video, audio, &frames[i]);
+        reasons |= frames[i].status != LF_OK ? LF_CT_STATUS : 0u;
+    }
+    for (i = 0u; i < LF_CT_FRAMES; i++) {
+        reasons |= lf_ct_follow(source, i) ? 0u : LF_CT_STATUS;
+        if (i == LF_CT_POINT) {
+            first = lf_ct_capture(source, size);
+        }
+        lf_ct_advance(source, video, audio, &got);
+        reasons |= lf_ct_differences(&got, &frames[i], frames[i].cumulative_units) != 0u ? LF_CT_SOURCE : 0u;
+        if (i == LF_CT_POINT + LF_CT_AFTER - 1u) {
+            last = lf_ct_capture(source, size);
+        }
+    }
+    if (first == NULL || last == NULL) {
+        reasons |= LF_CT_STATUS;
+        goto report;
+    }
+    /* the fresh target has counted nothing, so the restored counter is the saved one, LF_CT_POINT */
+    reasons |= lf_restore_snapshot(target, first, size) != LF_OK ? LF_CT_STATUS : 0u;
+    reasons |= lf_ct_captures(target, first, size, LF_CT_POINT) ? 0u : LF_CT_RECAPTURE;
+    for (i = LF_CT_POINT; i < LF_CT_POINT + LF_CT_AFTER; i++) {
+        /* the input of the capture point was saved as pending, so the restored session is not told it again */
+        if (i != LF_CT_POINT) {
+            reasons |= lf_ct_follow(target, i) ? 0u : LF_CT_STATUS;
+        }
+        lf_ct_advance(target, video, audio, &got);
+        reasons |= lf_ct_differences(&got, &frames[i], (uint64_t)i + 1u);
+    }
+    reasons |= lf_ct_captures(target, last, size, (uint64_t)LF_CT_POINT + LF_CT_AFTER) ? 0u : LF_CT_FINAL;
+
+report:
+    if (reasons == 0u) {
+        printf("LF_CONTINUATION_CASE ok config=duospool-hucard-default point=input-pending target=fresh frames=%u\n", LF_CT_AFTER);
+        printf("LF_CONTINUATION ok cases=1 evidence=E0-repeatability-only\n");
+        code = 0;
+    } else {
+        printf("LF_CONTINUATION FAIL reasons=");
+        for (i = 0u; i < sizeof lf_ct_reasons / sizeof lf_ct_reasons[0]; i++) {
+            if ((reasons & (1u << i)) != 0u) {
+                printf("%s%s", separator, lf_ct_reasons[i]);
+                separator = ",";
+            }
+        }
+        printf("\n");
+        code = 1;
+    }
+
+done:
+    lf_destroy(&control);
+    lf_destroy(&source);
+    lf_destroy(&target);
+    free(last);
+    free(first);
+    free(frames);
+    free(audio);
+    free(video);
+    return code;
+}
+
+static const char lf_usage[] = "usage: libfuturo_fitcheck --rom PATH [--frames 60] [--check-contract] [--continuation] "
+                               "[--dump-pcm FILE] | --check-sizes ROM_A ROM_B | --check-resampler\n";
 
 int main(int argc, char **argv)
 {
@@ -969,6 +1246,7 @@ int main(int argc, char **argv)
     size_t expected_frames = 0u;
     unsigned frames = LF_SCHEDULE_FRAMES;
     int check_contract = 0;
+    int check_continuation = 0;
     int check_sizes = 0;
     uint8_t *rom = NULL;
     size_t rom_size = 0u;
@@ -1036,6 +1314,8 @@ int main(int argc, char **argv)
             j++;
         } else if (strcmp(arg, "--check-contract") == 0) {
             check_contract = 1;
+        } else if (strcmp(arg, "--continuation") == 0) {
+            check_continuation = 1;
         } else if (strcmp(arg, "--check-sizes") == 0 && j + 2 < argc) {
             size_a = argv[j + 1];
             size_b = argv[j + 2];
@@ -1076,6 +1356,11 @@ int main(int argc, char **argv)
     }
     if (check_contract) {
         code = lf_contract_checks(rom, rom_size);
+        free(rom);
+        return code;
+    }
+    if (check_continuation) {
+        code = lf_check_continuation(rom, rom_size);
         free(rom);
         return code;
     }
@@ -1121,9 +1406,10 @@ int main(int argc, char **argv)
         !lf_capability_pair(LF_CAP_SOFTWARE_VIDEO, LF_OK, 1u, &capability[2]) ||
         !lf_capability_pair(LF_CAP_AUDIO, LF_OK, 1u, &capability[3]) ||
         !lf_capability_pair(LF_CAP_IN_MEMORY_MEDIA_COPY, LF_UNSUPPORTED, 0u, &capability[4]) ||
-        !lf_capability_pair(LF_CAP_SNAPSHOT, LF_UNSUPPORTED, 0u, &capability[5]) ||
+        !lf_capability_pair(LF_CAP_SNAPSHOT, LF_OK, 1u, &capability[5]) ||
         !lf_capability_pair(LF_CAP_HARDWARE_VIDEO, LF_UNSUPPORTED, 0u, &capability[6]) ||
-        !lf_capability_pair(LF_CAP_CONCURRENT_USE, LF_UNSUPPORTED, 0u, &capability[7])) {
+        !lf_capability_pair(LF_CAP_CONCURRENT_USE, LF_UNSUPPORTED, 0u, &capability[7]) ||
+        !lf_snapshot_supported("duospool-hucard-default") || !lf_snapshot_supported("duospool-hucard-pc-engine")) {
         printf("LF_RESULT FAIL reason=capability\n");
         code = 1;
         goto done;
@@ -1214,23 +1500,17 @@ int main(int argc, char **argv)
                    run_result.video_stride_bytes, run_result.video_extent_bytes,
                    lf_audio_name(run_result.audio_encoding, run_result.audio_layout), run_result.audio_rate_numerator,
                    run_result.audio_rate_denominator, run_result.audio_channels, run_result.audio_produced_samples);
-            /* the media and snapshot refusals, observed on the loaded instance, then the unloaded snapshot case */
+            /* the media refusals, observed on the loaded instance, then the unloaded snapshot case */
             {
                 lf_status copy_status = lf_copy_media(inst, media_scratch, sizeof media_scratch, &media_info);
                 lf_status import_status = lf_import_media(inst, "duospool-none", media_scratch, sizeof media_scratch);
-                lf_status size_status = lf_get_snapshot_size(inst, &snapshot_size);
-                lf_status capture_status = lf_capture_snapshot(inst, media_scratch, sizeof media_scratch);
-                lf_status restore_status = lf_restore_snapshot(inst, media_scratch, sizeof media_scratch);
 
-                if (copy_status != LF_UNSUPPORTED || import_status != LF_UNSUPPORTED || size_status != LF_UNSUPPORTED ||
-                    capture_status != LF_UNSUPPORTED || restore_status != LF_UNSUPPORTED) {
+                if (copy_status != LF_UNSUPPORTED || import_status != LF_UNSUPPORTED) {
                     printf("LF_RESULT FAIL reason=refusal\n");
                     code = 1;
                     goto done;
                 }
-                printf("LF_REFUSAL ok copy_media=%s import_media=%s snapshot_size=%s capture=%s restore=%s\n",
-                       lf_status_name(copy_status), lf_status_name(import_status), lf_status_name(size_status),
-                       lf_status_name(capture_status), lf_status_name(restore_status));
+                printf("LF_REFUSAL ok copy_media=%s import_media=%s\n", lf_status_name(copy_status), lf_status_name(import_status));
             }
             if (lf_create(LF_PROFILE_ID, NULL, &unloaded) != LF_OK) {
                 printf("LF_RESULT FAIL reason=create_unloaded\n");
