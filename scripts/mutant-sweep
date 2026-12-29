@@ -12,14 +12,17 @@
 #   run    configures and builds the gate preset for the swept targets, then writes nothing under build/gate: every mutant is built and run in its own
 #          directory under one scratch directory, which is removed at the end (MUTANT_SWEEP_KEEP=1 keeps it). The authored fixtures must exist
 #          (sh scripts/fixture-build). First one identity mutant (the unchanged source through the same compile, link and run) per swept source must pass.
+#          The work runs in a process group of its own: INT, TERM, HUP or ALRM (the alarm of the gate stage) stops that group, and nothing else, and
+#          the scratch directory is still removed (exit 2).
 #   judge  MUTANTS is the enumerator's list, VERDICTS has  file function nth condition verdict reason , PINS is tests/mutants/restore.pins.
 #   --case DIR holds one of: mutants.tsv verdicts.tsv pins (judge); classify (family=, compile=, link=, run=) output ids (classify, then judge);
-#          source.c functions expected.tsv (enumerator); mutant.rule (a source in control-mutate format, really compiled; needs a built gate).
+#          source.c functions expected.tsv (enumerator); mutant.rule (a source in control-mutate format, really compiled; needs a built gate);
+#          jobs.sh (a stand-in for the jobs of a run, stopped by ALRM: nothing of it may stay).
 #          Without --expect exit 0 only when DIR passes; with it exit 0 only when DIR is rejected and every failure line starts with TEXT.
 #   verdicts come from one function, classify: a compile or link failure is error, never a kill; death by the 60 s alarm is timeout; death by SEGV, BUS,
 #   ABRT, FPE, ILL or TRAP is killed and by any other signal error; a runner that completes is killed only when a RESULT is not a pass.
 # stdout: MUTANT_SURVIVOR, MUTANT_PINNED_KILLED, MUTANT_PINNED_UNMATCHED, MUTANT_FLOOR, MUTANT_NO_FLOOR, MUTANT_TIMEOUT (exit 1); MUTANT_NONE,
-#   MUTANT_NO_VERDICT, MUTANT_HARNESS_ERROR REASON (exit 2); else  MUTANT_SWEEP_STAGE ok mutants=N killed=K equivalent=P seconds=S . A run narrowed by
+#   MUTANT_NO_VERDICT, MUTANT_HARNESS_ERROR REASON (exit 2), MUTANT_STOP_LEFT (a jobs.sh control); else  MUTANT_SWEEP_STAGE ok mutants=N killed=K equivalent=P seconds=S . A run narrowed by
 #   --only or --function skips the floor and unmatched pins and prints  MUTANT_SWEEP_PARTIAL mutants=N killed=K seconds=S  instead.
 # exit  : 0 every mutant is killed or pinned | 1 a failure above | 2 harness error or usage
 set -eu
@@ -31,6 +34,7 @@ pins_file=tests/mutants/restore.pins
 run_seconds=60
 tab=$(printf '\t')
 work=""
+group=""
 
 usage() {
   echo "usage: mutant-sweep run [--only FILE] [--function NAME] | list FILE | judge MUTANTS VERDICTS PINS | --case DIR [--expect TEXT]" >&2
@@ -58,9 +62,41 @@ cleanup() {
 }
 
 new_work() {
-  work=$(mktemp -d) || harness "no scratch directory"
+  work=$(mktemp -d "${TMPDIR:-/tmp}/mutant-sweep.XXXXXX") || harness "no scratch directory"
   trap cleanup EXIT
-  trap 'exit 2' INT TERM
+  trap 'exit 2' INT TERM HUP
+}
+
+# stop_jobs: every process of the group that supervise started, and no other; TERM, then KILL for what is left after 5 s
+stop_jobs() {
+  [ -n "$group" ] || return 0
+  perl -e 'kill "TERM", $ARGV[0], -$ARGV[0]' "$group" || true
+  perl -e 'my $g = shift; for (1 .. 50) { kill(0, -$g) or exit 0; select(undef, undef, undef, 0.1) } kill "KILL", -$g' "$group" &
+  sj_watch=$!
+  wait "$group" 2> /dev/null || true
+  wait "$sj_watch" 2> /dev/null || true
+  group=""
+}
+
+stopped() {
+  trap '' INT TERM HUP ALRM
+  stop_jobs
+  harness "the sweep was stopped by SIG$1; its jobs were stopped"
+}
+
+# supervise CMD...: CMD in a process group of its own, so that a signal or the alarm of the gate stage reaches this shell at once (it waits, it runs
+# nothing in the foreground) and everything CMD started can be stopped together. The scratch directory belongs to this shell and goes with it.
+supervise() {
+  for su_sig in INT TERM HUP ALRM; do
+    # shellcheck disable=SC2064
+    trap "stopped $su_sig" "$su_sig"
+  done
+  perl -e 'setpgrp(0, 0) or die "setpgrp: $!\n"; exec @ARGV or die "exec: $!\n"' "$@" &
+  group=$!
+  if wait "$group"; then su_r=0; else su_r=$?; fi
+  [ "$su_r" -le 128 ] || stop_jobs
+  group=""
+  exit "$su_r"
 }
 
 # enumerate FILE PATTERNS OUT: the list of one source; an uncovered refusal or a pattern without a function ends the run
@@ -297,7 +333,6 @@ run_sweep() {
   rs_mode=full
   [ -z "$only$only_fn" ] || rs_mode=partial
   t0=$(date +%s)
-  new_work
   mkdir -p "$work/file" "$work/jobs" "$work/m"
   sweep_table > "$work/table"
   : > "$work/mutants.tsv"
@@ -449,6 +484,40 @@ EOF
   return "$cp_r"
 }
 
+# case_stop DIR: DIR/jobs.sh stands for the jobs of a run. It starts a process, writes that process id to the file of its argument and waits; the
+# supervisor then gets the alarm of the gate stage. A case that passes leaves neither that process nor a scratch directory.
+case_stop() {
+  mkdir -p "$work/tmp"
+  TMPDIR="$work/tmp" sh "$here/mutant-sweep" __supervise sh "$1/jobs.sh" "$work/pid" > "$work/stop.out" 2>&1 &
+  st_sup=$!
+  st_i=0
+  while [ ! -s "$work/pid" ]; do
+    st_i=$((st_i + 1))
+    [ "$st_i" -le 600 ] && kill -0 "$st_sup" 2> /dev/null || { cat "$work/stop.out"; harness "the jobs of $1 did not start"; }
+    sleep 0.1
+  done
+  st_pid=$(cat "$work/pid")
+  kill -s ALRM "$st_sup"
+  if wait "$st_sup"; then st_r=0; else st_r=$?; fi
+  st_i=0
+  while kill -0 "$st_pid" 2> /dev/null && [ "$st_i" -lt 50 ]; do
+    st_i=$((st_i + 1))
+    sleep 0.1
+  done
+  st_bad=0
+  if kill -0 "$st_pid" 2> /dev/null; then
+    kill -s KILL "$st_pid" 2> /dev/null || true
+    echo "MUTANT_STOP_LEFT process"
+    st_bad=1
+  fi
+  [ -z "$(ls -A "$work/tmp")" ] || { echo "MUTANT_STOP_LEFT scratch"; st_bad=1; }
+  if [ "$st_r" -ne 2 ] || ! grep -q '^HARNESS_ERROR the sweep was stopped by SIGALRM' "$work/stop.out"; then
+    echo "MUTANT_STOP_LEFT report status=$st_r"
+    st_bad=1
+  fi
+  return "$st_bad"
+}
+
 # run_case DIR TEXT: with an empty TEXT the case must pass; with a TEXT it must be rejected, and every failure line it prints must start with TEXT
 run_case() {
   cs_dir=$(cd "$1" 2> /dev/null && pwd) || harness "no case directory $1"
@@ -458,7 +527,8 @@ run_case() {
   [ ! -f "$cs_dir/classify" ] || { cs_n=$((cs_n + 1)); cs_run=case_classify; }
   [ ! -f "$cs_dir/source.c" ] || { cs_n=$((cs_n + 1)); cs_run=case_enumerate; }
   [ ! -f "$cs_dir/mutant.rule" ] || { cs_n=$((cs_n + 1)); cs_run=case_compile; }
-  [ "$cs_n" -eq 1 ] || harness "$1 is not one of the four case shapes"
+  [ ! -f "$cs_dir/jobs.sh" ] || { cs_n=$((cs_n + 1)); cs_run=case_stop; }
+  [ "$cs_n" -eq 1 ] || harness "$1 is not one of the five case shapes"
   new_work
   # a subshell, so that a harness error inside the case is output to be matched and not the end of this script
   if (
@@ -491,7 +561,22 @@ if [ "$1" = --case ]; then
 fi
 cd "$root"
 case $1 in
-  run) shift; run_sweep "$@" ;;
+  run)
+    shift
+    new_work
+    supervise sh "$here/mutant-sweep" __run "$work" "$@"
+    ;;
+  __run)
+    [ $# -ge 2 ] || usage
+    work=$2
+    shift 2
+    run_sweep "$@"
+    ;;
+  __supervise)
+    shift
+    new_work
+    supervise "$@"
+    ;;
   list)
     [ $# -eq 2 ] || usage
     row=$(sweep_table | awk -F'\t' -v f="$2" '$1 == f')
