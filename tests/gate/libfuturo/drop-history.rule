@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A red control of the libfuturo negatives stage (phase 74). The restore does not bring back the audio filter history, so the target
+# filters the next block with its own. The quick continuation run must fail with reason audio.
+tag=rule-libfuturo-drop-history
+file=hosts/libfuturo/libfuturo_adapter.c
+anchor=ds_lf_commit_history(st);
+replace=(void)ds_lf_commit_history;

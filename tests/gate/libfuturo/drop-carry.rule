@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A red control of the libfuturo negatives stage (phase 74). The restore does not bring back the pending video record. It is a blank line,
+# so no picture or sound can show this: only the capture after the restore can. The quick continuation run must fail with reason recapture.
+tag=rule-libfuturo-drop-carry
+file=hosts/libfuturo/libfuturo_adapter.c
+anchor=ds_lf_commit_carry(st);
+replace=(void)ds_lf_commit_carry;
