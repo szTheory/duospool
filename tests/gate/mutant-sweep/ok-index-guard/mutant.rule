@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# Real-compile control: the lower port check of the input queue is removed, so port 0 indexes before the device kinds. It must be a kill: the unit is
+# compiled with array-bounds trapping, and without that the read past the array often refuses the event anyway.
+tag=rule-mutant-port-guard
+file=src/core/snapshot.c
+anchor=if (port < 1u || port > DS_PORT_COUNT ||
+replace=if (((port < 1u) && 0) || port > DS_PORT_COUNT ||

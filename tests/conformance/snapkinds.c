@@ -1399,7 +1399,7 @@ done:
 
 static unsigned char sk_observed[DS_SNAPREF_SLOTS];
 
-enum { M_EDIT, M_SHORT, M_LONG, M_NULL, M_OVERLAP, M_SNAP_CAPACITY, M_SNAP_OVERLAP };
+enum { M_EDIT, M_SHORT, M_LONG, M_NULL, M_OVERLAP, M_SNAP_CAPACITY, M_SNAP_OVERLAP, M_NULL_INSTANCE };
 
 /* the edits: each takes the snapshot copy (exactly the size of the stream) and changes it the way the row names; offsets come from the hand-kept layout */
 static void ed_none(uint8_t *b)
@@ -2097,6 +2097,95 @@ static void ed_psg_lfsrmax(uint8_t *b) { psg_base(b); sk_put32(PT(b) + 32u, 0x3F
 /* D-231: R9 $80, R0 1, R4 $00 and five R6 writes leave select 1 under TRG with widx 5 and no pending event: reachable, so accepted */
 static void ed_psg_trgidx(uint8_t *b) { psg_base(b); P0(b)[15] = 0x80u; P0(b)[12] = 1u; P0(b)[28 + 1] = 5u; }
 
+/*
+ * The edits of the decoder checks that no other row depended on (plan 75-02; REFU-01, REFU-03). Each changes what one check looks at and leaves every other member legal, so that the row is accepted, or refused with another code, once that check is gone.
+ */
+ED_U32(ed_policy0, RG_POWR, 0u, 0u)
+ED_U32(ed_has_seed2, RG_POWR, 12u, 2u)
+/* the seed flag clear and the seed 0 under a seeded policy: only the rule that the flag follows the policy can refuse it */
+static void ed_seed_flag_off(uint8_t *b)
+{
+    sk_put64(b + sk_payload_off(RG_POWR) + 4u, UINT64_C(0));
+    sk_put32(b + sk_payload_off(RG_POWR) + 12u, 0u);
+}
+/* 16 stimulus slots of 10 bytes: time, line, level. An unused slot (line 0) is all zero */
+static void ed_stim_unused_at(uint8_t *b)
+{
+    memset(b + sk_payload_off(RG_IRQS), 0, 160u);
+    sk_put64(b + sk_payload_off(RG_IRQS) + 150u, UINT64_C(5));
+}
+static void ed_stim_unused_level(uint8_t *b)
+{
+    memset(b + sk_payload_off(RG_IRQS), 0, 160u);
+    b[sk_payload_off(RG_IRQS) + 159u] = 1u;
+}
+static void ed_stim_level2(uint8_t *b)
+{
+    uint8_t *p = b + sk_payload_off(RG_IRQS);
+
+    memset(p, 0, 160u);
+    sk_put64(p, UINT64_C(5));
+    p[8] = 1u;
+    p[9] = 2u;
+}
+/* the 11 bytes of BLKT: active, opcode, alternation state, bytes left, source, destination */
+static void sk_blk(uint8_t *b, uint8_t active, uint8_t opcode, uint8_t toggle, uint32_t remaining, uint32_t src, uint32_t dst)
+{
+    uint8_t *p = b + sk_payload_off(RG_BLKT);
+
+    p[0] = active;
+    p[1] = opcode;
+    p[2] = toggle;
+    sk_put32(p + 3u, remaining);
+    sk_put16(p + 7u, src);
+    sk_put16(p + 9u, dst);
+}
+static void ed_blk_active2(uint8_t *b) { sk_blk(b, 2u, 0x73u, 0u, 4u, 0u, 0u); }
+static void ed_blk_toggle2(uint8_t *b) { sk_blk(b, 1u, 0xE3u, 2u, 4u, 0u, 0u); }
+static void ed_blk_idle_opcode(uint8_t *b) { sk_blk(b, 0u, 0x73u, 0u, 0u, 0u, 0u); }
+static void ed_blk_idle_toggle(uint8_t *b) { sk_blk(b, 0u, 0u, 1u, 0u, 0u, 0u); }
+static void ed_blk_idle_src(uint8_t *b) { sk_blk(b, 0u, 0u, 0u, 0u, 1u, 0u); }
+static void ed_blk_idle_dst(uint8_t *b) { sk_blk(b, 0u, 0u, 0u, 0u, 0u, 1u); }
+/* a full queue of legal events, so that the count of 1025 is the only fault */
+static void ed_schd_full_1025(uint8_t *b)
+{
+    uint64_t now = sk_get64(b + sk_payload_off(RG_TIME));
+    unsigned i;
+
+    sk_schd_clear(b);
+    for (i = 0u; i < 1024u; i++) {
+        sk_slot(b, i, now + i, 1u, 1u);
+    }
+    sk_put32(b + sk_payload_off(RG_SCHD) + 16384u, 1025u);
+}
+static void ed_schd_unused_at(uint8_t *b)
+{
+    sk_schd_clear(b);
+    sk_slot(b, 1023u, UINT64_C(1), 0u, 0u);
+}
+static void ed_schd_unused_port(uint8_t *b)
+{
+    sk_schd_clear(b);
+    sk_slot(b, 1023u, UINT64_C(0), 1u, 0u);
+}
+/* the largest port number, so that a lost range check cannot read a neighbouring port's device kind */
+static void ed_schd_port_max(uint8_t *b)
+{
+    sk_schd_clear(b);
+    sk_slot(b, 0u, sk_get64(b + sk_payload_off(RG_TIME)), UINT32_MAX, 1u);
+    sk_put32(b + sk_payload_off(RG_SCHD) + 16384u, 1u);
+}
+static void ed_schd_left_right(uint8_t *b)
+{
+    sk_schd_clear(b);
+    sk_slot(b, 0u, sk_get64(b + sk_payload_off(RG_TIME)), 1u, 0xA0u);
+    sk_put32(b + sk_payload_off(RG_SCHD) + 16384u, 1u);
+}
+static void ed_schd_held_left_right(uint8_t *b)
+{
+    b[sk_payload_off(RG_SCHD) + 16392u] = 0xA0u;
+}
+
 static const struct {
     const char *name;
     int mode;
@@ -2296,6 +2385,25 @@ static const struct {
     {"p-lfsr4", M_EDIT, ed_psg_lfsr4},
     {"p-lfsrmax", M_EDIT, ed_psg_lfsrmax},
     {"p-trgidx", M_EDIT, ed_psg_trgidx},
+    {"null-instance", M_NULL_INSTANCE, ed_none},
+    {"policy-0", M_EDIT, ed_policy0},
+    {"has-seed-2", M_EDIT, ed_has_seed2},
+    {"seed-flag-off", M_EDIT, ed_seed_flag_off},
+    {"stim-unused-at", M_EDIT, ed_stim_unused_at},
+    {"stim-unused-level", M_EDIT, ed_stim_unused_level},
+    {"stim-level-2", M_EDIT, ed_stim_level2},
+    {"blk-active-2", M_EDIT, ed_blk_active2},
+    {"blk-toggle-2", M_EDIT, ed_blk_toggle2},
+    {"blk-idle-opcode", M_EDIT, ed_blk_idle_opcode},
+    {"blk-idle-toggle", M_EDIT, ed_blk_idle_toggle},
+    {"blk-idle-src", M_EDIT, ed_blk_idle_src},
+    {"blk-idle-dst", M_EDIT, ed_blk_idle_dst},
+    {"schd-full-1025", M_EDIT, ed_schd_full_1025},
+    {"schd-unused-at", M_EDIT, ed_schd_unused_at},
+    {"schd-unused-port", M_EDIT, ed_schd_unused_port},
+    {"schd-port-max", M_EDIT, ed_schd_port_max},
+    {"schd-left-right", M_EDIT, ed_schd_left_right},
+    {"schd-held-left-right", M_EDIT, ed_schd_held_left_right},
 };
 #define SK_ROWS_N (sizeof sk_rows / sizeof sk_rows[0])
 
@@ -2417,6 +2525,9 @@ void kind_snapshot_refuse(const struct kase *k, struct ctx *c, char *got, size_t
         case M_OVERLAP:
             call_buf = (const uint8_t *)t + 16u;
             break;
+        case M_NULL_INSTANCE: /* too short to be a snapshot, so that only the NULL check can answer argument, and no machine is read */
+            call_len = 8u;
+            break;
         default:
             break;
         }
@@ -2425,7 +2536,7 @@ void kind_snapshot_refuse(const struct kase *k, struct ctx *c, char *got, size_t
         } else if (sk_rows[r].mode == M_SNAP_OVERLAP) {
             got_code = ds_snapshot(s, (uint8_t *)s + 100u, size, NULL);
         } else {
-            got_code = ds_restore(t, call_buf, call_len);
+            got_code = ds_restore(sk_rows[r].mode == M_NULL_INSTANCE ? NULL : t, call_buf, call_len);
         }
         if (got_code != 0u && got_code < (uint32_t)DS_SNAPREF_SLOTS) {
             sk_observed[got_code] = 1u;
@@ -2614,6 +2725,20 @@ static void ckr_boot_rcr_origin(uint8_t *b)
     b[CKR_STREAM + sk_payload_off(RG_BEAM) + 32u] ^= 0x01u;
 }
 
+/* one member of the first declared stimulus slot (150,1,1 in checkpoint_refusal_boot), each to another legal value: the time to 151, the line to 2, the level to 0 */
+static void ckr_boot_stim_at(uint8_t *b)
+{
+    b[CKR_STREAM + sk_payload_off(RG_IRQS)] ^= 0x01u;
+}
+static void ckr_boot_stim_line(uint8_t *b)
+{
+    b[CKR_STREAM + sk_payload_off(RG_IRQS) + 8u] ^= 0x03u;
+}
+static void ckr_boot_stim_level(uint8_t *b)
+{
+    b[CKR_STREAM + sk_payload_off(RG_IRQS) + 9u] ^= 0x01u;
+}
+
 /* how a row calls: CKR_EDIT restores the edited checkpoint as a host would; CKR_AFTER_BOOT restores one captured before any run; the rows from CKR_CAP_SHORT on are calls of the capture */
 enum {
     CKR_EDIT,
@@ -2695,6 +2820,10 @@ static const struct {
     {"boot-irq-sample", CKR_EDIT, ckr_boot_sample, 1},
     {"boot-vd-phase", CKR_EDIT, ckr_boot_vd_phase, 1},
     {"boot-rcr-origin", CKR_EDIT, ckr_boot_rcr_origin, 1},
+    {"boot-stim-at", CKR_EDIT, ckr_boot_stim_at, 1},
+    {"boot-stim-line", CKR_EDIT, ckr_boot_stim_line, 1},
+    {"boot-stim-level", CKR_EDIT, ckr_boot_stim_level, 1},
+    {"unseeded-seed", CKR_EDIT, ckr_boot_seed, 1}, /* the boot-seed edit on a machine whose policy takes no seed: a seed without the flag */
     {"capture-short", CKR_CAP_SHORT, ed_none, 0},
     {"capture-out-in-instance", CKR_CAP_OUT_IN_INSTANCE, ed_none, 0},
     {"capture-host-in-instance", CKR_CAP_HOST_IN_INSTANCE, ed_none, 0},

@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: 0BSD
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
-# Rows for checks of the stream decoders that no other snapshot case depended on (REFU-01, REFU-03), in their own case because the expect lines of the other refusal cases are near their cap. The content identity: a stream whose byte count or size class is not the instance's, with the content id intact, is refused
-# as content. Each row changes one thing, is refused with exactly the declared code and leaves the target instance byte-identical; the unchanged snapshot is accepted. Evidence tier E0; the stream is untrusted input.
+# Rows for checks of the restore walk that no other snapshot case depended on (REFU-01, REFU-03), in their own case because the expect lines of the other refusal cases are near their cap. The content identity: a stream whose byte count or size class is not the instance's, with the content id intact, is refused
+# as content. A NULL instance is refused as argument before a byte is read. The power-on region: policy 0, a seed flag of 2, and a clear flag with seed 0 under a seeded policy. The stimulus list: a time or a level in an unused slot, and a level of 2. Each row changes one thing, is refused with exactly the
+# declared code and leaves the target instance byte-identical; the unchanged snapshot is accepted. Evidence tier E0; the stream is untrusted input.
 id = "snapshot_refusal_decoders"
 kind = "snapshot_refuse"
 fixture = "authored:ds-proto"
 request = "bind.powerup_policy=seeded-prng-v2;seed=3"
-expect = "unchanged=accept|cont-bytes=content|cont-size-class=content"
-meaning = "A snapshot whose content byte count or size class is not the instance's is refused as content and the instance is byte-identical; the unchanged one is accepted"
+expect = "unchanged=accept|cont-bytes=content|cont-size-class=content|null-instance=argument|policy-0=field|has-seed-2=field|seed-flag-off=field|stim-unused-at=field|stim-unused-level=field|stim-level-2=field"
+meaning = "A snapshot with another content size or class, an illegal power-on policy or seed flag, or an illegal stimulus slot is refused, as is a NULL instance; the instance is byte-identical and the unchanged snapshot is accepted"
 required = true
 control = false
 expect_outcome = "pass"

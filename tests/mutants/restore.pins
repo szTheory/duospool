@@ -6,3 +6,4 @@
 #   equivalent FILE FUNCTION NTH CONDITION REASON  a mutant that no input can tell from the live source; it fails the sweep once a test kills it or
 #                                                  once it matches no listed mutant. FUNCTION, NTH and CONDITION are the fields of  mutant-sweep list
 floor	src/core/checkpoint.c	23
+floor	src/api/duospool.c	8

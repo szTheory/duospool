@@ -1437,6 +1437,7 @@ static int t_checkpoint_restore_argument_overlap(char *why, size_t cap)
     uint8_t back[CK_HOST];
     uint64_t shared[4]; /* host_out and result in one 8-byte aligned place */
     duospool_restore_result res;
+    duospool_restore_result *inside;
     duospool_run_result r;
     uint8_t before[DUOSPOOL_DIGEST_BYTES];
     uint8_t after[DUOSPOOL_DIGEST_BYTES];
@@ -1469,6 +1470,14 @@ static int t_checkpoint_restore_argument_overlap(char *why, size_t cap)
         !status_is(duospool_restore(kt.m, data, need, back, DUOSPOOL_SNAPSHOT_HOST_MAX + 1u, &res), "snapshot.argument") ||
         !status_is(duospool_restore(kt.m, data, need, NULL, CK_HOST, &res), "snapshot.argument")) {
         FAIL("a NULL pointer or a host count above the maximum was not refused as snapshot.argument");
+    }
+    /* an argument fault answers argument also when the result lies over another buffer: the wrapper judges the arguments before any overlap, and the core never sees the result of the host */
+    inside = (duospool_restore_result *)(void *)(data + 32);
+    if (!status_is(duospool_restore(NULL, data, need, back, CK_HOST, inside), "snapshot.argument") ||
+        !status_is(duospool_restore(kt.m, NULL, need, back, CK_HOST, (duospool_restore_result *)(void *)(kt.mem + CK_INSIDE)), "snapshot.argument") ||
+        !status_is(duospool_restore(kt.m, data, need, back, DUOSPOOL_SNAPSHOT_HOST_MAX + 1u, inside), "snapshot.argument") ||
+        !status_is(duospool_restore(kt.m, data, need, NULL, CK_HOST, inside), "snapshot.argument")) {
+        FAIL("an argument fault with the result over another buffer was not refused as snapshot.argument");
     }
     if (!status_is(duospool_restore(kt.m, kt.mem + CK_INSIDE, need, back, CK_HOST, &res), "snapshot.overlap") ||
         !status_is(duospool_restore(kt.m, data, need, kt.mem + CK_INSIDE, CK_HOST, &res), "snapshot.overlap") ||

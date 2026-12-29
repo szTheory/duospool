@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A power-on seed on a machine whose policy takes none (REFU-01, REFU-03): a checkpoint resealed with seed 1 and the seed flag still clear is refused as field, not as boot state, and writes nothing; the unchanged one is accepted. It is a checkpoint case because the boot policy differs from that of the snapshot rows. Evidence tier E0.
+id = "checkpoint_refusal_unseeded"
+kind = "checkpoint_refuse"
+fixture = "authored:ds-proto"
+request = "bind.powerup_policy=zero"
+expect = "unchanged=accept|unseeded-seed=field"
+meaning = "A resealed checkpoint with a seed under a policy that takes none is refused as field and the target is unchanged; the unchanged one is accepted"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 100000

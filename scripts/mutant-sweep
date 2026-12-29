@@ -4,7 +4,9 @@
 #
 # mutant-sweep - remove one restore-path refusal check at a time and require a test to notice (REFU-03; T-75-01 to T-75-04). The mutants are every
 # disjunct of every refusal condition of the swept functions, listed from the source by scripts/lib/mutant-enum.pl. Each mutant is one translation unit,
-# compiled with the gate flags and linked ahead of the gate archives, then run against the cases of its row in the table below.
+# compiled with the gate flags and linked ahead of the gate archives, then run against the cases of its row in the table below. The one addition to the
+# gate flags is array-bounds trapping in that unit: a removed index guard must be a kill on every compiler and machine, and without it the read past the
+# array lands wherever the stack happens to be and often still refuses (the two port checks of the input queue survived that way).
 # usage: mutant-sweep run [--only FILE] [--function NAME]     (NAME is an exact function name)
 #        mutant-sweep list FILE
 #        mutant-sweep judge MUTANTS VERDICTS PINS
@@ -51,6 +53,7 @@ harness() {
 sweep_table() {
   printf '%s\t%s\t%s\t%s\t%s\n' src/core/checkpoint.c ds_checkpoint_restore ds_runner runner '^checkpoint_refusal_'
   printf '%s\t%s\t%s\t%s\t%s\n' src/core/snapshot.c 'dec_.* walk restore' ds_runner runner '^(snapshot|checkpoint)_refusal_'
+  printf '%s\t%s\t%s\t%s\t%s\n' src/api/duospool.c duospool_restore ds_api_test api -
 }
 
 cleanup() {
@@ -138,6 +141,12 @@ classify() {
           else if (bad) { print "killed\t-" }
           else { print "survived\t-" }
         }' "$6" "$5"
+      ;;
+    api)
+      # ds_api_test prints one APITEST line per case and then the total, and exits 1 when a case failed
+      if [ "$4" -eq 0 ] && grep -q '^APITEST_TOTAL ' "$5" && ! grep -Eq '^APITEST [^ ]+ FAIL( |$)' "$5"; then printf 'survived\t-\n'
+      elif [ "$4" -eq 1 ] && grep -q '^APITEST_TOTAL ' "$5" && grep -Eq '^APITEST [^ ]+ FAIL( |$)' "$5"; then printf 'killed\t-\n'
+      else printf 'error\tapi-output\n'; fi
       ;;
     adapter)
       if [ "$4" -eq 0 ] && grep -Eq '^LF_STATE_REFUSAL ok( |$)' "$5"; then printf 'survived\t-\n'
@@ -233,7 +242,7 @@ make_templates() {
       $c =~ s/ -(?:MT|MF) \S+//g;
       if ($kind eq "cc") {
         ($c =~ s/ -o \S+/ -o \@OBJ\@/g) == 1 or die "not one -o\n";
-        $c =~ s/ -c \S+\z/ -iquote \x27$dir\x27 -c \@SRC\@/ or die "no -c\n";
+        $c =~ s/ -c \S+\z/ -fsanitize=bounds -fsanitize-undefined-trap-on-error -iquote \x27$dir\x27 -c \@SRC\@/ or die "no -c\n";
       } else {
         $c =~ s/\A: && //;
         $c =~ s/ && :\z//;
@@ -259,9 +268,12 @@ make_templates() {
 # prepare DIR FILE TARGET FAMILY SELECTION: everything the jobs of one swept source share (needs $work/side)
 prepare() {
   mkdir -p "$1" || harness "no directory $1"
-  awk -F'\t' '$1 == "K" { print $2 }' "$work/side/cases.tsv" > "$1/ids.all" || harness "no case ids"
-  sort -u "$1/ids.all" | grep -E -- "$5" > "$1/ids" || harness "no case matches $5"
-  sh "$here/conformance-run" filter-cases "$work/side/cases.tsv" "$1/ids" "$1/sel.tsv" || harness "the cases of $2 could not be selected"
+  : > "$1/ids"
+  if [ "$4" = runner ]; then
+    awk -F'\t' '$1 == "K" { print $2 }' "$work/side/cases.tsv" > "$1/ids.all" || harness "no case ids"
+    sort -u "$1/ids.all" | grep -E -- "$5" > "$1/ids" || harness "no case matches $5"
+    sh "$here/conformance-run" filter-cases "$work/side/cases.tsv" "$1/ids" "$1/sel.tsv" || harness "the cases of $2 could not be selected"
+  fi
   printf '%s\n' "$4" > "$1/family"
   make_templates "$2" "$3" "$1"
 }
@@ -296,10 +308,16 @@ job() {
     if (cd build/gate && sh -c "$j_ld") > "$j_d/link.log" 2>&1; then j_ldst=0; else j_ldst=$?; fi
   fi
   if [ "$j_ccst" -eq 0 ] && [ "$j_ldst" -eq 0 ]; then
-    [ "$j_family" = runner ] || harness "no run command for the family $j_family"
-    if perl -e 'alarm shift; exec @ARGV' "$run_seconds" "$j_d/bin" --cases "$j_fd/sel.tsv" --evidence-dir "$j_d/ev" --profile-tsv "$work/side/r1.tsv" \
-      --rules-fields "$work/side/rules-fields.txt" --oracle "$work/side/oracle.tsv" --bank-oracle "$work/side/bankclass.tsv" --inputs "$work/side/inputs.tsv" \
-      --opcode-tsv tests/oracle/huc6280-opcodes.tsv --marker-seed 1 --records "$j_d/rec" --golden-dir tests/conformance/golden > "$j_d/out" 2> "$j_d/run.err"; then j_run=0; else j_run=$?; fi
+    case $j_family in
+      runner)
+        set -- --cases "$j_fd/sel.tsv" --evidence-dir "$j_d/ev" --profile-tsv "$work/side/r1.tsv" --rules-fields "$work/side/rules-fields.txt" \
+          --oracle "$work/side/oracle.tsv" --bank-oracle "$work/side/bankclass.tsv" --inputs "$work/side/inputs.tsv" --opcode-tsv tests/oracle/huc6280-opcodes.tsv \
+          --marker-seed 1 --records "$j_d/rec" --golden-dir tests/conformance/golden
+        ;;
+      api) set -- "$root/build/gate/fixtures" ;;
+      *) harness "no run command for the family $j_family" ;;
+    esac
+    if perl -e 'alarm shift; exec @ARGV' "$run_seconds" "$j_d/bin" "$@" > "$j_d/out" 2> "$j_d/run.err"; then j_run=0; else j_run=$?; fi
   fi
   j_v=$(classify "$j_family" "$j_ccst" "$j_ldst" "$j_run" "$j_d/out" "$j_fd/ids")
   rm -f "$j_d/bin" "$j_d/m.o"

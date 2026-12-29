@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# canned output of the run
+APITEST alpha PASS
+APITEST beta FAIL a refused restore wrote a buffer
+APITEST_TOTAL 2

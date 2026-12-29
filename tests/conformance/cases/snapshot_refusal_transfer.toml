@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Block transfer rows (REFU-01, REFU-03) that no other case depended on: an active byte of 2, an alternation state of 2 on an instruction that alternates, and an opcode, alternation state, source or destination left in the region while no transfer is active. Each is refused as field and leaves the target byte-identical. Evidence tier E0.
+id = "snapshot_refusal_transfer"
+kind = "snapshot_refuse"
+fixture = "authored:ds-proto"
+request = "bind.powerup_policy=seeded-prng-v2;seed=3"
+expect = "blk-active-2=field|blk-toggle-2=field|blk-idle-opcode=field|blk-idle-toggle=field|blk-idle-src=field|blk-idle-dst=field"
+meaning = "A snapshot with an illegal block transfer, or a leftover member of one that is not active, is refused as field and the instance is byte-identical"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 100000
