@@ -77,8 +77,9 @@ Phase 6 (headless runner, installed-consumer proof and staged verification) is c
 A C host can capture and restore a sealed checkpoint of a machine; the evidence is E0 only and a checkpoint is not bound to the build that wrote it
 ([record 0015](decisions/0015-checkpoint-seam.md)). The standalone LibFuturo provider saves and restores a session on top of that checkpoint and binds it to its build
 identifier and compile target ([limits](../hosts/libfuturo/README.md#save-states)). Continuation in a fresh instance, in a used instance and in a second process was
-observed natively on an authored fixture for both console configurations, at E0 only; the wasm64 provider has not been proved yet, and the libretro save slots are
-unchanged. `duospool-run` is a
+observed natively on an authored fixture for both console configurations, at E0 only. The built wasm64 provider showed the same continuation in a new module and in a
+second process, and refused damaged and foreign states, in Node on one host, at E0 only ([hand-off](integration/libfuturo/PROVIDER-HANDOFF.md)); browser behaviour is
+not shown. The libretro save slots are unchanged. `duospool-run` is a
 headless runner that writes raw video, the PSG log and raw audio as separate hashed artifacts with a manifest written last, and an absent, short, long or altered
 artifact is the outcome `missing_artifact`, never a pass. A separate C consumer, built against an installed prefix after the source and build trees were
 deleted, links the static archive (no shared library) and prints the same machine time and digest as the in-tree runner; that proof runs on Linux and macOS and nothing

@@ -7,6 +7,9 @@ public header may differ from the shape of an outside C interface, recorded here
 (`docs/evidence/EMULATOR-DNA.md`, section LibFuturo integration assessment) and, for the current rows, from a read of an earlier local LibFuturo header pin
 described below.
 
+The written hand-off of one browser provider build is [PROVIDER-HANDOFF.md](PROVIDER-HANDOFF.md). It is separate from the mismatch record, which it leaves
+unchanged.
+
 ## What the file states
 
 - The DuoSpool side of a row is derived from this repository and pinned to a header function, a conformance case id, a constant or a stated calculation.
