@@ -13,7 +13,7 @@
 #        mutant-sweep --case DIR [--expect TEXT]     (one control of the sweep's own guards, the checker convention of scripts/check run_controls)
 #   run    configures and builds the gate preset for the swept targets, then writes nothing under build/gate: every mutant is built and run in its own
 #          directory under one scratch directory, which is removed at the end (MUTANT_SWEEP_KEEP=1 keeps it). The authored fixtures must exist
-#          (sh scripts/fixture-build). First one identity mutant (the unchanged source through the same compile, link and run) per swept source must pass.
+#          (sh scripts/fixture-build). One identity mutant (the unchanged source through the same compile, link and run) per swept source must pass.
 #          Where a row of the table has a first tier, its cases run first: a failure there is the verdict, anything else needs the whole selection.
 #          The work runs in a process group of its own: INT, TERM, HUP or ALRM (the alarm of the gate stage) stops that group, and nothing else, and
 #          the scratch directory is still removed (exit 2).
@@ -447,6 +447,7 @@ run_sweep() {
   done
   side_files
 
+  # one pool for all jobs, the identity mutants first; judge reads their verdicts before any other
   n=0
   ids=""
   while IFS="$tab" read -r at file target family sel first <&3; do
@@ -455,26 +456,8 @@ run_sweep() {
     ids="$ids $n"
     printf '%s\t%s\tidentity\t1\tidentity\t0\t0\t-\n' "$at" "$file" > "$work/jobs/$n.job"
   done 3< "$work/rows"
-  # shellcheck disable=SC2086
-  run_jobs $ids
   identities=$n
-  : > "$work/verdicts.tsv"
-  i=1
-  while [ "$i" -le "$identities" ]; do
-    [ ! -f "$work/m/$i/verdict" ] || cat "$work/m/$i/verdict" >> "$work/verdicts.tsv"
-    i=$((i + 1))
-  done
-  # judged here as well as in judge, so that a harness that fails ends before the mutants run
-  if judge_identity "$work/mutants.tsv" "$work/verdicts.tsv"; then :; else
-    i=1
-    while [ "$i" -le "$identities" ]; do
-      job_logs "$i"
-      i=$((i + 1))
-    done
-    exit 2
-  fi
 
-  ids=""
   while IFS="$tab" read -r at file target family sel first <&3; do
     while IFS="$tab" read -r m_file m_fn m_nth m_form m_line m_start m_end m_cond <&4; do
       n=$((n + 1))
@@ -484,16 +467,21 @@ run_sweep() {
   done 3< "$work/rows"
   # shellcheck disable=SC2086
   run_jobs $ids
-  i=$((identities + 1))
+  : > "$work/verdicts.tsv"
+  i=1
   while [ "$i" -le "$n" ]; do
     [ ! -f "$work/m/$i/verdict" ] || cat "$work/m/$i/verdict" >> "$work/verdicts.tsv"
     i=$((i + 1))
   done
   if judge "$rs_mode" "$(($(date +%s) - t0))" "$work/mutants.tsv" "$work/verdicts.tsv" "$pins_file"; then jr=0; else jr=$?; fi
   if [ "$jr" -eq 2 ]; then
-    i=$((identities + 1))
+    i=1
     while [ "$i" -le "$n" ]; do
-      if [ ! -f "$work/m/$i/verdict" ] || grep -q "${tab}error${tab}" "$work/m/$i/verdict"; then job_logs "$i"; fi
+      if [ "$i" -le "$identities" ]; then
+        grep -q "${tab}survived${tab}" "$work/m/$i/verdict" 2> /dev/null || job_logs "$i"
+      elif [ ! -f "$work/m/$i/verdict" ] || grep -q "${tab}error${tab}" "$work/m/$i/verdict"; then
+        job_logs "$i"
+      fi
       i=$((i + 1))
     done
   fi
