@@ -14,6 +14,7 @@
 #   run    configures and builds the gate preset for the swept targets, then writes nothing under build/gate: every mutant is built and run in its own
 #          directory under one scratch directory, which is removed at the end (MUTANT_SWEEP_KEEP=1 keeps it). The authored fixtures must exist
 #          (sh scripts/fixture-build). First one identity mutant (the unchanged source through the same compile, link and run) per swept source must pass.
+#          Where a row of the table has a first tier, its cases run first: a failure there is the verdict, anything else needs the whole selection.
 #          The work runs in a process group of its own: INT, TERM, HUP or ALRM (the alarm of the gate stage) stops that group, and nothing else, and
 #          the scratch directory is still removed (exit 2).
 #   judge  MUTANTS is the enumerator's list, VERDICTS has  file function nth condition verdict reason  and, for every file of MUTANTS, one identity row
@@ -52,16 +53,16 @@ harness() {
 }
 
 # one row per swept source, TAB-separated: FILE, function patterns (blank-separated, matched against the whole name), build target, family (how its
-# output is read), case selection (a regex on the case id)
+# output is read), case selection (a regex on the case id), first tier (a regex within the selection whose cases run before the rest, or -)
 sweep_table() {
-  printf '%s\t%s\t%s\t%s\t%s\n' src/core/checkpoint.c ds_checkpoint_restore ds_runner runner '^checkpoint_refusal_'
-  printf '%s\t%s\t%s\t%s\t%s\n' src/core/snapshot.c 'dec_.* walk restore' ds_runner runner '^(snapshot|checkpoint)_refusal_'
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' src/core/checkpoint.c ds_checkpoint_restore ds_runner runner '^checkpoint_refusal_' -
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' src/core/snapshot.c 'dec_.* walk restore' ds_runner runner '^(snapshot|checkpoint)_refusal_' '^snapshot_refusal_'
   # the decoder of the beam relies on this helper to refuse members that name no event
-  printf '%s\t%s\t%s\t%s\t%s\n' src/core/beam.c ds_vdc_pending_time ds_runner runner '^(snapshot|checkpoint)_refusal_'
-  printf '%s\t%s\t%s\t%s\t%s\n' src/api/duospool.c duospool_restore ds_api_test api -
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' src/core/beam.c ds_vdc_pending_time ds_runner runner '^(snapshot|checkpoint)_refusal_' '^snapshot_refusal_'
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' src/api/duospool.c duospool_restore ds_api_test api - -
   # the restore of the LibFuturo adapter and the rules it applies to the host block; its capture is not swept
-  printf '%s\t%s\t%s\t%s\t%s\n' hosts/libfuturo/libfuturo_adapter.c 'ds_lf_record_valid ds_lf_mask_ok ds_lf_state_valid lf_restore_snapshot' \
-    libfuturo_fitcheck adapter -
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' hosts/libfuturo/libfuturo_adapter.c 'ds_lf_record_valid ds_lf_mask_ok ds_lf_state_valid lf_restore_snapshot' \
+    libfuturo_fitcheck adapter - -
 }
 
 cleanup() {
@@ -299,7 +300,7 @@ make_templates() {
   done
 }
 
-# prepare DIR FILE TARGET FAMILY SELECTION: everything the jobs of one swept source share (needs $work/side)
+# prepare DIR FILE TARGET FAMILY SELECTION FIRST: everything the jobs of one swept source share (needs $work/side)
 prepare() {
   mkdir -p "$1" || harness "no directory $1"
   : > "$1/ids"
@@ -307,6 +308,12 @@ prepare() {
     awk -F'\t' '$1 == "K" { print $2 }' "$work/side/cases.tsv" > "$1/ids.all" || harness "no case ids"
     sort -u "$1/ids.all" | grep -E -- "$5" > "$1/ids" || harness "no case matches $5"
     sh "$here/conformance-run" filter-cases "$work/side/cases.tsv" "$1/ids" "$1/sel.tsv" || harness "the cases of $2 could not be selected"
+    if [ "$6" != - ]; then
+      # snapshot_refusal_coverage judges the codes that all the other cases observed, so it fails on every subset, with the unchanged source too:
+      # it is never in the first tier, where it would kill every mutant
+      grep -E -- "$6" "$1/ids" | grep -vx snapshot_refusal_coverage > "$1/ids.first" || harness "no case matches $6"
+      sh "$here/conformance-run" filter-cases "$work/side/cases.tsv" "$1/ids.first" "$1/first.tsv" || harness "the first tier of $2 could not be selected"
+    fi
   fi
   printf '%s\n' "$4" > "$1/family"
   make_templates "$2" "$3" "$1"
@@ -321,13 +328,36 @@ side_files() {
   fi
 }
 
+# run_verdict CASES IDS TAG: one run of the mutant that job() built, over CASES (read by the runner family only), and its verdict
+run_verdict() {
+  rv_cases=$1
+  rv_ids=$2
+  rv_tag=$3
+  rv_run=1
+  if [ "$j_ccst" -eq 0 ] && [ "$j_ldst" -eq 0 ]; then
+    case $j_family in
+      runner)
+        mkdir -p "$j_d/$rv_tag.ev" "$j_d/$rv_tag.rec"
+        set -- --cases "$rv_cases" --evidence-dir "$j_d/$rv_tag.ev" --profile-tsv "$work/side/r1.tsv" --rules-fields "$work/side/rules-fields.txt" \
+          --oracle "$work/side/oracle.tsv" --bank-oracle "$work/side/bankclass.tsv" --inputs "$work/side/inputs.tsv" --opcode-tsv tests/oracle/huc6280-opcodes.tsv \
+          --marker-seed 1 --records "$j_d/$rv_tag.rec" --golden-dir tests/conformance/golden
+        ;;
+      api) set -- "$root/build/gate/fixtures" ;;
+      adapter) set -- --rom "$root/build/gate/fixtures/consumer-io.pce" --check-state-refusals ;;
+      *) harness "no run command for the family $j_family" ;;
+    esac
+    if perl -e 'alarm shift; exec @ARGV' "$run_seconds" "$j_d/bin" "$@" > "$j_d/out" 2> "$j_d/run.err"; then rv_run=0; else rv_run=$?; fi
+  fi
+  classify "$j_family" "$j_ccst" "$j_ldst" "$rv_run" "$j_d/out" "$rv_ids"
+}
+
 # job N: build and run one mutant of $work/jobs/N.job (kind of source: a form of the enumerator, identity, or prepared) and write $work/m/N/verdict
 job() {
   IFS="$tab" read -r j_at j_file j_fn j_nth j_form j_start j_end j_cond < "$work/jobs/$1.job"
   j_d="$work/m/$1"
   j_fd="$work/file/$j_at"
   j_src="$j_d/$(basename "$j_file")"
-  mkdir -p "$j_d/ev" "$j_d/rec"
+  mkdir -p "$j_d"
   case $j_form in
     identity) cp "$j_file" "$j_src" ;;
     prepared) cp "$work/jobs/$1.src" "$j_src" ;;
@@ -337,26 +367,18 @@ job() {
   j_cc=$(sed "s|@OBJ@|'$j_d/m.o'|; s|@SRC@|'$j_src'|" "$j_fd/cc.tpl")
   j_ld=$(sed "s|@OBJ@|'$j_d/m.o'|; s|@OUT@|'$j_d/bin'|" "$j_fd/ld.tpl")
   j_ldst=1
-  j_run=1
   : > "$j_d/out"
   if (cd build/gate && sh -c "$j_cc") > "$j_d/compile.log" 2>&1; then j_ccst=0; else j_ccst=$?; fi
   if [ "$j_ccst" -eq 0 ]; then
     if (cd build/gate && sh -c "$j_ld") > "$j_d/link.log" 2>&1; then j_ldst=0; else j_ldst=$?; fi
   fi
-  if [ "$j_ccst" -eq 0 ] && [ "$j_ldst" -eq 0 ]; then
-    case $j_family in
-      runner)
-        set -- --cases "$j_fd/sel.tsv" --evidence-dir "$j_d/ev" --profile-tsv "$work/side/r1.tsv" --rules-fields "$work/side/rules-fields.txt" \
-          --oracle "$work/side/oracle.tsv" --bank-oracle "$work/side/bankclass.tsv" --inputs "$work/side/inputs.tsv" --opcode-tsv tests/oracle/huc6280-opcodes.tsv \
-          --marker-seed 1 --records "$j_d/rec" --golden-dir tests/conformance/golden
-        ;;
-      api) set -- "$root/build/gate/fixtures" ;;
-      adapter) set -- --rom "$root/build/gate/fixtures/consumer-io.pce" --check-state-refusals ;;
-      *) harness "no run command for the family $j_family" ;;
-    esac
-    if perl -e 'alarm shift; exec @ARGV' "$run_seconds" "$j_d/bin" "$@" > "$j_d/out" 2> "$j_d/run.err"; then j_run=0; else j_run=$?; fi
-  fi
-  j_v=$(classify "$j_family" "$j_ccst" "$j_ldst" "$j_run" "$j_d/out" "$j_fd/ids")
+  # a failure in the first tier is the verdict. Only a mutant that passes it runs the whole selection, so survived still needs every case to pass,
+  # and the identity mutant goes through both
+  j_v=""
+  [ ! -f "$j_fd/first.tsv" ] || j_v=$(run_verdict "$j_fd/first.tsv" "$j_fd/ids.first" first)
+  case $j_v in
+    '' | survived*) j_v=$(run_verdict "$j_fd/sel.tsv" "$j_fd/ids" all) ;;
+  esac
   rm -f "$j_d/bin" "$j_d/m.o"
   printf '%s\t%s\t%s\t%s\t%s\n' "$j_file" "$j_fn" "$j_nth" "$j_cond" "$j_v" > "$j_d/verdict"
 }
@@ -395,7 +417,7 @@ run_sweep() {
   : > "$work/rows"
   at=0
   known=0
-  while IFS="$tab" read -r file pats target family sel <&3; do
+  while IFS="$tab" read -r file pats target family sel first <&3; do
     [ -z "$only" ] || [ "$only" = "$file" ] || continue
     known=1
     at=$((at + 1))
@@ -408,7 +430,7 @@ run_sweep() {
     fi
     [ -s "$work/file/$at/enum.tsv" ] || { echo "MUTANT_NONE $file"; exit 2; }
     cat "$work/file/$at/enum.tsv" >> "$work/mutants.tsv"
-    printf '%s\t%s\t%s\t%s\t%s\n' "$at" "$file" "$target" "$family" "$sel" >> "$work/rows"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$at" "$file" "$target" "$family" "$sel" "$first" >> "$work/rows"
   done 3< "$work/table"
   [ -z "$only" ] || [ "$known" -eq 1 ] || harness "$only is not a swept source"
   [ -s "$work/mutants.tsv" ] || { echo "MUTANT_NONE"; exit 2; }
@@ -427,8 +449,8 @@ run_sweep() {
 
   n=0
   ids=""
-  while IFS="$tab" read -r at file target family sel <&3; do
-    prepare "$work/file/$at" "$file" "$target" "$family" "$sel"
+  while IFS="$tab" read -r at file target family sel first <&3; do
+    prepare "$work/file/$at" "$file" "$target" "$family" "$sel" "$first"
     n=$((n + 1))
     ids="$ids $n"
     printf '%s\t%s\tidentity\t1\tidentity\t0\t0\t-\n' "$at" "$file" > "$work/jobs/$n.job"
@@ -453,7 +475,7 @@ run_sweep() {
   fi
 
   ids=""
-  while IFS="$tab" read -r at file target family sel <&3; do
+  while IFS="$tab" read -r at file target family sel first <&3; do
     while IFS="$tab" read -r m_file m_fn m_nth m_form m_line m_start m_end m_cond <&4; do
       n=$((n + 1))
       ids="$ids $n"
@@ -525,10 +547,10 @@ case_compile() {
     harness "the rule of $1 did not apply"
   fi
   side_files
-  IFS="$tab" read -r file pats target family sel <<EOF
+  IFS="$tab" read -r file pats target family sel first <<EOF
 $cp_row
 EOF
-  prepare "$work/file/1" "$file" "$target" "$family" "$sel"
+  prepare "$work/file/1" "$file" "$target" "$family" "$sel" "$first"
   printf '1\t%s\trule\t1\tprepared\t0\t0\t%s\n' "$file" "$cp_tag" > "$work/jobs/1.job"
   job 1 2> "$work/m/1/worker.err"
   printf '%s\trule\t1\tprepared\t1\t0\t1\t%s\n' "$file" "$cp_tag" > "$work/mutants.tsv"
