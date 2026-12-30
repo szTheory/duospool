@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# Classification control: a failure of a case that does not restore is never a kill.
+family=api
+compile=0
+link=0
+run=1

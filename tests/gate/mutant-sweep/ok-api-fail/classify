@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
-# Classification control: the api family kills on exit 1 with a FAIL line and the total.
+# Classification control: the api family kills on exit 1 with a FAIL line of a restore case and the total.
 family=api
 compile=0
 link=0

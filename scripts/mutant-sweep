@@ -22,7 +22,9 @@
 #          jobs.sh (a stand-in for the jobs of a run, stopped by ALRM: nothing of it may stay).
 #          Without --expect exit 0 only when DIR passes; with it exit 0 only when DIR is rejected and every failure line starts with TEXT.
 #   verdicts come from one function, classify: a compile or link failure is error, never a kill; death by the 60 s alarm is timeout; death by SEGV, BUS,
-#   ABRT, FPE, ILL or TRAP is killed and by any other signal error; a runner that completes is killed only when a RESULT is not a pass.
+#   ABRT, FPE, ILL or TRAP is killed and by any other signal error. A failure that says nothing about the removed check is error, not a kill: a runner that
+#   completes is killed only when a RESULT is guest_failure and none is another outcome than pass, the api test only when a restore case fails, and the
+#   adapter check not when its own set-up fails.
 # stdout: MUTANT_SURVIVOR, MUTANT_PINNED_KILLED, MUTANT_PINNED_UNMATCHED, MUTANT_FLOOR, MUTANT_NO_FLOOR, MUTANT_TIMEOUT (exit 1); MUTANT_NONE,
 #   MUTANT_NO_VERDICT, MUTANT_HARNESS_ERROR REASON (exit 2), MUTANT_STOP_LEFT (a jobs.sh control); else  MUTANT_SWEEP_STAGE ok mutants=N killed=K equivalent=P seconds=S . A run narrowed by
 #   --only or --function skips the floor and unmatched pins and prints  MUTANT_SWEEP_PARTIAL mutants=N killed=K seconds=S  instead.
@@ -135,14 +137,16 @@ classify() {
   fi
   case $1 in
     runner)
-      # ds_runner exits 0 with failed cases, so the RESULT fields decide
+      # ds_runner exits 0 with failed cases, so the RESULT fields decide. Only guest_failure speaks of the code under test; every other outcome
+      # that is not pass (harness_failure: no memory, no evidence file; missing_artifact; skip) speaks of the run
       if [ "$4" -ne 0 ]; then printf 'error\trun-status\n'; return 0; fi
       awk -v ids="$6" 'FILENAME == ids { if ($0 !~ /^[ \t]*(#.*)?$/) { want++ }; next }
         $1 == "RUNNER_DONE" { done = 1 }
-        $1 == "RESULT" { n++; if ($3 != "pass") { bad++ } }
+        $1 == "RESULT" { n++; if ($3 == "guest_failure") { bad++ } else if ($3 != "pass") { broken++ } }
         END {
           if (!done) { print "error\tno-done" }
           else if (n + 0 == 0 || n + 0 != want + 0) { print "error\tresults" }
+          else if (broken) { print "error\tcase-outcome" }
           else if (bad) { print "killed\t-" }
           else { print "survived\t-" }
         }' "$6" "$5"
@@ -150,11 +154,14 @@ classify() {
     api)
       # ds_api_test prints one APITEST line per case and then the total, and exits 1 when a case failed
       if [ "$4" -eq 0 ] && grep -q '^APITEST_TOTAL ' "$5" && ! grep -Eq '^APITEST [^ ]+ FAIL( |$)' "$5"; then printf 'survived\t-\n'
-      elif [ "$4" -eq 1 ] && grep -q '^APITEST_TOTAL ' "$5" && grep -Eq '^APITEST [^ ]+ FAIL( |$)' "$5"; then printf 'killed\t-\n'
+      elif [ "$4" -eq 1 ] && grep -q '^APITEST_TOTAL ' "$5" && grep -Eq '^APITEST checkpoint_(restore|round_trip)_[a-z0-9_]+ FAIL( |$)' "$5"; then printf 'killed\t-\n'
+      elif [ "$4" -eq 1 ] && grep -q '^APITEST_TOTAL ' "$5" && grep -Eq '^APITEST [^ ]+ FAIL( |$)' "$5"; then printf 'error\tapi-other-case\n'
       else printf 'error\tapi-output\n'; fi
       ;;
     adapter)
+      # a failure of the check's own set-up (an allocation, a second session) is not a refusal that changed
       if [ "$4" -eq 0 ] && grep -Eq '^LF_STATE_REFUSAL ok( |$)' "$5"; then printf 'survived\t-\n'
+      elif [ "$4" -eq 1 ] && grep -Eq '^LF_STATE FAIL reason=(setup|row_input|row_capture)( |$)' "$5"; then printf 'error\tadapter-setup\n'
       elif [ "$4" -eq 1 ] && grep -Eq '^LF_STATE FAIL( |$)' "$5"; then printf 'killed\t-\n'
       else printf 'error\tadapter-output\n'; fi
       ;;

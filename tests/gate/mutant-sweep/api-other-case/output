@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# canned output of the run
+APITEST checkpoint_restore_damage PASS
+APITEST run_sink_memory_reuse FAIL out of memory
+APITEST_TOTAL 2
