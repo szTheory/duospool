@@ -7,14 +7,16 @@
 #        mutant-enum.pl --apply FILE FORM START END OUT    write FILE to OUT with the bytes [START, END) rewritten by FORM
 #   PATTERN  a regex matched against a whole function name; a pattern that matches no function is an error.
 #   A refusal statement is: a return of a DS_SNAPREF_ value other than NONE, return code; , a return of an LF_ status other than LF_OK, return 0; in an int
-#   validator, same = 0u; or bad |= 1u; . The conditions taken are: the condition of an if (or else if) whose controlled statement, or a statement of its
+#   validator, same = 0u; or bad |= 1u; . The list is closed: in a listed function every return is a refusal statement, a success (DS_SNAPREF_NONE, LF_OK,
+#   1 in an int validator), a predicate of an int validator or one of %allowed_return; a refusal token (DS_SNAPREF_ or LF_ other than the success) stands
+#   only in a return that is a refusal statement; and bad and same are written only in the forms above. The conditions taken are: the condition of an if (or else if) whose controlled statement, or a statement of its
 #   controlled block that is not inside a nested if or loop, is a refusal statement; the condition of a ternary in a return or in bad |= ; and the predicate
 #   returned by an int validator. The mutants of a condition are every operand of every || chain at any parenthesis depth (&& for a predicate), and the
 #   condition itself when its top level has no such chain; a condition that is a ternary counts each arm as a condition.
 #   Forms: and0 rewrites D to ((D) && 0) (the refusal is taken when D is true); or1 rewrites it to ((D) || 1) (the refusal is the false arm). D is still
 #   evaluated, so its stream reads and other side effects stay.
-# stdout: the list, or  UNCOVERED_REFUSAL FILE LINE  for every refusal statement that no listed condition controls (also an int validator's return of
-#   anything but 0, 1 or a predicate), or  ENUM_NO_FUNCTION FILE PATTERN .
+# stdout: the list, or  UNCOVERED_REFUSAL FILE LINE  for every refusal statement that no listed condition controls and for everything that breaks the
+#   closed list above, or  ENUM_NO_FUNCTION FILE PATTERN .
 # exit  : 0 listed or written | 2 an uncovered refusal, a pattern without a function, source that cannot be parsed, or a usage error
 use strict;
 use warnings;
@@ -175,6 +177,22 @@ sub is_refusal_value {
     return 0;
 }
 
+sub is_success_value {
+    my ($text, $int_fn) = @_;
+    my $v = bare($text);
+    return 1 if $v eq 'DS_SNAPREF_NONE' || $v eq 'LF_OK';
+    return 1 if $int_fn && $v =~ /\A1u?\z/;
+    return 0;
+}
+
+# the returns that are neither a success nor a refusal statement, by function and by value as written
+my %allowed_return = (
+    'duospool_restore' => { 'status_of(DUOSPOOL_DOMAIN_SNAPSHOT, code)' => 1 }, # the code of ds_checkpoint_restore as a public word, 0 on success
+);
+
+# a refusal by name; the successes DS_SNAPREF_NONE and LF_OK are none
+my $refusal_token = qr/\b(?:DS_SNAPREF_(?!NONE\b)\w+|LF_(?!OK\b)[A-Z0-9_]+\b)/;
+
 sub is_predicate {
     my ($v) = @_;
     (my $t = $v) =~ s/->|<<|>>/ /g;
@@ -265,7 +283,7 @@ sub operands {
     return @out;
 }
 
-my (@found, @uncovered);
+my (@found, @uncovered, @refusal_returns);
 
 sub take {
     my ($fn, $s, $e, $form, $op) = @_;
@@ -296,7 +314,10 @@ sub walk {
     if ($text =~ /\A(return\b\s*)/) { ($kind, $from) = ('return', $s + length $1); }
     elsif ($text =~ /\A(bad\s*\|=\s*)/) { ($kind, $from) = ('bad', $s + length $1); }
     elsif ($text =~ /\Asame\s*=\s*0u?\s*\z/) { $kind = 'same'; }
-    else { return; }
+    else {
+        push @uncovered, line_of($s) if $text =~ /\A(?:bad|same)\s*(?:[-+&^]|<<|>>)?=(?!=)/; # another write of a refusal accumulator
+        return;
+    }
     my $plain = 0;
     if ($kind eq 'same') {
         $plain = 1;
@@ -315,13 +336,18 @@ sub walk {
             my ($yes_ref, $no_ref);
             if ($kind eq 'bad') {
                 ($yes_ref, $no_ref) = (bare($yes) =~ /\A1u?\z/ ? 1 : 0, bare($no) =~ /\A1u?\z/ ? 1 : 0);
-                if (!$yes_ref && !$no_ref) {
+                if (!($yes_ref || $no_ref) || grep({ bare($_) !~ /\A[01]u?\z/ } $yes, $no)) {
                     push @uncovered, line_of($s);
                     return;
                 }
             } else {
                 ($yes_ref, $no_ref) = (is_refusal_value($yes, $int_fn), is_refusal_value($no, $int_fn));
+                if ((!$yes_ref && !is_success_value($yes, $int_fn)) || (!$no_ref && !is_success_value($no, $int_fn))) {
+                    push @uncovered, line_of($s);
+                    return;
+                }
                 return unless $yes_ref || $no_ref;
+                push @refusal_returns, [$s, $e];
             }
             take($fn, $es, $t[0], $yes_ref ? 'and0' : 'or1', '||');
             return;
@@ -333,9 +359,12 @@ sub walk {
             }
             $plain = 1;
         } elsif (is_refusal_value($expr, $int_fn)) {
+            push @refusal_returns, [$s, $e];
             $plain = 1;
-        } elsif ($int_fn && bare($expr) !~ /\A1u?\z/) {
-            if (!is_predicate($expr) || split_top($es, $ee, '||') > 1) {
+        } elsif (!is_success_value($expr, $int_fn)) {
+            (my $value = $expr) =~ s/\s+/ /g;
+            return if $allowed_return{$fn}{$value};
+            if (!$int_fn || !is_predicate($expr) || split_top($es, $ee, '||') > 1) {
                 push @uncovered, line_of($s);
                 return;
             }
@@ -377,8 +406,14 @@ for (my $i = 0; $i < $len; $i++) {
                 $matched{$_} = 1 for @hit;
                 my $int_fn = $type =~ /\bint\b/ ? 1 : 0;
                 my @ifs;
+                @refusal_returns = ();
                 walk(parse_stmt($i), undef, $name, $int_fn, \@ifs);
                 take($name, @{ $_->{cond} }, 'and0', '||') for grep { $_->{refuses} } @ifs;
+                my $body = substr($m, $i, $end - $i);
+                while ($body =~ /$refusal_token/g) {
+                    my $at = $i + $-[0];
+                    push @uncovered, line_of($at) unless grep { $_->[0] <= $at && $at < $_->[1] } @refusal_returns;
+                }
             }
         }
     }
@@ -392,7 +427,8 @@ if (@missing) {
     exit 2;
 }
 if (@uncovered) {
-    print "UNCOVERED_REFUSAL $file $_\n" for sort { $a <=> $b } @uncovered;
+    my %line = map { $_ => 1 } @uncovered;
+    print "UNCOVERED_REFUSAL $file $_\n" for sort { $a <=> $b } keys %line;
     exit 2;
 }
 
