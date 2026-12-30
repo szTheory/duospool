@@ -1870,3 +1870,20 @@ jobs.
 - Timeouts are 45 minutes for macOS and 10 minutes for Windows.
 - Opportunity, not made here: the macOS job could run a subset like the Windows one. It would drop coverage the owner asked to keep before a release, so
   it needs its own scope.
+
+## Review: refusal hardening stages (phase 75, 2026-12-29)
+
+Local wall seconds on a loaded developer machine (macOS arm64, Apple clang, not CI). **Hosted: not yet measured**; the pull request of phase 75 is the
+first hosted run of both stages, and the numbers belong here before it merges.
+
+| Stage | What it runs | Local wall (not CI) | Load average (18 cores) |
+|-------|--------------|---------------------|-------------------------|
+| `mutant-sweep` | 222 one-line mutants of the restore validators over one instrumented build | 65 s whole stage (sweep 35 s); 66 to 102 s (sweep 36 to 63 s) on the runs of plan 75-03 | about 25; about 60 to 129 |
+| `checkpoint-fuzz` | sanitized build of `ds_checkpoint_fuzz`, 256 fixed-seed inputs, two controls of 64 inputs | 8 s whole stage (seeded run 7 s); 26 s (22 s) on a busier run | about 25; about 83 |
+
+- Both stages run in every gate job, after `state-fuzz` (`checkpoint-fuzz`) and after `conformance` (`mutant-sweep`).
+- `mutant-sweep` has a budget of 60 s per gate job, judged on hosted seconds. Over it, the fix is fewer cases per mutant, never fewer mutants.
+- `checkpoint-fuzz` time is mostly SHA-256 of the unoptimized sanitizer build (the seal of every capture and restore, and the content hash of every
+  reload), so the iteration count is the lever if the hosted figure is high.
+- `fuzz-replay` also replays the six checkpoint seeds now: the whole stage took 14 s (load about 24) and 28 s (load about 83).
+- The weekly `staged.yml` has one more job, `fuzz-checkpoint` (300 s of libFuzzer plus the tool setup). It is not on the pull request path.
