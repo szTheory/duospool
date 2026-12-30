@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Input queue rows (REFU-01, REFU-03) that no other case depended on: a full queue of legal events with a count of 1025, a time or a port in an unused slot, the largest port number, and a queued or held mask with left and right together. Each is refused as field and leaves the target byte-identical. Evidence tier E0.
+id = "snapshot_refusal_queue"
+kind = "snapshot_refuse"
+fixture = "authored:ds-proto"
+request = "bind.powerup_policy=seeded-prng-v2;seed=3"
+expect = "schd-full-1025=field|schd-unused-at=field|schd-unused-port=field|schd-port-max=field|schd-left-right=field|schd-held-left-right=field"
+meaning = "A snapshot with an illegal input queue or held level is refused as field and the instance is byte-identical"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 100000

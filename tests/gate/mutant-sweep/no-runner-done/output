@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# canned output of the run
+RESULT alpha pass assertions=3 evidence=alpha.txt
+RESULT beta guest_failure assertions=3 evidence=beta.txt

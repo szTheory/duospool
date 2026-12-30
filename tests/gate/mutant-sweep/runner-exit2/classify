@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# Classification control: the harness status of the runner is never a kill, whatever it printed.
+family=runner
+compile=0
+link=0
+run=2

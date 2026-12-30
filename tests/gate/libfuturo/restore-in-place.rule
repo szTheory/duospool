@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A red control of the libfuturo negatives stage (phase 75). lf_restore_snapshot reads the file into the live machine instead of the
+# spare, so a file that the adapter refuses has already replaced the session's machine. The state refusal run must find the live
+# session different from the control in the frame after the refusal.
+tag=rule-libfuturo-restore-in-place
+file=hosts/libfuturo/libfuturo_adapter.c
+anchor=duospool_restore(st->spare,
+replace=duospool_restore(st->machine,

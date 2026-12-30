@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A red control of the libfuturo negatives stage (phase 75). Capture writes no carried video record, and still succeeds: a zero carry
+# length is legal, so the state restores, and its re-capture is equal. The quick continuation run must fail with reason carry alone.
+tag=rule-libfuturo-capture-drop-carry
+file=hosts/libfuturo/libfuturo_adapter.c
+anchor=memcpy(block + DS_LF_AT_CARRY, st->carry, st->carry_len);
+replace=memset(block + DS_LF_AT_CARRY_LEN, 0, 4u);

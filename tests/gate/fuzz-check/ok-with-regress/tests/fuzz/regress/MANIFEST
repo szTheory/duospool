@@ -2,3 +2,4 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 # file	sha256	bytes	origin	class
 loader/0001-206402cab345.hex	206402cab345415716d9a33469feba57a90dc200c064bc0190b4191af058b0eb	12	local	crash
+checkpoint/0001-ba24f44a9c39.hex	ba24f44a9c39be13ae532a9dd655ca8266c62b552bfedb72821e0a7e1336e8d8	6	local	crash

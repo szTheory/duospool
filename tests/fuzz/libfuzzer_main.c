@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors */
 /*
- * libfuzzer_main.c - the one shim between a libFuzzer engine and the two targets of tests/fuzz (plan 06-07; D-265, D-267). It is compiled only when the option DS_FUZZ is on (the fuzz preset), once per target, with
- * -DDS_FUZZ_ENTRY=ds_fuzz_loader or -DDS_FUZZ_ENTRY=ds_fuzz_script, and linked with the libFuzzer runtime (-fsanitize=fuzzer, or the archive named by DS_LIBFUZZER_ARCHIVE). The fast gate never builds it: the fast path is the
+ * libfuzzer_main.c - the one shim between a libFuzzer engine and the targets of tests/fuzz (plan 06-07; D-265, D-267). It is compiled only when the option DS_FUZZ is on (the fuzz preset), once per target, with
+ * -DDS_FUZZ_ENTRY=ds_fuzz_loader, ds_fuzz_script, ds_fuzz_state or ds_fuzz_checkpoint, and linked with the libFuzzer runtime (-fsanitize=fuzzer, or the archive named by DS_LIBFUZZER_ARCHIVE). The fast gate never builds it: the fast path is the
  * engine-free replay driver. macOS fuzzing is best effort and unclaimed (Linux CI is the authority).
  * LLVMFuzzerTestOneInput returns 0 when the target held its invariants and aborts when it did not, so an invariant failure is a crash to the engine and a saved input like any other.
  * LLVMFuzzerInitialize reads and removes a plant selection from its own argument list, in either spelling: "--plant NAME" or "--plant=NAME" (a libFuzzer engine ignores an argument that starts with two dashes and
@@ -17,7 +17,7 @@
 #include "fuzz.h"
 
 #ifndef DS_FUZZ_ENTRY
-#error "DS_FUZZ_ENTRY must name the target function: ds_fuzz_loader or ds_fuzz_script"
+#error "DS_FUZZ_ENTRY must name the target function: ds_fuzz_loader, ds_fuzz_script, ds_fuzz_state or ds_fuzz_checkpoint"
 #endif
 
 int LLVMFuzzerInitialize(int *argc, char ***argv);

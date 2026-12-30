@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# refused: host block (area 1), offset 180, the pending pad mask holds UP and DOWN; resealed
+0001b4000150

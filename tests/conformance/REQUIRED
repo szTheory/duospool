@@ -234,6 +234,11 @@ snapshot_equals_digest
 snapshot_restore_sampled
 snapshot_refusal_rows
 snapshot_refusal_fields
+snapshot_refusal_decoders
+snapshot_refusal_transfer
+snapshot_refusal_queue
+snapshot_refusal_events
+snapshot_refusal_grid
 snapshot_refusal_schedule
 snapshot_refusal_api
 snapshot_refusal_coverage
@@ -241,6 +246,8 @@ checkpoint_refusal_envelope
 checkpoint_refusal_seal
 checkpoint_refusal_buffers
 checkpoint_refusal_boot
+checkpoint_refusal_pointers
+checkpoint_refusal_unseeded
 snapshot_restore_boundaries
 snapshot_restore_block
 snapshot_restore_set

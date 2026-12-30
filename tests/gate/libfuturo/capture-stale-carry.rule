@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# A fault-injected build of the libfuturo negatives stage (phase 75), not a wrong rule: the video of frame index 3 is not taken in, so
+# the carried record stays the one of the frame before. --check-capture-refusal stale-carry must then see the capture refused.
+tag=rule-libfuturo-capture-stale-carry
+file=hosts/libfuturo/libfuturo_adapter.c
+anchor=video_ok = sinks[0].lost == 0u && sinks[0].bytes <= (uint64_t)DS_LF_VIDEO_CAP;
+replace=video_ok = sinks[0].lost == 0u && sinks[0].bytes <= (uint64_t)DS_LF_VIDEO_CAP && st->frame_index != UINT64_C(3);

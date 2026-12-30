@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Two pointer promises of a checkpoint restore (REFU-03), in their own case because the expect line of checkpoint_refusal_buffers is full: a NULL machine is refused as argument before any byte is read, and host_out inside the checkpoint itself is refused as overlap. Both write nothing. Evidence tier E0.
+id = "checkpoint_refusal_pointers"
+kind = "checkpoint_refuse"
+fixture = "authored:ds-proto"
+request = "bind.powerup_policy=seeded-prng-v2;seed=3"
+expect = "null-instance=argument|host-out-in-data=overlap"
+meaning = "A checkpoint restore with a NULL machine or a host_out inside the checkpoint is refused and writes nothing"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 100000

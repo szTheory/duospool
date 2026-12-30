@@ -1218,6 +1218,57 @@ stage_state_fuzz() {
   echo "STATE_FUZZ_STAGE ok $sf_counts sanitized_cases=$sf_cases"
 }
 
+# checkpoint-fuzz (REFU-03; T-75-13 to T-75-15): the seeded mutation run over the provider restore under ASan and UBSan. The run without
+# resealing shows that the seal would otherwise mask every check, and the planted harness bug shows that the refusal invariant can fire. The
+# target exists only where the adapter has a target tag, so a configure for a tagless system must not compile the adapter.
+stage_checkpoint_fuzz() {
+  if ! cmake -S "$root" -B "$tmp/cf-tagless" -G Ninja -DCMAKE_SYSTEM_NAME=Generic -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY > "$tmp/cf-tagless.log" 2>&1 ||
+    ! grep -q 'replay_main\.c' "$tmp/cf-tagless/build.ninja"; then
+    cat "$tmp/cf-tagless.log"
+    echo "HARNESS_ERROR the configure for a tagless system failed"
+    return 2
+  fi
+  if grep -q 'libfuturo_adapter\.c' "$tmp/cf-tagless/build.ninja"; then
+    echo "CONTROL BROKEN checkpoint-fuzz-tagless (a system without a target tag compiles the LibFuturo adapter)"
+    return 1
+  fi
+  pa_sanitize_build ds_checkpoint_fuzz || return $?
+  cf_bin=build/sanitize/ds_checkpoint_fuzz
+  if [ ! -x "$cf_bin" ]; then
+    echo "HARNESS_ERROR $cf_bin is missing after the build"
+    return 2
+  fi
+  cf_t0=$(date +%s)
+  if state_alarm 60 "$cf_bin" > "$tmp/checkpoint-fuzz.out" 2>&1; then cf_r=0; else cf_r=$?; fi
+  if [ "$cf_r" -ne 0 ]; then
+    cat "$tmp/checkpoint-fuzz.out"
+    [ "$cf_r" -ne 142 ] || echo "CHECKPOINT_FUZZ_TIMEOUT the seeded run passed 60 s"
+    [ "$cf_r" -eq 2 ] && return 2
+    return 1
+  fi
+  cf_secs=$(( $(date +%s) - cf_t0 ))
+  if state_alarm 60 "$cf_bin" --iterations 64 --no-reseal > "$tmp/checkpoint-noreseal.out" 2>&1; then cf_r=0; else cf_r=$?; fi
+  [ "$cf_r" -ne 142 ] || echo "CHECKPOINT_FUZZ_TIMEOUT the run without resealing passed 60 s"
+  if [ "$cf_r" -ne 1 ] || ! grep -qx 'CHECKPOINT_FUZZ_VACUOUS accepted=0' "$tmp/checkpoint-noreseal.out"; then
+    echo "CONTROL BROKEN checkpoint-fuzz-no-reseal (exit $cf_r, wanted 1 with CHECKPOINT_FUZZ_VACUOUS accepted=0)"
+    sed 's/^/  /' "$tmp/checkpoint-noreseal.out"
+    return 1
+  fi
+  if state_alarm 60 "$cf_bin" --iterations 64 --plant drift > "$tmp/checkpoint-plant.out" 2>&1; then cf_r=0; else cf_r=$?; fi
+  [ "$cf_r" -ne 142 ] || echo "CHECKPOINT_FUZZ_TIMEOUT the planted run passed 60 s"
+  if [ "$cf_r" -ne 1 ] || ! grep -qx 'INVARIANT checkpoint: a refused input changed the live session' "$tmp/checkpoint-plant.out"; then
+    echo "CONTROL BROKEN checkpoint-fuzz-plant-drift (exit $cf_r, wanted 1 with the refusal invariant)"
+    sed 's/^/  /' "$tmp/checkpoint-plant.out"
+    return 1
+  fi
+  cf_counts=$(sed -n 's/^CHECKPOINT_FUZZ \(iterations=.*\)$/\1/p' "$tmp/checkpoint-fuzz.out")
+  if [ -z "$cf_counts" ]; then
+    echo "HARNESS_ERROR the checkpoint fuzz run printed no result line"
+    return 2
+  fi
+  echo "CHECKPOINT_FUZZ_STAGE ok $cf_counts seconds=$cf_secs"
+}
+
 # state-golden (SLOT-02): the reference rows of tests/state/golden.tsv. scripts/state-golden compares them with the file and with
 # every committed copy of it.
 state_golden_prepare() {
@@ -2405,6 +2456,26 @@ stage_conformance() {
   checker sh "$here/conformance-run" run
 }
 
+# mutant-sweep (REFU-03; T-75-01 to T-75-04): every disjunct of every restore-path refusal condition is removed in turn, and a test must notice unless
+# tests/mutants/restore.pins names it with a reason (scripts/mutant-sweep). The sweep judges the gate build and writes nothing into it. A silent exit 0 is a
+# dead checker, and 600 s bound the whole sweep (each mutant has its own 60 s). Before the sweep every tests/gate/mutant-sweep/<case>/ shows that one guard of
+# the sweep can still fail (ok-<case> must pass); one of them compiles against the gate build, so the build comes first.
+stage_mutant_sweep() {
+  fixture_build_run || return $?
+  stage_build || return $?
+  ms_controls=0
+  run_controls --ok-prefix --require-negative tests/gate/mutant-sweep tests/gate/mutant-sweep sh "$here/mutant-sweep" --case @DIR@ @EXPECT@ || ms_controls=$?
+  if state_alarm 600 sh "$here/mutant-sweep" run > "$tmp/mutant-sweep.out" 2>&1; then ms_r=0; else ms_r=$?; fi
+  cat "$tmp/mutant-sweep.out"
+  if [ "$ms_r" -eq 0 ] && ! grep -q '^MUTANT_SWEEP_STAGE ok mutants=' "$tmp/mutant-sweep.out"; then
+    echo "CHECKER_DEAD mutant-sweep run"
+    return 2
+  fi
+  [ "$ms_r" -le 1 ] || { echo "HARNESS_ERROR mutant-sweep run exited $ms_r"; return 2; }
+  [ "$ms_r" -ge "$ms_controls" ] || return "$ms_controls"
+  return "$ms_r"
+}
+
 # every tests/gate/excluded/<case>/ is a mini-root for the sanitize mode (D-78): results.txt is the sanitize run, gate-results.txt the
 # gate-mode run, EXCLUDED_IN_MODE the exclusion file, tests/conformance/ holds REQUIRED and the case inventory. A case with an EXPECT
 # file must fail on exactly that code set (an unlisted exclusion, an excluded id that does not pass in the gate run, one that is not
@@ -2534,8 +2605,9 @@ fz_run() {
 
 # fuzz-replay (plan 06-07; D-265 to D-269, D-279, D-281, T-06-23 to T-06-26): the fast path of CI-02. A saved crash input replays in the fast gate, under ASan and UBSan, from a hand-written text corpus, with no fuzz engine.
 # In order: (1) the static layers of scripts/fuzz-check over tests/fuzz; (2) build/sanitize/ds_fuzz_replay (the sanitize preset, built incrementally here, so a stale binary is never judged) replays every seed and every regression file
-# of both targets, exit 0 required, and its REPLAY lines go to build/sanitize/fuzz-replay.log, which fuzz-check reads (an empty replay, or a target that only ever refused or only ever accepted, is red); (3) the three FUZZ_PREDICT rows
-# pin what the core answers to the three script seeds of D-281 (a valid port-1 script: ok; a port-2 script: input.port; two events at one time on one port: input.order); (4) the planted regression case: each plant, selected by the explicit
+# of the targets loader, script and checkpoint, exit 0 required, and its REPLAY lines go to build/sanitize/fuzz-replay.log, which fuzz-check reads (an empty replay, or a target that only ever refused or only ever accepted, is red); (3) the FUZZ_PREDICT rows
+# pin what the core answers to the three script seeds of D-281 (a valid port-1 script: ok; a port-2 script: input.port; two events at one time on one port: input.order) and what the provider restore answers to the six checkpoint seeds (REFU-03: the
+# unpatched state and the session maximum are accepted, the other four are refused); (4) the planted regression case: each plant, selected by the explicit
 # --plant flag (never an environment variable), must end the replay of its trigger file in the sanitizer's own text (heap: the AddressSanitizer heap-buffer-overflow text, shift: the UndefinedBehaviorSanitizer left shift text) or in a
 # signal death (trap: a status above 128), and the same file without the flag must replay clean; the plant runs use their own option set (no handle_sigtrap), so the trap stays a signal death; (5) the hex reader of the driver refuses
 # malformed text with exit 2 and no REPLAY line; (6) promote writes a hex file and a MANIFEST row for a crash it confirmed, into a scratch root that fuzz-check then passes, and writes nothing for an input that does not crash; (7) the
@@ -2561,7 +2633,7 @@ stage_fuzz_replay() {
     arm64|aarch64) fz_seed_asan="${fz_seed_asan:+$fz_seed_asan:}handle_sigtrap=1" ;;
   esac
   fz_ubsan=print_stacktrace=1
-  for fz_t in loader script; do
+  for fz_t in loader script checkpoint; do
     set -- "tests/fuzz/seeds/$fz_t"
     if [ -d "tests/fuzz/regress/$fz_t" ]; then set -- "$@" "tests/fuzz/regress/$fz_t"; fi
     fz_run "$tmp/fz-$fz_t.out" env ASAN_OPTIONS="$fz_seed_asan" UBSAN_OPTIONS="$fz_ubsan" "$fz_bin" "$fz_t" "$@"
@@ -2593,6 +2665,18 @@ stage_fuzz_replay() {
       return 1
     fi
     echo "FUZZ_PREDICT $fz_name ok push=$fz_push" >> "$fz_out"
+    fz_pred=$((fz_pred + 1))
+  done
+  # the checkpoint seeds keep their meaning: a seed that changes its outcome would leave the corpus looking alive while a rule went untested
+  for fz_row in 01-empty-patch-list:accepted 02-host-opposite-directions:refusal 03-truncated:refusal 04-core-value-out-of-range:refusal 05-unsealed-edit:refusal 06-session-maximum:accepted; do
+    fz_name=${fz_row%%:*}
+    fz_file="tests/fuzz/seeds/checkpoint/$fz_name.hex"
+    fz_got=$(awk -v f="$fz_file" '$1 == "REPLAY" && $2 == "checkpoint" && $3 == f { for (i = 5; i <= NF; i++) if (index($i, "outcome=") == 1) print substr($i, 9) }' "$fz_log")
+    if [ "$fz_got" != "${fz_row#*:}" ]; then
+      echo "FUZZ_PREDICT_FAIL $fz_name: $fz_file replayed as '${fz_got:-no REPLAY line}', wanted '${fz_row#*:}'"
+      return 1
+    fi
+    echo "FUZZ_PREDICT $fz_name ok outcome=$fz_got" >> "$fz_out"
     fz_pred=$((fz_pred + 1))
   done
   # the planted regression case: each plant fails the replay in its own way with the flag and replays clean without it
@@ -2679,8 +2763,8 @@ stage_fuzz_replay() {
   fi
   echo "FUZZ_PROMOTE no-crash-refused ok" >> "$fz_out"
   fz_promote=$((fz_promote + 1))
-  if [ "$fz_plants" -lt 3 ] || [ "$fz_hex" -lt 9 ] || [ "$fz_pred" -lt 3 ] || [ "$fz_promote" -lt 2 ]; then
-    echo "FUZZ_MATRIX_SHORT plants=$fz_plants hex=$fz_hex predict=$fz_pred promote=$fz_promote: the matrix needs 3, 9, 3 and 2 lines"
+  if [ "$fz_plants" -lt 3 ] || [ "$fz_hex" -lt 9 ] || [ "$fz_pred" -lt 9 ] || [ "$fz_promote" -lt 2 ]; then
+    echo "FUZZ_MATRIX_SHORT plants=$fz_plants hex=$fz_hex predict=$fz_pred promote=$fz_promote: the matrix needs 3, 9, 9 and 2 lines"
     return 2
   fi
   run_controls --ok-prefix --require-negative --opt-file @DIR@opts --opts tests/gate/fuzz-check tests/gate/fuzz-check sh "$here/fuzz-check" --root @DIR@ @OPT@ @EXPECT@ || return $?
@@ -3795,6 +3879,7 @@ check conformance-trace-video-audio-and-toy-controls
 check scripts/check
 target ds_bench
 target ds_canary
+target ds_checkpoint_fuzz
 target ds_fuzz_${fuzz_target}
 target ds_fuzz_replay
 target ds_fuzz_state
@@ -9479,11 +9564,55 @@ libfuturo_red_control() {
   echo red
 }
 
+# libfuturo_line_control NAME STATUS LINE MODE...: one changed adapter (tests/gate/libfuturo/NAME.rule, a mutant or a fault injection) whose
+# fit check, run on the consumer-io fixture in MODE, must exit STATUS and print the line LINE exactly. Like libfuturo_red_control it prints
+# the one word red only then, and runs as a background job.
+libfuturo_line_control() {
+  lf_lc=$1
+  lf_lc_status=$2
+  lf_lc_line=$3
+  shift 3
+  if ! sh "$here/control-mutate" "tests/gate/libfuturo/$lf_lc.rule" "$lf_neg/$lf_lc.c" > "$lf_neg/$lf_lc.mutate" 2>&1; then
+    cat "$lf_neg/$lf_lc.mutate"
+    echo "mutation failed"
+    return 1
+  fi
+  if ! libfuturo_scratch_build "$lf_neg/$lf_lc.c" "$lf_neg/$lf_lc" > "$lf_neg/$lf_lc.build" 2>&1; then
+    cat "$lf_neg/$lf_lc.build"
+    echo "compile failed"
+    return 1
+  fi
+  if env -i PATH="$PATH" HOME="$lf_neg/home" TMPDIR="$lf_neg/tmp" "$lf_neg/$lf_lc" \
+      --rom build/gate/fixtures/consumer-io.pce "$@" > "$lf_neg/$lf_lc.out" 2>&1; then lf_lc_r=0; else lf_lc_r=$?; fi
+  if [ "$lf_lc_r" -ne "$lf_lc_status" ] || ! grep -Fqx "$lf_lc_line" "$lf_neg/$lf_lc.out"; then
+    cat "$lf_neg/$lf_lc.out"
+    echo "exit $lf_lc_r, wanted $lf_lc_status with the line $lf_lc_line"
+    return 1
+  fi
+  echo red
+}
+
 # libfuturo (plan 15-02; LF-02, LF-03; T-15-06, T-15-07, T-15-08, T-15-SC): build the static adapter and its fit-check, re-verify
 # the vendored PROV-0002 body hash and marker, run the owned fixture for 60 frames under env -i with a scratch HOME and TMPDIR,
 # reject a path leak, and judge the log with scripts/libfuturo-check. A missing artifact, an altered vendored body or an unrunnable
 # checker is a harness error (2); a harness or marker violation is a failure (1).
 stage_libfuturo() {
+  # the fit check asserts that no step of the core reaches one line, against its own copy of the adapter's line: the two constants
+  # must each be found once and be equal (phase 75), checked before anything is built
+  lf_line=$(sed -n 's/^#define LF_LINE_MCLK UINT64_C(\([0-9]*\))$/\1/p' hosts/libfuturo/fitcheck.c)
+  lf_adapter_line=$(sed -n 's/^#define DS_LF_LINE_MCLK UINT64_C(\([0-9]*\))$/\1/p' hosts/libfuturo/libfuturo_adapter.c)
+  for lf_value in "$lf_line" "$lf_adapter_line"; do
+    case $lf_value in
+      '' | *[!0-9]*)
+        echo "LIBFUTURO_LINE_BOUND FAIL reason=not_one_value fitcheck=$lf_line adapter=$lf_adapter_line"
+        return 1
+        ;;
+    esac
+  done
+  if [ "$lf_line" != "$lf_adapter_line" ]; then
+    echo "LIBFUTURO_LINE_BOUND FAIL reason=differ fitcheck=$lf_line adapter=$lf_adapter_line"
+    return 1
+  fi
   fixture_build_run || return $?
   stage_build || return $?
   if [ ! -x build/gate/hosts/libfuturo/libfuturo_fitcheck ]; then
@@ -9663,7 +9792,10 @@ stage_libfuturo() {
 # libfuturo_readme_ok to reject it. Phase 74 adds seven mutants of the restore,
 # one per carried field and two for the restore and the counter rule, each of
 # which must turn the quick continuation run red with its own reason, and three
-# mutations of the continuation and state logs. A control that passes is broken,
+# mutations of the continuation and state logs. Phase 75 adds a restore into the
+# live machine, which must turn the state refusal run red, a capture that writes no
+# carry, and two fault-injected builds whose capture must be refused, each beside the
+# unmutated build that accepts the same capture. A control that passes is broken,
 # never a pass; a missing artifact or checker is a harness error (2).
 stage_libfuturo_negatives() {
   fixture_build_run || return $?
@@ -9834,9 +9966,27 @@ stage_libfuturo_negatives() {
     echo "HARNESS_ERROR the unmutated quick continuation run does not pass"
     return 2
   fi
+  if env -i PATH="$PATH" HOME="$lf_neg/home" TMPDIR="$lf_neg/tmp" build/gate/hosts/libfuturo/libfuturo_fitcheck \
+      --rom build/gate/fixtures/consumer-io.pce --check-state-refusals > "$lf_neg/refusals.out" 2>&1; then lf_sf=0; else lf_sf=$?; fi
+  if [ "$lf_sf" -ne 0 ] || ! grep -q '^LF_STATE_REFUSAL ok ' "$lf_neg/refusals.out"; then
+    cat "$lf_neg/refusals.out"
+    echo "HARNESS_ERROR the unmutated state refusal run does not pass"
+    return 2
+  fi
   lf_any='([a-z]+,)*'
   lf_more='(,[a-z]+)*'
-  lf_mutants='restore-skip drop-pending drop-mask drop-carry drop-history drop-phase drop-counter counter-saved'
+  # the two capture faults first without their fault: the unmutated build accepts the capture, so a refusal comes from the fault
+  for lf_name in failed-run stale-carry; do
+    if env -i PATH="$PATH" HOME="$lf_neg/home" TMPDIR="$lf_neg/tmp" build/gate/hosts/libfuturo/libfuturo_fitcheck \
+        --rom build/gate/fixtures/consumer-io.pce --check-capture-refusal "$lf_name" > "$lf_neg/$lf_name.unfaulted" 2>&1; then lf_uf=0; else lf_uf=$?; fi
+    if [ "$lf_uf" -ne 1 ] || ! grep -qx 'LF_CAPTURE_REFUSAL FAIL reason=capture_accepted' "$lf_neg/$lf_name.unfaulted"; then
+      cat "$lf_neg/$lf_name.unfaulted"
+      lf_bad=1
+      echo "CONTROL BROKEN libfuturo-capture-$lf_name-unfaulted"
+    fi
+  done
+  lf_mutants='restore-skip drop-pending drop-mask drop-carry drop-history drop-phase drop-counter counter-saved restore-in-place
+    capture-drop-carry capture-failed-run capture-stale-carry'
   # the mutants share nothing but the read-only tree, so each compiles and runs as its own job
   for lf_name in $lf_mutants; do
     case $lf_name in
@@ -9846,6 +9996,17 @@ stage_libfuturo_negatives() {
       drop-carry) lf_want=recapture ;; # the carried line is blank: nothing but the capture after the restore may see it
       drop-history) lf_want="${lf_any}audio$lf_more" ;;
       drop-phase) lf_want="${lf_any}(audio|samples)$lf_more" ;;
+      restore-in-place) # a build of its own: the state refusal run, and the frame after the first refusal that reaches the machine
+        libfuturo_line_control "$lf_name" 1 'LF_STATE FAIL reason=live_changed row=other_build differs=restore,video,audio,bytes' \
+          --check-state-refusals > "$lf_neg/$lf_name.verdict" 2>&1 &
+        continue
+        ;;
+      capture-drop-carry) lf_want=carry ;; # the states restore and re-capture equal: only the carry assertion may see it
+      capture-failed-run | capture-stale-carry)
+        libfuturo_line_control "$lf_name" 0 "LF_CAPTURE_REFUSAL ok fault=${lf_name#capture-}" \
+          --check-capture-refusal "${lf_name#capture-}" > "$lf_neg/$lf_name.verdict" 2>&1 &
+        continue
+        ;;
       *) lf_want="${lf_any}counter$lf_more" ;;
     esac
     libfuturo_red_control "$lf_name" "$lf_want" > "$lf_neg/$lf_name.verdict" 2>&1 &
@@ -9896,7 +10057,7 @@ stage_libfuturo_negatives() {
     fi
   done
   [ "$lf_bad" -eq 0 ] || return 1
-  echo "LIBFUTURO_NEG_RESULT ok controls=25 evidence=E0-repeatability-only"
+  echo "LIBFUTURO_NEG_RESULT ok controls=29 evidence=E0-repeatability-only"
   return 0
 }
 
@@ -11489,6 +11650,10 @@ selftest() {
     "mutation-workflow-fastpath-classify|rule-fastpath-order rule-fastpath-job-classify|fastpath-no-classify fastpath-no-fallback" \
     "mutation-workflow-fastpath-default|rule-fastpath-default|fastpath-default-flipped fastpath-full-in-docs-guard" \
     "mutation-workflow-fastpath-guard|rule-fastpath-guard|fastpath-docs-unguarded" \
+    "mutation-workflow-comp-job|rule-comp-job|comp-absent" \
+    "mutation-workflow-comp-both|rule-comp-both|comp-no-gcc comp-no-clang" \
+    "mutation-workflow-comp-order|rule-comp-order|comp-no-fixtures" \
+    "mutation-workflow-comp-default|rule-comp-default|comp-not-default" \
     "mutation-workflow-staged|rule-staged-trigger rule-staged-inputs rule-staged-matrix|staged-pull-request staged-push staged-inputs staged-matrix" \
     "mutation-workflow-platforms|rule-platforms-runner rule-platforms-jobid rule-platforms-shape rule-platforms-teststep rule-platforms-testif rule-platforms-block rule-platforms-envline rule-platforms-change rule-platforms-both rule-platforms-triggers rule-platforms-inputs|platforms-runner platforms-job-name platforms-job-if platforms-no-test-step platforms-test-if platforms-run-exit platforms-run-set platforms-run-extra platforms-env-write platforms-no-change-step platforms-missing-job platforms-windows-runner platforms-windows-extra platforms-push platforms-pull-request platforms-on-scalar platforms-inputs"; do
     wm_name=${wm_row%%|*}
@@ -13765,6 +13930,7 @@ run_stage state stage_state
 run_stage state-negatives stage_state_negatives
 run_stage state-crossbuild stage_state_crossbuild
 run_stage state-fuzz stage_state_fuzz
+run_stage checkpoint-fuzz stage_checkpoint_fuzz
 run_stage state-golden stage_state_golden
 run_stage state-golden-negatives stage_state_golden_negatives
 run_stage baseline stage_baseline
@@ -13780,6 +13946,7 @@ run_stage libfuturo stage_libfuturo
 run_stage libfuturo-negatives stage_libfuturo_negatives
 run_stage outcome-sync stage_outcome_sync
 run_stage conformance stage_conformance
+run_stage mutant-sweep stage_mutant_sweep
 run_stage sanitizers stage_sanitizers
 run_stage fuzz-replay stage_fuzz_replay
 run_stage bench-check stage_bench_check

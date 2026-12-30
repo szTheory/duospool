@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# the third is the second a == 0 of f, so nth is what the pin names
+src/demo.c	f	1	a == 0	killed	-
+src/demo.c	f	1	b > 1u	killed	-
+src/demo.c	f	2	a == 0	survived	-

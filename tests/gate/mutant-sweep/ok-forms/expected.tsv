@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+source.c	chain	1	and0	11	523	535	data == NULL
+source.c	chain	1	and0	11	539	550	length < 8u
+source.c	chain	1	and0	12	562	612	(count > 1u && (data[0] != 'a' || data[1] != '|'))
+source.c	chain	1	and0	12	578	592	data[0] != 'a'
+source.c	chain	1	and0	12	596	610	data[1] != '|'
+source.c	selected	1	and0	24	892	912	r_u8(r) != "tag!"[i]
+source.c	selected	1	and0	33	1202	1212	line != 0u
+source.c	selected	1	and0	33	1215	1235	!divider_ok(divider)
+source.c	selected	1	and0	37	1317	1350	code != (uint32_t)DS_SNAPREF_NONE
+source.c	selected	1	or1	41	1464	1474	same != 0u
+source.c	gathered	1	and0	48	1648	1668	(select & ~7u) != 0u
+source.c	gathered	1	and0	50	1745	1754	rem != 0u
+source.c	gathered	1	and0	51	1781	1790	rem == 0u
+source.c	gathered	1	and0	51	1794	1805	rem > 4096u
+source.c	gathered	1	and0	54	1845	1854	bad != 0u
+source.c	mask_ok	1	or1	59	1963	1984	(mask & ~0xFFu) == 0u
+source.c	mask_ok	1	or1	59	1988	2011	(mask & 0x50u) != 0x50u
+source.c	mask_ok	1	or1	59	2015	2038	(mask & 0xA0u) != 0xA0u
+source.c	block_ok	1	and0	65	2140	2154	block[0] != 1u
+source.c	block_ok	1	and0	65	2158	2174	!mask_ok(length)

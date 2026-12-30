@@ -8,26 +8,25 @@
 # The workflow earns its place by catching four failure classes the owner's machine cannot:
 #   1. sh, awk, userland and nm differences from macOS (the Linux image: dash, mawk or gawk, GNU tools, ELF symbols)
 #   2. fresh-clone history dependence (a full clone with no local branches or leftover build files; protocol-order and the range audit read history)
-#   3. gcc versus clang diagnostics and undefined behaviour (the gate runs one compiler; a build step in each job runs a compiler on its own build directory)
+#   3. gcc versus clang diagnostics and undefined behaviour (the gate runs one compiler; the compilers job runs the conformance cases under gcc and under clang)
 #   4. awk dialect drift (the gate runs again under the other awk implementation)
-# Three jobs, no cache: measure first, and revisit when docs/ci-timings.md shows a step over 30 seconds. There is no paths filter on purpose: a filter would
+# Four jobs, no cache: measure first, and revisit when docs/ci-timings.md shows a step over 30 seconds. There is no paths filter on purpose: a filter would
 # skip a required check and read as passing. The documentation fast path (quick task 261215-dfp) is a classification inside the same
 # jobs instead: a first step runs scripts/change-class, and when every changed path is on its narrow documentation allowlist the jobs run
 # scripts/check --docs-only (the static stages a documentation edit can change) and skip the cc65 install, the full gate and the compiler build; anything
 # else, and every failure of the classifier, runs the full gate exactly as before. The job names, the aggregator and the required check name are unchanged,
 # and a docs-only pass prints CHECK RESULT PASS (docs-only fast path), never the line of the full gate (docs/ci-timings.md records the saving and what is skipped).
-#   gate-gawk  checkout, change class, tool versions, cc65 and pkgconf, the gate under the image's default awk (gawk on the 2026-11 image), the range audit, gcc build
-#   gate-mawk  checkout, change class, tool versions, cc65 and pkgconf, the gate under the other awk (mawk on that image), clang build
-#   gate       the required check name (the ruleset asks for gate): a tiny job that needs both and fails unless both concluded success
-# The two work jobs run in parallel on separate runners, so the critical path is the slower of them (docs/ci-timings.md, quick task 261112-ci-parallel-awk:
-# the measured single-job path was 856 s and 1048 s; the expected parallel path is about 520 s, unverified on CI until the owner authorises a push).
+#   gate-gawk  checkout, change class, tool versions, range audit, cc65 and pkgconf, the gate under the image's default awk (gawk on the 2026-11 image)
+#   gate-mawk  checkout, change class, tool versions, cc65 and pkgconf, the gate under the other awk (mawk on that image)
+#   compilers  checkout, change class, tool versions, cc65, the authored fixtures, then build and conformance under gcc and under clang
+#   gate       the required check name (the ruleset asks for gate): a tiny job that needs all three and fails unless each concluded success
+# The three work jobs run in parallel on separate runners, so the critical path is the slowest of them, a gate job (docs/ci-timings.md). The compiler runs
+# were steps at the end of the two gate jobs until PR 23, where the gcc one took a slow runner past its limit after the gate step had passed.
 # The gate job uses if: always() and the result of each needed job, because a skipped or cancelled needed job makes a plain needs-only job skip,
 # and a skipped required check reads as passing. Only the result success passes (scripts/workflow-check enforces this shape, WF_AGGREGATOR).
-# Timeouts: 25 minutes per work job and 5 for the aggregator. The estimated work-job path is about 7 to 9 minutes (from the single-job step times in
-# docs/ci-timings.md), so 25 minutes is about three times the slower estimate; a limit only bounds a hung job. Every job needs a timeout (WF_NO_TIMEOUT)
-# and its own permissions: contents: read block (WF_NO_PERMISSIONS), though the top-level block already applies to every job.
-# First-run review items for this shape: the two critical paths against the estimate, the repeated cc65 and pkgconf install and checkout cost, whether pkgconf is already on the image, and whether the
-# second awk needs the apt install fallback (the Tool versions step prints which awk is the default).
+# Timeouts: 35 minutes per work job and 5 for the aggregator. Measured on PR 23 (run 52644247316, a slow runner): the Gate step took 22 min 14 s under gawk, and
+# the whole mawk job 15 min 25 s; a limit only bounds a hung job. Every job needs a timeout (WF_NO_TIMEOUT, at most 35 in this file) and its own
+# permissions: contents: read block (WF_NO_PERMISSIONS), though the top-level block already applies to every job.
 name: gate
 on:
   pull_request:
@@ -49,7 +48,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -122,15 +121,12 @@ jobs:
       # never the bare full-gate line, and it re-classifies the same base itself and refuses anything but docs-only.
       - name: Docs-only gate
         run: sh scripts/check --docs-only --base "$GATE_BASE"
-      - name: gcc build and conformance
-        if: env.GATE_DOCS_ONLY != 'true'
-        run: sh scripts/conformance-run run --preset gate-gcc
   gate-mawk:
     name: gate-mawk
     permissions:
       contents: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -186,7 +182,6 @@ jobs:
           sudo apt-get install -y -qq cc65 pkgconf
       # The other awk implementation (the one that is not the image default) goes first on PATH through a symlink in a temporary directory;
       # nothing system-wide is switched. If it is not installed, apt installs it as a fallback (a choice recorded for review, D-74).
-      # The clang step below runs under the default awk, as it did when it was a step of the single job.
       - name: Gate under the other awk
         run: |
           default_awk=$(readlink -f "$(command -v awk)")
@@ -210,6 +205,66 @@ jobs:
           else
             sh scripts/check
           fi
+  # Build and conformance under the two named compilers, apart from the gate jobs so that neither job's time includes them. Each run has its own build
+  # directory (build/gate-gcc, build/gate-clang) and needs the authored fixtures, which the gate jobs build as part of scripts/check and this job builds
+  # with scripts/fixture-build. A documentation-only change skips everything after the classification and the job still succeeds.
+  compilers:
+    name: compilers
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify change
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          base=""
+          case "$EVENT_NAME" in
+            pull_request) base="$PR_BASE_SHA" ;;
+            push) base="$PUSH_BEFORE_SHA" ;;
+          esac
+          class=full
+          if [ -n "$base" ]; then
+            class=$(sh scripts/change-class --base "$base") || class=full
+          fi
+          [ "$class" = docs-only ] || class=full
+          echo "change class: $class (event: $EVENT_NAME)"
+          echo "change class: $class (event: $EVENT_NAME)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$class" = docs-only ]; then
+            echo "GATE_DOCS_ONLY=true" >> "$GITHUB_ENV"
+          else
+            echo "GATE_DOCS_ONLY=false" >> "$GITHUB_ENV"
+          fi
+      - name: Tool versions
+        run: |
+          {
+            echo "image: ${ImageVersion:-unknown}"
+            cmake --version | sed -n 1p
+            ninja --version
+            gcc --version | sed -n 1p
+            clang --version | sed -n 1p
+            echo "nproc: $(nproc)"
+            sed -n '/^model name/{p;q;}' /proc/cpuinfo
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Install cc65
+        if: env.GATE_DOCS_ONLY != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cc65
+      - name: Build fixtures
+        if: env.GATE_DOCS_ONLY != 'true'
+        run: sh scripts/fixture-build
+      - name: gcc build and conformance
+        if: env.GATE_DOCS_ONLY != 'true'
+        run: sh scripts/conformance-run run --preset gate-gcc
       - name: clang build and conformance
         if: env.GATE_DOCS_ONLY != 'true'
         run: sh scripts/conformance-run run --preset gate-clang
@@ -220,16 +275,20 @@ jobs:
     needs:
       - gate-gawk
       - gate-mawk
+      - compilers
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require both gate jobs
+      - name: Require every work job
         env:
           GAWK_RESULT: ${{ needs.gate-gawk.result }}
           MAWK_RESULT: ${{ needs.gate-mawk.result }}
+          COMPILERS_RESULT: ${{ needs.compilers.result }}
         run: |
           echo "gate-gawk: $GAWK_RESULT"
           echo "gate-mawk: $MAWK_RESULT"
+          echo "compilers: $COMPILERS_RESULT"
           test "$GAWK_RESULT" = success
           test "$MAWK_RESULT" = success
+          test "$COMPILERS_RESULT" = success

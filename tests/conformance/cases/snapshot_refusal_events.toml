@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+#
+# Beam rows (REFU-01, REFU-03) that no other case depended on: a line index one past the bound with a near event, sprite flags of 4 on a display line, a stage of 3 with the other legal line count, a VD flag of 2, a divider of 0 after line 0, and members that name no event (at machine time 0, or with the offset 0xFFFF on a line where it would land inside the window).
+# Each edit sets the machine time it needs, so that only the check under test refuses it. The accept rows are the legal neighbours. Evidence tier E0.
+id = "snapshot_refusal_events"
+kind = "snapshot_refuse"
+fixture = "authored:ds-proto"
+request = "bind.powerup_policy=seeded-prng-v2;seed=3"
+expect = "line-over-near=field|line-limit-near=accept|sprite-4-vdw=field|stage-3-other-lines=field|vd-pending-2-ahead=field|lat-div-0-in-window=field|time0-vd-none=field|time0-vd-event=accept|vd-off-none=field|rcr-off-none=field"
+meaning = "A snapshot whose beam members are out of their domain or name no next event is refused as field and the instance is byte-identical; the legal neighbours are accepted"
+required = true
+control = false
+expect_outcome = "pass"
+pins = []
+until_mclk = 100000

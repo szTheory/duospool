@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# Real-compile control: one condition of checkpoint.c becomes invalid C. The copy goes through the compile step of the sweep, and the failure must be a
+# harness error and never a kill.
+tag=rule-mutant-uncompilable
+file=src/core/checkpoint.c
+anchor=if (total > length) {
+replace=if (total > ) {

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# Classification control: the api family needs the total; a run that stopped early is not a kill.
+family=api
+compile=0
+link=0
+run=1

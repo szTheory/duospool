@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# refused: flag bit 0 keeps the stored seal over an edit of a palette byte (area 19), so the state is damaged
+01130000015a

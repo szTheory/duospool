@@ -6,7 +6,8 @@
 # missing environment and label it). This is a LOCAL ONE-OFF RUN, NOT A CI CLAIM: it runs on one developer machine, under emulation when that
 # machine is not x86-64, and no GitHub Actions run exists. It never writes outside the repository's own build/ directory and a scratch output
 # directory, and it makes no remote write: the only network use is the container image pull and the apt package install inside the container.
-# usage: sh scripts/linux-repro            (LINUX_REPRO_PARTS="NAME ..." runs only the named parts; LINUX_REPRO_IMAGE overrides the image)
+# usage: sh scripts/linux-repro            (LINUX_REPRO_PARTS="NAME ..." runs only the named parts; LINUX_REPRO_IMAGE overrides the image;
+#   LINUX_REPRO_PLATFORM overrides the docker platform, default linux/amd64, for example linux/arm64 to run natively on an arm64 host)
 #   The working tree (without build/) is copied to a writable directory inside an ubuntu:24.04 linux/amd64 container, git safe.directory is set,
 #   and git, gcc, clang with its sanitizer runtime (libclang-rt-18-dev: the sanitizers stage links ASan and UBSan, and Ubuntu ships those runtimes
 #   apart from clang itself) and llvm-18 (the symbolizer), cmake, ninja, make, pkg-config, pkgconf (reads the installed package's duospool.pc, plan 06-05, D-236), binutils, perl, mawk, gawk and cc65 (the fixture assembler, from the Ubuntu archive) are installed. Parts, each printed as
@@ -22,6 +23,9 @@
 #                       (pkgconf or pkg-config named as a required tool) and sh scripts/pkg-install --out into the scratch directory of the container (the install, the allow-list, the relocation test and the leak scan on Linux)
 #     fuzz-liveness     sh scripts/fuzz liveness (plan 06-09; D-269): the fuzz preset (clang, libFuzzer from libclang-rt-18-dev) builds the loader harness, the engine must find each of the three plants (heap, shift, trap) within its window, the
 #                       replay driver must reproduce each crash file, a run without a plant must exit 0 and the fuzz build must be instrumented; the FUZZ_LIVENESS lines are printed. Evidence tier E0 (the pipeline is alive; nothing about the product)
+#   One part runs only when it is named in LINUX_REPRO_PARTS:
+#     mutant-sweep      sh scripts/check --stage mutant-sweep with cc = gcc on a clean build (plan 75-01): GNU ld and gcc give the sweep another link command and
+#                       another rule for objects ahead of archives; passes only on exit 0 with the MUTANT_SWEEP_STAGE ok line
 #   build/ is removed before every part (a cache from another compiler must never be judged). The awk and compiler versions in use are printed
 #   per part. A failing part prints the failing CHECK lines and the tail of its log; the full logs stay in the scratch directory named at the end.
 # stdout: banner, per-part lines, LINUX_REPRO RESULT PASS|FAIL, LINUX_REPRO_DURATION seconds
@@ -45,6 +49,7 @@ fi
 
 parts=${LINUX_REPRO_PARTS:-"default-awk mawk gawk gate-gcc gate-clang core-boundary-gcc release-gcc fuzz-liveness"}
 image=${LINUX_REPRO_IMAGE:-ubuntu:24.04}
+platform=${LINUX_REPRO_PLATFORM:-linux/amd64}
 out=$(mktemp -d)
 start=$(date +%s)
 
@@ -202,6 +207,24 @@ fuzz_part() {
   return 1
 }
 
+# sweep_part (plan 75-01; REFU-03): the mutant-sweep stage alone under gcc and GNU ld, on a clean build
+sweep_part() {
+  name=mutant-sweep
+  [ ! -d /work/build ] || find /work/build -depth -delete
+  select_cc gcc
+  echo "LINUX_REPRO part $name begins"
+  versions
+  echo "  ld   : $(ld --version | head -1)"
+  if sh scripts/check --stage mutant-sweep --timing > "/out/$name.log" 2>&1 && grep -q '^MUTANT_SWEEP_STAGE ok mutants=' "/out/$name.log"; then
+    grep -E '^(CHECK|TIMING|MUTANT_)' "/out/$name.log" | sed 's/^/  /'
+    echo "LINUX_REPRO $name PASS"
+    return 0
+  fi
+  tail -40 "/out/$name.log" | sed 's/^/  /'
+  echo "LINUX_REPRO $name FAIL"
+  return 1
+}
+
 for p in $PARTS; do
   case $p in
     default-awk) gate_part default-awk stock gcc || fail=1 ;;
@@ -212,6 +235,7 @@ for p in $PARTS; do
     core-boundary-gcc) core_part || fail=1 ;;
     release-gcc) release_part || fail=1 ;;
     fuzz-liveness) fuzz_part || fail=1 ;;
+    mutant-sweep) sweep_part || fail=1 ;;
     *) echo "LINUX_REPRO HARNESS unknown part $p"; exit 2 ;;
   esac
 done
@@ -220,18 +244,18 @@ INNER
 
 for p in $parts; do
   case $p in
-    default-awk | mawk | gawk | gate-gcc | gate-clang | core-boundary-gcc | release-gcc | fuzz-liveness) ;;
-    *) echo "usage: unknown part $p (parts: default-awk mawk gawk gate-gcc gate-clang core-boundary-gcc release-gcc fuzz-liveness)" >&2; rm -rf "$out"; exit 2 ;;
+    default-awk | mawk | gawk | gate-gcc | gate-clang | core-boundary-gcc | release-gcc | fuzz-liveness | mutant-sweep) ;;
+    *) echo "usage: unknown part $p (parts: default-awk mawk gawk gate-gcc gate-clang core-boundary-gcc release-gcc fuzz-liveness mutant-sweep)" >&2; rm -rf "$out"; exit 2 ;;
   esac
 done
 
-if docker run --rm --platform linux/amd64 -v "$root":/src:ro -v "$out":/out "$image" sh /out/inner.sh "$parts" > "$out/run.log" 2>&1; then r=0; else r=$?; fi
+if docker run --rm --platform "$platform" -v "$root":/src:ro -v "$out":/out "$image" sh /out/inner.sh "$parts" > "$out/run.log" 2>&1; then r=0; else r=$?; fi
 cat "$out/run.log"
 end=$(date +%s)
 npass=$(grep -c '^LINUX_REPRO [a-z-]* PASS$' "$out/run.log" || true)
 nfail=$(grep -c '^LINUX_REPRO [a-z-]* FAIL$' "$out/run.log" || true)
 nparts=$(printf '%s\n' "$parts" | wc -w | tr -d ' ')
-echo "LINUX_REPRO_DURATION $((end - start)) s (linux/amd64, one-off; emulated when the host is not x86-64)"
+echo "LINUX_REPRO_DURATION $((end - start)) s ($platform, one-off; emulated when the host has another architecture)"
 echo "LINUX_REPRO scratch logs: $out"
 echo "LINUX_REPRO note: these runs are the only gcc, mawk and gawk evidence of this repository so far; they are local one-offs, not a CI claim, and no CI run exists"
 if [ "$r" -eq 2 ]; then
