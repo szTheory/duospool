@@ -320,7 +320,8 @@ static int back_to_seed(void)
     }
     lf_destroy(&live);
     live = open_session();
-    if (live == NULL || lf_restore_snapshot(live, seed, state_size) != LF_OK) {
+    /* the next refusal is judged against the seed, so the fresh session must capture as it */
+    if (live == NULL || lf_restore_snapshot(live, seed, state_size) != LF_OK || !capture(after) || memcmp(after, seed, state_size) != 0) {
         return broken("a fresh instance did not restore the seed");
     }
     return 0;
