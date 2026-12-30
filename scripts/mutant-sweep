@@ -312,8 +312,10 @@ prepare() {
   make_templates "$2" "$3" "$1"
 }
 
+# side_files: the runner's inputs, with only the cases that a row of the table selects
 side_files() {
-  if sh "$here/conformance-run" inputs "$work/side" > "$work/side.log" 2>&1; then :; else
+  sf_cases=$(sweep_table | awk -F'\t' '$5 != "-" { printf "%s%s", sep, $5; sep = "|" }')
+  if sh "$here/conformance-run" inputs "$work/side" "$sf_cases" > "$work/side.log" 2>&1; then :; else
     cat "$work/side.log"
     harness "the side files of the runner could not be made"
   fi

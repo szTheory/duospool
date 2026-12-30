@@ -10,7 +10,8 @@
 #                                                  scripts/platform-verdict against tests/platform/windows.tsv; STATUS platform ok n=COUNT)
 #        conformance-run sanitize
 #        conformance-run fixtures [--only NAME]
-#        conformance-run inputs DIR          (only the side files of the run mode: cases.tsv, inputs.tsv, r1.tsv, rules-fields.txt, oracle.tsv, bankclass.tsv; plan 75-01)
+#        conformance-run inputs DIR [CASE_REGEX]  (only the side files of the run mode: cases.tsv, inputs.tsv, r1.tsv, rules-fields.txt, oracle.tsv, bankclass.tsv; plan 75-01.
+#                                                  With CASE_REGEX (awk ERE) cases.tsv holds only the cases whose file stem matches; no match is exit 2)
 #        conformance-run control DIR
 #        conformance-run control-signal DIR SIG
 #        conformance-run filter-cases CASES_TSV IDS_FILE OUT_TSV
@@ -85,7 +86,7 @@ LC_ALL=C; export LC_ALL
 here=$(cd "$(dirname "$0")" && pwd)
 
 usage() {
-  echo "usage: conformance-run run [--preset NAME] | platform --preset NAME | sanitize | fixtures [--only NAME] | inputs DIR | control DIR | control-signal DIR SIG | filter-cases CASES_TSV IDS_FILE OUT_TSV | toy-expect EXPECT OUT_BASE [REQUIRED] | toy-verdict RESULTS RED_IDS PASS_IDS | snapshot-host-hash EVIDENCE_DIR | trace-out-check BD | video-out-check BD |\
+  echo "usage: conformance-run run [--preset NAME] | platform --preset NAME | sanitize | fixtures [--only NAME] | inputs DIR [CASE_REGEX] | control DIR | control-signal DIR SIG | filter-cases CASES_TSV IDS_FILE OUT_TSV | toy-expect EXPECT OUT_BASE [REQUIRED] | toy-verdict RESULTS RED_IDS PASS_IDS | snapshot-host-hash EVIDENCE_DIR | trace-out-check BD | video-out-check BD |\
  audio-out-check BD | supervise --ids FILE --out FILE [--wall N] -- CMD ARGS..." >&2
   exit 2
 }
@@ -232,7 +233,16 @@ inputs_mode() {
   im_dir=$(cd "$1" && pwd)
   cd "$here/.."
   rm -f "$im_dir/cases.tsv" "$im_dir/inputs.tsv" "$im_dir/r1.tsv" "$im_dir/rules-fields.txt" "$im_dir/oracle.tsv" "$im_dir/oracle.err" "$im_dir/bankclass.tsv" "$im_dir/bankclass.err"
-  flatten_cases "$im_dir"
+  im_src=tests/conformance/cases
+  if [ -n "${2-}" ]; then
+    # flattening every case takes seconds of one core and the caller runs only the selected ones
+    im_list=$(ls "$im_src" | awk -v re="$2" -v dir="$im_src" '/\.toml$/ { stem = $0; sub(/\.toml$/, "", stem); if (stem ~ re) { print dir "/" $0 } }')
+    [ -n "$im_list" ] || { echo "HARNESS_ERROR no case file matches $2" >&2; exit 2; }
+    im_src=$(mktemp -d "$im_dir/cases.XXXXXX") || { echo "HARNESS_ERROR cannot create a directory under $im_dir" >&2; exit 2; }
+    # shellcheck disable=SC2086 (a case file name is lower case letters, digits and underscores)
+    cp $im_list "$im_src/"
+  fi
+  flatten_cases "$im_dir" "$im_src"
   flatten_inputs "$im_dir"
   side_files "$im_dir"
 }
@@ -1078,7 +1088,7 @@ case $1 in
   sanitize) shift; run_mode --sanitize "$@" ;;
   platform) shift; [ $# -eq 2 ] && [ "$1" = --preset ] || usage; run_mode --platform "$@" ;;
   fixtures) shift; fixtures_mode "$@" ;;
-  inputs) shift; [ $# -eq 1 ] || usage; inputs_mode "$1"; exit 0 ;;
+  inputs) shift; { [ $# -eq 1 ] || [ $# -eq 2 ]; } || usage; inputs_mode "$@"; exit 0 ;;
   control) shift; [ $# -eq 1 ] || usage; control_mode "$1" ;;
   control-signal) shift; [ $# -eq 2 ] || usage; control_mode "$1" "$2" ;;
   filter-cases) shift; [ $# -eq 3 ] || usage; filter_cases "$1" "$2" "$3"; exit 0 ;;
