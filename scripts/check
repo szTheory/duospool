@@ -1242,17 +1242,20 @@ stage_checkpoint_fuzz() {
   if state_alarm 60 "$cf_bin" > "$tmp/checkpoint-fuzz.out" 2>&1; then cf_r=0; else cf_r=$?; fi
   if [ "$cf_r" -ne 0 ]; then
     cat "$tmp/checkpoint-fuzz.out"
+    [ "$cf_r" -ne 142 ] || echo "CHECKPOINT_FUZZ_TIMEOUT the seeded run passed 60 s"
     [ "$cf_r" -eq 2 ] && return 2
     return 1
   fi
   cf_secs=$(( $(date +%s) - cf_t0 ))
   if state_alarm 60 "$cf_bin" --iterations 64 --no-reseal > "$tmp/checkpoint-noreseal.out" 2>&1; then cf_r=0; else cf_r=$?; fi
+  [ "$cf_r" -ne 142 ] || echo "CHECKPOINT_FUZZ_TIMEOUT the run without resealing passed 60 s"
   if [ "$cf_r" -ne 1 ] || ! grep -qx 'CHECKPOINT_FUZZ_VACUOUS accepted=0' "$tmp/checkpoint-noreseal.out"; then
     echo "CONTROL BROKEN checkpoint-fuzz-no-reseal (exit $cf_r, wanted 1 with CHECKPOINT_FUZZ_VACUOUS accepted=0)"
     sed 's/^/  /' "$tmp/checkpoint-noreseal.out"
     return 1
   fi
   if state_alarm 60 "$cf_bin" --iterations 64 --plant drift > "$tmp/checkpoint-plant.out" 2>&1; then cf_r=0; else cf_r=$?; fi
+  [ "$cf_r" -ne 142 ] || echo "CHECKPOINT_FUZZ_TIMEOUT the planted run passed 60 s"
   if [ "$cf_r" -ne 1 ] || ! grep -qx 'INVARIANT checkpoint: a refused input changed the live session' "$tmp/checkpoint-plant.out"; then
     echo "CONTROL BROKEN checkpoint-fuzz-plant-drift (exit $cf_r, wanted 1 with the refusal invariant)"
     sed 's/^/  /' "$tmp/checkpoint-plant.out"
