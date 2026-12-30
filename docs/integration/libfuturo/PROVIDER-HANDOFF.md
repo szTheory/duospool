@@ -2,8 +2,9 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors -->
 # DuoSpool browser provider hand-off (v1.25-handoff.1)
 
-For the LibFuturo project. This describes one build of the DuoSpool browser provider. It approves nothing and changes no LibFuturo file. Nothing from it is
-published: no release, tag or download holds these files.
+For the LibFuturo project. This describes one build of the DuoSpool browser provider. It approves nothing and changes no LibFuturo file. This build is not
+published: no release, tag or download holds it. `pce-module.mjs`, `facade.mjs` and `candidate.mjs` are byte-identical to those in the published
+`v1.24-preview.2` provider; its `candidate.wasm` differs.
 
 Each fact is labelled **[run]** (observed in the run that proved these bytes), **[source]** (read in source, not observed) or **[not shown]**.
 
@@ -32,7 +33,9 @@ sh hosts/libfuturo/web/build-provider.sh v1.25-handoff.1 LIBFUTURO_CHECKOUT NEW_
 sh hosts/libfuturo/web/proof.sh NEW_OUTPUT LIBFUTURO_CHECKOUT
 ```
 
-A build from any later commit has another `buildId` and other bytes.
+A build from any later commit has another `buildId` and another `candidate.wasm`. The other three files can stay the same, so tell builds apart by `buildId`.
+
+The module needs a host with WebAssembly memory64 [source].
 
 ## A provider update orphans saved states
 
@@ -45,6 +48,7 @@ Any provider update orphans saved states. There is no migration.
 ## Limits
 
 - **Session counter.** A session stops after 1,000,000 advances, about 4 h 38 min at 59.826 fps.
+  - The stop covers a whole play-through resumed from states, not one sitting: a state saved at the stop restores and cannot advance [source].
   - The count travels in a state. With the count set by hand to 999999 and restored, one advance succeeded and the next returned -1; with 999998, two
     succeeded and the third returned -1 [run].
   - A restore keeps the larger of the live and saved counts, so rewinding gives no advances back [source]. The proof restores those counts only into new
@@ -67,7 +71,7 @@ Any provider update orphans saved states. There is no migration.
 
 | Tier | What was run | Does not prove |
 |------|--------------|----------------|
-| E0 | Authored fixtures, one macOS arm64 host, Node v26.10.0, both console configurations. After a capture at frame 45, a new module and a second process gave the same 60 frames of picture, left, right and sample counts, and the same capture bytes at the end; in the new module, guest units and machine time matched too. Separately, the module's stereo over 60 frames from load matched a native build of the same adapter, and LibFuturo's `fp run` state check passed [run]. | Anything about a browser, a worker, another host, hardware behavior or any published game [not shown] |
+| E0 | Authored fixtures, one macOS arm64 host, Node v26.10.0, both console configurations. After a capture at frame 45, a new module and a second process gave the same 60 frames of picture, left, right and sample counts, and the same capture bytes at the end; in the new module, guest units and machine time matched too. Separately, the module's stereo over 60 frames from load matched a native build of the same adapter in the default configuration, and LibFuturo's `fp run` state check passed [run]. | Anything about a browser, a worker, another host, hardware behavior or any published game [not shown] |
 
 **Capture cost, Node only** (Apple M5 Pro, load average 72.0, 77.8, 70.9, n=1000, 95857 bytes) [run]:
 
