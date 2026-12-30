@@ -1873,8 +1873,8 @@ jobs.
 
 ## Review: refusal hardening stages (phase 75, 2026-12-29)
 
-Local wall seconds on a loaded developer machine (macOS arm64, Apple clang, not CI). **Hosted: not yet measured**; the pull request of phase 75 is the
-first hosted run of both stages, and the numbers belong here before it merges.
+Local wall seconds on a loaded developer machine (macOS arm64, Apple clang, not CI), as measured before the review. The hosted figures and the changes
+that followed are under the table.
 
 | Stage | What it runs | Local wall (not CI) | Load average (18 cores) |
 |-------|--------------|---------------------|-------------------------|
@@ -1887,3 +1887,22 @@ first hosted run of both stages, and the numbers belong here before it merges.
   reload), so the iteration count is the lever if the hosted figure is high.
 - `fuzz-replay` also replays the six checkpoint seeds now: the whole stage took 14 s (load about 24) and 28 s (load about 83).
 - The weekly `staged.yml` has one more job, `fuzz-checkpoint` (300 s of libFuzzer plus the tool setup). It is not on the pull request path.
+
+### Hosted figures (pull request 23, ubuntu-24.04)
+
+| Run | Job | `mutant-sweep` stage (sweep) | `checkpoint-fuzz` stage | `Gate` step | Compiler step after it |
+|-----|-----|------------------------------|-------------------------|-------------|------------------------|
+| 52634319746 (passed) | both | 70 to 75 s (58 to 61 s) | not recorded | job totals 24 min 30 s (gawk), 23 min 25 s (mawk) | |
+| 52644247316 (cancelled) | `gate-gawk` | 91 s (76 s) | 7 s | 22 min 14 s, passed | gcc, 2 min 23 s; the job reached its 25-minute limit |
+| 52644247316 (cancelled) | `gate-mawk` | 57 s (48 s) | 5 s | 13 min 23 s, passed | clang, 1 min 26 s |
+
+The sweep was at or over its 60 s budget on every hosted job but one. `checkpoint-fuzz` is small there, so its iteration count stays.
+
+### Changes after the review (not yet measured on a hosted runner)
+
+- Fewer cases per mutant, as the budget rule says. A `snapshot.c` or `beam.c` mutant runs the `snapshot_refusal` cases first and is done if they fail
+  (138 of 159); only the cases the sweep runs are flattened; the identity mutants share the mutant pool; the stop control waits 2 s, not 5 s.
+- Verdicts over the 222 mutants are unchanged, except that one mutant formerly pinned as equivalent is now killed by a new case (204 killed,
+  18 equivalent). Local sweep, not CI: 92 s before, 23 to 25 s after, at load averages of 94 to 144 on 18 cores; the whole stage took 41 s at about 110.
+- The gcc and clang build-and-conformance steps left the two gate jobs for a third parallel job, `compilers`, which the `gate` check also requires.
+  The work-job limit went from 25 to 35 minutes. No coverage moved out of the pull-request path.
