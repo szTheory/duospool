@@ -2200,6 +2200,12 @@ static void ed_sprite4_vdw(uint8_t *b)
     ed_spr_pend_vdw(b);
     b[sk_payload_off(RG_BEAM) + 24u] = 4u;
 }
+/* stage 3 with the other legal line count: only the stage check answers field here, without it the frame length check answers profile (262 and 263 differ in bit 0 of the low byte) */
+static void ed_stage3_other_lines(uint8_t *b)
+{
+    b[sk_payload_off(RG_BEAM) + 8u] = 3u;
+    b[sk_payload_off(RG_BEAM) + 16u] ^= 0x01u;
+}
 static void ed_vdpend2_ahead(uint8_t *b)
 {
     ed_ev_vd_ahead(b);
@@ -2484,6 +2490,7 @@ static const struct {
     {"line-over-near", M_EDIT, ed_li_over_near},
     {"line-limit-near", M_EDIT, ed_li_limit_near},
     {"sprite-4-vdw", M_EDIT, ed_sprite4_vdw},
+    {"stage-3-other-lines", M_EDIT, ed_stage3_other_lines},
     {"vd-pending-2-ahead", M_EDIT, ed_vdpend2_ahead},
     {"lat-div-0-in-window", M_EDIT, ed_ld_0_in_window},
     {"time0-vd-none", M_EDIT, ed_time0_vd_none},
