@@ -579,7 +579,7 @@ case_stop() {
   kill -s ALRM "$st_sup"
   if wait "$st_sup"; then st_r=0; else st_r=$?; fi
   st_i=0
-  while kill -0 "$st_pid" 2> /dev/null && [ "$st_i" -lt 50 ]; do
+  while kill -0 "$st_pid" 2> /dev/null && [ "$st_i" -lt 20 ]; do
     st_i=$((st_i + 1))
     sleep 0.1
   done
