@@ -466,7 +466,7 @@ async function modeCost(dir, romPath) {
     return `min=${sorted[0].toFixed(3)} p50=${rank(0.5)} p95=${rank(0.95)} p99=${rank(0.99)} max=${rank(1)}`;
   };
   console.log(`CAPTURE_COST cpu="${cpus()[0].model}" platform=${platform()} arch=${arch()} node=${process.version} ` +
-    `load=${loadavg().map(value => value.toFixed(1)).join(',')} state_bytes=${state.length} n=${captures.length} ` +
+    `load=${loadavg().map(value => value.toFixed(1)).join(',')} state_bytes=${state.length} n=${captures.length} frames_between=0 ` +
     `capture_ms ${spread(captures)} restore_ms ${spread(restores)}`);
 }
 

@@ -50,9 +50,27 @@ profile=$(field profile)
 for r in "$rev" "$lf_rev"; do
   printf '%s\n' "$r" | grep -Eq '^[0-9a-f]{40}$' || fail "provider.json holds a malformed revision"
 done
+# the sums list exactly the four provider files (an empty or short list would check nothing), and provider.json states the same files
+listed=$(awk '{ print $2 }' "$provider/PROVIDER-SHA256SUMS" | sort | tr '\n' ' ')
+[ "$listed" = "candidate.mjs candidate.wasm facade.mjs pce-module.mjs " ] ||
+  fail "PROVIDER-SHA256SUMS does not list exactly the four provider files"
 while read -r want name; do
   [ "$(sha_of "$provider/$name")" = "$want" ] || fail "$name does not match PROVIDER-SHA256SUMS"
 done < "$provider/PROVIDER-SHA256SUMS"
+node -e '
+  const { readFileSync } = require("node:fs");
+  const { createHash } = require("node:crypto");
+  const dir = process.argv[1];
+  const files = require(dir + "/provider.json").files;
+  if (!Array.isArray(files) || files.map(f => f.name).sort().join(" ") !== "candidate.mjs candidate.wasm facade.mjs pce-module.mjs") process.exit(1);
+  for (const f of files) {
+    const bytes = readFileSync(dir + "/" + f.name);
+    if (f.bytes !== bytes.length || f.sha256 !== createHash("sha256").update(bytes).digest("hex")) process.exit(1);
+  }
+' "$provider" || fail "the files in provider.json differ from the provider directory"
+# the harness and the second-build recipe run from this working tree: they must be the ones the provider's revision holds
+git -C "$root" diff --quiet "$rev" -- hosts/libfuturo/web ||
+  fail "hosts/libfuturo/web differs from the provider's sourceRevision"
 
 # capability_ok FILE: the provider.json FILE states save-state support as the boolean true
 capability_ok() {
@@ -298,4 +316,4 @@ node "$here/proof-states.mjs" refuse "$provider" "$work/other" "$work/lf-resume.
   fail "the refusals of the built module"
 node "$here/proof-states.mjs" cost "$provider" "$work/lf-resume.pce" || fail "the capture cost"
 
-echo "PROVIDER_PROOF ok buildId=$build_id configs=2 audio=48000 parity=1 states=pass refusals=pass evidence=E0-repeatability-only"
+echo "PROVIDER_PROOF ok buildId=$build_id configs=2 audio=48000 parity=1 states=pass refusals=pass wasm=$(sha_of "$provider/candidate.wasm") evidence=E0-repeatability-only"
