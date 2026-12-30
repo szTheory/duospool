@@ -6,13 +6,16 @@
 # console configurations at 48000 Hz, the refusal of another rate, the build identifier, audio parity with a native build of the
 # same adapter revision against the same LibFuturo header, and the save-state check. `fp run` treats a module without save states as
 # no failure, so the check is judged here, and each judge is also run on an input it must reject. What `fp run` cannot show (stereo,
-# guest units, machine time, a second process) proof-states.mjs checks on the module itself.
+# guest units, machine time, a second process) proof-states.mjs checks on the module itself, with the refusal of damaged states and
+# of states of another content, console, build and target, and it records what a capture and a restore cost. The proof builds the
+# other build itself and writes the other-target states with a native build. No gate job runs it.
 #
 # usage: proof.sh PROVIDER_DIR LIBFUTURO_CHECKOUT
 # exit  : 0 pass | 1 a check failed | 2 usage
 #
-# Needs node, ca65, ld65, cc (little-endian host) and a LibFuturo checkout holding the revision named in provider.json; the checkout is only read. Every
-# result is E0 repeatability and integration evidence only. The scratch directory is left in TMPDIR and its path is printed.
+# Needs node, ca65, ld65, cc (little-endian host), a LibFuturo checkout holding the revision named in provider.json (only read) and,
+# for the second provider, what build-provider.sh needs: Docker with the pinned image and a clean source tree. Every result is E0
+# repeatability and integration evidence only. The scratch directory is left in TMPDIR and its path is printed.
 set -eu
 LC_ALL=C; export LC_ALL
 
@@ -279,4 +282,20 @@ node "$here/proof-states.mjs" continue "$provider" "$work/lf-resume.pce" "$work/
 node "$here/proof-states.mjs" resume "$provider" "$work/lf-resume.pce" "$work/states" ||
   fail "the continuation of the built module in a second process"
 
-echo "PROVIDER_PROOF ok buildId=$build_id configs=2 audio=48000 parity=1 states=pass evidence=E0-repeatability-only"
+# Refusals on the built module. The other build is this provider's revision under another version; the other target is a native
+# build of the same adapter that carries this provider's build identifier, so that only the target differs.
+sh "$here/build-provider.sh" v0.0-other "$lf_checkout" "$work/other" "$rev" || fail "the second provider build"
+echo "proof: other provider at $work/other" >&2
+cc -std=c11 -O2 -fwrapv -DLF_BUILD_ID="\"$build_id\"" -I"$work/duo/include" -I"$work/duo/src/core" -I"$work/duo/hosts/libfuturo" \
+  "$work"/duo/src/core/*.c "$work"/duo/src/api/*.c "$work/duo/hosts/libfuturo/libfuturo_adapter.c" \
+  "$work/duo/hosts/libfuturo/fitcheck.c" -o "$work/fitcheck-stamped" || fail "the native build with the provider's build identifier"
+mkdir "$work/native-states"
+"$work/fitcheck-stamped" --rom "$work/lf-resume.pce" --continuation-write "$work/native-states" > "$work/native-states.out" 2>&1 || {
+  cat "$work/native-states.out" >&2
+  fail "writing the native states"
+}
+node "$here/proof-states.mjs" refuse "$provider" "$work/other" "$work/lf-resume.pce" "$work/consumer-io.pce" "$work/native-states" ||
+  fail "the refusals of the built module"
+node "$here/proof-states.mjs" cost "$provider" "$work/lf-resume.pce" || fail "the capture cost"
+
+echo "PROVIDER_PROOF ok buildId=$build_id configs=2 audio=48000 parity=1 states=pass refusals=pass evidence=E0-repeatability-only"

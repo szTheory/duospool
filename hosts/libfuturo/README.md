@@ -75,8 +75,10 @@ memory64.
 
 The headless proof drives the built files through LibFuturo's `fp run` at
 48000 Hz in both console configurations, requires its save-state check to pass,
-and compares the module's audio with a native build of the same adapter. It
-needs `node`, `ca65`, `ld65` and `cc`:
+and compares the module's audio with a native build of the same adapter. It also
+checks continuation and refusals on the module itself. It needs `node`, `ca65`,
+`ld65` and `cc` and, because it builds a second provider, what the build script
+needs: Docker with the pinned image and a clean source tree:
 
 ```
 sh hosts/libfuturo/web/proof.sh PROVIDER_DIR LIBFUTURO_CHECKOUT
