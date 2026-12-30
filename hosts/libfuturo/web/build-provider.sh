@@ -13,6 +13,7 @@
 #
 # The build runs offline in the pinned Emscripten image, which must already be present. The scratch directory is left in TMPDIR and
 # its path is printed. Output: the four provider files, provider.json and PROVIDER-SHA256SUMS. The same inputs give the same bytes.
+# saveStates in provider.json is what web/probe-states.mjs of the built revision finds in the built module, run inside the image.
 set -eu
 LC_ALL=C; export LC_ALL
 
@@ -113,6 +114,10 @@ emcc $flags \
   -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP16,UTF8ToString,stringToUTF8,lengthBytesUTF8 \
   -o /out/candidate.mjs
 emcc --version | head -n 1 > /out/toolchain.txt
+# probe the save-state support of the built module, with its four files lying together as they ship
+probe=$(mktemp -d)
+cp /out/candidate.mjs /out/candidate.wasm /src/core/hosts/libfuturo/web/facade.mjs /src/core/hosts/libfuturo/web/pce-module.mjs "$probe/"
+"${EMSDK_NODE:-node}" /src/core/hosts/libfuturo/web/probe-states.mjs "$probe" /out/save-states.txt
 BUILD
 
 cp "$scratch/core/hosts/libfuturo/web/facade.mjs" "$scratch/core/hosts/libfuturo/web/pce-module.mjs" "$scratch/out/"
@@ -120,6 +125,11 @@ for f in $files; do
   [ -s "$scratch/out/$f" ] || fail "the build did not produce $f"
 done
 toolchain=$(tr -d '"\\' < "$scratch/out/toolchain.txt")
+save_states=$(cat "$scratch/out/save-states.txt") || fail "the build did not probe the module"
+case $save_states in
+  true | false) ;;
+  *) fail "the capability probe wrote neither true nor false" ;;
+esac
 
 mkdir "$out"
 for f in $files; do
@@ -147,7 +157,7 @@ file_entry() {
   printf '  "audioRate": 48000,\n'
   printf '  "audioChannels": 2,\n'
   printf '  "saveMedia": false,\n'
-  printf '  "saveStates": false,\n'
+  printf '  "saveStates": %s,\n' "$save_states"
   printf '  "files": [\n'
   file_entry pce-module pce-module.mjs ,
   file_entry pce-wasm candidate.wasm ,

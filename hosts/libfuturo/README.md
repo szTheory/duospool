@@ -72,8 +72,9 @@ difference stops the build), and builds with the unpatched bridge. The output is
 memory64.
 
 The headless proof drives the built files through LibFuturo's `fp run` at
-48000 Hz in both console configurations, and compares the module's audio with a
-native build of the same adapter. It needs `node`, `ca65`, `ld65` and `cc`:
+48000 Hz in both console configurations, requires its save-state check to pass,
+and compares the module's audio with a native build of the same adapter. It
+needs `node`, `ca65`, `ld65` and `cc`:
 
 ```
 sh hosts/libfuturo/web/proof.sh PROVIDER_DIR LIBFUTURO_CHECKOUT
@@ -137,8 +138,9 @@ with another build identifier refused all of those files.
 **Not covered.** Save media is not provided, so a player that quits without
 taking a state loses its progress. The evidence is E0, from the native gate
 build on the host that runs it; nothing here is shown for a state moved between
-hosts or targets. Save states of the wasm64 browser provider are not yet proved,
-and its `provider.json` still says `"saveStates": false`.
+hosts or targets. The `saveStates` value in the browser provider's
+`provider.json` is what a probe of the built module finds. Continuation and
+refusals of the wasm64 module's save states are not yet proved.
 
 ## Console default
 

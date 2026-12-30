@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
 #
-# proof.sh - headless proof of a built provider through LibFuturo's `fp run`, on the owned consumer_io fixture: both console
-# configurations at 48000 Hz, the refusal of another rate, the build identifier, and audio parity with a native build of the same
-# adapter revision against the same LibFuturo header.
+# proof.sh - headless proof of a built provider through LibFuturo's `fp run`, on the owned consumer_io and lf_resume fixtures: both
+# console configurations at 48000 Hz, the refusal of another rate, the build identifier, audio parity with a native build of the
+# same adapter revision against the same LibFuturo header, and the save-state check. `fp run` treats a module without save states as
+# no failure, so the check is judged here, and each judge is also run on an input it must reject.
 #
 # usage: proof.sh PROVIDER_DIR LIBFUTURO_CHECKOUT
 # exit  : 0 pass | 1 a check failed | 2 usage
@@ -49,11 +50,32 @@ while read -r want name; do
   [ "$(sha_of "$provider/$name")" = "$want" ] || fail "$name does not match PROVIDER-SHA256SUMS"
 done < "$provider/PROVIDER-SHA256SUMS"
 
+# capability_ok FILE: the provider.json FILE states save-state support as the boolean true
+capability_ok() {
+  node -e 'if (require(process.argv[1]).saveStates !== true) process.exit(1)' "$1"
+}
+
+# judge_state REPORT FRAME: the save-state check of the `fp run` report passed, at FRAME, on a state that is not empty
+judge_state() {
+  node -e '
+    const [file, frame] = process.argv.slice(1);
+    const s = require(file).state;
+    if (!s || s.status !== "pass" || !(s.bytes > 0) || s.frame !== Number(frame)) {
+      console.error("state check: " + JSON.stringify(s));
+      process.exit(1);
+    }
+    console.log("STATE ok report=" + require("node:path").basename(file) + " frame=" + s.frame + " bytes=" + s.bytes);
+  ' "$1" "$2"
+}
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/duospool-proof.XXXXXXXX")
 work=$(CDPATH='' cd -- "$work" && pwd -P)
 echo "proof: scratch $work" >&2
+capability_ok "$provider/provider.json" || fail "provider.json does not state save-state support"
+node "$here/probe-states.mjs" "$provider" "$work/probe.txt" || fail "the capability probe of the built module"
+[ "$(cat "$work/probe.txt")" = true ] || fail "the built module has no save states"
 mkdir "$work/duo" "$work/lf"
-git -C "$root" archive --output="$work/duo.tar" "$rev" fixtures/src/consumer_io.s fixtures/lib
+git -C "$root" archive --output="$work/duo.tar" "$rev" fixtures/src/consumer_io.s fixtures/src/lf_resume.s fixtures/lib
 git -C "$lf_checkout" archive --output="$work/lf.tar" "$lf_rev" scripts examples/browser-player package.json
 tar -xf "$work/duo.tar" -C "$work/duo"
 tar -xf "$work/lf.tar" -C "$work/lf"
@@ -62,15 +84,22 @@ ca65 --cpu huc6280 -D ROMBANKS=32 -I "$work/duo/fixtures/lib" "$work/duo/fixture
 ld65 -C "$work/duo/fixtures/lib/hucard.cfg" -D ROMBANKS=32 "$work/consumer-io.o" -o "$work/consumer-io.pce"
 [ "$(sha_of "$work/consumer-io.pce")" = 76abddfa1fef24c07df054c846b931eeccd2d71c65bb76f2e56e951c83fe69bb ] ||
   fail "the assembled consumer-io fixture hash differs"
+ca65 --cpu huc6280 -D ROMBANKS=32 -I "$work/duo/fixtures/lib" "$work/duo/fixtures/src/lf_resume.s" -o "$work/lf-resume.o"
+ld65 -C "$work/duo/fixtures/lib/hucard.cfg" -D ROMBANKS=32 "$work/lf-resume.o" -o "$work/lf-resume.pce"
+[ "$(sha_of "$work/lf-resume.pce")" = ceda55990f823cb45ac2a7a9c8e87a8accdc7c2f6295aeed636af78a80b46eef ] ||
+  fail "the assembled lf-resume fixture hash differs"
 printf '30-89 0x01\n150-209 0x02\n' > "$work/input.txt"
 
-# fp_run NAME CONFIG RATE [ARGS...]: one `fp run` of the provider; the report goes to NAME.json and the exit status to fp_code
+# fp_run NAME CONFIG RATE [ARGS...]: one `fp run` of fp_module on fp_content; the report goes to NAME.json and the exit status to
+# fp_code. A control points fp_module at a module that wraps the provider's.
+fp_module=$provider/pce-module.mjs
+fp_content=$work/consumer-io.pce
 fp_run() {
   fp_name=$1
   fp_config=$2
   fp_rate=$3
   shift 3
-  if node "$work/lf/scripts/fp" run --module "$provider/pce-module.mjs" --content "$work/consumer-io.pce" \
+  if node "$work/lf/scripts/fp" run --module "$fp_module" --content "$fp_content" \
     --profile "$profile" --config "$fp_config" --audio-rate "$fp_rate" --max-content 1048576 "$@" \
     > "$work/$fp_name.json" 2> "$work/$fp_name.err"; then fp_code=0; else fp_code=$?; fi
 }
@@ -99,6 +128,7 @@ for config in duospool-hucard-default duospool-hucard-pc-engine; do
     console.log("FP_RUN ok config=" + config + " frames=" + r.frames + " samples=" + r.audio.samples + " video=" + r.video.hash +
       " audio=" + r.audio.hash);
   ' "$work/$config.json" "$config" "$build_id" "$work/$config.wav" || fail "the fp run report for $config"
+  judge_state "$work/$config.json" 300 || fail "the save-state check for $config"
 done
 
 fp_run refused duospool-hucard-default 111862 --frames 1
@@ -152,4 +182,61 @@ node -e '
   console.log("PARITY ok frames=60 samples=" + mono.length / 2 + " native=module");
 ' "$work/native.pcm" "$work/parity.wav" || fail "the module audio differs from the native build"
 
-echo "PROVIDER_PROOF ok buildId=$build_id configs=2 audio=48000 parity=1 evidence=E0-repeatability-only"
+# Save states on lf_resume, whose picture and sound move (consumer_io shows a still screen, which a restore that does nothing also
+# continues). I, then II held across the capture at frame 45, then I again, so video and audio change after the capture point.
+fp_content=$work/lf-resume.pce
+printf '20-39 0x01\n40-59 0x02\n70-79 0x01\n' > "$work/resume-input.txt"
+# state_run NAME CONFIG: the save-state check of `fp run` on lf_resume, captured at frame 45 and replayed to frame 105
+state_run() {
+  fp_run "$1" "$2" 48000 --frames 105 --state-at 45 --repeat 1 --input "$work/resume-input.txt"
+}
+for config in duospool-hucard-default duospool-hucard-pc-engine; do
+  state_run "resume-$config" "$config"
+  if [ "$fp_code" -ne 0 ]; then
+    cat "$work/resume-$config.json" "$work/resume-$config.err" >&2
+    fail "fp run exit $fp_code on lf_resume for $config"
+  fi
+  judge_state "$work/resume-$config.json" 45 || fail "the save-state check on lf_resume for $config"
+done
+
+# Controls. A shim is a module that builds the provider's and replaces one export on the built instance.
+provider_url=$(node -e 'process.stdout.write(require("node:url").pathToFileURL(process.argv[1]).href)' "$provider/pce-module.mjs")
+# shim NAME EXPORT VALUE: write $work/shim-NAME/pce-module.mjs, in which EXPORT returns VALUE
+shim() {
+  mkdir "$work/shim-$1"
+  cat > "$work/shim-$1/pce-module.mjs" <<SHIM
+import built from "$provider_url";
+export default async options => {
+  const core = await built(options);
+  core.$2 = () => $3;
+  return core;
+};
+SHIM
+}
+
+# a module without save states: the probe must say false, `fp run` passes it, and the judge must reject that report
+shim nosize _lfweb_snapshot_size -2
+node "$here/probe-states.mjs" "$work/shim-nosize" "$work/shim-nosize/probe.txt" || fail "the probe of the shim without a snapshot size"
+[ "$(cat "$work/shim-nosize/probe.txt")" = false ] || fail "control: the probe accepted a module without a snapshot size"
+echo "CONTROL red name=probe-nosize"
+fp_module=$work/shim-nosize/pce-module.mjs
+state_run shim-nosize-run duospool-hucard-default
+fp_module=$provider/pce-module.mjs
+[ "$fp_code" -eq 0 ] || fail "fp run exit $fp_code on the shim without a snapshot size, expected 0"
+node -e 'if (require(process.argv[1]).state.status !== "unsupported") process.exit(1)' "$work/shim-nosize-run.json" ||
+  fail "the shim without a snapshot size did not report the state check as unsupported"
+if judge_state "$work/shim-nosize-run.json" 45 2> "$work/shim-nosize-run.judge"; then
+  fail "control: the state judge accepted an unsupported state check"
+fi
+echo "CONTROL red name=judge-unsupported"
+
+# a provider.json that states no save states
+node -e '
+  const { readFileSync, writeFileSync } = require("node:fs");
+  const [from, to] = process.argv.slice(1);
+  writeFileSync(to, JSON.stringify({ ...JSON.parse(readFileSync(from, "utf8")), saveStates: false }));
+' "$provider/provider.json" "$work/provider-false.json"
+if capability_ok "$work/provider-false.json"; then fail "control: a provider.json without save states was accepted"; fi
+echo "CONTROL red name=capability-false"
+
+echo "PROVIDER_PROOF ok buildId=$build_id configs=2 audio=48000 parity=1 states=pass evidence=E0-repeatability-only"
