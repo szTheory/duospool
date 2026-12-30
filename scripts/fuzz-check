@@ -7,11 +7,11 @@
 # that printed nothing, and a replay in which one target only ever refused or only ever accepted (a vacuous replay proves nothing). It judges the form of a corpus and a log, never what an input does: that is the replay under ASan and UBSan. Evidence tier E0 (a check of text).
 # usage: fuzz-check [--expect CODE[,CODE...]] [--root DIR] [--replay-log FILE] [--opts FILE]
 #   --root DIR         the root that holds tests/fuzz (default: the repository root)
-#   --replay-log FILE  the REPLAY lines of one replay run (ds_fuzz_replay stdout, both targets); omitted: the static layers only
+#   --replay-log FILE  the REPLAY lines of one replay run (ds_fuzz_replay stdout, all targets); omitted: the static layers only
 #   --opts FILE        test plumbing for the mini-root controls (tests/gate/fuzz-check/CASE/opts): lines KEY VALUE with KEY one of seed_bytes regress_bytes seed_count regress_count total_bytes (a cap in place of the real one, so a control
 #                      needs no half-megabyte file) and replay_log (a path relative to the opts file, the same as --replay-log). The real stage never passes it.
 # The corpus (D-268): tests/fuzz/seeds/TARGET/*.hex (at most 24 files of at most 1024 bytes each), tests/fuzz/regress/TARGET/NNNN-SHA12.hex (at most 64 files of at most 4096 decoded bytes), tests/fuzz/plant/*.hex (the plant triggers, the seed cap), tests/fuzz/regress/MANIFEST, at most
-#   524,288 bytes in all; TARGET is loader or script. A hex file is ASCII text: comment lines that start with a hash (the first five lines carry the 0BSD SPDX identifier and the holder line) and lines of at most 64 lowercase hex digits, an even count per line, no empty line.
+#   524,288 bytes in all; TARGET is loader, script or checkpoint. A hex file is ASCII text: comment lines that start with a hash (the first five lines carry the 0BSD SPDX identifier and the holder line) and lines of at most 64 lowercase hex digits, an even count per line, no empty line.
 #   MANIFEST is a TSV (comment lines allowed): file (relative to tests/fuzz/regress), sha256 of the decoded bytes, decoded byte count, origin, class. It has no fixed-in column. NAME-SHA12 in a file name is the first 12 digits of that sha256.
 # Codes (printed verbatim): FUZZ_TARGET_NO_SEEDS FUZZ_MANIFEST_DRIFT FUZZ_FILE_TOO_BIG FUZZ_BAD_HEX FUZZ_NO_SPDX FUZZ_DUP_ROW FUZZ_UNKNOWN_TARGET FUZZ_REPLAY_EMPTY FUZZ_OUTCOME_VACUOUS
 # Every rule line carries a trailing tag comment rule-NAME; the selftest mutations delete the tagged lines of a copy of this script and show the matching control flip.
@@ -125,8 +125,10 @@ fi
 : > "$tmp/sizes"
 n_seed_loader=0
 n_seed_script=0
+n_seed_checkpoint=0
 n_regress_loader=0
 n_regress_script=0
+n_regress_checkpoint=0
 n_plant=0
 total_bytes=0
 while IFS= read -r f; do
@@ -138,11 +140,13 @@ while IFS= read -r f; do
     tests/fuzz/regress/MANIFEST) continue ;;
     tests/fuzz/seeds/loader/*.hex) n_seed_loader=$((n_seed_loader + 1)) ;;
     tests/fuzz/seeds/script/*.hex) n_seed_script=$((n_seed_script + 1)) ;;
+    tests/fuzz/seeds/checkpoint/*.hex) n_seed_checkpoint=$((n_seed_checkpoint + 1)) ;;
     tests/fuzz/regress/loader/*.hex) n_regress_loader=$((n_regress_loader + 1)) ;;
     tests/fuzz/regress/script/*.hex) n_regress_script=$((n_regress_script + 1)) ;;
+    tests/fuzz/regress/checkpoint/*.hex) n_regress_checkpoint=$((n_regress_checkpoint + 1)) ;;
     tests/fuzz/plant/*.hex) n_plant=$((n_plant + 1)) ;;
     tests/fuzz/seeds/*/*.hex|tests/fuzz/regress/*/*.hex)
-      v "$rel" FUZZ_UNKNOWN_TARGET 0 "the target directory is neither loader nor script, so the stage never replays this file" # rule-unknown-target
+      v "$rel" FUZZ_UNKNOWN_TARGET 0 "the target directory is not loader, script or checkpoint, so the stage never replays this file" # rule-unknown-target
       ;;
     *)
       v "$rel" FUZZ_BAD_HEX 0 "a corpus file is a .hex file in a target directory (or the MANIFEST)" # rule-corpus-name
@@ -160,12 +164,15 @@ done < "$tmp/files"
 # a target with no seed is a fuzz target that replays nothing (an empty regress directory is legal)
 [ "$n_seed_loader" -gt 0 ] || v tests/fuzz/seeds/loader FUZZ_TARGET_NO_SEEDS 0 "the loader target has no seed file" # rule-no-seeds
 [ "$n_seed_script" -gt 0 ] || v tests/fuzz/seeds/script FUZZ_TARGET_NO_SEEDS 0 "the script target has no seed file" # rule-no-seeds
+[ "$n_seed_checkpoint" -gt 0 ] || v tests/fuzz/seeds/checkpoint FUZZ_TARGET_NO_SEEDS 0 "the checkpoint target has no seed file" # rule-no-seeds
 
 # the counts and the total
 [ "$n_seed_loader" -le "$SEED_MAX_FILES" ] || v tests/fuzz/seeds/loader FUZZ_FILE_TOO_BIG 0 "$n_seed_loader seed files: at most $SEED_MAX_FILES" # rule-count
 [ "$n_seed_script" -le "$SEED_MAX_FILES" ] || v tests/fuzz/seeds/script FUZZ_FILE_TOO_BIG 0 "$n_seed_script seed files: at most $SEED_MAX_FILES" # rule-count
+[ "$n_seed_checkpoint" -le "$SEED_MAX_FILES" ] || v tests/fuzz/seeds/checkpoint FUZZ_FILE_TOO_BIG 0 "$n_seed_checkpoint seed files: at most $SEED_MAX_FILES" # rule-count
 [ "$n_regress_loader" -le "$REGRESS_MAX_FILES" ] || v tests/fuzz/regress/loader FUZZ_FILE_TOO_BIG 0 "$n_regress_loader regression files: at most $REGRESS_MAX_FILES" # rule-count
 [ "$n_regress_script" -le "$REGRESS_MAX_FILES" ] || v tests/fuzz/regress/script FUZZ_FILE_TOO_BIG 0 "$n_regress_script regression files: at most $REGRESS_MAX_FILES" # rule-count
+[ "$n_regress_checkpoint" -le "$REGRESS_MAX_FILES" ] || v tests/fuzz/regress/checkpoint FUZZ_FILE_TOO_BIG 0 "$n_regress_checkpoint regression files: at most $REGRESS_MAX_FILES" # rule-count
 [ "$total_bytes" -le "$TOTAL_MAX_BYTES" ] || v tests/fuzz FUZZ_FILE_TOO_BIG 0 "the corpus is $total_bytes bytes: at most $TOTAL_MAX_BYTES" # rule-total
 
 # the hex reader: one awk pass over every non-empty hex file. Rows: V REL CODE LINE DETAIL for a violation, S REL DIGITS for a clean file's digit count.
@@ -235,7 +242,7 @@ if [ -f "$manifest" ]; then
   if awk -F "$tab" '
     /^#/ || /^[ \t]*$/ { next }
     {
-      if (NF != 5 || $1 !~ /^(loader|script)\/[0-9][0-9][0-9][0-9]-[0-9a-f]+\.hex$/ || $2 !~ /^[0-9a-f]+$/ || length($2) != 64 || $3 !~ /^[0-9]+$/ || $4 !~ /^[A-Za-z0-9._-]+$/ || $5 !~ /^[a-z][a-z-]*$/) {
+      if (NF != 5 || $1 !~ /^(loader|script|checkpoint)\/[0-9][0-9][0-9][0-9]-[0-9a-f]+\.hex$/ || $2 !~ /^[0-9a-f]+$/ || length($2) != 64 || $3 !~ /^[0-9]+$/ || $4 !~ /^[A-Za-z0-9._-]+$/ || $5 !~ /^[a-z][a-z-]*$/) {
         printf "V\t%s\t%d\tFUZZ_MANIFEST_DRIFT\tmalformed row: file, sha256, bytes, origin, class (five TAB separated columns)\n", FILENAME, NR
         next
       }
@@ -270,7 +277,7 @@ if [ -f "$manifest" ]; then
     esac
   done
   # a regression file with no row
-  for f in "$fz"/regress/loader/*.hex "$fz"/regress/script/*.hex; do
+  for f in "$fz"/regress/loader/*.hex "$fz"/regress/script/*.hex "$fz"/regress/checkpoint/*.hex; do
     [ -f "$f" ] || continue
     rf=${f#"$fz"/regress/}
     if ! awk -F "$tab" -v want="$rf" '$1 == want { found = 1 } END { exit !found }' "$manifest"; then
@@ -284,7 +291,7 @@ fi
 # the replay-log layer: every target must have REPLAY lines, and both an accepted (or script-ok) and a refusal outcome
 if [ -n "$replay_log" ]; then
   if awk '
-    $1 == "REPLAY" && ($2 == "loader" || $2 == "script") {
+    $1 == "REPLAY" && ($2 == "loader" || $2 == "script" || $2 == "checkpoint") {
       n[$2]++
       oc = ""
       for (i = 5; i <= NF; i++) if (index($i, "outcome=") == 1) oc = substr($i, 9)
@@ -292,7 +299,7 @@ if [ -n "$replay_log" ]; then
       else if (oc == "refusal") ref[$2]++
     }
     END {
-      nt = split("loader script", t, " ")
+      nt = split("loader script checkpoint", t, " ")
       for (k = 1; k <= nt; k++) {
         x = t[k]
         if (n[x] == 0) { printf "V\ttests/fuzz\tFUZZ_REPLAY_EMPTY\t0\tthe replay log has no REPLAY line for the %s target\n", x; continue }  # rule-replay-empty
@@ -331,6 +338,6 @@ if [ -s "$viol" ]; then
   exit 1
 fi
 nfiles=$(sed -n '$=' "$tmp/digits" || true)
-echo "FUZZ_CHECK hex_files=${nfiles:-0} seeds_loader=$n_seed_loader seeds_script=$n_seed_script regress_loader=$n_regress_loader regress_script=$n_regress_script plants=$n_plant bytes=$total_bytes"
+echo "FUZZ_CHECK hex_files=${nfiles:-0} seeds_loader=$n_seed_loader seeds_script=$n_seed_script seeds_checkpoint=$n_seed_checkpoint regress_loader=$n_regress_loader regress_script=$n_regress_script regress_checkpoint=$n_regress_checkpoint plants=$n_plant bytes=$total_bytes"
 echo "STATUS fuzz-check ok n=${nfiles:-0} tier=E0-repeatability-only"
 exit 0

@@ -2591,8 +2591,9 @@ fz_run() {
 
 # fuzz-replay (plan 06-07; D-265 to D-269, D-279, D-281, T-06-23 to T-06-26): the fast path of CI-02. A saved crash input replays in the fast gate, under ASan and UBSan, from a hand-written text corpus, with no fuzz engine.
 # In order: (1) the static layers of scripts/fuzz-check over tests/fuzz; (2) build/sanitize/ds_fuzz_replay (the sanitize preset, built incrementally here, so a stale binary is never judged) replays every seed and every regression file
-# of both targets, exit 0 required, and its REPLAY lines go to build/sanitize/fuzz-replay.log, which fuzz-check reads (an empty replay, or a target that only ever refused or only ever accepted, is red); (3) the three FUZZ_PREDICT rows
-# pin what the core answers to the three script seeds of D-281 (a valid port-1 script: ok; a port-2 script: input.port; two events at one time on one port: input.order); (4) the planted regression case: each plant, selected by the explicit
+# of the targets loader, script and checkpoint, exit 0 required, and its REPLAY lines go to build/sanitize/fuzz-replay.log, which fuzz-check reads (an empty replay, or a target that only ever refused or only ever accepted, is red); (3) the FUZZ_PREDICT rows
+# pin what the core answers to the three script seeds of D-281 (a valid port-1 script: ok; a port-2 script: input.port; two events at one time on one port: input.order) and what the provider restore answers to the six checkpoint seeds (REFU-03: the
+# unpatched state and the session maximum are accepted, the other four are refused); (4) the planted regression case: each plant, selected by the explicit
 # --plant flag (never an environment variable), must end the replay of its trigger file in the sanitizer's own text (heap: the AddressSanitizer heap-buffer-overflow text, shift: the UndefinedBehaviorSanitizer left shift text) or in a
 # signal death (trap: a status above 128), and the same file without the flag must replay clean; the plant runs use their own option set (no handle_sigtrap), so the trap stays a signal death; (5) the hex reader of the driver refuses
 # malformed text with exit 2 and no REPLAY line; (6) promote writes a hex file and a MANIFEST row for a crash it confirmed, into a scratch root that fuzz-check then passes, and writes nothing for an input that does not crash; (7) the
@@ -2618,7 +2619,7 @@ stage_fuzz_replay() {
     arm64|aarch64) fz_seed_asan="${fz_seed_asan:+$fz_seed_asan:}handle_sigtrap=1" ;;
   esac
   fz_ubsan=print_stacktrace=1
-  for fz_t in loader script; do
+  for fz_t in loader script checkpoint; do
     set -- "tests/fuzz/seeds/$fz_t"
     if [ -d "tests/fuzz/regress/$fz_t" ]; then set -- "$@" "tests/fuzz/regress/$fz_t"; fi
     fz_run "$tmp/fz-$fz_t.out" env ASAN_OPTIONS="$fz_seed_asan" UBSAN_OPTIONS="$fz_ubsan" "$fz_bin" "$fz_t" "$@"
@@ -2650,6 +2651,18 @@ stage_fuzz_replay() {
       return 1
     fi
     echo "FUZZ_PREDICT $fz_name ok push=$fz_push" >> "$fz_out"
+    fz_pred=$((fz_pred + 1))
+  done
+  # the checkpoint seeds keep their meaning: a seed that changes its outcome would leave the corpus looking alive while a rule went untested
+  for fz_row in 01-empty-patch-list:accepted 02-host-opposite-directions:refusal 03-truncated:refusal 04-core-value-out-of-range:refusal 05-unsealed-edit:refusal 06-session-maximum:accepted; do
+    fz_name=${fz_row%%:*}
+    fz_file="tests/fuzz/seeds/checkpoint/$fz_name.hex"
+    fz_got=$(awk -v f="$fz_file" '$1 == "REPLAY" && $2 == "checkpoint" && $3 == f { for (i = 5; i <= NF; i++) if (index($i, "outcome=") == 1) print substr($i, 9) }' "$fz_log")
+    if [ "$fz_got" != "${fz_row#*:}" ]; then
+      echo "FUZZ_PREDICT_FAIL $fz_name: $fz_file replayed as '${fz_got:-no REPLAY line}', wanted '${fz_row#*:}'"
+      return 1
+    fi
+    echo "FUZZ_PREDICT $fz_name ok outcome=$fz_got" >> "$fz_out"
     fz_pred=$((fz_pred + 1))
   done
   # the planted regression case: each plant fails the replay in its own way with the flag and replays clean without it
@@ -2736,8 +2749,8 @@ stage_fuzz_replay() {
   fi
   echo "FUZZ_PROMOTE no-crash-refused ok" >> "$fz_out"
   fz_promote=$((fz_promote + 1))
-  if [ "$fz_plants" -lt 3 ] || [ "$fz_hex" -lt 9 ] || [ "$fz_pred" -lt 3 ] || [ "$fz_promote" -lt 2 ]; then
-    echo "FUZZ_MATRIX_SHORT plants=$fz_plants hex=$fz_hex predict=$fz_pred promote=$fz_promote: the matrix needs 3, 9, 3 and 2 lines"
+  if [ "$fz_plants" -lt 3 ] || [ "$fz_hex" -lt 9 ] || [ "$fz_pred" -lt 9 ] || [ "$fz_promote" -lt 2 ]; then
+    echo "FUZZ_MATRIX_SHORT plants=$fz_plants hex=$fz_hex predict=$fz_pred promote=$fz_promote: the matrix needs 3, 9, 9 and 2 lines"
     return 2
   fi
   run_controls --ok-prefix --require-negative --opt-file @DIR@opts --opts tests/gate/fuzz-check tests/gate/fuzz-check sh "$here/fuzz-check" --root @DIR@ @OPT@ @EXPECT@ || return $?

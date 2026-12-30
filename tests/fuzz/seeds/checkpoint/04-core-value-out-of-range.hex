@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# refused: the block transfer region (area 15), offset 0, its active flag is 2; resealed
+000f00000102

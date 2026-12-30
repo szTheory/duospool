@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: 0BSD
+# SPDX-FileCopyrightText: Copyright (c) 2026 The DuoSpool Authors
+# accepted: host block (area 1), offset 172, the session counter at its maximum of 1000000; the advance after it is limit_exceeded
+0001ac000840420f0000000000

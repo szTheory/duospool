@@ -3,13 +3,13 @@
 /*
  * replay_main.c - ds_fuzz_replay, the engine-free regression driver of the fuzz fast path (plan 06-07; D-267, D-268, D-269). TEST CODE, built in every preset and run in the fast gate under the sanitize preset (ASan and
  * UBSan), so a saved crash input replays on Apple clang as well as on Linux without any fuzz engine.
- *   ds_fuzz_replay [--plant NAME] TARGET PATH...     replay every input: TARGET is loader or script, a PATH is a file, "-" (raw bytes from stdin) or a directory (walked in name order, dot files skipped)
+ *   ds_fuzz_replay [--plant NAME] TARGET PATH...     replay every input: TARGET is loader, script or checkpoint, a PATH is a file, "-" (raw bytes from stdin) or a directory (walked in name order, dot files skipped)
  *   ds_fuzz_replay --hex FILE                        print a binary file as lowercase hex lines of 64 digits (the last line may be shorter)
  *   ds_fuzz_replay --unhex FILE                      decode a hex text file to raw bytes on stdout
  * A file whose name ends in .hex is hex text, every other file is raw bytes. A hex file holds lines of at most 64 lowercase hex digits (an even count per line) and comment lines that start with '#' (the 0BSD SPDX
  * header is such a comment); every byte is ASCII, an empty line, a carriage return, an odd digit count, a character that is not a hex digit, a line of more than 64 digits, a file over the text budget and more than
  * 4096 decoded bytes are refused with exit 2 and no REPLAY line. This reader is untrusted-input code (T-06-24): it is bounded and never crashes on a hostile file.
- * stdout: one line per input  REPLAY TARGET PATH BYTES outcome=refusal|accepted|script-ok  with the path as given and BYTES the decoded length, then boot=NAME (loader) or parse=NAME push=NAME (script). The line is flushed
+ * stdout: one line per input  REPLAY TARGET PATH BYTES outcome=refusal|accepted|script-ok  with the path as given and BYTES the decoded length, then boot=NAME (loader), parse=NAME push=NAME (script) or nothing (checkpoint). The line is flushed
  * before the next input, so a crash loses none of the lines before it. stderr: REPLAYING PATH before each input (the name of a file that crashes the process) and the invariant text of a failure.
  * exit  : 0 every input held its invariants | 1 an invariant failed (the file name is printed, the process ends) or a sanitizer report ends it with its own non-zero status or a signal | 2 a harness error: a bad
  *         usage, an unknown target, an unreadable path, a refused hex file, an input over the cap, an unknown plant, or a set that replays nothing
@@ -25,6 +25,7 @@
 #include <sys/stat.h>
 
 #include "fuzz.h"
+#include "target_checkpoint.h"
 
 #define HEX_TEXT_MAX 74752u /* 64 KiB of comment budget, 8192 digits and 128 line feeds for 4096 decoded bytes, and room */
 #define HEX_LINE_DIGITS 64u
@@ -182,6 +183,16 @@ static const char *outcome_name(enum ds_fuzz_outcome o)
 
 static unsigned long replayed;
 
+/* the checkpoint target keeps its own counts; the outcome of this exec is the count that moved */
+static int replay_checkpoint(const uint8_t *buf, size_t len)
+{
+    const unsigned long accepted = ds_fuzz_checkpoint_counts.accepted;
+    const int rc = ds_fuzz_checkpoint(buf, len);
+
+    ds_fuzz_last.outcome = ds_fuzz_checkpoint_counts.accepted != accepted ? DS_FUZZ_OUT_ACCEPTED : DS_FUZZ_OUT_REFUSAL;
+    return rc;
+}
+
 /* replay one path (a file, "-" or a directory); returns 0, 1 (an invariant failed) or 2 (a harness error) */
 static int replay_path(const char *target, const char *path, int depth)
 {
@@ -275,8 +286,10 @@ static int replay_path(const char *target, const char *path, int depth)
     fflush(stderr);
     if (strcmp(target, "loader") == 0) {
         rc = ds_fuzz_loader(buf, len);
-    } else {
+    } else if (strcmp(target, "script") == 0) {
         rc = ds_fuzz_script(buf, len);
+    } else {
+        rc = replay_checkpoint(buf, len);
     }
     if (rc != 0) {
         fprintf(stderr, "INVARIANT_FILE %.200s\n", path);
@@ -284,6 +297,8 @@ static int replay_path(const char *target, const char *path, int depth)
     }
     if (strcmp(target, "loader") == 0) {
         printf("REPLAY loader %s %lu outcome=%s boot=%s\n", path, (unsigned long)len, outcome_name(ds_fuzz_last.outcome), ds_fuzz_last.boot);
+    } else if (strcmp(target, "checkpoint") == 0) {
+        printf("REPLAY checkpoint %s %lu outcome=%s\n", path, (unsigned long)len, outcome_name(ds_fuzz_last.outcome));
     } else {
         printf("REPLAY script %s %lu outcome=%s parse=%s push=%s\n", path, (unsigned long)len, outcome_name(ds_fuzz_last.outcome), ds_fuzz_last.parse, ds_fuzz_last.push);
     }
@@ -364,12 +379,15 @@ int main(int argc, char **argv)
         return cmd_unhex(argv[i + 1]);
     }
     if (argc - i < 1) {
-        fprintf(stderr, "usage: ds_fuzz_replay [--plant trap|heap|shift] loader|script PATH... | --hex FILE | --unhex FILE\n");
+        fprintf(stderr, "usage: ds_fuzz_replay [--plant trap|heap|shift] loader|script|checkpoint PATH... | --hex FILE | --unhex FILE\n");
         return 2;
     }
     target = argv[i++];
-    if (strcmp(target, "loader") != 0 && strcmp(target, "script") != 0) {
-        fprintf(stderr, "HARNESS_ERROR unknown target '%.40s': loader or script\n", target);
+    if (strcmp(target, "loader") != 0 && strcmp(target, "script") != 0 && strcmp(target, "checkpoint") != 0) {
+        fprintf(stderr, "HARNESS_ERROR unknown target '%.40s': loader, script or checkpoint\n", target);
+        return 2;
+    }
+    if (strcmp(target, "checkpoint") == 0 && ds_fuzz_checkpoint_start() != 0) {
         return 2;
     }
     for (; i < argc && rc == 0; i++) {
