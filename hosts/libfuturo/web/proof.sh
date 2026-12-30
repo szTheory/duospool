@@ -5,7 +5,8 @@
 # proof.sh - headless proof of a built provider through LibFuturo's `fp run`, on the owned consumer_io and lf_resume fixtures: both
 # console configurations at 48000 Hz, the refusal of another rate, the build identifier, audio parity with a native build of the
 # same adapter revision against the same LibFuturo header, and the save-state check. `fp run` treats a module without save states as
-# no failure, so the check is judged here, and each judge is also run on an input it must reject.
+# no failure, so the check is judged here, and each judge is also run on an input it must reject. What `fp run` cannot show (stereo,
+# guest units, machine time, a second process) proof-states.mjs checks on the module itself.
 #
 # usage: proof.sh PROVIDER_DIR LIBFUTURO_CHECKOUT
 # exit  : 0 pass | 1 a check failed | 2 usage
@@ -268,5 +269,14 @@ if identity_ok "$build_id" 0000000000000000000000000000000000000000; then
   fail "control: the build identifier was accepted for another revision"
 fi
 echo "CONTROL red name=identity-other-revision"
+
+# Save states on the built module itself, where `fp run` cannot look: both stereo channels against the native dump of lf_resume,
+# guest units and machine time, and a second process.
+"$work/fitcheck" --rom "$work/lf-resume.pce" --dump-pcm "$work/resume.pcm" > "$work/dump-resume.out" ||
+  fail "the native PCM dump of lf_resume"
+node "$here/proof-states.mjs" continue "$provider" "$work/lf-resume.pce" "$work/resume.pcm" "$work/states" ||
+  fail "the continuation of the built module"
+node "$here/proof-states.mjs" resume "$provider" "$work/lf-resume.pce" "$work/states" ||
+  fail "the continuation of the built module in a second process"
 
 echo "PROVIDER_PROOF ok buildId=$build_id configs=2 audio=48000 parity=1 states=pass evidence=E0-repeatability-only"
