@@ -1219,8 +1219,19 @@ stage_state_fuzz() {
 }
 
 # checkpoint-fuzz (REFU-03; T-75-13 to T-75-15): the seeded mutation run over the provider restore under ASan and UBSan. The run without
-# resealing shows that the seal would otherwise mask every check, and the planted harness bug shows that the refusal invariant can fire.
+# resealing shows that the seal would otherwise mask every check, and the planted harness bug shows that the refusal invariant can fire. The
+# target exists only where the adapter has a target tag, so a configure for a tagless system must not compile the adapter.
 stage_checkpoint_fuzz() {
+  if ! cmake -S "$root" -B "$tmp/cf-tagless" -G Ninja -DCMAKE_SYSTEM_NAME=Generic -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY > "$tmp/cf-tagless.log" 2>&1 ||
+    ! grep -q 'replay_main\.c' "$tmp/cf-tagless/build.ninja"; then
+    cat "$tmp/cf-tagless.log"
+    echo "HARNESS_ERROR the configure for a tagless system failed"
+    return 2
+  fi
+  if grep -q 'libfuturo_adapter\.c' "$tmp/cf-tagless/build.ninja"; then
+    echo "CONTROL BROKEN checkpoint-fuzz-tagless (a system without a target tag compiles the LibFuturo adapter)"
+    return 1
+  fi
   pa_sanitize_build ds_checkpoint_fuzz || return $?
   cf_bin=build/sanitize/ds_checkpoint_fuzz
   if [ ! -x "$cf_bin" ]; then

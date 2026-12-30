@@ -138,23 +138,35 @@ install(FILES LICENSE-APACHE LICENSE-0BSD DESTINATION "${CMAKE_INSTALL_DATAROOTD
 add_library(ds_fuzz_script_parser OBJECT src/runner/script.c)
 target_include_directories(ds_fuzz_script_parser PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_SOURCE_DIR}/src/runner)
 # The fuzz target of the provider restore (REFU-03): the LibFuturo adapter is the fuzzed surface, so its source is compiled straight into the target (the fuzz preset does not build the LibFuturo library).
-# ds_checkpoint_fuzz is the seeded, fixed-iteration run of the fast gate (stage checkpoint-fuzz, under the sanitize preset) and ds_fuzz_replay replays its seeds and regression files. The adapter has no
-# Windows target tag, so neither executable is built there.
-add_library(ds_fuzz_checkpoint_target OBJECT tests/fuzz/target_checkpoint.c hosts/libfuturo/libfuturo_adapter.c)
-target_include_directories(ds_fuzz_checkpoint_target PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/hosts/libfuturo
-                           ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz)
-add_executable(ds_checkpoint_fuzz tests/fuzz/checkpoint_fuzz.c $<TARGET_OBJECTS:ds_fuzz_checkpoint_target>)
-target_link_libraries(ds_checkpoint_fuzz PRIVATE duospool)
-target_include_directories(ds_checkpoint_fuzz PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz)
-add_executable(ds_fuzz_replay tests/fuzz/replay_main.c tests/fuzz/target_loader.c tests/fuzz/target_script.c tests/fuzz/plant.c $<TARGET_OBJECTS:ds_fuzz_script_parser>
-               $<TARGET_OBJECTS:ds_fuzz_checkpoint_target>)
+# ds_checkpoint_fuzz is the seeded, fixed-iteration run of the fast gate (stage checkpoint-fuzz, under the sanitize preset) and ds_fuzz_replay replays its seeds and regression files. The adapter does not
+# compile for a target without a target tag (its #error), whatever DUOSPOOL_BUILD_LIBFUTURO says, so the checkpoint target and its two users exist only for the tagged targets below; on every other target
+# ds_fuzz_replay has the loader and script targets alone. Keep this list with the #if chain of hosts/libfuturo/libfuturo_adapter.c (stage checkpoint-fuzz configures a tagless system to hold the guard).
+set(DS_LF_HAS_TARGET_TAG OFF)
+if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
+  set(DS_LF_HAS_TARGET_TAG ON)
+endif()
+add_executable(ds_fuzz_replay tests/fuzz/replay_main.c tests/fuzz/target_loader.c tests/fuzz/target_script.c tests/fuzz/plant.c $<TARGET_OBJECTS:ds_fuzz_script_parser>)
 target_link_libraries(ds_fuzz_replay PRIVATE duospool)
 target_include_directories(ds_fuzz_replay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz ${CMAKE_CURRENT_SOURCE_DIR}/src/runner)
+if(DS_LF_HAS_TARGET_TAG)
+  add_library(ds_fuzz_checkpoint_target OBJECT tests/fuzz/target_checkpoint.c hosts/libfuturo/libfuturo_adapter.c)
+  target_include_directories(ds_fuzz_checkpoint_target PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/hosts/libfuturo
+                             ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz)
+  add_executable(ds_checkpoint_fuzz tests/fuzz/checkpoint_fuzz.c $<TARGET_OBJECTS:ds_fuzz_checkpoint_target>)
+  target_link_libraries(ds_checkpoint_fuzz PRIVATE duospool)
+  target_include_directories(ds_checkpoint_fuzz PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz)
+  target_sources(ds_fuzz_replay PRIVATE $<TARGET_OBJECTS:ds_fuzz_checkpoint_target>)
+  target_compile_definitions(ds_fuzz_replay PRIVATE DS_FUZZ_HAS_CHECKPOINT)
+endif()
 
 set(DS_FUZZ OFF CACHE BOOL "Also build the libFuzzer executables ds_fuzz_loader, ds_fuzz_script, ds_fuzz_checkpoint and ds_fuzz_state (the fuzz preset)")
 set(DS_LIBFUZZER_ARCHIVE "" CACHE FILEPATH "A libFuzzer archive to link by explicit path instead of -fsanitize=fuzzer (macOS best effort, unclaimed)")
 if(DS_FUZZ)
-  foreach(fuzz_target IN ITEMS loader script checkpoint)
+  set(fuzz_engine_targets loader script)
+  if(DS_LF_HAS_TARGET_TAG)
+    list(APPEND fuzz_engine_targets checkpoint)
+  endif()
+  foreach(fuzz_target IN LISTS fuzz_engine_targets)
     set(fuzz_sources tests/fuzz/libfuzzer_main.c tests/fuzz/plant.c)
     if(fuzz_target STREQUAL "checkpoint") # the target and the adapter come as one object library
       list(APPEND fuzz_sources $<TARGET_OBJECTS:ds_fuzz_checkpoint_target>)

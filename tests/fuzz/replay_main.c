@@ -3,7 +3,7 @@
 /*
  * replay_main.c - ds_fuzz_replay, the engine-free regression driver of the fuzz fast path (plan 06-07; D-267, D-268, D-269). TEST CODE, built in every preset and run in the fast gate under the sanitize preset (ASan and
  * UBSan), so a saved crash input replays on Apple clang as well as on Linux without any fuzz engine.
- *   ds_fuzz_replay [--plant NAME] TARGET PATH...     replay every input: TARGET is loader, script or checkpoint, a PATH is a file, "-" (raw bytes from stdin) or a directory (walked in name order, dot files skipped)
+ *   ds_fuzz_replay [--plant NAME] TARGET PATH...     replay every input: TARGET is loader, script or checkpoint (only where the LibFuturo adapter has a target tag), a PATH is a file, "-" (raw bytes from stdin) or a directory (walked in name order, dot files skipped)
  *   ds_fuzz_replay --hex FILE                        print a binary file as lowercase hex lines of 64 digits (the last line may be shorter)
  *   ds_fuzz_replay --unhex FILE                      decode a hex text file to raw bytes on stdout
  * A file whose name ends in .hex is hex text, every other file is raw bytes. A hex file holds lines of at most 64 lowercase hex digits (an even count per line) and comment lines that start with '#' (the 0BSD SPDX
@@ -183,6 +183,10 @@ static const char *outcome_name(enum ds_fuzz_outcome o)
 
 static unsigned long replayed;
 
+/* the checkpoint target exists only where the LibFuturo adapter has a target tag (CMakeLists.txt) */
+#ifdef DS_FUZZ_HAS_CHECKPOINT
+static int start_checkpoint(void) { return ds_fuzz_checkpoint_start(); }
+
 /* the checkpoint target keeps its own counts; the outcome of this exec is the count that moved */
 static int replay_checkpoint(const uint8_t *buf, size_t len)
 {
@@ -192,6 +196,20 @@ static int replay_checkpoint(const uint8_t *buf, size_t len)
     ds_fuzz_last.outcome = ds_fuzz_checkpoint_counts.accepted != accepted ? DS_FUZZ_OUT_ACCEPTED : DS_FUZZ_OUT_REFUSAL;
     return rc;
 }
+#else
+static int start_checkpoint(void)
+{
+    fprintf(stderr, "HARNESS_ERROR this build has no checkpoint target: the LibFuturo adapter has no target tag here\n");
+    return 1;
+}
+
+static int replay_checkpoint(const uint8_t *buf, size_t len)
+{
+    (void)buf;
+    (void)len;
+    return 1; /* not reached: start_checkpoint refuses first */
+}
+#endif
 
 /* replay one path (a file, "-" or a directory); returns 0, 1 (an invariant failed) or 2 (a harness error) */
 static int replay_path(const char *target, const char *path, int depth)
@@ -387,7 +405,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "HARNESS_ERROR unknown target '%.40s': loader, script or checkpoint\n", target);
         return 2;
     }
-    if (strcmp(target, "checkpoint") == 0 && ds_fuzz_checkpoint_start() != 0) {
+    if (strcmp(target, "checkpoint") == 0 && start_checkpoint() != 0) {
         return 2;
     }
     for (; i < argc && rc == 0; i++) {
