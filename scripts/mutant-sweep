@@ -16,7 +16,8 @@
 #          (sh scripts/fixture-build). First one identity mutant (the unchanged source through the same compile, link and run) per swept source must pass.
 #          The work runs in a process group of its own: INT, TERM, HUP or ALRM (the alarm of the gate stage) stops that group, and nothing else, and
 #          the scratch directory is still removed (exit 2).
-#   judge  MUTANTS is the enumerator's list, VERDICTS has  file function nth condition verdict reason , PINS is tests/mutants/restore.pins.
+#   judge  MUTANTS is the enumerator's list, VERDICTS has  file function nth condition verdict reason  and, for every file of MUTANTS, one identity row
+#          FILE identity 1 - survived -  without which nothing is judged, PINS is tests/mutants/restore.pins.
 #   --case DIR holds one of: mutants.tsv verdicts.tsv pins (judge); classify (family=, compile=, link=, run=) output ids (classify, then judge);
 #          source.c functions expected.tsv (enumerator); mutant.rule (a source in control-mutate format, really compiled; needs a built gate);
 #          jobs.sh (a stand-in for the jobs of a run, stopped by ALRM: nothing of it may stay).
@@ -169,8 +170,29 @@ classify() {
   esac
 }
 
-# judge MODE SECONDS MUTANTS VERDICTS PINS: MODE full or partial
+# judge_identity MUTANTS VERDICTS: every source file of MUTANTS needs exactly one identity verdict (the unchanged source through the same compile, link
+# and run), and it must be survived. Anything else means that the harness fails, not that a mutant was noticed.
+judge_identity() {
+  awk -F'\t' -v mutfile="$1" '
+    FILENAME == mutfile { if ($0 !~ /^[ \t]*(#.*)?$/ && !($1 in have)) { have[$1] = 1; files[++n] = $1 }; next }
+    $2 == "identity" && NF == 6 { seen[$1]++; verdict[$1] = $5; reason[$1] = $6 }
+    END {
+      for (i = 1; i <= n; i++) {
+        f = files[i]
+        if (seen[f] == 1 && verdict[f] == "survived") { continue }
+        why = seen[f] == 1 && verdict[f] == "error" ? reason[f] : "identity"
+        print "MUTANT_HARNESS_ERROR " why " " f " identity 1"
+        bad = 1
+      }
+      exit bad ? 2 : 0
+    }' "$1" "$2"
+}
+
+# judge MODE SECONDS MUTANTS VERDICTS PINS: MODE full or partial. No mutant verdict counts before the identity verdicts of VERDICTS hold.
 judge() {
+  if [ -f "$3" ] && [ -f "$4" ]; then
+    judge_identity "$3" "$4" || return 2
+  fi
   awk -v mode="$1" -v secs="$2" -v mutfile="$3" -v verfile="$4" -v pinfile="$5" '
     function skip(l) { return l ~ /^[ \t]*(#.*)?$/ }
     function die(msg) { print "HARNESS_ERROR " msg; st = 2; exit 2 }
@@ -412,22 +434,21 @@ run_sweep() {
   # shellcheck disable=SC2086
   run_jobs $ids
   identities=$n
-  bad=0
+  : > "$work/verdicts.tsv"
   i=1
   while [ "$i" -le "$identities" ]; do
-    IFS="$tab" read -r at file rest < "$work/jobs/$i.job"
-    v=missing
-    why=identity
-    [ ! -f "$work/m/$i/verdict" ] || IFS="$tab" read -r x_file x_fn x_nth x_cond v why_of < "$work/m/$i/verdict"
-    if [ "$v" != survived ]; then
-      [ "$v" != error ] || why=$why_of
-      echo "MUTANT_HARNESS_ERROR $why $file identity 1"
-      job_logs "$i"
-      bad=1
-    fi
+    [ ! -f "$work/m/$i/verdict" ] || cat "$work/m/$i/verdict" >> "$work/verdicts.tsv"
     i=$((i + 1))
   done
-  [ "$bad" -eq 0 ] || exit 2
+  # judged here as well as in judge, so that a harness that fails ends before the mutants run
+  if judge_identity "$work/mutants.tsv" "$work/verdicts.tsv"; then :; else
+    i=1
+    while [ "$i" -le "$identities" ]; do
+      job_logs "$i"
+      i=$((i + 1))
+    done
+    exit 2
+  fi
 
   ids=""
   while IFS="$tab" read -r at file target family sel <&3; do
@@ -439,7 +460,6 @@ run_sweep() {
   done 3< "$work/rows"
   # shellcheck disable=SC2086
   run_jobs $ids
-  : > "$work/verdicts.tsv"
   i=$((identities + 1))
   while [ "$i" -le "$n" ]; do
     [ ! -f "$work/m/$i/verdict" ] || cat "$work/m/$i/verdict" >> "$work/verdicts.tsv"
@@ -468,7 +488,7 @@ case_classify() {
   [ -f "$1/output" ] && [ -f "$1/ids" ] || harness "$1 needs output and ids"
   ck_v=$(classify "$ck_family" "$ck_cc" "$ck_ld" "$ck_run" "$1/output" "$1/ids")
   printf 'case\tcase\t1\tand0\t1\t0\t1\tcanned\n' > "$work/mutants.tsv"
-  printf 'case\tcase\t1\tcanned\t%s\n' "$ck_v" > "$work/verdicts.tsv"
+  printf 'case\tidentity\t1\t-\tsurvived\t-\ncase\tcase\t1\tcanned\t%s\n' "$ck_v" > "$work/verdicts.tsv"
   : > "$work/pins"
   judge partial 0 "$work/mutants.tsv" "$work/verdicts.tsv" "$work/pins"
 }
@@ -511,7 +531,10 @@ EOF
   job 1 2> "$work/m/1/worker.err"
   printf '%s\trule\t1\tprepared\t1\t0\t1\t%s\n' "$file" "$cp_tag" > "$work/mutants.tsv"
   : > "$work/pins"
-  if judge partial 0 "$work/mutants.tsv" "$work/m/1/verdict" "$work/pins"; then return 0; else cp_r=$?; fi
+  # no identity job here: the case is about the compile, link and classify of the one mutant
+  printf '%s\tidentity\t1\t-\tsurvived\t-\n' "$file" > "$work/verdicts.tsv"
+  [ ! -f "$work/m/1/verdict" ] || cat "$work/m/1/verdict" >> "$work/verdicts.tsv"
+  if judge partial 0 "$work/mutants.tsv" "$work/verdicts.tsv" "$work/pins"; then return 0; else cp_r=$?; fi
   job_logs 1
   return "$cp_r"
 }

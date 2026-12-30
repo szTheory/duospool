@@ -4,3 +4,4 @@
 src/demo.c	f	1	a == 0	killed	-
 src/demo.c	f	1	b > 1u	killed	-
 src/demo.c	f	2	a == 0	survived	-
+src/demo.c	identity	1	-	survived	-
