@@ -11650,6 +11650,10 @@ selftest() {
     "mutation-workflow-fastpath-classify|rule-fastpath-order rule-fastpath-job-classify|fastpath-no-classify fastpath-no-fallback" \
     "mutation-workflow-fastpath-default|rule-fastpath-default|fastpath-default-flipped fastpath-full-in-docs-guard" \
     "mutation-workflow-fastpath-guard|rule-fastpath-guard|fastpath-docs-unguarded" \
+    "mutation-workflow-comp-job|rule-comp-job|comp-absent" \
+    "mutation-workflow-comp-both|rule-comp-both|comp-no-gcc comp-no-clang" \
+    "mutation-workflow-comp-order|rule-comp-order|comp-no-fixtures" \
+    "mutation-workflow-comp-default|rule-comp-default|comp-not-default" \
     "mutation-workflow-staged|rule-staged-trigger rule-staged-inputs rule-staged-matrix|staged-pull-request staged-push staged-inputs staged-matrix" \
     "mutation-workflow-platforms|rule-platforms-runner rule-platforms-jobid rule-platforms-shape rule-platforms-teststep rule-platforms-testif rule-platforms-block rule-platforms-envline rule-platforms-change rule-platforms-both rule-platforms-triggers rule-platforms-inputs|platforms-runner platforms-job-name platforms-job-if platforms-no-test-step platforms-test-if platforms-run-exit platforms-run-set platforms-run-extra platforms-env-write platforms-no-change-step platforms-missing-job platforms-windows-runner platforms-windows-extra platforms-push platforms-pull-request platforms-on-scalar platforms-inputs"; do
     wm_name=${wm_row%%|*}

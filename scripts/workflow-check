@@ -17,13 +17,15 @@
 #     WF_PERSIST_CREDENTIALS   the checkout step lacks persist-credentials: false
 #     WF_SHELL                 defaults.run.shell is not sh -eu {0}, or a shell key says otherwise
 #     WF_RUNNER                runs-on is not ubuntu-24.04, or a job has no runs-on
-#     WF_NO_GATE_STEP          gate.yml is missing, has no step named Gate whose run is exactly: sh scripts/check, or has a job other than gate that
-#                              runs no step with the gate command (a run that is, or a run block holding a line, exactly sh scripts/check)
-#     WF_NO_CC65_STEP          in a job that runs the gate command, no step before it runs an apt-get install command that names cc65 (D-60)
+#     WF_NO_GATE_STEP          gate.yml is missing, has no step named Gate whose run is exactly: sh scripts/check, or has a job other than gate (and
+#                              compilers) that runs no step with the gate command (a run that is, or a run block holding a line, exactly sh scripts/check)
+#     WF_NO_CC65_STEP          in a job that runs the gate command (or, in compilers, fixture-build), no step before it runs an apt-get install command that names cc65 (D-60)
 #     WF_FAST_PATH             gate.yml (the repository itself, or a mini-root whose gate.yml names change-class): a job without a Classify change step before
 #                              the gate that runs scripts/change-class with a full fallback, a full gate step that is not the default (no if key, or exactly
-#                              env.GATE_DOCS_ONLY != 'true'), a docs-only gate step that is not guarded, or a job with no docs-only gate step
-#     WF_NO_TIMEOUT            a job without timeout-minutes, or one that is not a whole number from 1 to 30 (any workflow file)
+#                              env.GATE_DOCS_ONLY != 'true'), a docs-only gate step that is not guarded, or a job other than compilers with no docs-only gate step
+#     WF_COMPILERS             gate.yml (where WF_FAST_PATH applies): no job compilers, or one that does not run conformance-run under both gate-gcc and
+#                              gate-clang after fixture-build, or a step of it that would not run by default
+#     WF_NO_TIMEOUT            a job without timeout-minutes, or one that is not a whole number from 1 to 30, in gate.yml to 35 (any workflow file)
 #     WF_AGGREGATOR            the job gate (the required check, quick task 261112-ci-parallel-awk) is missing, is not named gate, does not need
 #                              exactly the other jobs, lacks if: always(), does not test every needed result with test "$VAR" = success, or can end early
 #     WF_TEMPLATE              ROOT/.github/pull_request_template.md lacks the record 0007 line (grep -qxF, a whole line)

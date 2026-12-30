@@ -13,7 +13,7 @@
 # Output records, one per line:  V TAB CODE TAB LINE TAB DETAIL   and a single last  E TAB LINES  (a run that prints no E line is dead).
 # Codes owned here: WF_NO_PERMISSIONS WF_EXCESS_PERMISSION WF_UNPINNED_ACTION WF_UNEXPECTED_ACTION WF_FORBIDDEN_TRIGGER
 #   WF_MISSING_FETCH_DEPTH WF_PERSIST_CREDENTIALS WF_SHELL WF_RUNNER WF_NO_GATE_STEP WF_EXPR_IN_RUN WF_UNTRUSTED_EXPR
-#   WF_FORBIDDEN_KEY WF_CONCURRENCY WF_NO_CC65_STEP WF_NO_TIMEOUT WF_AGGREGATOR WF_FAST_PATH WF_STAGED WF_PLATFORMS WF_UNPARSABLE.
+#   WF_FORBIDDEN_KEY WF_CONCURRENCY WF_NO_CC65_STEP WF_NO_TIMEOUT WF_AGGREGATOR WF_FAST_PATH WF_COMPILERS WF_STAGED WF_PLATFORMS WF_UNPARSABLE.
 # The expression rules read every ${{ }} on every line that is not a YAML comment (the content of a run block included, a shell comment
 # in it too: the runner expands it before the shell sees the text). An expression inside a run value or run block is WF_EXPR_IN_RUN;
 # an expression anywhere that is not on the allowlist is WF_UNTRUSTED_EXPR (D-62, T-02-38). Allowed: github.event.pull_request.base.sha,
@@ -26,9 +26,10 @@
 # WF_NO_CC65_STEP: in every job that runs the gate command (a step whose run is, or whose run block holds a line, exactly sh scripts/check) a step
 # before it must run an apt-get install command that names cc65 (the fixture assembler, D-60, D-62 amended); the preflight stage fails closed
 # without it. A comment line in the run block does not count.
-# Job shape (quick task 261112-ci-parallel-awk; gate.yml only unless noted): every job needs timeout-minutes, a whole number from 1 to 30
-# (WF_NO_TIMEOUT, every file), a runs-on (WF_RUNNER, every file), its own permissions block with contents: read (WF_NO_PERMISSIONS), and, unless it is
-# the job gate, an actions/checkout step (WF_MISSING_FETCH_DEPTH) and a step that runs the gate command (WF_NO_GATE_STEP).
+# Job shape (quick task 261112-ci-parallel-awk; gate.yml only unless noted): every job needs timeout-minutes, a whole number from 1 to 30, in gate.yml
+# to 35 (WF_NO_TIMEOUT, every file), a runs-on (WF_RUNNER, every file), its own permissions block with contents: read (WF_NO_PERMISSIONS), and, unless it
+# is the job gate, an actions/checkout step (WF_MISSING_FETCH_DEPTH) and a step that runs the gate command (WF_NO_GATE_STEP; with fastpath=1 the job
+# compilers is exempt and WF_COMPILERS holds it instead).
 # WF_AGGREGATOR: the job with the id gate is the required check. It must exist and be named gate (and no other job may be named gate); its needs list
 # must be exactly the other jobs; its if must be exactly always(); a skipped or cancelled needed job reads as passing to a required check unless
 # the job runs and fails on it. Each needed job needs an env entry set to the expression needs.JOB.result and a run block line that is exactly
@@ -40,8 +41,11 @@
 # (a failed classifier is a full run), and that step comes before the step that runs the gate command. A step that runs exactly the gate command (a run that is, or
 # a run block holding a line, exactly sh scripts/check) may carry no if key or exactly  env.GATE_DOCS_ONLY != 'true'  (so the full gate is the default, also
 # when the variable is unset). A step that runs a --docs-only gate must carry exactly  env.GATE_DOCS_ONLY == 'true'  or sit directly under the shell line
-# if [ "$GATE_DOCS_ONLY" = true ]; then . Every job but gate needs such a docs-only step. The rules apply when workflow-check reads the repository itself or a
+# if [ "$GATE_DOCS_ONLY" = true ]; then . Every job but gate and compilers needs such a docs-only step. The rules apply when workflow-check reads the repository itself or a
 # workflow that names change-class (the older mini-roots of tests/workflow predate the fast path and exercise other rules).
+# WF_COMPILERS (fastpath=1 only; gate.yml): a job with the id compilers exists (the aggregator rules then require its result). It runs, as whole run lines,
+# sh scripts/conformance-run run --preset gate-gcc and the same with gate-clang, each after a step that runs sh scripts/fixture-build, and each of those steps
+# carries no if key or exactly  env.GATE_DOCS_ONLY != 'true'. WF_NO_CC65_STEP covers its fixture-build as it covers the gate command elsewhere.
 # WF_STAGED (staged=1 only): the staged workflow runs from a schedule and a manual dispatch and nothing else, with no dispatch input and no matrix. A key directly under on
 # that is neither schedule nor workflow_dispatch (the pull request and push triggers among them) or the scalar form of on, a key under workflow_dispatch (inputs), and a
 # strategy or matrix key anywhere in the file are each one violation. A list item directly under on is outside the shape of the file and is WF_UNPARSABLE.
@@ -143,6 +147,13 @@ function cc65_line(s,   t) {
   return (t ~ /^(sudo )?apt-get install[ ]/ && s ~ /(^|[ ])cc65([ ]|$)/)
 }
 
+# comp_mark: remember which of the commands of the job compilers one whole run line is
+function comp_mark(t) {
+  if (t == "sh scripts/fixture-build") sfix = 1
+  if (t == "sh scripts/conformance-run run --preset gate-gcc") sgcc = 1
+  if (t == "sh scripts/conformance-run run --preset gate-clang") sclang = 1
+}
+
 # agg_mark: remember the variable of a run block line that is exactly  test "$VAR" = success  (the length arithmetic: 7 characters before the name, 11 after it)
 function agg_mark(t) {
   if (t ~ /^test "\$[A-Z][A-Z_]*" = success$/) amark[substr(t, 8, length(t) - 18)] = 1
@@ -189,19 +200,20 @@ function agg_results_ok(   id, v, ok) {
 # job_end: the per-job rules, evaluated when the job closes (the last step of the job has already been closed)
 function job_end() {
   if (jobid == "") return
-  if (jtimeout !~ /^[0-9]+$/ || jtimeout + 0 < 1 || jtimeout + 0 > (platforms ? 60 : 30)) viol("WF_NO_TIMEOUT", jobline, "job " jobid " needs timeout-minutes, a whole number from 1 to " (platforms ? 60 : 30))  # rule-timeout
+  if (jtimeout !~ /^[0-9]+$/ || jtimeout + 0 < 1 || jtimeout + 0 > (platforms ? 60 : (needgate ? 35 : 30))) viol("WF_NO_TIMEOUT", jobline, "job " jobid " needs timeout-minutes, a whole number from 1 to " (platforms ? 60 : (needgate ? 35 : 30)))  # rule-timeout
   if (platforms && ((jobid != "platform-macos" && jobid != "platform-windows") || jname != jobid)) viol("WF_PLATFORMS", jobline, "a job must be platform-macos or platform-windows, named as its id")  # rule-platforms-jobid
   if (platforms && !jptest) viol("WF_PLATFORMS", jobline, "job " jobid " has no Platform test step")  # rule-platforms-teststep
   if (platforms && !jchange) viol("WF_PLATFORMS", jobline, "job " jobid " has no Change check step that runs the platform-changed line")  # rule-platforms-change
   if (!jruns) viol("WF_RUNNER", jobline, "job " jobid " has no runs-on")  # rule-runner-missing
   if (needgate && !jperm) viol("WF_NO_PERMISSIONS", jobline, "job " jobid " has no permissions block with contents: read")  # rule-job-perm
   if (needgate && jobid != "gate" && !jcheckout) viol("WF_MISSING_FETCH_DEPTH", jobline, "job " jobid " has no actions/checkout step: the gate needs the full history")  # rule-job-checkout
-  if (needgate && jobid != "gate" && !jcheck) viol("WF_NO_GATE_STEP", jobline, "job " jobid " runs no step with the gate command sh scripts/check")  # rule-job-gate
-  if (needgate && jcheck && jcc65bad) viol("WF_NO_CC65_STEP", jobline, "job " jobid " runs the gate command with no apt-get install of cc65 before it")  # rule-cc65-step
+  if (needgate && jobid != "gate" && !(fastpath && jobid == "compilers") && !jcheck) viol("WF_NO_GATE_STEP", jobline, "job " jobid " runs no step with the gate command sh scripts/check")  # rule-job-gate
+  if (needgate && (jcheck || jfix) && jcc65bad) viol("WF_NO_CC65_STEP", jobline, "job " jobid " runs the gate command or fixture-build with no apt-get install of cc65 before it")  # rule-cc65-step
   if (needgate && ((jobid == "gate" && jname != "gate") || (jobid != "gate" && jname == "gate"))) viol("WF_AGGREGATOR", jobline, "only the job gate may be named gate, and it must be")  # rule-agg-name
   if (fastpath && needgate && jobid != "gate" && !jclass) viol("WF_FAST_PATH", jobline, "job " jobid " has no Classify change step (no if key, sh scripts/change-class with || class=full)")  # rule-fastpath-job-classify
-  if (fastpath && needgate && jobid != "gate" && !jdocs) viol("WF_FAST_PATH", jobline, "job " jobid " has no docs-only gate step")  # rule-fastpath-job-docs
+  if (fastpath && needgate && jobid != "gate" && jobid != "compilers" && !jdocs) viol("WF_FAST_PATH", jobline, "job " jobid " has no docs-only gate step")  # rule-fastpath-job-docs
   if (needgate && jobid == "gate" && jif != "always()") viol("WF_AGGREGATOR", jobline, "the job gate needs if: always() (a skipped job reads as passing)")  # rule-agg-if
+  if (fastpath && needgate && jobid == "compilers" && !(jgcc && jclang)) viol("WF_COMPILERS", jobline, "job compilers must run sh scripts/conformance-run run with --preset gate-gcc and with --preset gate-clang")  # rule-comp-both
 }
 
 # plat_run_ok: the run of the Platform test step is exactly the lines of its job, as a one-line value or a literal block
@@ -223,6 +235,7 @@ function step_end(   ischeckout) {
     jcheck = 1
     if (!jcc65seen) jcc65bad = 1
   }
+  if (fastpath && needgate && jobid == "compilers" && sfix && !jcc65seen) jcc65bad = 1
   if (scc65) jcc65seen = 1
   if (platforms && sname == "Change check" && sif == "" && srun == "sh scripts/platform-changed \"$EVENT_NAME\" >> \"$GITHUB_ENV\"") jchange = 1
   if (platforms && sname == "Platform test") {
@@ -236,6 +249,13 @@ function step_end(   ischeckout) {
     if ((scheck || srun == "sh scripts/check") && sif != "" && sif != "env.GATE_DOCS_ONLY != 'true'") viol("WF_FAST_PATH", stepline, "the full gate step may carry no if key or exactly env.GATE_DOCS_ONLY != 'true'")  # rule-fastpath-default
     if (sdocs && sif != "env.GATE_DOCS_ONLY == 'true'" && !sdocsguard) viol("WF_FAST_PATH", stepline, "a docs-only gate step needs if env.GATE_DOCS_ONLY == 'true' or the shell line if [ \"$GATE_DOCS_ONLY\" = true ]; then above it")  # rule-fastpath-guard
     if (sdocs) jdocs = 1
+  }
+  if (fastpath && needgate && jobid == "compilers") {
+    if (sfix) jfix = 1
+    if ((sgcc || sclang) && !jfix) viol("WF_COMPILERS", stepline, "a conformance run before the step that runs sh scripts/fixture-build")  # rule-comp-order
+    if (sgcc) jgcc = 1
+    if (sclang) jclang = 1
+    if ((sfix || sgcc || sclang) && sif != "" && sif != "env.GATE_DOCS_ONLY != 'true'") viol("WF_COMPILERS", stepline, "a step of the job compilers may carry no if key or exactly env.GATE_DOCS_ONLY != 'true'")  # rule-comp-default
   }
 }
 
@@ -272,6 +292,7 @@ BEGIN {
       if (instep && bskey == "run") sblock = (sblock == "") ? text : sblock "\n" text
       plat_text(text, ln)
       if (instep && bskey == "run" && text == "sh scripts/check") scheck = 1
+      if (instep && bskey == "run") comp_mark(text)
       if (instep && bskey == "run" && index(text, "sh scripts/change-class") > 0 && index(text, "|| class=full") > 0) sclassrun = 1
       if (instep && bskey == "run" && index(text, "scripts/check --docs-only") > 0) {
         sdocs = 1
@@ -371,6 +392,9 @@ BEGIN {
     sclassrun = 0
     sdocs = 0
     sdocsguard = 0
+    sfix = 0
+    sgcc = 0
+    sclang = 0
     stepline = ln
   }
 
@@ -411,6 +435,9 @@ BEGIN {
     jdocs = 0
     jptest = 0
     jchange = 0
+    jfix = 0
+    jgcc = 0
+    jclang = 0
     stepsk = -1
     stepind = -1
   }
@@ -471,6 +498,7 @@ BEGIN {
   }
   if (instep && ki == stepind + 2 && key == "name") sname = val
   if (instep && ki == stepind + 2 && key == "run") srun = val
+  if (instep && ki == stepind + 2 && key == "run") comp_mark(val)
   if (instep && ki == stepind + 2 && key == "if") sif = val
   if (instep && ki == stepind + 2 && key == "run" && index(val, "scripts/check --docs-only") > 0) sdocs = 1
   if (instep && ki == stepind + 2 && key == "run" && cc65_line(val)) scc65 = 1
@@ -495,6 +523,7 @@ END {
   if (!haveperm) viol("WF_NO_PERMISSIONS", 0, "no top-level permissions block")  # rule-perm-missing
   if (!shellok) viol("WF_SHELL", 0, "defaults.run.shell: sh -eu {0} is not set")  # rule-shell-missing
   if (!cgroup || !ccancel) viol("WF_CONCURRENCY", 0, "concurrency needs group gate-${{ github.workflow }}-${{ github.ref }} and cancel-in-progress ${{ github.event_name == 'pull_request' }}")  # rule-concurrency
+  if (fastpath && needgate && !("compilers" in jid)) viol("WF_COMPILERS", 0, "no job with the id compilers, the gcc and clang conformance runs")  # rule-comp-job
   if (needgate && !havegate) viol("WF_AGGREGATOR", 0, "no job with the id gate (the required check)")  # rule-agg-missing
   if (needgate && havegate && !agg_needs_ok()) viol("WF_AGGREGATOR", 0, "the needs list of the job gate must be exactly the other jobs")  # rule-agg-needs
   if (needgate && havegate && !agg_results_ok()) viol("WF_AGGREGATOR", 0, "the job gate must test the result of every needed job with test \"$VAR\" = success")  # rule-agg-result
