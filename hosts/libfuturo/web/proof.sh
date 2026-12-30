@@ -68,6 +68,15 @@ judge_state() {
   ' "$1" "$2"
 }
 
+# identity_ok BUILD_ID REV: the build identifier ends with + and the first 12 characters of REV
+identity_ok() {
+  case $1 in
+    *"+$(printf '%s' "$2" | cut -c1-12)") return 0 ;;
+  esac
+  return 1
+}
+identity_ok "$build_id" "$rev" || fail "buildId does not name sourceRevision"
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/duospool-proof.XXXXXXXX")
 work=$(CDPATH='' cd -- "$work" && pwd -P)
 echo "proof: scratch $work" >&2
@@ -230,6 +239,21 @@ if judge_state "$work/shim-nosize-run.json" 45 2> "$work/shim-nosize-run.judge";
 fi
 echo "CONTROL red name=judge-unsupported"
 
+# a restore that does nothing and says it worked: the state check of `fp run` itself must see the replay differ
+shim norestore _lfweb_snapshot_restore 0
+fp_module=$work/shim-norestore/pce-module.mjs
+state_run shim-norestore-run duospool-hucard-default
+fp_module=$provider/pce-module.mjs
+[ "$fp_code" -eq 1 ] || fail "fp run exit $fp_code on the shim whose restore does nothing, expected 1"
+node -e '
+  const s = require(process.argv[1]).state;
+  if (s.status !== "fail" || !String(s.detail).startsWith("video differs")) {
+    console.error("state check: " + JSON.stringify(s));
+    process.exit(1);
+  }
+' "$work/shim-norestore-run.json" || fail "control: a restore that does nothing was not seen as a video difference"
+echo "CONTROL red name=restore-noop"
+
 # a provider.json that states no save states
 node -e '
   const { readFileSync, writeFileSync } = require("node:fs");
@@ -238,5 +262,11 @@ node -e '
 ' "$provider/provider.json" "$work/provider-false.json"
 if capability_ok "$work/provider-false.json"; then fail "control: a provider.json without save states was accepted"; fi
 echo "CONTROL red name=capability-false"
+
+# the build identifier of another revision
+if identity_ok "$build_id" 0000000000000000000000000000000000000000; then
+  fail "control: the build identifier was accepted for another revision"
+fi
+echo "CONTROL red name=identity-other-revision"
 
 echo "PROVIDER_PROOF ok buildId=$build_id configs=2 audio=48000 parity=1 states=pass evidence=E0-repeatability-only"

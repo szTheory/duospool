@@ -63,11 +63,13 @@ sh hosts/libfuturo/web/build-provider.sh VERSION LIBFUTURO_CHECKOUT NEW_OUTPUT [
 ```
 
 `VERSION` has the form `vX.Y` or `vX.Y-suffix`. The script builds a committed
-revision (default `HEAD`), never the working tree. It reads LibFuturo at
-`c4bf4345b3b0099f2d3da23cff1f46b856c0ac28`, which the checkout must hold, checks
-the header and bridge hashes, compares the header with the vendored one (a
-difference stops the build), and builds with the unpatched bridge. The output is
-`pce-module.mjs`, `facade.mjs`, `candidate.mjs`, `candidate.wasm`,
+revision (default `HEAD`), never the working tree, and refuses a working tree
+with uncommitted or untracked files under `src/core`, `src/api`,
+`include/duospool` or `hosts/libfuturo` (ignored files do not count). It reads
+LibFuturo at `c4bf4345b3b0099f2d3da23cff1f46b856c0ac28`, which the checkout must
+hold, checks the header and bridge hashes, compares the header with the vendored
+one (a difference stops the build), and builds with the unpatched bridge. The
+output is `pce-module.mjs`, `facade.mjs`, `candidate.mjs`, `candidate.wasm`,
 `provider.json` and `PROVIDER-SHA256SUMS`. The module needs WebAssembly
 memory64.
 

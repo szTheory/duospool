@@ -9,7 +9,12 @@
 #   LIBFUTURO_CHECKOUT  a LibFuturo Git checkout that holds the pinned revision; it is only read
 #   NEW_OUTPUT          a directory that does not exist yet
 #   DUOSPOOL_REV        the revision of this repository to build (default HEAD); uncommitted changes are never built
-# exit  : 0 built | 1 a pin, image or build check failed | 2 usage
+# exit  : 0 built | 1 a dirty source, or a pin, image or build check failed | 2 usage
+#
+# The script refuses a working tree with uncommitted or untracked files under src/core, src/api, include/duospool or
+# hosts/libfuturo (ignored files do not count): the build takes its sources from the named commit, so such a change would be left
+# out without a word, and the script itself runs from the tree. The artifact that is handed off is built with DUOSPOOL_REV left at
+# HEAD, so that one revision names both the sources and this recipe.
 #
 # The build runs offline in the pinned Emscripten image, which must already be present. The scratch directory is left in TMPDIR and
 # its path is printed. Output: the four provider files, provider.json and PROVIDER-SHA256SUMS. The same inputs give the same bytes.
@@ -68,6 +73,10 @@ here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 root=$(git -C "$here" rev-parse --show-toplevel)
 rev=$(git -C "$root" rev-parse --verify --quiet --end-of-options "$rev_arg^{commit}") || fail "unknown DuoSpool revision"
 build_id="duospool-libfuturo-$version+$(printf '%s' "$rev" | cut -c1-12)"
+
+dirty=$(git -C "$root" status --porcelain --untracked-files=all -- src/core src/api include/duospool hosts/libfuturo) ||
+  fail "cannot read the working tree state"
+[ -z "$dirty" ] || fail "dirty source: commit or remove the changes under src/core, src/api, include/duospool and hosts/libfuturo"
 
 [ "$(docker image inspect "$image" --format '{{.Id}}')" = "$image_id" ] || fail "the pinned Emscripten image is not present"
 
