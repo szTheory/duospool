@@ -9592,6 +9592,35 @@ libfuturo_line_control() {
   echo red
 }
 
+# libfuturo_mini_git ARG...: git in the mini repository of stage_libfuturo_negatives, with no user, system or outer-repository
+# setting. Not a stage_* function.
+libfuturo_mini_git() {
+  (
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+    HOME="$lf_neg/home" XDG_CONFIG_HOME="$lf_neg/home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+    export HOME XDG_CONFIG_HOME GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL
+    git -C "$lf_mr" -c user.name=control -c user.email=control@localhost -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
+  )
+}
+
+# libfuturo_dirty_case NAME SCRIPT MESSAGE: SCRIPT, the provider build script in that mini repository or a copy of it, run with the
+# docker of $lf_neg/bin that always fails, must exit 1 with a line that starts with its own name and MESSAGE. Not a stage_* function.
+libfuturo_dirty_case() {
+  if (
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+    HOME="$lf_neg/home" XDG_CONFIG_HOME="$lf_neg/home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+    PATH="$lf_neg/bin:$PATH"
+    export HOME XDG_CONFIG_HOME GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL PATH
+    sh "$2" v0.0 "$lf_neg/no-libfuturo" "$lf_neg/no-output"
+  ) > "$lf_neg/dirty-$1.out" 2>&1; then lf_dc=0; else lf_dc=$?; fi
+  if [ "$lf_dc" -ne 1 ] || ! grep -q "^build-provider: $3" "$lf_neg/dirty-$1.out"; then
+    cat "$lf_neg/dirty-$1.out"
+    echo "exit $lf_dc, wanted 1 with: build-provider: $3"
+    echo "CONTROL BROKEN libfuturo-dirty-$1"
+    lf_bad=1
+  fi
+}
+
 # libfuturo (plan 15-02; LF-02, LF-03; T-15-06, T-15-07, T-15-08, T-15-SC): build the static adapter and its fit-check, re-verify
 # the vendored PROV-0002 body hash and marker, run the owned fixture for 60 frames under env -i with a scratch HOME and TMPDIR,
 # reject a path leak, and judge the log with scripts/libfuturo-check. A missing artifact, an altered vendored body or an unrunnable
@@ -9795,7 +9824,12 @@ stage_libfuturo() {
 # mutations of the continuation and state logs. Phase 75 adds a restore into the
 # live machine, which must turn the state refusal run red, a capture that writes no
 # carry, and two fault-injected builds whose capture must be refused, each beside the
-# unmutated build that accepts the same capture. A control that passes is broken,
+# unmutated build that accepts the same capture. Phase 76 adds the provider build's
+# refusals that need neither Docker nor Node: in a mini repository the build script
+# refuses an untracked file in each of the four directories it archives, a modified
+# file and a staged change (a clean tree and ignored or outside files get through, and
+# so does a dirty tree once the refusal line is removed), and the adapter does not
+# compile for Emscripten without a build identifier. A control that passes is broken,
 # never a pass; a missing artifact or checker is a harness error (2).
 stage_libfuturo_negatives() {
   fixture_build_run || return $?
@@ -10056,8 +10090,59 @@ stage_libfuturo_negatives() {
       echo "CONTROL BROKEN libfuturo-$lf_name-reason"
     fi
   done
+  # 23-29. the provider build refuses a working tree that differs from the commit it names (phase 76). The mini repository holds the
+  # four directories the script archives and a copy of the script; the docker on PATH always fails, so a run that gets past the tree
+  # check stops at the image check.
+  lf_mr="$lf_neg/mini"
+  if ! { mkdir -p "$lf_neg/bin" "$lf_mr/src/core" "$lf_mr/src/api" "$lf_mr/include/duospool" "$lf_mr/hosts/libfuturo/web" &&
+      printf '#!/bin/sh\nexit 1\n' > "$lf_neg/bin/docker" && chmod +x "$lf_neg/bin/docker" &&
+      echo core > "$lf_mr/src/core/file" && echo api > "$lf_mr/src/api/file" && echo header > "$lf_mr/include/duospool/file" &&
+      cp hosts/libfuturo/web/build-provider.sh "$lf_mr/hosts/libfuturo/web/build-provider.sh" &&
+      echo .DS_Store > "$lf_mr/.gitignore" &&
+      libfuturo_mini_git init -q && libfuturo_mini_git add . && libfuturo_mini_git commit -qm mini; }; then
+    echo "HARNESS_ERROR cannot make the mini repository for the build script controls"
+    return 2
+  fi
+  lf_build="$lf_mr/hosts/libfuturo/web/build-provider.sh"
+  lf_image='the pinned Emscripten image is not present'
+  lf_dirty='dirty source: '
+  libfuturo_dirty_case clean "$lf_build" "$lf_image"
+  : > "$lf_mr/src/core/.DS_Store"
+  : > "$lf_mr/outside.c"
+  libfuturo_dirty_case ignored-and-outside "$lf_build" "$lf_image"
+  rm -f "$lf_mr/outside.c"
+  for lf_dir in src/core src/api include/duospool hosts/libfuturo; do
+    : > "$lf_mr/$lf_dir/untracked.c"
+    libfuturo_dirty_case "untracked-$(printf '%s' "$lf_dir" | tr / -)" "$lf_build" "$lf_dirty"
+    rm -f "$lf_mr/$lf_dir/untracked.c"
+  done
+  echo changed >> "$lf_mr/src/core/file"
+  libfuturo_dirty_case modified "$lf_build" "$lf_dirty"
+  libfuturo_mini_git checkout -q -- src/core/file
+  echo changed >> "$lf_mr/src/api/file"
+  libfuturo_mini_git add src/api/file
+  libfuturo_dirty_case staged "$lf_build" "$lf_dirty"
+  libfuturo_mini_git reset -q HEAD -- src/api/file
+  libfuturo_mini_git checkout -q -- src/api/file
+  libfuturo_dirty_case undone "$lf_build" "$lf_image" # every change above was taken back
+  # the control of the control: without its refusal line a copy of the script, on a tree the copy itself makes dirty, gets through
+  sed '/fail "dirty source:/d' "$lf_build" > "$lf_mr/hosts/libfuturo/web/no-check.sh"
+  libfuturo_dirty_case no-check "$lf_mr/hosts/libfuturo/web/no-check.sh" "$lf_image"
+  # 30. an Emscripten build of the adapter without a build identifier does not compile; with one it does (phase 76)
+  set -- -std=c11 -D__EMSCRIPTEN__ -fsyntax-only -I include -I hosts/libfuturo hosts/libfuturo/libfuturo_adapter.c
+  if "${CC:-cc}" "$@" > "$lf_neg/identity-missing.out" 2>&1 ||
+      ! grep -q 'LF_BUILD_ID must be defined for a provider build' "$lf_neg/identity-missing.out"; then
+    cat "$lf_neg/identity-missing.out"
+    lf_bad=1
+    echo "CONTROL BROKEN libfuturo-identity-missing"
+  fi
+  if ! "${CC:-cc}" '-DLF_BUILD_ID="x"' "$@" > "$lf_neg/identity-stamped.out" 2>&1; then
+    cat "$lf_neg/identity-stamped.out"
+    lf_bad=1
+    echo "CONTROL BROKEN libfuturo-identity-stamped"
+  fi
   [ "$lf_bad" -eq 0 ] || return 1
-  echo "LIBFUTURO_NEG_RESULT ok controls=29 evidence=E0-repeatability-only"
+  echo "LIBFUTURO_NEG_RESULT ok controls=37 evidence=E0-repeatability-only"
   return 0
 }
 

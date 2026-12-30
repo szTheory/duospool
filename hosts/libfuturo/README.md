@@ -63,17 +63,24 @@ sh hosts/libfuturo/web/build-provider.sh VERSION LIBFUTURO_CHECKOUT NEW_OUTPUT [
 ```
 
 `VERSION` has the form `vX.Y` or `vX.Y-suffix`. The script builds a committed
-revision (default `HEAD`), never the working tree. It reads LibFuturo at
-`c4bf4345b3b0099f2d3da23cff1f46b856c0ac28`, which the checkout must hold, checks
-the header and bridge hashes, compares the header with the vendored one (a
-difference stops the build), and builds with the unpatched bridge. The output is
-`pce-module.mjs`, `facade.mjs`, `candidate.mjs`, `candidate.wasm`,
+revision (default `HEAD`), never the working tree, and refuses a working tree
+with uncommitted or untracked files under `src/core`, `src/api`,
+`include/duospool` or `hosts/libfuturo` (ignored files do not count). It reads
+LibFuturo at `c4bf4345b3b0099f2d3da23cff1f46b856c0ac28`, which the checkout must
+hold, checks the header and bridge hashes, compares the header with the vendored
+one (a difference stops the build), and builds with the unpatched bridge. The
+output is `pce-module.mjs`, `facade.mjs`, `candidate.mjs`, `candidate.wasm`,
 `provider.json` and `PROVIDER-SHA256SUMS`. The module needs WebAssembly
 memory64.
 
 The headless proof drives the built files through LibFuturo's `fp run` at
-48000 Hz in both console configurations, and compares the module's audio with a
-native build of the same adapter. It needs `node`, `ca65`, `ld65` and `cc`:
+48000 Hz in both console configurations, requires its save-state check to pass,
+and compares the module's audio with a native build of the same adapter. It also
+checks continuation and refusals on the module itself. It needs `node`, `ca65`,
+`ld65` and `cc` and, because it builds a second provider, what the build script
+needs: Docker with the pinned image and a clean source tree. It refuses a
+provider whose files differ from its own records, or a `web/` directory that
+differs from the provider's `sourceRevision`:
 
 ```
 sh hosts/libfuturo/web/proof.sh PROVIDER_DIR LIBFUTURO_CHECKOUT
@@ -135,10 +142,17 @@ more or fewer frames, and in a second process reading the state files. A build
 with another build identifier refused all of those files.
 
 **Not covered.** Save media is not provided, so a player that quits without
-taking a state loses its progress. The evidence is E0, from the native gate
-build on the host that runs it; nothing here is shown for a state moved between
-hosts or targets. Save states of the wasm64 browser provider are not yet proved,
-and its `provider.json` still says `"saveStates": false`.
+taking a state loses its progress. The evidence is E0; nothing here is shown
+for a state moved between hosts or targets.
+
+**The wasm64 provider.** The `saveStates` value in `provider.json` is what a
+probe of the built module finds. `web/proof.sh`, which no gate job runs,
+observed on the built module, in Node on one host: the same continuation of
+`lf_resume` in a new module and in a second process, and refusals of damaged,
+cut, extended, wrong-console, wrong-content, other-build and native-build
+states. Browser and worker behaviour is not shown. The bytes handed to
+LibFuturo and their limits are in the
+[provider hand-off](../../docs/integration/libfuturo/PROVIDER-HANDOFF.md).
 
 ## Console default
 

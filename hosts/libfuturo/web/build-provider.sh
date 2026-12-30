@@ -9,10 +9,16 @@
 #   LIBFUTURO_CHECKOUT  a LibFuturo Git checkout that holds the pinned revision; it is only read
 #   NEW_OUTPUT          a directory that does not exist yet
 #   DUOSPOOL_REV        the revision of this repository to build (default HEAD); uncommitted changes are never built
-# exit  : 0 built | 1 a pin, image or build check failed | 2 usage
+# exit  : 0 built | 1 a dirty source, or a pin, image or build check failed | 2 usage
+#
+# The script refuses a working tree with uncommitted or untracked files under src/core, src/api, include/duospool or
+# hosts/libfuturo (ignored files do not count): the build takes its sources from the named commit, so such a change would be left
+# out without a word, and the script itself runs from the tree. The artifact that is handed off is built with DUOSPOOL_REV left at
+# HEAD, so that one revision names both the sources and this recipe.
 #
 # The build runs offline in the pinned Emscripten image, which must already be present. The scratch directory is left in TMPDIR and
 # its path is printed. Output: the four provider files, provider.json and PROVIDER-SHA256SUMS. The same inputs give the same bytes.
+# saveStates in provider.json is what web/probe-states.mjs of the built revision finds in the built module, run inside the image.
 set -eu
 LC_ALL=C; export LC_ALL
 
@@ -68,6 +74,10 @@ root=$(git -C "$here" rev-parse --show-toplevel)
 rev=$(git -C "$root" rev-parse --verify --quiet --end-of-options "$rev_arg^{commit}") || fail "unknown DuoSpool revision"
 build_id="duospool-libfuturo-$version+$(printf '%s' "$rev" | cut -c1-12)"
 
+dirty=$(git -C "$root" status --porcelain --untracked-files=all -- src/core src/api include/duospool hosts/libfuturo) ||
+  fail "cannot read the working tree state"
+[ -z "$dirty" ] || fail "dirty source: commit or remove the changes under src/core, src/api, include/duospool and hosts/libfuturo"
+
 [ "$(docker image inspect "$image" --format '{{.Id}}')" = "$image_id" ] || fail "the pinned Emscripten image is not present"
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/duospool-provider.XXXXXXXX")
@@ -113,6 +123,10 @@ emcc $flags \
   -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP16,UTF8ToString,stringToUTF8,lengthBytesUTF8 \
   -o /out/candidate.mjs
 emcc --version | head -n 1 > /out/toolchain.txt
+# probe the save-state support of the built module, with its four files lying together as they ship
+probe=$(mktemp -d)
+cp /out/candidate.mjs /out/candidate.wasm /src/core/hosts/libfuturo/web/facade.mjs /src/core/hosts/libfuturo/web/pce-module.mjs "$probe/"
+"${EMSDK_NODE:-node}" /src/core/hosts/libfuturo/web/probe-states.mjs "$probe" /out/save-states.txt
 BUILD
 
 cp "$scratch/core/hosts/libfuturo/web/facade.mjs" "$scratch/core/hosts/libfuturo/web/pce-module.mjs" "$scratch/out/"
@@ -120,6 +134,11 @@ for f in $files; do
   [ -s "$scratch/out/$f" ] || fail "the build did not produce $f"
 done
 toolchain=$(tr -d '"\\' < "$scratch/out/toolchain.txt")
+save_states=$(cat "$scratch/out/save-states.txt") || fail "the build did not probe the module"
+case $save_states in
+  true | false) ;;
+  *) fail "the capability probe wrote neither true nor false" ;;
+esac
 
 mkdir "$out"
 for f in $files; do
@@ -147,7 +166,7 @@ file_entry() {
   printf '  "audioRate": 48000,\n'
   printf '  "audioChannels": 2,\n'
   printf '  "saveMedia": false,\n'
-  printf '  "saveStates": false,\n'
+  printf '  "saveStates": %s,\n' "$save_states"
   printf '  "files": [\n'
   file_entry pce-module pce-module.mjs ,
   file_entry pce-wasm candidate.wasm ,
